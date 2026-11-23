@@ -88,6 +88,40 @@ characters, soft hyphens, line-break hyphenation, case) is folded by
 the frozen truth files; they stay here so a later version is built the same
 way.
 
+## Running a suite and keeping history
+
+`scripts/eval-suite.sh` is the one entry point: it verifies the frozen
+corpus, parses its `docs/` through `scripts/eval-corpus.sh` (services pinned
+by digest with `--image SERVICE=REF@sha256:...`), reads
+`grparse_ort_ep_fallbacks_total` from gRParse's /metrics, runs the suite's
+scorer, records the run and compares it with the baseline.
+
+```sh
+scripts/eval-suite.sh --suite acm-text --host krick --flavor cuda --image grparse=pipestreamai/grparse@sha256:...
+scripts/eval-suite.sh --suite smoke --host krick --existing parse-stack --flavor cuda
+scripts/eval-suite.sh --suite acm-formula --host krick-1 --flavor openvino --target-metric formula_exact_share
+python3 eval/suites/history.py baseline --results DIR --suite acm-text --host krick --run RUN_ID --note "first v1 run"
+```
+
+The history root (`--results`, or `EVAL_RESULTS_DIR`) holds:
+
+- `runs/<suite>/<host>/<run id>/`: `run.json` (corpus identity, gRParse
+  commit, every service image with its digests, flavor, CPU fallbacks,
+  harness commit, metrics, clean counts per class), `report.md`,
+  `files.tsv` (one row per document: class, status, clean, failed checks,
+  then the suite's score columns), `parse/` and `score/`, and
+  `compare.md`/`compare.json` once compared
+- `baselines.tsv`: suite, host, corpus_sha256, run_id, set_at, note
+- `noise.tsv`: suite, host, metric, noise, runs, note
+
+`compare.py` applies the regression rules against the baseline on the same
+corpus hash: no file from clean to failing (battery rule), no class with a
+lower clean rate, every score within twice its measured noise (0.2 points
+for a 0-1 score, exact for a count, until noise is measured), 0
+wrong-column table cells, and 0 measured CPU fallbacks on a cuda or
+openvino run. `--target-metric` adds the rule for judging a change: that
+metric must improve beyond its tolerance.
+
 ## Tests
 
 ```sh
