@@ -49,4 +49,6 @@ out=$("$script" --suite acm-text --host krick --existing p --pdf-route routed --
 out=$("$script" --suite smoke --host krick --env enrich:ENRICH_VLM_MODEL=Qwen --corpus-root /c --results /r --dry-run 2>&1)
 grep -q -- 'stack-env.yaml' <<<"$out" || fail "--env overlay not passed"
 if "$script" --suite smoke --host krick --env nonsense --dry-run >/dev/null 2>&1; then fail "bad --env passed"; fi
+out=$(EVAL_PASSWORDS_FILE=/p "$script" --suite realdata --host krick --corpus-root /c --results /r --dry-run 2>&1)
+grep -q -- '--passwords-file /p' <<<"$out" || fail "EVAL_PASSWORDS_FILE not passed"
 echo "eval-suite-test: OK"

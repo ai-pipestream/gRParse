@@ -50,7 +50,9 @@
 #                         (repeatable), e.g. enrich:ENRICH_VLM_MODEL=Qwen2.5-VL-7B-Instruct
 #   --page-workers N      GRPARSE_PAGE_WORKERS for the started gRParse (a GPU
 #                         shared with other jobs: 1 when free VRAM is under 8 GiB)
-#   --passwords-file F    candidate document passwords (realdata)
+#   --passwords-file F    candidate document passwords, one per line (realdata;
+#                         default EVAL_PASSWORDS_FILE); keep it outside the repo
+#                         and the share, mode 600
 #   --no-verify           skip rehashing the corpus (it is hashed when frozen)
 #   --dry-run             print the commands and run nothing
 #
@@ -62,7 +64,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,59p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,61p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 suite=
 host=
@@ -83,7 +85,7 @@ page_workers=
 extra_env=()
 pdf_route=
 models_image=0
-passwords_file=
+passwords_file=${EVAL_PASSWORDS_FILE:-}
 verify=1
 dry_run=0
 
@@ -203,7 +205,10 @@ if [ ${#stack_env[@]} -gt 0 ]; then
   fi
   corpus_args+=(--compose-file "$work/stack-env.yaml")
 fi
-if [ -n "$passwords_file" ]; then corpus_args+=(--passwords-file "$passwords_file"); fi
+if [ -n "$passwords_file" ]; then
+  if [ "$dry_run" = 0 ] && [ ! -r "$passwords_file" ]; then echo "eval-suite: cannot read $passwords_file" >&2; exit 2; fi
+  corpus_args+=(--passwords-file "$passwords_file")
+fi
 passthrough=()
 services=${EVAL_SERVICES:-grparse lol-html libreoffice pdfium pdf-inspector epub xml markup ebcdic email calamine fastwarc}
 if [ "$pdf_route" = cv ]; then services=$(printf '%s\n' $services | grep -vx pdf-inspector | tr '\n' ' '); fi
