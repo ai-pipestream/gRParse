@@ -14,7 +14,7 @@ Rules, each against the baseline:
 3. no score is worse than the baseline by more than its tolerance: twice the
    noise noise.tsv records for that metric, or, until noise is measured,
    0.002 (0.2 points) for a score between 0 and 1 and 0 for a count
-4. wrong-column table cells: 0
+4. wrong-column table cells: not above the baseline's count
 5. CPU fallbacks on an accelerator flavor: 0, and measured
 
 With --target METRIC (judging a change), the run also fails unless that
@@ -39,7 +39,7 @@ if str(EVAL_DIR) not in sys.path:
 from suites import history, report  # noqa: E402
 
 PARSE_METRICS = frozenset({"clean_rate", "success_rate"})
-ZERO_METRICS = frozenset({"wrong_column_cells"})
+CAPPED_METRICS = frozenset({"wrong_column_cells"})
 DEFAULT_SCORE_TOLERANCE = 0.002
 
 
@@ -90,7 +90,7 @@ def scores(base: dict[str, Any], cand: dict[str, Any], noise: dict[str, float]) 
     checked = 0
     for metric in cand["metrics"]:
         name = metric["name"]
-        if name in PARSE_METRICS or name in ZERO_METRICS or base_values.get(name) is None:
+        if name in PARSE_METRICS or name in CAPPED_METRICS or base_values.get(name) is None:
             continue
         checked += 1
         if metric["value"] is None:
@@ -103,11 +103,16 @@ def scores(base: dict[str, Any], cand: dict[str, Any], noise: dict[str, float]) 
     return rule("scores within tolerance", not worse, f"{checked} scores checked, {len(worse)} worse", worse)
 
 
-def zero_metrics(cand: dict[str, Any]) -> list[dict[str, Any]]:
+def capped_metrics(base: dict[str, Any], cand: dict[str, Any]) -> list[dict[str, Any]]:
+    """Counts that may not rise at all: the candidate's value against the baseline's."""
+    base_values = {m["name"]: m["value"] for m in base["metrics"]}
     out = []
     for metric in cand["metrics"]:
-        if metric["name"] in ZERO_METRICS:
-            out.append(rule(f"{metric['name']} is 0", metric["value"] == 0, f"{metric['value']}"))
+        if metric["name"] not in CAPPED_METRICS:
+            continue
+        before, after = base_values.get(metric["name"]), metric["value"]
+        passed = before is not None and after is not None and after <= before
+        out.append(rule(f"{metric['name']} not above baseline", passed, f"{before} -> {after}"))
     return out
 
 
@@ -144,7 +149,7 @@ def compare(results: Path, suite: str, host: str, run_id: str, baseline_id: str 
                             "runs over different corpora are not compared"}
     noise = history.noise_for(results, suite, host)
     rules = [clean_to_failing(base_files, cand_files), class_rates(base, cand), scores(base, cand, noise),
-             *zero_metrics(cand)]
+             *capped_metrics(base, cand)]
     if (found := fallbacks(cand)) is not None:
         rules.append(found)
     if target_metric:

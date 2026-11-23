@@ -180,3 +180,25 @@ def test_stack_links_candidates_and_reads_fallbacks() -> None:
             'grparse_ort_ep_fallbacks_total{model="ocr",ep="cuda"} 3\n')
     assert stack.fallback_total(text) == 3
     assert stack.fallback_total("other_metric 1\n") is None
+
+
+def test_wrong_column_cells_may_not_rise_above_the_baseline() -> None:
+    with tempfile.TemporaryDirectory() as name:
+        root = Path(name)
+        corpus(root, FILES)
+        lines = [journal_line(f) for f in FILES]
+
+        def table_run(run_name: str, started: str, flagged: int) -> str:
+            summary = {"content": {"f1": 0.8}, "position": {"f1": 0.7}, "wrong_column": {"flagged_cells": flagged}}
+            score = score_dir(root, run_name + "-score", summary, [])
+            return history.record(root / "results", "acm-table", "krick", root / "corpus" / "v1",
+                                  parse_run(root, run_name, lines, started=started), score, "cpu", None).name
+
+        base = table_run("base", "2026-11-23T01:00:00.000Z", 228)
+        fewer = table_run("fewer", "2026-11-24T01:00:00.000Z", 200)
+        more = table_run("more", "2026-11-25T01:00:00.000Z", 229)
+        code, verdict = compare.compare(root / "results", "acm-table", "krick", fewer, base)
+        assert code == 0, verdict
+        code, verdict = compare.compare(root / "results", "acm-table", "krick", more, base)
+        rules = {r["rule"]: r for r in verdict["rules"]}
+        assert code == 1 and rules["wrong_column_cells not above baseline"]["detail"] == "228 -> 229"

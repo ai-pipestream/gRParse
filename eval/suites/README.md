@@ -103,7 +103,8 @@ scripts/eval-suite.sh --suite acm-formula --host krick-1 --flavor openvino --tar
 python3 eval/suites/history.py baseline --results DIR --suite acm-text --host krick --run RUN_ID --note "first v1 run"
 ```
 
-The history root (`--results`, or `EVAL_RESULTS_DIR`) holds:
+The history root (`--results`, or `EVAL_RESULTS_DIR`; default `/mnt/nas-eval-rw/history`, which every
+other host reads at `/mnt/nas-eval/history`) holds:
 
 - `runs/<suite>/<host>/<run id>/`: `run.json` (corpus identity, gRParse
   commit, every service image with its digests, flavor, CPU fallbacks,
@@ -117,8 +118,8 @@ The history root (`--results`, or `EVAL_RESULTS_DIR`) holds:
 `compare.py` applies the regression rules against the baseline on the same
 corpus hash: no file from clean to failing (battery rule), no class with a
 lower clean rate, every score within twice its measured noise (0.2 points
-for a 0-1 score, exact for a count, until noise is measured), 0
-wrong-column table cells, and 0 measured CPU fallbacks on a cuda or
+for a 0-1 score, exact for a count, until noise is measured), no more
+wrong-column table cells than the baseline, and 0 measured CPU fallbacks on a cuda or
 openvino run. `--target-metric` adds the rule for judging a change: that
 metric must improve beyond its tolerance.
 

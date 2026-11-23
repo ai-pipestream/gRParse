@@ -34,7 +34,8 @@
 #   --metrics-url URL     gRParse /metrics (default: the started stack's 9464)
 #   --corpus-root DIR     frozen corpora (default /mnt/nas-eval, or EVAL_CORPUS_ROOT)
 #   --version N           corpus version (default 1)
-#   --results DIR         history root (default EVAL_RESULTS_DIR or eval/out/suite-history)
+#   --results DIR         history root (default EVAL_RESULTS_DIR or /mnt/nas-eval-rw/history,
+#                         read elsewhere at /mnt/nas-eval/history)
 #   --baseline B          auto (baselines.tsv, default), none, or a run id
 #   --target-metric M     judging a change: M must improve beyond its tolerance
 #   --repeat N            parses per document (default 1; 2 for realdata)
@@ -51,7 +52,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,46p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 suite=
 host=
@@ -63,7 +64,7 @@ target=
 metrics_url=
 corpus_root=${EVAL_CORPUS_ROOT:-/mnt/nas-eval}
 version=1
-results=${EVAL_RESULTS_DIR:-$ROOT/eval/out/suite-history}
+results=${EVAL_RESULTS_DIR:-/mnt/nas-eval-rw/history}
 baseline=auto
 target_metric=
 repeat=
