@@ -42,6 +42,10 @@
 #   --workers N           concurrent documents (default 4)
 #   --models-image        fill /models from pipestreamai/grparse-models (pin it with
 #                         --image models=...@sha256:) instead of ./models
+#   --pdf-route R         cv: every PDF takes gRParse's layout path, pdf-inspector
+#                         not started (default for acm-*, as the ACM reference
+#                         runs were made); routed: text PDFs take the
+#                         pdf-inspector fast path (default for smoke, realdata)
 #   --page-workers N      GRPARSE_PAGE_WORKERS for the started gRParse (a GPU
 #                         shared with other jobs: 1 when free VRAM is under 8 GiB)
 #   --passwords-file F    candidate document passwords (realdata)
@@ -56,7 +60,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,53p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,57p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 suite=
 host=
@@ -74,6 +78,7 @@ target_metric=
 repeat=
 workers=4
 page_workers=
+pdf_route=
 models_image=0
 passwords_file=
 verify=1
@@ -111,6 +116,7 @@ while [ $# -gt 0 ]; do
     --repeat) need "$@"; repeat=$2; shift 2 ;;
     --workers) need "$@"; workers=$2; shift 2 ;;
     --page-workers) need "$@"; page_workers=$2; shift 2 ;;
+    --pdf-route) need "$@"; pdf_route=$2; shift 2 ;;
     --models-image) models_image=1; shift ;;
     --passwords-file) need "$@"; passwords_file=$2; shift 2 ;;
     --no-verify) verify=0; shift ;;
@@ -153,18 +159,31 @@ else
 fi
 if [ -n "$target" ]; then corpus_args+=(--target "$target"); fi
 if [ "$models_image" = 1 ]; then corpus_args+=(--models-image); fi
+case "${pdf_route:=$(case "$suite" in acm-*) echo cv ;; *) echo routed ;; esac)}" in
+  cv|routed) ;;
+  *) echo "eval-suite: --pdf-route must be cv or routed" >&2; exit 2 ;;
+esac
+grparse_env=()
 if [ -n "$page_workers" ]; then
   case "$page_workers" in ''|*[!0-9]*|0) echo "eval-suite: --page-workers must be a positive integer" >&2; exit 2 ;; esac
-  if [ -n "$existing" ]; then echo "eval-suite: --page-workers sets the stack this script starts" >&2; exit 2; fi
+  grparse_env+=("GRPARSE_PAGE_WORKERS: \"$page_workers\"")
+fi
+# An empty target means no pdf-inspector collector: every PDF goes the layout path.
+if [ "$pdf_route" = cv ]; then grparse_env+=('GRPARSE_PDF_TARGET: ""'); fi
+if [ ${#grparse_env[@]} -gt 0 ]; then
+  if [ -n "$existing" ]; then
+    echo "eval-suite: --page-workers and --pdf-route cv set the stack this script starts; not with --existing" >&2; exit 2
+  fi
   if [ "$dry_run" = 0 ]; then
     mkdir -p "$work"
-    printf 'services:\n  grparse:\n    environment:\n      GRPARSE_PAGE_WORKERS: "%s"\n' "$page_workers" >"$work/page-workers.yaml"
+    { printf 'services:\n  grparse:\n    environment:\n'; printf '      %s\n' "${grparse_env[@]}"; } >"$work/grparse-env.yaml"
   fi
-  corpus_args+=(--compose-file "$work/page-workers.yaml")
+  corpus_args+=(--compose-file "$work/grparse-env.yaml")
 fi
 if [ -n "$passwords_file" ]; then corpus_args+=(--passwords-file "$passwords_file"); fi
 passthrough=()
 services=${EVAL_SERVICES:-grparse lol-html libreoffice pdfium pdf-inspector epub xml markup ebcdic email calamine fastwarc}
+if [ "$pdf_route" = cv ]; then services=$(printf '%s\n' $services | grep -vx pdf-inspector | tr '\n' ' '); fi
 if [ "$suite" = acm-formula ]; then
   passthrough=(-- --formula-enrichment)
   services="$services enrich"
