@@ -202,3 +202,31 @@ def test_wrong_column_cells_may_not_rise_above_the_baseline() -> None:
         code, verdict = compare.compare(root / "results", "acm-table", "krick", more, base)
         rules = {r["rule"]: r for r in verdict["rules"]}
         assert code == 1 and rules["wrong_column_cells not above baseline"]["detail"] == "228 -> 229"
+
+
+def test_noise_is_the_spread_of_identical_runs_and_names_flaky_files() -> None:
+    from suites import noise
+
+    with tempfile.TemporaryDirectory() as name:
+        root = Path(name)
+        corpus(root, FILES)
+        ids = [recorded(root, "r1", [journal_line(f) for f in FILES], "2026-11-23T01:00:00.000Z", recall=0.980),
+               recorded(root, "r2", [journal_line("a/one.pdf", ("text_present",)), journal_line("a/two.pdf"),
+                                     journal_line("b/three.pdf")], "2026-11-23T02:00:00.000Z", recall=0.983),
+               recorded(root, "r3", [journal_line(f) for f in FILES], "2026-11-23T03:00:00.000Z", recall=0.981)]
+        found, flips = noise.measure(root / "results", "acm-text", "krick", ids, "3 runs")
+        assert found["reference_words_in_candidate"] == 0.003 and found["paragraph_order"] == 0.0
+        assert flips == ["a/one.pdf"]
+        assert history.noise_for(root / "results", "acm-text", "krick")["reference_words_in_candidate"] == 0.003
+        other = root / "o"
+        other.mkdir()
+        changed = history.record(root / "results", "acm-text", "krick", root / "corpus" / "v1",
+                                 parse_run(other, "p", [journal_line(f) for f in FILES], commit="e" * 40,
+                                           started="2026-11-23T04:00:00.000Z"),
+                                 text_score(other, "s", 0.98), "cpu", None).name
+        try:
+            noise.measure(root / "results", "acm-text", "krick", [ids[0], changed], "")
+        except SystemExit as error:
+            assert "not noise" in str(error)
+        else:
+            raise AssertionError("runs on another commit were taken as noise")
