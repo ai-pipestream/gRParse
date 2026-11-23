@@ -46,6 +46,8 @@
 #                         not started (default for acm-*, as the ACM reference
 #                         runs were made); routed: text PDFs take the
 #                         pdf-inspector fast path (default for smoke, realdata)
+#   --env SERVICE:NAME=VALUE  set one environment variable on a started service
+#                         (repeatable), e.g. enrich:ENRICH_VLM_MODEL=Qwen2.5-VL-7B-Instruct
 #   --page-workers N      GRPARSE_PAGE_WORKERS for the started gRParse (a GPU
 #                         shared with other jobs: 1 when free VRAM is under 8 GiB)
 #   --passwords-file F    candidate document passwords (realdata)
@@ -60,7 +62,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,57p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,59p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 suite=
 host=
@@ -78,6 +80,7 @@ target_metric=
 repeat=
 workers=4
 page_workers=
+extra_env=()
 pdf_route=
 models_image=0
 passwords_file=
@@ -117,6 +120,12 @@ while [ $# -gt 0 ]; do
     --workers) need "$@"; workers=$2; shift 2 ;;
     --page-workers) need "$@"; page_workers=$2; shift 2 ;;
     --pdf-route) need "$@"; pdf_route=$2; shift 2 ;;
+    --env) need "$@"
+      case "$2" in
+        [a-z]*:[A-Z_]*=*) spec=$2; name_value=${spec#*:}; extra_env+=("${spec%%:*}|${name_value%%=*}|${name_value#*=}") ;;
+        *) echo "eval-suite: --env needs SERVICE:NAME=VALUE, got $2" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
     --models-image) models_image=1; shift ;;
     --passwords-file) need "$@"; passwords_file=$2; shift 2 ;;
     --no-verify) verify=0; shift ;;
@@ -163,22 +172,36 @@ case "${pdf_route:=$(case "$suite" in acm-*) echo cv ;; *) echo routed ;; esac)}
   cv|routed) ;;
   *) echo "eval-suite: --pdf-route must be cv or routed" >&2; exit 2 ;;
 esac
-grparse_env=()
+# Environment set on started services, one SERVICE|NAME|VALUE entry each.
+stack_env=(${extra_env[@]+"${extra_env[@]}"})
 if [ -n "$page_workers" ]; then
   case "$page_workers" in ''|*[!0-9]*|0) echo "eval-suite: --page-workers must be a positive integer" >&2; exit 2 ;; esac
-  grparse_env+=("GRPARSE_PAGE_WORKERS: \"$page_workers\"")
+  stack_env+=("grparse|GRPARSE_PAGE_WORKERS|$page_workers")
 fi
 # An empty target means no pdf-inspector collector: every PDF goes the layout path.
-if [ "$pdf_route" = cv ]; then grparse_env+=('GRPARSE_PDF_TARGET: ""'); fi
-if [ ${#grparse_env[@]} -gt 0 ]; then
+if [ "$pdf_route" = cv ]; then stack_env+=("grparse|GRPARSE_PDF_TARGET|"); fi
+if [ ${#stack_env[@]} -gt 0 ]; then
   if [ -n "$existing" ]; then
-    echo "eval-suite: --page-workers and --pdf-route cv set the stack this script starts; not with --existing" >&2; exit 2
+    echo "eval-suite: --env, --page-workers and --pdf-route cv set the stack this script starts; not with --existing" >&2
+    exit 2
   fi
   if [ "$dry_run" = 0 ]; then
     mkdir -p "$work"
-    { printf 'services:\n  grparse:\n    environment:\n'; printf '      %s\n' "${grparse_env[@]}"; } >"$work/grparse-env.yaml"
+    # Single-quoted YAML scalars, their own quotes doubled.
+    {
+      printf 'services:\n'
+      for service in $(printf '%s\n' "${stack_env[@]}" | cut -d'|' -f1 | sort -u); do
+        printf '  %s:\n    environment:\n' "$service"
+        for entry in "${stack_env[@]}"; do
+          [ "${entry%%|*}" = "$service" ] || continue
+          rest=${entry#*|}
+          value=${rest#*|}
+          printf "      %s: '%s'\n" "${rest%%|*}" "${value//\'/\'\'}"
+        done
+      done
+    } >"$work/stack-env.yaml"
   fi
-  corpus_args+=(--compose-file "$work/grparse-env.yaml")
+  corpus_args+=(--compose-file "$work/stack-env.yaml")
 fi
 if [ -n "$passwords_file" ]; then corpus_args+=(--passwords-file "$passwords_file"); fi
 passthrough=()

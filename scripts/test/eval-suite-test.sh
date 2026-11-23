@@ -35,15 +35,18 @@ if "$script" --suite nope --host krick --dry-run >/dev/null 2>&1; then fail "unk
 if "$script" --suite smoke --dry-run >/dev/null 2>&1; then fail "missing --host passed"; fi
 if "$script" --suite smoke --host 'a b' --dry-run >/dev/null 2>&1; then fail "bad host label passed"; fi
 out=$("$script" --suite smoke --host krick --page-workers 1 --corpus-root /c --results /r --dry-run 2>&1)
-grep -q -- '--compose-file /r/work/smoke-krick-.*/grparse-env.yaml' <<<"$out" || fail "page workers overlay not passed"
+grep -q -- '--compose-file /r/work/smoke-krick-.*/stack-env.yaml' <<<"$out" || fail "page workers overlay not passed"
 if "$script" --suite smoke --host krick --page-workers 0 --dry-run >/dev/null 2>&1; then fail "--page-workers 0 passed"; fi
 out=$("$script" --suite smoke --host krick --models-image --corpus-root /c --results /r --dry-run 2>&1)
 grep -q -- ' --models-image' <<<"$out" || fail "--models-image not passed"
 out=$("$script" --suite acm-text --host krick --corpus-root /c --results /r --dry-run 2>&1)
-grep -q -- 'grparse-env.yaml' <<<"$out" || fail "acm-text not on the cv route"
+grep -q -- 'stack-env.yaml' <<<"$out" || fail "acm-text not on the cv route"
 out=$("$script" --suite realdata --host krick --corpus-root /c --results /r --dry-run 2>&1)
-if grep -q -- 'grparse-env.yaml' <<<"$out"; then fail "realdata not on the routed path"; fi
+if grep -q -- 'stack-env.yaml' <<<"$out"; then fail "realdata not on the routed path"; fi
 if "$script" --suite acm-text --host krick --existing p --dry-run >/dev/null 2>&1; then fail "cv route with --existing passed"; fi
 out=$("$script" --suite acm-text --host krick --existing p --pdf-route routed --corpus-root /c --results /r --dry-run 2>&1) \
   || fail "--pdf-route routed with --existing refused"
+out=$("$script" --suite smoke --host krick --env enrich:ENRICH_VLM_MODEL=Qwen --corpus-root /c --results /r --dry-run 2>&1)
+grep -q -- 'stack-env.yaml' <<<"$out" || fail "--env overlay not passed"
+if "$script" --suite smoke --host krick --env nonsense --dry-run >/dev/null 2>&1; then fail "bad --env passed"; fi
 echo "eval-suite-test: OK"
