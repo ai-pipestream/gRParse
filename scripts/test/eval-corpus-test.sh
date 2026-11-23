@@ -33,4 +33,6 @@ out=$("$script" --corpus /corpus --image grparse=pipestreamai/grparse@sha256:abc
 grep -q -- 'eval-corpus-override' <<<"$out" || fail "--image wrote no override file"
 if "$script" --corpus /c --image =x --dry-run >/dev/null 2>&1; then fail "--image without a service passed"; fi
 if "$script" --corpus /c --image grparse --dry-run >/dev/null 2>&1; then fail "--image without a reference passed"; fi
+out=$("$script" --corpus /corpus --compose-file /tmp/extra.yaml --label L --dry-run 2>&1)
+grep -q -- '-f eval/corpus/compose.eval.yaml -f /tmp/extra.yaml' <<<"$out" || fail "--compose-file not applied last"
 echo "eval-corpus-test: OK"

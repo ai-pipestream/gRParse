@@ -40,6 +40,8 @@
 #   --target-metric M     judging a change: M must improve beyond its tolerance
 #   --repeat N            parses per document (default 1; 2 for realdata)
 #   --workers N           concurrent documents (default 4)
+#   --page-workers N      GRPARSE_PAGE_WORKERS for the started gRParse (a GPU
+#                         shared with other jobs: 1 when free VRAM is under 8 GiB)
 #   --passwords-file F    candidate document passwords (realdata)
 #   --no-verify           skip rehashing the corpus (it is hashed when frozen)
 #   --dry-run             print the commands and run nothing
@@ -52,7 +54,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 suite=
 host=
@@ -69,6 +71,7 @@ baseline=auto
 target_metric=
 repeat=
 workers=4
+page_workers=
 passwords_file=
 verify=1
 dry_run=0
@@ -104,6 +107,7 @@ while [ $# -gt 0 ]; do
     --target-metric) need "$@"; target_metric=$2; shift 2 ;;
     --repeat) need "$@"; repeat=$2; shift 2 ;;
     --workers) need "$@"; workers=$2; shift 2 ;;
+    --page-workers) need "$@"; page_workers=$2; shift 2 ;;
     --passwords-file) need "$@"; passwords_file=$2; shift 2 ;;
     --no-verify) verify=0; shift ;;
     --dry-run) dry_run=1; shift ;;
@@ -144,6 +148,15 @@ else
   corpus_args+=(--keep)
 fi
 if [ -n "$target" ]; then corpus_args+=(--target "$target"); fi
+if [ -n "$page_workers" ]; then
+  case "$page_workers" in ''|*[!0-9]*|0) echo "eval-suite: --page-workers must be a positive integer" >&2; exit 2 ;; esac
+  if [ -n "$existing" ]; then echo "eval-suite: --page-workers sets the stack this script starts" >&2; exit 2; fi
+  if [ "$dry_run" = 0 ]; then
+    mkdir -p "$work"
+    printf 'services:\n  grparse:\n    environment:\n      GRPARSE_PAGE_WORKERS: "%s"\n' "$page_workers" >"$work/page-workers.yaml"
+  fi
+  corpus_args+=(--compose-file "$work/page-workers.yaml")
+fi
 if [ -n "$passwords_file" ]; then corpus_args+=(--passwords-file "$passwords_file"); fi
 passthrough=()
 services=${EVAL_SERVICES:-grparse lol-html libreoffice pdfium pdf-inspector epub xml markup ebcdic email calamine}
