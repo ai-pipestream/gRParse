@@ -164,7 +164,7 @@ if [ -n "$page_workers" ]; then
 fi
 if [ -n "$passwords_file" ]; then corpus_args+=(--passwords-file "$passwords_file"); fi
 passthrough=()
-services=${EVAL_SERVICES:-grparse lol-html libreoffice pdfium pdf-inspector epub xml markup ebcdic email calamine}
+services=${EVAL_SERVICES:-grparse lol-html libreoffice pdfium pdf-inspector epub xml markup ebcdic email calamine fastwarc}
 if [ "$suite" = acm-formula ]; then
   passthrough=(-- --formula-enrichment)
   services="$services enrich"
@@ -188,8 +188,14 @@ fi
 
 fallbacks=
 if [ -z "$metrics_url" ] && [ -z "$existing" ] && [ "$dry_run" = 0 ]; then
-  port=$(docker compose -p "$project" port grparse 9464 2>/dev/null || true)
-  if [ -n "$port" ]; then metrics_url=http://${port/0.0.0.0/127.0.0.1}/metrics; fi
+  # The eval overlay publishes only gRPC; /metrics is read on the
+  # container's own address on the project network.
+  cid=$(docker compose -p "$project" ps -q grparse 2>/dev/null || true)
+  ip=
+  if [ -n "$cid" ]; then
+    ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$cid" | awk '{print $1}')
+  fi
+  if [ -n "$ip" ]; then metrics_url=http://$ip:9464/metrics; fi
 fi
 if [ -n "$metrics_url" ] && [ "$dry_run" = 0 ]; then
   fallbacks=$(python3 eval/suites/stack.py fallbacks "$metrics_url" || true)
