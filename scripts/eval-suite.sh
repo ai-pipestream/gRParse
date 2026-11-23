@@ -40,6 +40,8 @@
 #   --target-metric M     judging a change: M must improve beyond its tolerance
 #   --repeat N            parses per document (default 1; 2 for realdata)
 #   --workers N           concurrent documents (default 4)
+#   --models-image        fill /models from pipestreamai/grparse-models (pin it with
+#                         --image models=...@sha256:) instead of ./models
 #   --page-workers N      GRPARSE_PAGE_WORKERS for the started gRParse (a GPU
 #                         shared with other jobs: 1 when free VRAM is under 8 GiB)
 #   --passwords-file F    candidate document passwords (realdata)
@@ -54,7 +56,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,53p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 suite=
 host=
@@ -72,6 +74,7 @@ target_metric=
 repeat=
 workers=4
 page_workers=
+models_image=0
 passwords_file=
 verify=1
 dry_run=0
@@ -108,6 +111,7 @@ while [ $# -gt 0 ]; do
     --repeat) need "$@"; repeat=$2; shift 2 ;;
     --workers) need "$@"; workers=$2; shift 2 ;;
     --page-workers) need "$@"; page_workers=$2; shift 2 ;;
+    --models-image) models_image=1; shift ;;
     --passwords-file) need "$@"; passwords_file=$2; shift 2 ;;
     --no-verify) verify=0; shift ;;
     --dry-run) dry_run=1; shift ;;
@@ -148,6 +152,7 @@ else
   corpus_args+=(--keep)
 fi
 if [ -n "$target" ]; then corpus_args+=(--target "$target"); fi
+if [ "$models_image" = 1 ]; then corpus_args+=(--models-image); fi
 if [ -n "$page_workers" ]; then
   case "$page_workers" in ''|*[!0-9]*|0) echo "eval-suite: --page-workers must be a positive integer" >&2; exit 2 ;; esac
   if [ -n "$existing" ]; then echo "eval-suite: --page-workers sets the stack this script starts" >&2; exit 2; fi

@@ -37,4 +37,6 @@ if "$script" --suite smoke --host 'a b' --dry-run >/dev/null 2>&1; then fail "ba
 out=$("$script" --suite smoke --host krick --page-workers 1 --corpus-root /c --results /r --dry-run 2>&1)
 grep -q -- '--compose-file /r/work/smoke-krick-.*/page-workers.yaml' <<<"$out" || fail "page workers overlay not passed"
 if "$script" --suite smoke --host krick --page-workers 0 --dry-run >/dev/null 2>&1; then fail "--page-workers 0 passed"; fi
+out=$("$script" --suite smoke --host krick --models-image --corpus-root /c --results /r --dry-run 2>&1)
+grep -q -- ' --models-image' <<<"$out" || fail "--models-image not passed"
 echo "eval-suite-test: OK"
