@@ -1,0 +1,93 @@
+# Frozen eval suites (`eval/suites/`)
+
+Versioned test sets and the scorers that read them. A suite version is a
+frozen copy of its inputs, its truth and the reference output it is compared
+against; once a version is frozen its files do not change, and a new input set
+or new truth is a new version. Every score names the corpus hash it was
+computed on, so two scores compare only when their hashes match.
+
+## Layout of a frozen corpus
+
+The corpora live on the NAS under `eval/<suite>/v<N>/` (on krick:
+`/mnt/nas-corpus/eval/<suite>/v<N>/`). Document files (ACM PDFs among them)
+stay there and are not committed.
+
+```
+eval/<suite>/v1/
+  docs/                  inputs, at the relative paths every other folder repeats
+  truth/                 truth the suite scores against, where it has its own
+  docling/<version>/     reference JSON from docling-serve <version>, <relpath>.json per input
+  manifest.tsv           relpath<TAB>size<TAB>sha256 per file, sorted (the eval/corpus format)
+  corpus.json            suite, version, corpus hash (sha256 of manifest.tsv), file count, bytes, sources
+```
+
+```sh
+python3 eval/suites/frozen.py verify /mnt/nas-corpus/eval/acm-text/v1     # rehash every file
+python3 eval/suites/frozen.py manifest <dir> --suite <name> --version <N> --source "<where from>"
+```
+
+`verify` fails on a missing, extra or changed file. Every scorer checks that
+`manifest.tsv` still hashes to the identity in `corpus.json` before it runs.
+
+## Version 1
+
+| Suite | Files | Corpus hash | Contents |
+|---|---|---|---|
+| `smoke` | 65 | `1c4b7745d3d3e1e939405255b01df15261f3dbfe172b92ee8989718306a03561` | `tests/golden/corpus` |
+| `acm-text` | 202 | `5e8195ce5ce8da77ab66b394547b5966e8ebf38d96546fc170eaaa20c2f34aaf` | 101 ACM papers (every 10th of 1,001) and their docling-serve 1.36.0 JSON |
+| `acm-table` | 193 | `ec6728fdf2d97617b089638a96e77b44be63b3af081d9b089ad2a10fb976c095` | the 96 acm-text papers with tables; truth = the reference cells (443 tables, 30,460 cells) |
+| `acm-formula` | 388 | `0da2be487954bb95fbdcd31dab3c9d503ee4a872a83926ed3d291ca5bfa5e813` | 19 papers, 168 display formulas matched to their arXiv LaTeX, the arXiv sources, docling-serve 1.36.0 JSON with formula enrichment |
+
+`realdata` (the 1,810-object S3 bucket) and `vlm` have no v1 yet.
+
+## Scorers
+
+Each takes a candidate folder holding one `<relpath>.json` per input under
+`docs/` (canonical JSON, the Docling-dialect document gRParse returns) and
+writes `results.json` and `run.json` to `--out`. `run.json` records the suite,
+the corpus identity, the candidate and reference paths, the gRParse commit
+when `--grparse-commit` gives it (it is not guessed), the eval harness commit
+and the host, with the helpers `eval/corpus` uses for its own `run.json`.
+
+```sh
+python3 eval/suites/acm_text/run.py    --corpus /mnt/nas-corpus/eval/acm-text/v1    --candidate DIR --out DIR
+python3 eval/suites/acm_table/run.py   --corpus /mnt/nas-corpus/eval/acm-table/v1   --candidate DIR --out DIR
+python3 eval/suites/acm_formula/run.py --corpus /mnt/nas-corpus/eval/acm-formula/v1 --candidate DIR --out DIR
+```
+
+Typography (quotes, dashes and minus, ligatures and other compatibility
+characters, soft hyphens, line-break hyphenation, case) is folded by
+`typography.py` for comparison only; documents and truth are read as written.
+
+- `acm_text`: `diff_catalog.py` sorts every box, label, text and table shape
+  difference per page into categories and QA themes (also runs on a preview
+  run folder with `--preview`). `words.py` scores word agreement per page in
+  both directions (reference words found in the candidate, candidate words
+  found in the reference, as multisets over every text item and table cell),
+  leaked words (candidate body text whose box centre lies inside one of its
+  own tables) and paragraph word order (paragraphs matched by box at IoU 0.5,
+  the share of the word sequence that lines up in order, and how many pairs
+  hold the same words in another order).
+- `acm_table`: cell F1 against `truth/tables.json`, tables paired per page by
+  box at IoU 0.5: content F1 over cell texts and position F1 over
+  (row, column, text). `columns.py` flags numeric single-column cells whose
+  box is nearer another column's median centre than their own (more than 8
+  units); with a cut row it checks only cells past the cut against centres
+  from the rows above it. The suite's own reference folder scores F1 1.0 as
+  a candidate, which checks the scorer against its truth.
+- `acm_formula`: each truth formula is looked up by box (same page, IoU 0.5)
+  in the candidate and in the reference, its LaTeX normalised by
+  `latex_norm.py` and scored as exact token match and token edit distance.
+  The summary gives coverage, exact count and median distance per side and
+  the candidate's per-formula wins, losses and ties against the reference.
+
+`acm_table/truth.py` and `acm_formula/truth.py` are the builders that wrote
+the frozen truth files; they stay here so a later version is built the same
+way.
+
+## Tests
+
+```sh
+python3 eval/suites/tests/run_tests.py        # no framework needed (CI runs this)
+cd eval && python3 -m pytest suites/tests     # the same files under pytest
+```
