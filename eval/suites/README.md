@@ -123,6 +123,19 @@ wrong-column table cells than the baseline, and 0 measured CPU fallbacks on a cu
 openvino run. `--target-metric` adds the rule for judging a change: that
 metric must improve beyond its tolerance.
 
+## Scheduled runs
+
+`scripts/eval-scheduled.sh --host H` runs every suite in
+`eval/suites/hosts/H.conf` on images pinned at the start
+(`scripts/eval-pin-images.sh`), pauses that host's listed systemd units for
+the window and starts them again on every exit path, and prints a per-suite
+summary. `.github/workflows/eval.yml` calls it through
+`scripts/eval-workflow.sh` on three events: Tuesday 07:00 UTC every other
+ISO week, a `v*` tag (that release's images), and a manual dispatch with a
+tag or a pinned image list. Its jobs run only where the variables
+`EVAL_KRICK_RUNS_ON` and `EVAL_KRICK1_RUNS_ON` name a runner, and only on
+Forgejo.
+
 ## Tests
 
 ```sh
