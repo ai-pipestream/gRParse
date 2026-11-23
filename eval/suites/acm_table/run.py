@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score a candidate run on the acm-table suite: cell F1 against truth and the wrong-column check.
 
-    python3 eval/suites/acm_table/run.py --corpus /mnt/nas-corpus/eval/acm-table/v1 \\
+    python3 eval/suites/acm_table/run.py --corpus /mnt/nas-eval/acm-table/v1 \\
         --candidate out/acm-table/grparse --out out/acm-table/score [--grparse-commit SHA]
 
 Truth is the corpus's truth/tables.json (the reference tables' cells as

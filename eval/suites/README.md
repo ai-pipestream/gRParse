@@ -8,12 +8,14 @@ computed on, so two scores compare only when their hashes match.
 
 ## Layout of a frozen corpus
 
-The corpora live on the NAS under `eval/<suite>/v<N>/` (on krick:
-`/mnt/nas-corpus/eval/<suite>/v<N>/`). Document files (ACM PDFs among them)
-stay there and are not committed.
+The corpora live on the NAS share `eval_corpora` (`192.168.1.211:/Volume1/eval_corpora`)
+under `<suite>/v<N>/`. The share is exported read-only to the LAN and
+read-write only to krick. krick mounts it twice: `/mnt/nas-eval` read-only for
+scoring, and `/mnt/nas-eval-rw` used only to freeze a new version. Document
+files (ACM PDFs among them) stay there and are not committed.
 
 ```
-eval/<suite>/v1/
+<suite>/v1/
   docs/                  inputs, at the relative paths every other folder repeats
   truth/                 truth the suite scores against, where it has its own
   docling/<version>/     reference JSON from docling-serve <version>, <relpath>.json per input
@@ -22,7 +24,7 @@ eval/<suite>/v1/
 ```
 
 ```sh
-python3 eval/suites/frozen.py verify /mnt/nas-corpus/eval/acm-text/v1     # rehash every file
+python3 eval/suites/frozen.py verify /mnt/nas-eval/acm-text/v1     # rehash every file
 python3 eval/suites/frozen.py manifest <dir> --suite <name> --version <N> --source "<where from>"
 ```
 
@@ -50,9 +52,9 @@ when `--grparse-commit` gives it (it is not guessed), the eval harness commit
 and the host, with the helpers `eval/corpus` uses for its own `run.json`.
 
 ```sh
-python3 eval/suites/acm_text/run.py    --corpus /mnt/nas-corpus/eval/acm-text/v1    --candidate DIR --out DIR
-python3 eval/suites/acm_table/run.py   --corpus /mnt/nas-corpus/eval/acm-table/v1   --candidate DIR --out DIR
-python3 eval/suites/acm_formula/run.py --corpus /mnt/nas-corpus/eval/acm-formula/v1 --candidate DIR --out DIR
+python3 eval/suites/acm_text/run.py    --corpus /mnt/nas-eval/acm-text/v1    --candidate DIR --out DIR
+python3 eval/suites/acm_table/run.py   --corpus /mnt/nas-eval/acm-table/v1   --candidate DIR --out DIR
+python3 eval/suites/acm_formula/run.py --corpus /mnt/nas-eval/acm-formula/v1 --candidate DIR --out DIR
 ```
 
 Typography (quotes, dashes and minus, ligatures and other compatibility

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score a candidate run on the acm-formula suite against frozen arXiv LaTeX, beside the reference.
 
-    python3 eval/suites/acm_formula/run.py --corpus /mnt/nas-corpus/eval/acm-formula/v1 \\
+    python3 eval/suites/acm_formula/run.py --corpus /mnt/nas-eval/acm-formula/v1 \\
         --candidate out/acm-formula/grparse --out out/acm-formula/score [--grparse-commit SHA]
 
 Truth is truth/formulas.json (see truth.py); the reference is the corpus's

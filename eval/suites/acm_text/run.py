@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score a candidate run on the acm-text suite: words, leaks, paragraph order and the difference catalog.
 
-    python3 eval/suites/acm_text/run.py --corpus /mnt/nas-corpus/eval/acm-text/v1 \\
+    python3 eval/suites/acm_text/run.py --corpus /mnt/nas-eval/acm-text/v1 \\
         --candidate out/acm-text/grparse --out out/acm-text/score [--grparse-commit SHA]
 
 The reference is the corpus's docling/<version>/ folder (--reference names one
