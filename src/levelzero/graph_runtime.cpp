@@ -1099,15 +1099,20 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
   }
   // Grow the arena and the float staging buffers to this shape's peak, then
   // record.  A buffer that grows moves, and the kept plans hold its old
-  // address: they are dropped.
-  bool moved = false;
+  // address: they are dropped before it is freed, and the member is cleared
+  // before the new allocation, so an allocation that throws leaves no plan
+  // to replay against freed memory and no freed address for ~GraphModel.
   const auto grow = [&](char** memory, size_t* have, size_t want, size_t element, bool host) {
     if (want <= *have) return;
-    if (*memory != nullptr) zeMemFree(device_.context(), *memory);
-    *have = want + want / 2;
-    const size_t bytes = *have * element;
-    *memory = static_cast<char*>(host ? device_.allocate_host(bytes) : device_.allocate(bytes));
-    moved = true;
+    if (*memory != nullptr) {
+      drop_plans();
+      zeMemFree(device_.context(), *memory);
+      *memory = nullptr;
+      *have = 0;
+    }
+    const size_t grown = want + want / 2;
+    *memory = static_cast<char*>(host ? device_.allocate_host(grown * element) : device_.allocate(grown * element));
+    *have = grown;
   };
   size_t output_floats = 0;
   for (int id : ir_.outputs) {
@@ -1117,7 +1122,6 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
   grow(&arena_, &arena_elements_, arena_end + kArenaSlack + arena_tail, esize_, false);
   grow(&io_in_, &io_in_floats_, numel(input_shape), sizeof(float), true);
   grow(&io_out_, &io_out_floats_, output_floats, sizeof(float), true);
-  if (moved) drop_plans();
   if (plan->list == nullptr) {
     auto list_desc = ze_desc<ze_command_list_desc_t>(ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC);
     ze_check(zeCommandListCreate(device_.context(), device_.device(), &list_desc, &plan->list), "command list");
