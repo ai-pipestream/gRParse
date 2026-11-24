@@ -18,7 +18,12 @@
 #      runtime's working memory filled with NaN before every call, so a
 #      kernel that reads what it was not given fails instead of passing on
 #      stale data;
-#   2. grparse-table-decoder-check: the table decoder against the CPU path
+#   2. grparse-exact-conv-check: single-convolution models with small
+#      integer weights and inputs, so every sum is exact in float and in
+#      half and each output must equal a plain loop's bit for bit: dense,
+#      depthwise, strides, odd planes, batches.  A tolerance cannot hide a
+#      kernel that reads the wrong element here;
+#   3. grparse-table-decoder-check: the table decoder against the CPU path
 #      on real table crops.
 #
 # A kernel that faults or hangs resets the GPU for every process on the
@@ -81,8 +86,9 @@ esac
 [ -e "$render" ] || fail "no $render here: this host has no Intel GPU, or the job's container was not given it"
 render_group=$(stat -c %g "$render")
 docker image inspect "$image" >/dev/null 2>&1 || fail "no image $image"
-docker run --rm --entrypoint sh "$image" -c 'command -v grparse-ocr-check grparse-table-decoder-check' >/dev/null ||
-  fail "$image carries no grparse-ocr-check and grparse-table-decoder-check (not an Intel image?)"
+docker run --rm --entrypoint sh "$image" \
+  -c 'command -v grparse-ocr-check && command -v grparse-exact-conv-check && command -v grparse-table-decoder-check' >/dev/null ||
+  fail "$image carries no grparse-ocr-check, grparse-exact-conv-check and grparse-table-decoder-check (not an Intel image?)"
 
 # Opened for reading: a lock file another user made in a sticky /tmp cannot
 # be opened for writing, and flock needs no more.
@@ -140,5 +146,6 @@ step() {
 }
 
 step grparse-ocr-check
+step grparse-exact-conv-check
 step grparse-table-decoder-check
 echo "gpu-gate-intel: PASS ($image): the kernels match ONNX Runtime on CPU and the GPU was not reset"

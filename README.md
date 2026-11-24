@@ -1334,6 +1334,10 @@ an Intel GPU (models in `GRPARSE_TEST_MODELS_DIR`, `tests/data` in
 the runtime's working memory filled with NaN before every call, so a kernel
 that reads what it was not given fails the check. It runs every net and the
 table encoder at several shapes, odd ones included, in float and in half.
+`grparse-exact-conv-check` needs the GPU and no model: every convolution
+kernel on single-convolution models with small integer weights and inputs,
+where each sum is exact in float and in half and the output must equal a
+plain loop's bit for bit.
 
 `scripts/test/gpu-gate-intel-test.sh <image> <models>` wraps that check and
 `grparse-table-decoder-check` for a host with an Intel GPU, and is what the
