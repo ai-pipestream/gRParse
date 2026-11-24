@@ -97,9 +97,9 @@ gRParse links no PDF engine. Every PDF is read through the PDF backend service `
 
 The rest of the accepted `ConvertDocumentOptions` mirror the reference converter's (docling-serve) semantics. `pipeline` accepts `STANDARD` (the default routing) and `NATIVE`, which takes the pdf collector's model-free text-layer extraction whatever the inspector classified (a warning names the pages the models would have run for), fails with `FAILED_PRECONDITION` when that extraction fails or when the input is raster, and never runs the CV models; `VLM` and `ASR` are rejected by name. `include_page_images` overrides the server's `GRPARSE_PAGE_IMAGES` default per request, attaching a level-6 PNG of each page raster to its `PageItem` (`false` suppresses the previews a server has on). `md_page_break_placeholder` and `md_compact_tables` steer the Markdown export exactly as the reference serializer's parameters do: a placeholder part between items whose first provenance moves to a later page (before a list or inline group whose first provenanced item opens a page), and tables without column padding with a bare `| - |` rule. `image_export_mode` also steers the two DocLang exports, with docling-core's per-format defaults: `DOCLANG` writes no picture source by default (`PLACEHOLDER`), the picture's existing image uri with `REFERENCED`, and that uri or else a PNG data URI cropped from the page image with `EMBEDDED`; the `DCLX` archive defaults to `REFERENCED`, storing each picture's image (its own data-URI bytes, or a crop of its page image) as `assets/image_<NNNNNN>_<sha256>.<ext>` and pointing the picture at it, stores none with `PLACEHOLDER`, and rejects `EMBEDDED` with `INVALID_ARGUMENT`; page images go under `pages/<page_no>.<ext>` in either mode. The archive is built in memory and packs deterministically (fixed timestamps, members in path order). `doclang_include_namespace` (default true, where docling-core defaults to off) declares the DocLang namespace on the root of both; false writes a bare `<doclang>` root for byte parity with docling. `do_pdf_heading_hierarchy` and `pdf_heading_hierarchy_options` tune the section-header level pass: `enabled` (off, every undecided header is level 1 and no title is elected), `use_numbering` (read `1.1`, `A.`, `IV`, `Appendix B`, and all-caps section words as depth), `use_style` (cluster measured sizes for what numbering did not decide, and elect a title by size), `max_level` (1..6), and `style_size_tolerance` (a heading founds the next depth below `1 - tolerance` of the current depth's founding size; 0.15 is the historical 85% rule). Contradictory switches (`do_pdf_heading_hierarchy` against `pdf_heading_hierarchy_options.enabled`) are rejected by name, as is any populated option the service does not implement.
 
-A CV conversion reports its read quality on `ConvertDocumentResponse.confidence` (and `DocumentComplete.confidence` on the live stream) as the reference's `ConfidenceReport`: per axis, `ocr_score` is the mean recognizer line score over recognized lines, `layout_score` the mean layout-region score, `table_score` the mean table-structure score, and `parse_score` the consensus vote's winner score, each absent when nothing measured it; `mean_score` averages the per-page means and `low_score` the per-page minima, and both are bucketed into `QualityGrade` (`POOR < 0.5 <= FAIR < 0.8 <= GOOD < 0.9 <= EXCELLENT`). Collector failures on `errors[]` and `collector_failures[]` carry a `FailureCategory` derived from the leg's gRPC status (`TIMEOUT` for a deadline, `CAPACITY` for `RESOURCE_EXHAUSTED`, `BACKEND_FAILURE` for a collector that was unavailable or refused the input, `INTERNAL` for the rest; target delivery reports `TARGET_UNAVAILABLE`) beside the message. Each `Chunk` carries its metadata typed, in `typed_metadata` (`map<string, ScalarValue>`): `min_confidence` as a double, `text_source`, and the source document's `binary_hash` (uint64) and `mimetype`; `Chunk.text_source` names the same source as the `ChunkTextSource` enum (`DIGITAL`, `OCR`, `MIXED`). The stringified `Chunk.metadata` map is deprecated and no longer written.
+A CV conversion reports its read quality on `ConvertDocumentResponse.confidence` (and `DocumentComplete.confidence` on the live stream) as the reference's `ConfidenceReport`: per axis, `ocr_score` is the mean recognizer line score over recognized lines, `layout_score` the mean layout-region score, `table_score` the mean table-structure score, and `parse_score` the consensus vote's winner score, each absent when nothing measured it; `mean_score` averages the per-page means and `low_score` the per-page minima, and both are bucketed into `QualityGrade` (`POOR < 0.5 <= FAIR < 0.8 <= GOOD < 0.9 <= EXCELLENT`). Collector failures on `errors[]` and `collector_failures[]` carry a `FailureCategory` derived from the leg's gRPC status (`TIMEOUT` for a deadline, `CAPACITY` for `RESOURCE_EXHAUSTED`, `BACKEND_FAILURE` for a collector that was unavailable or refused the input, `INTERNAL` for the rest; target delivery reports `TARGET_UNAVAILABLE`) beside the message. Each `Chunk` carries its metadata typed, in `typed_metadata` (`map<string, ScalarValue>`): `min_confidence` as a double, `text_source`, and the source document's `binary_hash` (uint64) and `mimetype`; `Chunk.text_source` names the same source as the `ChunkTextSource` enum (`DIGITAL`, `OCR`, `MIXED`). The stringified `Chunk.metadata` map was removed; its number and name are reserved.
 
-Options Docling clients populate that no leg here reads pass only at their Docling defaults, and any other value is rejected by name with `INVALID_ARGUMENT` rather than silently ignored: `ocr_lang` may name only the languages the installed PP-OCRv3 models read (`en`, `english`, `ch`, `chinese`, `zh`); `table_cell_matching = false`; `abort_on_error = true` outside the VLM pipeline (the standard path always degrades to a partial result); `table_structure_preset`, `layout_preset`, and `picture_classification_preset` other than `default` (`ocr_preset` resolves through the OCR preset policy below); a `chunking_preset` other than `default` or `hierarchical` (there is no preset catalog, and every chunking preset falls back to the hierarchical defaults); a non-empty `table_structure_custom_config` or `layout_custom_config`; any `ocr_custom_config` key other than a `lang` naming one of those languages; `vlm_pipeline_model_api` `headers` or `params`, which the VLM convert dial does not forward; and a `picture_description_api.params` name the enrich service has no typed field for. The `picture_description_api` `prompt`, `params`, and `headers` travel to grpc-enrich typed: the prompt as `EnrichOptions.picture_description_prompt`; the params `model`, `max_tokens` (or its alias `max_completion_tokens`, not both), `temperature`, `top_p`, and `seed` as `VlmGenerationParams`, each checked for its type and range; and each header as a `VlmHeader`, sent only to the request's own endpoint. A header name HTTP does not allow, one the HTTP client sets itself (`Host`, `Content-Type`, `Content-Length`, `Expect`, the hop-by-hop names), two names differing only in case, or a value holding a control character is `INVALID_ARGUMENT` naming the header; header values are never logged or put in an error. grpc-enrich sends the headers to every per-request endpoint of the job, so headers beside a chart-extraction preset that names a different endpoint, with the chart leg on, are `INVALID_ARGUMENT` naming the preset rather than sent there. `table_mode` and `pdf_backend` are accepted at every value: one table model and the deployment's own PDF backend serve them all. `document_timeout` (seconds) caps every leg of the parse, the in-process CV pipeline included, which cancels its remaining pages and fails with `DEADLINE_EXCEEDED` once it passes. A `FileSource` without a filename is named `document`, with no extension, so its bytes rather than an assumed `.pdf` decide its type and route; likewise a PDF is recognized by a `%PDF-` header in its first kilobyte before its name is consulted.
+Options Docling clients populate that no leg here reads pass only at their Docling defaults, and any other value is rejected by name with `INVALID_ARGUMENT` rather than silently ignored: `ocr_lang` may name only the languages the installed PP-OCRv3 models read (`en`, `english`, `ch`, `chinese`, `zh`); `table_cell_matching = false`; `abort_on_error = true` outside the VLM pipeline (the standard path always degrades to a partial result); `table_structure_preset`, `layout_preset`, and `picture_classification_preset` other than `default` (`ocr_preset` resolves through the OCR preset policy below); a `chunking_preset` other than `default` or `hierarchical` (there is no preset catalog, and every chunking preset falls back to the hierarchical defaults); a non-empty `table_structure_custom_config` or `layout_custom_config`; any `ocr_custom_config` key other than a `lang` naming one of those languages; any `picture_classification_custom_config` key other than `threshold`; `vlm_pipeline_model_api` `headers` or `params`, which the VLM convert dial does not forward; and a `picture_description_api.params` name the enrich service has no typed field for. The `picture_description_api` `prompt`, `params`, and `headers` travel to grpc-enrich typed: the prompt as `EnrichOptions.picture_description_prompt`; the params `model`, `max_tokens` (or its alias `max_completion_tokens`, not both), `temperature`, `top_p`, and `seed` as `VlmGenerationParams`, each checked for its type and range; and each header as a `VlmHeader`, sent only to the request's own endpoint. A header name HTTP does not allow, one the HTTP client sets itself (`Host`, `Content-Type`, `Content-Length`, `Expect`, the hop-by-hop names), two names differing only in case, or a value holding a control character is `INVALID_ARGUMENT` naming the header; header values are never logged or put in an error. grpc-enrich sends the headers to every per-request endpoint of the job, so headers beside a chart-extraction preset that names a different endpoint, with the chart leg on, are `INVALID_ARGUMENT` naming the preset rather than sent there. `table_mode` and `pdf_backend` are accepted at every value: one table model and the deployment's own PDF backend serve them all. An option that is accepted and not applied as named is never silent: the response lists each one as a typed `OptionNotice` (option path, `OptionNoticeReason`, and the same in words) in `option_notices`, on `ConvertDocumentResponse`, on `StreamDocument`'s `source_outputs`, on the chunk responses and on `StreamChunks`' summary. The reasons are `IGNORED_SINGLE_IMPLEMENTATION` (`table_mode`, `pdf_backend`, and an `ocr_preset` whose preset names languages), `IGNORED_NOT_FORWARDED` (`picture_description_local.prompt` and `.generation_config`, which the enrich dial does not carry) and `READ_BY_ANOTHER_STAGE` (`picture_classification_custom_config.threshold`, which is read as the picture-description confidence gate and never by the figure classifier). `document_timeout` (seconds) caps every leg of the parse, the in-process CV pipeline included, which cancels its remaining pages and fails with `DEADLINE_EXCEEDED` once it passes. A `FileSource` without a filename is named `document`, with no extension, so its bytes rather than an assumed `.pdf` decide its type and route; likewise a PDF is recognized by a `%PDF-` header in its first kilobyte before its name is consulted.
 
 A request may not name its own remote model endpoint unless the operator
 allows it, which matches docling-serve's
@@ -163,7 +163,7 @@ Table exports are bounded per document, because a table's declared size and span
 
 `ChunkHierarchicalSource` and `ChunkHybridSource` parse the source exactly the way `ConvertSource` does and chunk the document that comes out of it. Their asynchronous and watch variants run the same work as tasks (see "Async tasks" above).
 
-`StreamChunks` takes either chunk request (`hierarchical` or `hybrid`) and returns the same chunks as a server stream: one `chunk` message per chunk in `chunk_index` order, then one `summary` with the chunk count, `documents`, `chunking_info` and `processing_time`. The parse and any embedding finish before the first message, so the stream saves the consumer from holding the whole chunk list in one response, not from waiting for the parse. Each chunk message is one chunk; with `include_converted_doc` the summary carries the whole `Document`, which can be as large as a unary response and can still exceed a client's default 4 MiB receive limit. Any failure, including a missing chunker, closes the stream with its status before a single message is sent.
+`StreamChunks` takes either chunk request (`hierarchical` or `hybrid`) and returns the same chunks as a server stream: one `chunk` message per chunk in `chunk_index` order, then one `summary` with the chunk count, `documents`, `chunker_settings` (the chunker and the options it ran with) and `processing_time`. The parse and any embedding finish before the first message, so the stream saves the consumer from holding the whole chunk list in one response, not from waiting for the parse. Each chunk message is one chunk; with `include_converted_doc` the summary carries the whole `Document`, which can be as large as a unary response and can still exceed a client's default 4 MiB receive limit. Any failure, including a missing chunker, closes the stream with its status before a single message is sent.
 
 Determinism is the point: the same input bytes produce the same chunk bytes on every machine and every run. There is no tokenizer download by default, no locale, and no defaulted budget, and every boundary rule is versioned. Each chunk carries the version it was produced under in `rules_digest`:
 
@@ -307,19 +307,20 @@ The bundle is one canonical file set, identical whichever target delivers it:
 
 | Member | Contents |
 |---|---|
-| `manifest.json` | every other member with its SHA-256 and byte size, plus the generator and schema version |
+| `manifest.pb` | a `BundleManifest`, deterministically serialized: every member below with its SHA-256 and byte size, plus the generator and schema version. This is the index a program reads |
+| `manifest.json` | the same message in protobuf's JSON mapping, for people; it is rendered from `manifest.pb`'s message and never says anything else |
 | `document.pb` | the `Document`, deterministically serialized |
 | `document.json` | the canonical JSON dialect of the same document |
-| `response.pb` | a `ConvertDocumentResponse`, deterministically serialized: the conversion's `status`, `errors`, `chunks`, `structure_findings`, `confidence` and `text_offsets`, `document.filename`, and `target_result.image_issues` |
+| `response.pb` | a `ConvertDocumentResponse`, deterministically serialized: the conversion's `status`, `errors`, `chunks`, `structure_findings`, `confidence`, `text_offsets` and `option_notices`, `document.filename`, and `target_result.image_issues` |
 | `exports/<name>.<ext>` | one file per output format the request asked for |
 | `pages/page_NNNN.<ext>` | each page image the document embeds |
 | `pictures/pic_NNNN.<ext>` | each picture image the document embeds |
 
 `response.pb` is what a reader of the bucket has in place of the RPC response, so a `CONVERSION_STATUS_PARTIAL_SUCCESS` conversion and its error items read as partial there too. It does not repeat the document or the exports (they are the members above), and it carries no `processing_time`, `timings` or `profiling`, which would differ between two runs. A delivery that fails after the bundle is built is reported on the RPC response alone.
 
-An image member's extension is what the bytes' own signature says, else what the document declares for the image (the data URI's media type, then `ImageRef.mimetype`), from a closed table: `png`, `jpg`, `tif`, `webp`, `gif`, `bmp`, `svg`, `jp2`, `emf`, `wmf`. An image neither names is written as `.bin`, never as a guessed `.png`. Every image the document carries that did not become a member of a known type is listed as a typed `BundleImageIssue` in `TargetResult.image_issues` and, identically, in `response.pb`: `BUNDLE_IMAGE_ISSUE_REASON_NOT_EMBEDDED` (the `uri` is a reference, not a `data:` URI; no member), `BUNDLE_IMAGE_ISSUE_REASON_UNDECODABLE` (the payload is not readable base64; no member) or `BUNDLE_IMAGE_ISSUE_REASON_UNKNOWN_TYPE` (the `.bin` member, with its `path`), each naming its `page_no` or `picture_index`. These do not change the conversion's `status`.
+An image member's extension is what the bytes' own signature says, else what the document declares for the image (`ImageRef.mimetype`, or for a producer that still spells the bytes as a data URI, that URI's media type first), from a closed table: `png`, `jpg`, `tif`, `webp`, `gif`, `bmp`, `svg`, `jp2`, `emf`, `wmf`. An image neither names is written as `.bin`, never as a guessed `.png`. Every image the document carries that did not become a member of a known type is listed as a typed `BundleImageIssue` in `TargetResult.image_issues` and, identically, in `response.pb`: `BUNDLE_IMAGE_ISSUE_REASON_NOT_EMBEDDED` (the `uri` is a reference, not a `data:` URI; no member), `BUNDLE_IMAGE_ISSUE_REASON_UNDECODABLE` (the payload is not readable base64; no member) or `BUNDLE_IMAGE_ISSUE_REASON_UNKNOWN_TYPE` (the `.bin` member, with its `path`), each naming its `page_no` or `picture_index`. These do not change the conversion's `status`.
 
-Determinism is the point here too: members are sorted by path, archive timestamps are fixed at the MS-DOS epoch, the compressor is held to one setting, and the manifest carries no whitespace, no clock, and sorted keys. The same conversion and the same requested formats produce a byte-identical archive on every machine and every run.
+Determinism is the point here too: members are sorted by path, archive timestamps are fixed at the MS-DOS epoch, the compressor is held to one setting, and the manifest carries no clock in either form (`manifest.json` also no whitespace, and its keys sorted). The same conversion and the same requested formats produce a byte-identical archive on every machine and every run.
 
 `S3Target` signs each PUT with AWS Signature V4 over libcurl; path style, no SDK, no ambient credential chain by default. The credentials come from the request, are never logged, and never appear in an error message. A request that omits both keys is rejected unless the deployment sets `GRPARSE_S3_AMBIENT_CREDENTIALS=1`; only then do the server's own `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) sign for the caller's bucket, and only on an endpoint listed in `GRPARSE_S3_AMBIENT_ENDPOINTS` (comma-separated `host[:port]`, a scheme is allowed and ignored; unset lists none), so enable it only where every caller may write wherever that identity can on those endpoints. A session token is never sent over `http://` or with `verify_ssl: false`, and ambient credentials are never used over `http://`, with `verify_ssl: false`, or for an unlisted endpoint: such a target is refused as `INVALID_ARGUMENT`. An endpoint carrying userinfo, whitespace or a control character is refused the same way. `endpoint` may name any S3-compatible store (with or without a scheme, defaulting to https), and the region is read from the endpoint host (`s3.<region>`, `s3-<region>`, past a `dualstack` or `fips` qualifier) or defaults to `us-east-1`; `region` on the target overrides both. TLS peer and hostname verification is ON unless the request explicitly sets `verify_ssl: false` for a self-signed internal store; an absent field means verify. Uploads run on their own pool, sized by `GRPARSE_UPLOAD_WORKERS` (default 4) and `GRPARSE_UPLOAD_QUEUE` (default 32). A store that refuses an upload does not cost the caller the conversion: the response keeps its full `DocumentResponse`, the failure lands as an error item, the objects already written before the refusal are still listed in `target_result.objects` so the caller can clean up or retry, and the status reports partial success; only a misconfigured target itself (missing bucket, unusable endpoint) fails the RPC, as `INVALID_ARGUMENT`.
 
@@ -471,6 +472,36 @@ repaired items. Unset or `true` keeps the repair event. A stream that
 asks for `structure_validation` keeps the fold either way, since the fold
 is the document the check reads; `repair_delta = false` then only drops
 the repair event.
+
+A PDF the inspector classifies for the CV path has no collector document,
+so the complete event carries what `ConvertSource` puts on that Document
+from the inspector's read: `source_meta` (title, authors, dates, language)
+and, last in `typed_warnings`, the route's `WARNING_CODE_ROUTED_TO_CV`
+statement.
+
+The AcroForm widgets of a PDF reach a stream as they reach `ConvertSource`:
+the same PDF backend (`GRPARSE_PDF_BACKEND`) is asked for them and the same
+field items come back, on the repair event (`DocumentRepairDelta.
+field_regions` and `field_items`, with the key and value texts in `texts`
+and the regions in `body_children`) and, on the inspector's fast path, in
+the PDF collector document as well. A widget read that fails is a typed
+`WARNING_CODE_FORM_FIELDS_UNREADABLE` on the complete event.
+
+The enrichment leg (`GRPARSE_ENRICH_TARGET`) runs on a stream as well, with
+the jobs `ConvertSource` runs under default options (the tables of raster
+charts): on each collector document before its events go out, and on the CV
+path's pages once they are all recognized, where the chart's table reaches
+the client as the changed picture on the repair event. What the leg could
+not add it says on the complete event, in the words the unary Document
+carries. The picture, code and formula annotations are `ConvertSource`
+request options, and a stream has none.
+
+`DocumentComplete.omitted_steps` names a step only when the stream had no
+event to carry what it adds, so neither service was asked for nobody:
+`repair_delta = false` on a document whose pages the CV path produced, or
+`repair_delta = false` together with `slim_collector_documents`. A reader
+can then tell that field items or chart tables are absent because of what
+the request turned off, not because of the document.
 
 Each outbound event and its nested protobuf messages are allocated in a
 short-lived `google::protobuf::Arena`. The arena stays alive until the
@@ -627,22 +658,43 @@ read row by row. Tables and pictures anchor into that order: before the
 lines they own, else before the first block of their own column that starts
 below them, else (when nothing runs beside them) before the first block
 below their top edge anywhere on the page, else after their column. Control layout with
-`GRPARSE_LAYOUT=auto|on|off` (`auto`, the default, enables layout when the
-selected model's file exists and says so at startup; `on` fails startup if it
-is missing). Full-digital pages are still rasterized when layout is active,
-but continue to skip OCR.
+`GRPARSE_LAYOUT=on|off`. `on`, the default, requires the selected model's
+file: when it is missing, startup stops with a message naming the setting and
+the path it looked at. `off` is the only way to run without layout, and
+`auto` (the default before #410, which ran without the pass when the file was
+missing) is refused at startup. Full-digital pages are still rasterized when
+layout is active, but continue to skip OCR.
+
+A deployment that runs with a pass off says so on every document that pass
+would have worked on, once per document, as a typed `Document.warnings` entry
+under source `grparse-cv` (on the page stream, in
+`DocumentComplete.typed_warnings`): `WARNING_CODE_LAYOUT_PASS_DISABLED` on
+every document the CV path reads, `WARNING_CODE_TABLE_STRUCTURE_PASS_DISABLED`
+when the document holds a table, `WARNING_CODE_FIGURE_CLASSIFICATION_PASS_DISABLED`
+when it holds a picture. A request that sets `do_table_structure` or
+`do_picture_classification` to `true` while that pass is off is turned down
+with `INVALID_ARGUMENT` and an `OptionRejection`
+(`OPTION_REJECTION_REASON_NOT_IMPLEMENTED`); unset takes the document without
+the pass, with the warning, and `false` asks for nothing. The `Health` RPC
+reports each pass as a component (`layout`, `table-structure`,
+`figure-classifier`) in state `LOADED` or `DISABLED`. `GRPARSE_LAYOUT=off`
+takes the regions away from the other two passes, so they are off with it
+when their own setting is unset; setting one of them to `on` beside it stops
+startup.
 
 The layout model loads once into a single ONNX Runtime session that every
 inference worker shares, rather than one session per worker: `Run` is
 thread-safe and the decoders hold no state between calls, so pooling only
 bought another full copy of the weights.
 
-Every `TableItem` additionally carries cell structure in `data`. When
-`models/slanet_plus.onnx` is present (`GRPARSE_TABLE_STRUCTURE=auto|on|off`,
-same contract as layout), SLANet-plus runs on each detected table crop and
+Every `TableItem` additionally carries cell structure in `data`. With table
+structure on (`GRPARSE_TABLE_STRUCTURE=on|off`, same contract as layout:
+`on` is the default and needs `models/slanet_plus.onnx`), SLANet-plus runs on
+each detected table crop and
 supplies the real grid: cell spans, `<thead>` rows as `column_header`, and
-model cell boxes, with text lines bound to cells by box center. Without the
-model, a geometry fallback clusters the table's text lines into row bands by
+model cell boxes, with text lines bound to cells by box center. With it off
+(or for a request that sets `do_table_structure` to `false`), a geometry
+fallback clusters the table's text lines into row bands by
 vertical overlap and columns by merging horizontal spans (a gap wider than
 about half the median line height counts as a column gutter) with unit spans
 and no header flags. Both paths give `num_rows`/`num_cols`, a rectangular
@@ -650,8 +702,9 @@ and no header flags. Both paths give `num_rows`/`num_cols`, a rectangular
 streams as ordinary `TEXT` items too, so UTF offsets stay contiguous for
 clients that ignore tables.
 
-When `models/figure_classifier.onnx` is present (`GRPARSE_FIGURE_CLASSES`,
-same auto/on/off contract), each picture crop also runs the MIT-licensed
+With figure classes on (`GRPARSE_FIGURE_CLASSES=on|off`, same contract: `on`
+is the default and needs `models/figure_classifier.onnx`), each picture crop
+also runs the MIT-licensed
 figure classifier (EfficientNet-B0, 26 classes such as bar_chart, qr_code,
 signature, photograph, engineering_drawing, scatter_plot) and every
 `PictureItem` carries a `classification` annotation with the full sorted
@@ -674,8 +727,8 @@ before the raster is released.
 
 With `GRPARSE_PICTURE_IMAGES=on` (default off) each picture region's pixels
 are cropped from the page raster in the inference stage, PNG-encoded, and
-attached to its `PictureItem` as an `image/png` data URI with the pixel
-size. The crop happens after OCR and before the raster is released, so
+attached to its `PictureItem` as `image/png` bytes (`ImageRef.data`) with
+the pixel size. The crop happens after OCR and before the raster is released, so
 device work is never delayed and no raster outlives its page. Leave it off
 for figure-heavy corpora where embedded images would inflate every page
 event; picture bounding boxes are always present either way.
@@ -747,7 +800,7 @@ unconfigured otherwise:
 | Collector | Target env | Routed by default for |
 |---|---|---|
 | `COLLECTOR_LIBREOFFICE` | `GRPARSE_LIBREOFFICE_TARGET` | office formats (doc/x, xls/x, ppt/x, odf, rtf, csv, ...). The only collector for word processing and presentation formats: when its leg fails, the request fails with that leg's status (unary) or ends the stream with it (streaming), the message naming `libreoffice` and the cause. On workbooks libreoffice gives the document its shape (sheet groups, charts, pictures, metadata) and the calamine leg below gives the sheet tables their cells; with libreoffice down, calamine's reading is the whole body |
-| `COLLECTOR_CALAMINE` | `GRPARSE_CALAMINE_TARGET` | the cell reader for workbooks: a routed workbook plan (xls/xlsx/xlsm/xlsb/ods, never CSV) runs a calamine leg beside libreoffice when configured, and calamine's cells replace libreoffice's in every sheet table (`src/workbook_cells.cpp`). One bidirectional `ParseWorkbook` stream uploads the bytes and streams every sheet back with no handle left on the server; each sheet folds client-side into a sheet group holding one `TableItem` in absolute cell offsets, with the merged areas the range header lists (XLS, XLSX) spanned and the header band marked. A server that answers `UNIMPLEMENTED` gets the older handle path (`OpenWorkbook`/`StreamWorksheetRange`/`CloseWorkbook`, the handle closed on every path), recorded as `CollectorProtocol::kLegacyFallback` on the outcome and as a warning |
+| `COLLECTOR_CALAMINE` | `GRPARSE_CALAMINE_TARGET` | the cell reader for workbooks: a routed workbook plan (xls/xlsx/xlsm/xlsb/ods, never CSV) runs a calamine leg beside libreoffice when configured, and calamine's cells replace libreoffice's in every sheet table (`src/workbook_cells.cpp`). One bidirectional `ParseWorkbook` stream uploads the bytes and streams every sheet back with no handle left on the server; each sheet folds client-side into a sheet group holding one `TableItem` cut to the sheet's used range (`TableData.origin` says where grid cell (0, 0) sits in the sheet, unset at A1), with the merged areas the range header lists (XLS, XLSX) spanned and the header band marked. A server that answers `UNIMPLEMENTED` gets the older handle path (`OpenWorkbook`/`StreamWorksheetRange`/`CloseWorkbook`, the handle closed on every path), recorded as `CollectorProtocol::kLegacyFallback` on the outcome and as a warning |
 | `COLLECTOR_ASR` | `GRPARSE_ASR_TARGET` (+ optional `GRPARSE_ASR_MODEL` fallback) | audio and video; a request-level ASR model or preset takes precedence over the deployment fallback. Unsupported selectors return an explicit error from grpc-asr |
 | `COLLECTOR_EMAIL` | `GRPARSE_EMAIL_TARGET` (+ `GRPARSE_MARKUP_TARGET` for HTML bodies) | `.eml`, `.msg`, `message/rfc822`. The email fold maps `text/plain` bodies only; for a message with no plain body gRParse dials the markup collector with each HTML body part and folds its items into the message body ahead of the attachment list. Without a markup target such a message has no body text and a warning names the variable. Attachments are listed by name; their content is not parsed |
 | `COLLECTOR_XML` | `GRPARSE_XML_TARGET` | `.xml`, `.nxml`, `.xbrl`, `application/xml`, `text/xml` (never the `+xml` suffix family), plus the archive forms `.dclx` and `.tar.gz` (METS/GBS) |
@@ -755,7 +808,7 @@ unconfigured otherwise:
 | `COLLECTOR_EPUB` | `GRPARSE_EPUB_TARGET` (+ `GRPARSE_MARKUP_TARGET` for the chapters) | `.epub`. The epub collector returns the book's skeleton by contract (metadata, outline, one empty chapter group per spine item, pictures by `epub:<href>` reference); gRParse keeps the chapter XHTML and image bytes its stream carries, dials the markup collector once per XHTML chapter, plugs each chapter's items under its group in spine order, and inlines the images as `data:` URIs (manifest media type wins; above 16 MiB an image keeps its reference). Without a markup target the skeleton is the result and a warning names the variable |
 | `COLLECTOR_MARKUP` | `GRPARSE_MARKUP_TARGET` | text markup: `.md`, `.html`/`.htm`/`.xhtml`, `.adoc`, `.tex`, `.vtt`, `.boxnote`, and `.json` (Docling JSON re-ingest); the dial carries a format hint from the filename, and the collector sniffs when none resolves |
 | `COLLECTOR_LOL_HTML` | `GRPARSE_LOL_HTML_TARGET` | never routed; explicit selection with `ConvertDocumentOptions.lol_html_options` (the collector's typed `lolhtml.v1.ExtractOptions`) only. The retired JSON spelling (tag 46, once `lol_html_options_json`) is reserved; a request that still sends it is `INVALID_ARGUMENT` naming `lol_html_options`. Targeted CSS-selector extraction from HTML: identified matches fold into a group per element instance under each rule, with nested groups, visible text, typed source attributes and links over that text. Start/end tag transcripts stay as code in furniture. Raw text chunks coalesce per instance before entity decoding (16 MiB text budget; truncation is warned). Older servers without match ordinals retain the legacy transcript shape. HTML with no selection routes to `COLLECTOR_MARKUP` |
-| `COLLECTOR_FASTWARC` | `GRPARSE_FASTWARC_TARGET` | `.warc`, `.warc.gz`, `.warc.zst`, `.warc.lz4`, `application/warc`. WARC archive parsing via fastwarc-grpc: records fold client-side into a group per record (metadata plus the payload when it reads as text, capped at 64 KiB); recoverable record errors become warnings and a framing error keeps the records already parsed |
+| `COLLECTOR_FASTWARC` | `GRPARSE_FASTWARC_TARGET` | `.warc`, `.warc.gz`, `.warc.zst`, `.warc.lz4`, `application/warc`. WARC archive parsing via fastwarc-grpc: records fold client-side into a group per record (metadata plus the payload when it reads as text, capped at 64 KiB; a cut payload raises a typed `WARNING_CODE_PAYLOAD_TRUNCATED` with the kept and full sizes, and a body still stored under a `Content-Encoding` is left out under `WARNING_CODE_PAYLOAD_NOT_DECODED`); recoverable record errors become warnings and a framing error keeps the records already parsed under a typed `WARNING_CODE_ARCHIVE_TRUNCATED` warning; an archive in which no record could be read fails the leg `INVALID_ARGUMENT` |
 | `COLLECTOR_PDF` | `GRPARSE_PDF_TARGET` | PDF, when configured (the CV path stays the default otherwise). The routing oracle for PDF: its classification decides the parse, see below |
 | `COLLECTOR_CONFLUENCE` | none: in process | `application/vnd.atlassian.confluence.storage+xhtml`, `.confluence`, `.storage.xhtml`. The wiki storage dialect (XHTML plus the `ac:`/`ri:` macro layer), parsed here rather than dialed: headings, inline formatting and links, lists, tables with their spans, code and task macros, panels, and attachment pointers. A bare `.xhtml` stays with `COLLECTOR_MARKUP` |
 
@@ -866,7 +919,11 @@ source) and libreoffice's merged areas where calamine reads none (ODS,
 XLSB), and the header band is marked again over them. The values and text
 are calamine's because it reads what the file stores, where libreoffice's
 import re-parses text cells (a reference such as `1-31-16` becomes a
-date) and shows numbers in their display format. An explicit
+date) and shows numbers in their display format. Only a sheet calamine read
+to its end is adopted: when a sheet's read fails or the calamine stream ends
+early, that sheet and every sheet not yet read keep libreoffice's cells, and
+each one raises a `WARNING_CODE_SHEET_CELLS_NOT_ADOPTED` warning whose
+`item_ref` is the sheet's table. An explicit
 collector selection stays verbatim, readings and all, and a fan-out leg
 whose primary failed keeps its full reading, which is what keeps a workbook
 parsing when libreoffice fails on it (a partial success with the
@@ -1158,6 +1215,11 @@ histogram, and per-stage busy time is exported as
 same busy fraction the stdout line prints. The listener is a minimal
 in-process HTTP endpoint (no framework); a configured port that cannot be
 bound fails startup loudly. The compose file wires it to `9464`.
+A failed embedding batch is counted as
+`grparse_embedding_failures_total{backend,stage}` (`stage` is `tokenize`,
+`inference` or `output`) and the runtime's own error text goes to stderr on
+one `gRParse embedding failure:` line; the RPC status stays generic, because
+that text can quote the input or a path on the server.
 
 For live local telemetry and corpus drift tracking, layer the opt-in
 `compose.stack.observability.yaml` overlay with the `observability` profile:

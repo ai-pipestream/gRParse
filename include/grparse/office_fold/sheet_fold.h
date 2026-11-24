@@ -1,6 +1,6 @@
-// The spreadsheet plane: one group and one absolute-address table per
-// sheet, its rows, its named and database ranges, its cell notes and its
-// pivot definitions. It also answers the questions a chart on a sheet asks
+// The spreadsheet plane: one group and one table per sheet (cut to the
+// sheet's used range, its origin saying where that starts), its rows, its
+// named and database ranges, its cell notes and its pivot definitions. It also answers the questions a chart on a sheet asks
 // about the sheet it sits on.
 #pragma once
 
@@ -25,9 +25,10 @@ class SheetFold {
   void on_named_range(const officev1::SheetNamedRange& range);
   void on_database_range(const officev1::SheetDatabaseRange& range);
   void on_cell_comment(const officev1::SheetCellComment& comment);
-  // The sheet's draw page announced the chart as an embedded object before
-  // the sheet streamed; that event carries the series, this one the source
-  // ranges. Together they are one chart under the sheet.
+  // The sheet's draw page announces the chart as an embedded object; that
+  // event carries the series, this one the source ranges. Together they
+  // are one chart under the sheet, joined by the object's storage name
+  // (ChartFold::place_sheet_chart).
   void on_chart(const officev1::SheetChart& chart, ChartFold& charts);
   void on_pivot_table(const officev1::SheetPivotTable& pivot);
 
@@ -48,6 +49,10 @@ class SheetFold {
   // used_end_column are zero for an empty sheet and for a sheet whose only
   // cell is A1 alike, and only the cells tell the two apart).
   void size_empty_tables();
+  // Cuts every sheet table to its used range once every row has arrived
+  // (grid_cells.h, cut_to_used_range). Until then the cells sit at their
+  // sheet addresses, which is how a chart's source range finds them.
+  void cut_tables_to_used_ranges();
   // Marks the header rows of each sheet table once every row has arrived:
   // a database range that declares one, else the band of label rows over
   // the first data region (sheet_header_band.h). A lone merged text cell
@@ -64,8 +69,8 @@ class SheetFold {
 
   // Marks the header cells every database range on the sheet declares.
   // True when the sheet declared one at all, which rules the inference out.
-  bool mark_declared_headers(int sheet_index, const RowCells& rows,
-                             int* marked);
+  bool mark_declared_headers(int sheet_index, const docv1::TableData& data,
+                             const RowCells& rows, int* marked);
   // The band of label rows over the first data region, when no range
   // declared a header row.
   void mark_inferred_header(docv1::TableData* data, const RowCells& rows,

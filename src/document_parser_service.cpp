@@ -146,7 +146,9 @@ uint64_t chunk_charge(
 }
 
 // Everything a chunk response carries beside the chunks: the converted
-// document or the collector failures, the chunker's options, and the time.
+// document or the collector failures, the notices for convert options that
+// were not applied (taken out of `parsed`), the chunker's options, and the
+// time.
 template <typename ChunkRequest>
 void describe_chunks(const ChunkRequest& chunk_request,
                      std::chrono::steady_clock::time_point started, SourceParse* parsed,
@@ -157,8 +159,9 @@ void describe_chunks(const ChunkRequest& chunk_request,
   } else if (!parsed->result.failures.empty()) {
     attach_failures(parsed->result.failures, response);
   }
-  chunking::fill_chunking_info(chunk_request.chunking_options(),
-                               response->mutable_chunking_info());
+  response->mutable_option_notices()->Swap(&parsed->option_notices);
+  chunking::fill_chunker_settings(chunk_request.chunking_options(),
+                                  response->mutable_chunker_settings());
   response->set_processing_time(
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
 }
@@ -318,7 +321,16 @@ class ParseWriteReactor final : public grpc::ServerWriteReactor<Message> {
     }
     const auto& message = messages_[next_];
     ++next_;
-    this->StartWrite(&message);
+    // StartWrite serializes the message before it queues the write, so the
+    // one thing it can throw (no memory for the buffer) comes before any
+    // write is outstanding. The call is finished with that failure rather
+    // than left open: nothing else would ever finish it.
+    try {
+      this->StartWrite(&message);
+    } catch (...) {
+      messages_.clear();
+      this->Finish(status_from_exception(std::current_exception()));
+    }
   }
 
   Messages messages_;
@@ -669,8 +681,11 @@ DocumentParserService::submit_task(grpc::CallbackServerContext* context,
   const bool queued = executor_.submit(
       [this, task_id, work = std::move(work), request_charge,
        call = ParseCall(tasks_->stop_flag(), std::move(passwords))] {
-        tasks_->start(task_id);
+        // Inside the try on purpose: start() tells the task's watchers, and
+        // a throw from there must end the task as failed, not leave it
+        // pending for ever with only the executor's escape counter to say so.
         try {
+          tasks_->start(task_id);
           work(call, task_id);
         } catch (...) {
           tasks_->fail(task_id, status_from_exception(std::current_exception()),
@@ -943,8 +958,9 @@ grpc::Status refuse_oversized_response(const google::protobuf::MessageLite& resp
       surface + ": the response is " + std::to_string(bytes) + " bytes, over the " +
           std::to_string(cap) +
           " byte unary response limit (GRPARSE_MAX_RESPONSE_BYTES); convert this document "
-          "over StreamProcessDocument, which delivers the same conversion as a sequence of "
-          "messages, or request fewer to_formats");
+          "over StreamProcessDocument, which delivers the document page by page and names "
+          "on its complete event the steps it does not run (DocumentComplete.omitted_steps), "
+          "or request fewer to_formats");
 }
 
 grpc::Status DocumentParserService::convert_source(
@@ -1148,10 +1164,13 @@ DocumentParserService::StreamChunks(grpc::CallbackServerContext* context,
         summary->set_chunk_count(static_cast<int32_t>(chunks.size()));
         summary->mutable_documents()->Swap(rest.mutable_documents());
         summary->set_processing_time(rest.processing_time());
-        summary->mutable_chunking_info()->swap(*rest.mutable_chunking_info());
+        if (rest.has_chunker_settings()) {
+          summary->mutable_chunker_settings()->Swap(rest.mutable_chunker_settings());
+        }
         if (rest.has_chunk_omissions()) {
           summary->mutable_chunk_omissions()->Swap(rest.mutable_chunk_omissions());
         }
+        summary->mutable_option_notices()->Swap(rest.mutable_option_notices());
         return grpc::Status::OK;
       });
 }

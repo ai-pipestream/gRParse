@@ -139,14 +139,14 @@ ChunkOptions chunk_options_from(
 ChunkOptions chunk_options_from(
     const ai::pipestream::parse::v1::HybridChunkerOptions& options);
 
-// Fill ChunkDocumentResponse.chunking_info from the active chunker options
-// (parity with jobkit ChunkedDocumentResult.chunking_info = options.model_dump).
-void fill_chunking_info(
+// The chunker and the options it ran with, as ChunkDocumentResponse states
+// them: the request's options with every default it left unset filled in.
+void fill_chunker_settings(
     const ai::pipestream::parse::v1::HierarchicalChunkerOptions& options,
-    google::protobuf::Map<std::string, ai::pipestream::parse::v1::ScalarValue>* out);
-void fill_chunking_info(
+    ai::pipestream::parse::v1::ChunkerSettings* out);
+void fill_chunker_settings(
     const ai::pipestream::parse::v1::HybridChunkerOptions& options,
-    google::protobuf::Map<std::string, ai::pipestream::parse::v1::ScalarValue>* out);
+    ai::pipestream::parse::v1::ChunkerSettings* out);
 
 // The hierarchical chunker: one chunk per emitted unit in body-tree walk
 // order, each carrying the heading trail in force where it was emitted.

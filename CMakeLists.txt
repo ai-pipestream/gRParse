@@ -867,6 +867,9 @@ add_library(grparse_core STATIC
   src/office_fold/writer_fold.cpp
   src/document_merge.cpp
   src/workbook_cells.cpp
+  src/json_reader.cpp
+  src/structured_data.cpp
+  src/image_ref.cpp
   src/warning.cpp
   src/document_repair.cpp
   src/structure_repair.cpp
@@ -916,6 +919,7 @@ add_library(grparse_core STATIC
   src/task_registry.cpp
   src/vlm_custom_options.cpp
   src/option_rejection.cpp
+  src/model_pass_report.cpp
   src/service_health.cpp
   src/service_identity.cpp
   src/structure_validation.cpp
@@ -938,6 +942,7 @@ add_library(grparse_core STATIC
   src/remote_page_source.cpp
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
+  src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
   src/layout_decode.cpp
   src/layout_engine.cpp
@@ -1032,6 +1037,7 @@ if(BUILD_TESTING)
     layout-engine-test
     office-collector-test
     office-fallback-test
+    image-bytes-e2e-test
     office-cv-enrichment-test
     ocr-shape-buckets-test
     ort-session-ep-test
@@ -1527,7 +1533,9 @@ if(BUILD_TESTING)
     doctags-renderer-test
     document-geometry-test
     html-renderer-test
+    image-ref-test
     json-key-order-test
+    json-reader-test
     latex-renderer-test
     markdown-renderer-test
     load-normalization-test
@@ -1536,6 +1544,7 @@ if(BUILD_TESTING)
     render-map-order-test
     renderer-base-test
     server-config-test
+    structured-data-test
     target-step-test
     vtt-renderer-test
     warning-test)

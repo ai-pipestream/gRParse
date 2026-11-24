@@ -11,8 +11,9 @@
 
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
+#include <google/protobuf/util/json_util.h>
 
-#include "grparse/base64.h"
+#include "grparse/image_ref.h"
 #include "grparse/content_sniff.h"
 #include "grparse/document_render.h"
 #include "sha256.h"
@@ -32,8 +33,6 @@ namespace {
 #endif
 constexpr std::string_view kGenerator = "grparse/" GRPARSE_VERSION;
 
-constexpr std::string_view kDataUriPrefix = "data:";
-constexpr std::string_view kBase64Suffix = ";base64";
 
 // What a member holding bytes of a type the bundle cannot name is called.
 // It claims nothing about the bytes, which is the point.
@@ -98,19 +97,6 @@ std::string_view image_extension(std::string_view mimetype) {
   return found == kImageTypes.end() ? std::string_view() : found->extension;
 }
 
-// A declared media type as kImageTypes spells it: its parameters dropped
-// ("image/svg+xml;charset=utf-8"), blanks trimmed, lower case.
-std::string media_type_name(std::string_view declared) {
-  declared = declared.substr(0, declared.find(';'));
-  const auto blank = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
-  while (!declared.empty() && blank(declared.front())) declared.remove_prefix(1);
-  while (!declared.empty() && blank(declared.back())) declared.remove_suffix(1);
-  std::string name(declared);
-  std::ranges::transform(name, name.begin(),
-                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return name;
-}
-
 // What one ImageRef gives the bundle: the bytes and the extension of the
 // member to write, or the reason there is none.
 struct ImageMember {
@@ -124,47 +110,33 @@ struct ImageMember {
   std::string declared_mimetype;
 };
 
-// Reads the image behind `image`.  Only a "data:<type>;base64,<payload>" URI
-// holds bytes; a reference (a path, an http or epub: URI) or an empty uri
-// holds none, and a payload that does not decode cannot be written.  The
-// extension is what the bytes' own signature says, else what the document
-// declares (the data URI's media type before the ImageRef's), and never a
-// guess: bytes neither can name are written as kUnknownTypeExtension.
+// Reads the image behind `image`.  The bytes are ImageRef.data, or the
+// payload of a "data:<type>;base64,<payload>" URI from a producer that still
+// spells them that way; a reference (a path, an http or epub: URI) or an
+// empty ref holds none, and a payload that does not decode cannot be
+// written.  The extension is what the bytes' own signature says, else what
+// the document declares (a data URI's media type before the ImageRef's),
+// and never a guess: bytes neither can name are written as
+// kUnknownTypeExtension.
 ImageMember read_image(const docv1::ImageRef& image) {
   ImageMember member;
+  HeldImage held = held_image(image);
+  member.declared_mimetype = held.mimetype;
+  switch (held.hold) {
+    case ImageHold::kNothing:
+    case ImageHold::kReference:
+      member.reason = parsev1::BUNDLE_IMAGE_ISSUE_REASON_NOT_EMBEDDED;
+      return member;
+    case ImageHold::kUndecodable:
+      member.reason = parsev1::BUNDLE_IMAGE_ISSUE_REASON_UNDECODABLE;
+      return member;
+    case ImageHold::kBytes:
+      break;
+  }
+  member.bytes = std::move(held.bytes);
   const std::string referenced_type = media_type_name(image.mimetype());
-  member.declared_mimetype = referenced_type;
-  const std::string& uri = image.uri();
-  if (!uri.starts_with(kDataUriPrefix)) {
-    member.reason = parsev1::BUNDLE_IMAGE_ISSUE_REASON_NOT_EMBEDDED;
-    return member;
-  }
-  // data:[<media type>][;base64],<payload>: the header ends at the first
-  // comma, so a payload that happens to hold ";base64," is never the marker.
-  const size_t comma = uri.find(',', kDataUriPrefix.size());
-  std::string_view header = std::string_view(uri).substr(
-      kDataUriPrefix.size(),
-      comma == std::string::npos ? std::string::npos : comma - kDataUriPrefix.size());
-  const bool base64 = comma != std::string::npos && header.ends_with(kBase64Suffix);
-  if (base64) header.remove_suffix(kBase64Suffix.size());
-  const std::string embedded_type = media_type_name(header);
-  if (!embedded_type.empty()) member.declared_mimetype = embedded_type;
-  if (base64) {
-    try {
-      member.bytes = decode_base64(uri.substr(comma + 1));
-    } catch (const std::exception&) {
-      member.bytes.clear();
-    }
-  }
-  // A payload that is not base64 (the percent-encoded form, which nothing
-  // in this server writes), malformed base64 and an empty payload all leave
-  // no bytes to write.
-  if (member.bytes.empty()) {
-    member.reason = parsev1::BUNDLE_IMAGE_ISSUE_REASON_UNDECODABLE;
-    return member;
-  }
   for (const std::string& mimetype :
-       {sniff_mimetype(member.bytes), embedded_type, referenced_type}) {
+       {sniff_mimetype(member.bytes), held.mimetype, referenced_type}) {
     if (const std::string_view extension = image_extension(mimetype); !extension.empty()) {
       member.extension = extension;
       return member;
@@ -214,66 +186,50 @@ parsev1::ConvertDocumentResponse bundled_response(
   *response.mutable_chunks() = converted.chunks();
   *response.mutable_structure_findings() = converted.structure_findings();
   *response.mutable_text_offsets() = converted.text_offsets();
+  *response.mutable_option_notices() = converted.option_notices();
   // Set even when empty: a present target_result with no issue says every
   // image was written, where an absent one would say nothing.
   *response.mutable_target_result()->mutable_image_issues() = result.image_issues();
   return response;
 }
 
-// JSON string escaping for the manifest.  The manifest holds generated file
-// names and hex digests, but escaping is not conditional on that: a document
-// name reaching a path would otherwise be able to break the JSON.
-std::string json_escape(std::string_view value) {
-  std::string escaped;
-  escaped.reserve(value.size() + 2);
-  for (const char character : value) {
-    const auto byte = static_cast<unsigned char>(character);
-    switch (character) {
-      case '"': escaped += "\\\""; break;
-      case '\\': escaped += "\\\\"; break;
-      case '\b': escaped += "\\b"; break;
-      case '\f': escaped += "\\f"; break;
-      case '\n': escaped += "\\n"; break;
-      case '\r': escaped += "\\r"; break;
-      case '\t': escaped += "\\t"; break;
-      default:
-        if (byte < 0x20) {
-          static constexpr char kDigits[] = "0123456789abcdef";
-          escaped += "\\u00";
-          escaped.push_back(kDigits[byte >> 4]);
-          escaped.push_back(kDigits[byte & 0x0f]);
-        } else {
-          escaped.push_back(character);
-        }
-        break;
-    }
+// The manifest of `files`, which the caller has sorted: every member with its
+// digest and size, the generator and the schema version.  No timestamp:
+// everything that could make two identical conversions disagree byte for
+// byte is deliberately absent.
+parsev1::BundleManifest manifest_of(const std::vector<BundleFile>& files) {
+  parsev1::BundleManifest manifest;
+  for (const auto& file : files) {
+    parsev1::BundleMember* member = manifest.add_files();
+    member->set_path(file.path);
+    member->set_sha256(sha256_hex(file.bytes));
+    member->set_size_bytes(file.bytes.size());
   }
-  return escaped;
+  manifest.set_generator(std::string(kGenerator));
+  manifest.set_schema_version(kManifestSchemaVersion);
+  return manifest;
 }
 
-// The manifest: object keys in sorted order, no whitespace, no timestamp, no
-// trailing newline.  Everything that could make two identical conversions
-// disagree byte for byte is deliberately absent.
-std::string render_manifest(const std::vector<BundleFile>& files) {
-  std::string manifest = "{\"files\":[";
-  bool first = true;
-  for (const auto& file : files) {
-    if (!first) manifest += ',';
-    first = false;
-    manifest += "{\"path\":\"";
-    manifest += json_escape(file.path);
-    manifest += "\",\"sha256\":\"";
-    manifest += sha256_hex(file.bytes);
-    manifest += "\",\"size_bytes\":";
-    manifest += std::to_string(file.bytes.size());
-    manifest += '}';
+// manifest.json: the manifest in protobuf's own JSON mapping, for people.
+// The printer does the escaping and the structure, so the text is JSON
+// whatever a path holds, and it can only say what manifest.pb says.  The
+// three options keep the bytes manifest.json has always had: the proto's
+// field names as keys (which are also in sorted order, being the field
+// order), a member of no bytes still stating "size_bytes":0, and a size
+// written as a JSON number instead of the quoted form the mapping gives
+// 64-bit integers.  No whitespace and no trailing newline.
+std::string render_manifest_json(const parsev1::BundleManifest& manifest) {
+  google::protobuf::util::JsonPrintOptions options;
+  options.preserve_proto_field_names = true;
+  options.always_print_fields_with_no_presence = true;
+  options.unquote_int64_if_possible = true;
+  std::string json;
+  const auto status = google::protobuf::util::MessageToJsonString(manifest, &json, options);
+  if (!status.ok()) {
+    throw std::runtime_error("bundle could not render the manifest as JSON: " +
+                             std::string(status.message()));
   }
-  manifest += "],\"generator\":\"";
-  manifest += json_escape(kGenerator);
-  manifest += "\",\"schema_version\":";
-  manifest += std::to_string(kManifestSchemaVersion);
-  manifest += '}';
-  return manifest;
+  return json;
 }
 
 // The exports the bundle carries, each under the name of the output format
@@ -350,12 +306,17 @@ std::vector<BundleFile> build_bundle(const parsev1::ConvertDocumentResponse& con
   files.push_back({"response.pb", serialize(bundled_response(converted, *result), "response")});
 
   std::ranges::sort(files, {}, &BundleFile::path);
-  // The manifest describes every other member, so it is hashed last and
-  // never describes itself.  Sorted order puts it after "exports/" and
-  // "document.*" and before "pages/", which is where a reader finds it.
-  BundleFile manifest{"manifest.json", render_manifest(files)};
-  files.insert(std::ranges::upper_bound(files, manifest.path, {}, &BundleFile::path),
-               std::move(manifest));
+  // The manifest describes every other member, so it is built last and
+  // describes neither of its own two forms: manifest.pb, the typed message a
+  // program reads, and manifest.json, the same message rendered for people.
+  // Sorted order puts both after "exports/" and "document.*" and before
+  // "pages/", which is where a reader finds them.
+  const parsev1::BundleManifest manifest = manifest_of(files);
+  for (BundleFile form : {BundleFile{"manifest.json", render_manifest_json(manifest)},
+                          BundleFile{"manifest.pb", serialize(manifest, "manifest")}}) {
+    files.insert(std::ranges::upper_bound(files, form.path, {}, &BundleFile::path),
+                 std::move(form));
+  }
   return files;
 }
 

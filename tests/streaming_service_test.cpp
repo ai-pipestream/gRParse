@@ -36,6 +36,7 @@ extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
 
 #include <google/protobuf/util/message_differencer.h>
 #include <grpcpp/grpcpp.h>
+#include <opencv2/imgcodecs.hpp>
 
 #include "../src/parse_support.h"
 #include "../src/render/renderer_base.h"
@@ -45,6 +46,7 @@ extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
 #include "../src/targets/sha256.h"
 #include "../src/targets/zip_writer.h"
 #include "ai/pipestream/email/v1/email_service.grpc.pb.h"
+#include "ai/pipestream/enrich/v1/enrich_service.grpc.pb.h"
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
 #include "ai/pipestream/vlm/v1/vlm_convert.grpc.pb.h"
@@ -877,9 +879,14 @@ void verify_parity_options_and_confidence(TestServer* server) {
   options->set_do_pdf_heading_hierarchy(true);
   options->mutable_pdf_heading_hierarchy_options()->set_max_level(3);
   options->set_ocr_engine(pipestream::parse::v1::OCR_ENGINE_RAPIDOCR);
-  options->set_do_table_structure(true);
+  // This server's scheduler runs no layout, table-structure or figure
+  // model, so the two pass switches are populated with the value it can
+  // honour. true is turned down here, and accepted where the passes run:
+  // verify_an_explicit_request_for_a_disabled_pass_is_rejected and
+  // verify_a_disabled_model_pass_is_warned_once_per_document.
+  options->set_do_table_structure(false);
   options->set_table_mode(pipestream::parse::v1::TABLE_FORMER_MODE_ACCURATE);
-  options->set_do_picture_classification(true);
+  options->set_do_picture_classification(false);
   options->add_ocr_lang("en");
   options->set_pdf_backend(pipestream::parse::v1::PDF_BACKEND_DOCLING_PARSE);
   options->set_table_cell_matching(true);
@@ -1540,6 +1547,204 @@ StreamRun run_chunks(pipestream::parse::v1::ParseStreamingService::Stub* client,
   return run;
 }
 
+// A weak embedded layer whose source, like a PDF backend that skipped part
+// of the page, has a typed warning about its read of every page.
+class WarnedDigitalSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 2; }
+
+  std::optional<grparse::OcrPage> extract_digital_page(int page_number) const override {
+    grparse::OcrPage page{100, 200,
+                          {{"native-" + std::to_string(page_number),
+                            {{1, 30}, {20, 30}, {20, 40}, {1, 40}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    return page;
+  }
+
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(1, 1, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+
+  std::vector<grparse::Warning> page_warnings(int page_number) const override {
+    return {grparse::Warning(docv1::WARNING_CODE_BACKEND_CONTENT_SKIPPED,
+                             "PDF backend skipped content on page " + std::to_string(page_number))
+                .on_page(page_number)};
+  }
+};
+
+// What a page's source says about its read of the page reaches the stream's
+// caller on the complete event, typed and with its page: the streamed pages
+// have no warning slot of their own.
+void verify_stream_carries_source_warnings_typed() {
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<WarnedDigitalSource>();
+      });
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "source-warning test server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  const StreamRun run = run_chunks(client.get(), {recognition_chunk("in-memory-source", true)});
+  require(run.status.ok(), "warned stream failed: " + run.status.error_message());
+  require(!run.events.empty() && run.events.back().has_complete(),
+          "the warned stream closes with the complete event");
+  const auto& complete = run.events.back().complete();
+  for (int page_number = 1; page_number <= 2; ++page_number) {
+    const bool carried =
+        std::ranges::any_of(complete.typed_warnings(), [&](const docv1::CollectorWarning& warning) {
+          return warning.code() == docv1::WARNING_CODE_BACKEND_CONTENT_SKIPPED &&
+                 warning.has_page_no() && warning.page_no() == page_number;
+        });
+    require(carried, "the complete event carries page " + std::to_string(page_number) +
+                         "'s source warning, typed and on its page");
+  }
+  server->Shutdown();
+}
+
+// One raster page holding a four-row table: a header row, a body row, and
+// two more body rows the structure model below never reaches.
+class LongTableSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(500, 700, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+};
+
+class LongTableRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat&) override {
+    const auto word = [](std::string text, int left, int top, int width) {
+      return grparse::OcrLine{std::move(text),
+                              {{left, top}, {left + width, top}, {left + width, top + 20},
+                               {left, top + 20}},
+                              0.95F};
+    };
+    return {700, 500,
+            {word("Model", 100, 100, 60), word("MSE", 300, 100, 40), word("MAE", 440, 100, 40),
+             word("ETT", 100, 140, 40), word("0.429", 290, 140, 50), word("0.421", 430, 140, 50),
+             word("ECL", 100, 180, 40), word("0.154", 300, 180, 50), word("0.153", 440, 180, 50),
+             word("Avg", 100, 220, 40), word("0.240", 300, 220, 50), word("0.241", 445, 220, 50)}};
+  }
+};
+
+class LongTableDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    return {grparse::LayoutRegion{"table", 0.9F, 80, 80, 600, 400}};
+  }
+};
+
+// The structure model's answer for that table, in crop coordinates: the
+// header row and the first body row. `truncated` is what the engine sets
+// when its decode used every step without reaching eos.
+class TwoRowStructurer final : public grparse::TableStructurer {
+ public:
+  explicit TwoRowStructurer(bool truncated) : truncated_(truncated) {}
+  grparse::TableStructure recognize(const cv::Mat&) override {
+    grparse::TableStructure structure;
+    structure.rows = 2;
+    structure.cols = 3;
+    structure.score = 0.9F;
+    structure.cells = {{0, 0, 1, 1, true, 10, 15, 120, 45},   {0, 1, 1, 1, true, 200, 15, 300, 45},
+                       {0, 2, 1, 1, true, 340, 15, 440, 45},  {1, 0, 1, 1, false, 10, 55, 120, 85},
+                       {1, 1, 1, 1, false, 160, 55, 220, 85}, {1, 2, 1, 1, false, 300, 55, 360, 85}};
+    structure.truncated = truncated_;
+    return structure;
+  }
+
+ private:
+  bool truncated_;
+};
+
+struct LongTableRun {
+  docv1::TableItem table;
+  pipestream::parse::v1::DocumentComplete complete;
+};
+
+LongTableRun stream_long_table(bool truncated) {
+  LongTableRecognizer recognizer;
+  LongTableDetector detector;
+  TwoRowStructurer structurer(truncated);
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<LongTableSource>();
+      },
+      &detector, &structurer);
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "long-table test server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  const StreamRun run = run_chunks(client.get(), {recognition_chunk("in-memory-source", true)});
+  server->Shutdown();
+  require(run.status.ok(), "long-table stream failed: " + run.status.error_message());
+  require(!run.events.empty() && run.events.back().has_complete(),
+          "the long-table stream closes with the complete event");
+  LongTableRun out;
+  out.complete = run.events.back().complete();
+  for (const auto& event : run.events) {
+    if (event.has_page() && event.page().tables_size() == 1) out.table = event.page().tables(0);
+  }
+  return out;
+}
+
+// A table longer than the structure model's decode: the model's cells stop
+// part way down and the rows under them are placed from line geometry. The
+// caller must be told so, typed, by page and by table: the item alone reads
+// like a complete decode. A decode that reached its end says nothing.
+void verify_a_cut_off_table_structure_decode_reaches_the_caller_typed() {
+  const LongTableRun cut = stream_long_table(/*truncated=*/true);
+  require(cut.table.self_ref() == "#/tables/0" && cut.table.data().num_rows() == 4,
+          "the cut-off table is extended from its lines to four rows: " +
+              std::to_string(cut.table.data().num_rows()));
+  std::vector<docv1::CollectorWarning> found;
+  for (const docv1::CollectorWarning& warning : cut.complete.typed_warnings()) {
+    if (warning.code() == docv1::WARNING_CODE_TABLE_STRUCTURE_TRUNCATED) found.push_back(warning);
+  }
+  require(found.size() == 1,
+          "the cut-off decode is one typed warning on the complete event: " +
+              std::to_string(found.size()) + " of " +
+              std::to_string(cut.complete.typed_warnings_size()) + " typed warnings");
+  require(found[0].has_page_no() && found[0].page_no() == 1 && found[0].has_item_ref() &&
+              found[0].item_ref() == "#/tables/0" && found[0].source().collector() == "grparse-cv",
+          "the warning names its page and the table item: " + found[0].ShortDebugString());
+  require(std::ranges::find(cut.complete.warnings(), found[0].message()) !=
+              cut.complete.warnings().end(),
+          "the same words ride the string list");
+  require(cut.table.source_size() == 2 &&
+              cut.table.source(0).collector().model() == "slanet-plus" &&
+              cut.table.source(1).collector().model() == "geometry",
+          "the table names both producers of its cells: " +
+              std::to_string(cut.table.source_size()) + " sources");
+
+  const LongTableRun whole = stream_long_table(/*truncated=*/false);
+  require(whole.table.data().num_rows() == 2 && whole.table.source_size() == 1 &&
+              whole.table.source(0).collector().model() == "slanet-plus",
+          "a decode that reached its end stands as the model gave it");
+  for (const docv1::CollectorWarning& warning : whole.complete.typed_warnings()) {
+    require(warning.code() != docv1::WARNING_CODE_TABLE_STRUCTURE_TRUNCATED,
+            "a decode that reached its end raises no cut-off warning");
+  }
+}
+
 // The streaming chunk fields do_ocr, force_ocr, and render_scale resolve from
 // the first chunk that sets each one, steer the CV leg exactly like the unary
 // options, and fail the stream by name when invalid.
@@ -1638,6 +1843,129 @@ void verify_stream_resolves_recognition_options() {
 
   server->Shutdown(std::chrono::system_clock::now() + 2s);
   server->Wait();
+}
+
+// One text-layer PDF page with a chart on it. The embedded layer settles
+// the page, so recognition reads only the chart, which the detector below
+// finds as a picture.
+class ChartPdfSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+  std::optional<grparse::OcrPage> extract_digital_page(int) const override {
+    grparse::OcrPage page{200, 200,
+                          {{"Quarterly results", {{4, 4}, {120, 4}, {120, 16}, {4, 16}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    page.skip_ocr = true;
+    return page;
+  }
+  cv::Mat render_page(int) const override { return cv::Mat(200, 200, CV_8UC3, cv::Scalar(255)); }
+};
+
+// The same PDF opened a second time at the OCR image DPI: the render the
+// chart was to be read from, which the backend either gives or refuses.
+class SharperChartPdfSource final : public grparse::PageSource {
+ public:
+  explicit SharperChartPdfSource(bool fails) : fails_(fails) {}
+  int page_count() const override { return 1; }
+  cv::Mat render_page(int) const override {
+    if (fails_) throw std::runtime_error("render refused at 300 DPI");
+    return cv::Mat(300, 300, CV_8UC3, cv::Scalar(255));
+  }
+
+ private:
+  bool fails_;
+};
+
+class ChartDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    return {grparse::LayoutRegion{"picture", 0.9F, 20, 40, 120, 140}};
+  }
+};
+
+class ChartLabelRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    return {image.cols, image.rows, {{"Revenue", {{6, 6}, {40, 6}, {40, 16}, {6, 16}}, 0.9F}}};
+  }
+};
+
+pipestream::parse::v1::DocumentComplete stream_chart_pdf(bool sharper_render_fails) {
+  ChartLabelRecognizer recognizer;
+  ChartDetector detector;
+  grparse::PageScheduler::Options options{2, 3, 2, 3, 2, 2, 2};
+  options.ocr_image_dpi = 300.0;
+  grparse::PageScheduler scheduler(
+      recognizer, options,
+      [sharper_render_fails](std::shared_ptr<const std::string>, bool, double render_dpi,
+                             const std::string&) -> std::shared_ptr<grparse::PageSource> {
+        if (render_dpi > grparse::kDefaultRenderDpi) {
+          return std::make_shared<SharperChartPdfSource>(sharper_render_fails);
+        }
+        return std::make_shared<ChartPdfSource>();
+      },
+      &detector);
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "chart test server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  pipestream::parse::v1::DocumentChunk source;
+  source.set_document_id("chart-stream");
+  source.set_filename("chart.pdf");
+  source.set_content_type("application/pdf");
+  source.set_data("%PDF-chart-fixture");
+  source.set_complete(true);
+  const StreamRun run = run_chunks(client.get(), {source});
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  require(run.status.ok(), "chart stream failed: " + run.status.error_message());
+  require(run.events.size() == 2 && run.events.front().has_page() &&
+              run.events.front().page().pictures_size() == 1 &&
+              run.events.front().page().pictures(0).self_ref() == "#/pictures/0" &&
+              run.events.back().has_complete(),
+          "the chart stream is one page with its picture, then the complete event");
+  return run.events.back().complete();
+}
+
+// The chart on a text-layer PDF page is read from a sharper render of the
+// page. When the backend refuses that render the chart is still read, from
+// the page raster, and nothing about the picture item shows it. The caller
+// must be told, typed, by page and by picture; a render that worked says
+// nothing.
+void verify_a_failed_sharper_picture_render_reaches_the_caller_typed() {
+  const pipestream::parse::v1::DocumentComplete failed =
+      stream_chart_pdf(/*sharper_render_fails=*/true);
+  std::vector<docv1::CollectorWarning> found;
+  for (const docv1::CollectorWarning& warning : failed.typed_warnings()) {
+    if (warning.code() == docv1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION) found.push_back(warning);
+  }
+  require(found.size() == 1,
+          "the failed sharper render is one typed warning on the complete event: " +
+              std::to_string(found.size()) + " of " + std::to_string(failed.typed_warnings_size()) +
+              " typed warnings");
+  require(found[0].has_page_no() && found[0].page_no() == 1 && found[0].has_item_ref() &&
+              found[0].item_ref() == "#/pictures/0" &&
+              found[0].source().collector() == "grparse-cv",
+          "the warning names its page and the picture item: " + found[0].ShortDebugString());
+  require(found[0].message().contains("render refused at 300 DPI"),
+          "its words carry the backend's reason: " + found[0].message());
+  require(std::ranges::find(failed.warnings(), found[0].message()) != failed.warnings().end(),
+          "the same words ride the string list");
+
+  const pipestream::parse::v1::DocumentComplete sharp =
+      stream_chart_pdf(/*sharper_render_fails=*/false);
+  for (const docv1::CollectorWarning& warning : sharp.typed_warnings()) {
+    require(warning.code() != docv1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION,
+            "a sharper render that worked raises no warning: " + warning.message());
+  }
 }
 
 // A storage body small enough to pin exactly: one heading, one paragraph
@@ -2212,6 +2540,125 @@ void verify_stream_document_sends_the_whole_conversion(TestServer* server) {
   }
 }
 
+// An option the server accepts and does not apply as named is named on the
+// response of every surface that takes ConvertDocumentOptions, typed and
+// the same everywhere: the unary conversion, StreamDocument's source_outputs
+// (its completion of a source), both chunk RPCs' response and StreamChunks'
+// summary. A request that sets none of them carries no notice.
+void verify_ignored_options_are_noticed_on_every_surface(TestServer* server) {
+  namespace parsev1 = pipestream::parse::v1;
+  parsev1::ConvertDocumentOptions options;
+  options.set_table_mode(parsev1::TABLE_FORMER_MODE_ACCURATE);
+  options.set_pdf_backend(parsev1::PDF_BACKEND_DLPARSE_V4);
+  options.mutable_picture_description_local()->set_repo_id("HuggingFaceTB/SmolVLM-256M-Instruct");
+  options.mutable_picture_description_local()->set_prompt("Describe this image.");
+  (*options.mutable_picture_classification_custom_config())["threshold"].set_double_value(0.5);
+  parsev1::Source source;
+  source.mutable_file()->set_filename("handbook.confluence");
+  source.mutable_file()->set_base64_string(
+      grparse::encode_base64(kStorageBody, sizeof(kStorageBody) - 1));
+
+  const auto paths = [](const google::protobuf::RepeatedPtrField<parsev1::OptionNotice>& sent) {
+    std::string joined;
+    for (const auto& notice : sent) joined += notice.option_path() + ";";
+    return joined;
+  };
+  const std::string expected_paths =
+      "pdf_backend;table_mode;picture_description_local.prompt;"
+      "picture_classification_custom_config.threshold;";
+
+  auto client = server->unary_stub();
+  parsev1::ConvertSourceRequest convert;
+  *convert.mutable_request()->add_sources() = source;
+  *convert.mutable_request()->mutable_options() = options;
+  parsev1::ConvertSourceResponse unary;
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    const grpc::Status status = client->ConvertSource(&context, convert, &unary);
+    require(status.ok(), "a request with ignored options still converts: " + status.error_message());
+  }
+  const auto& notices = unary.response().option_notices();
+  require(paths(notices) == expected_paths,
+          "ConvertSource names every ignored option, in field order; got '" + paths(notices) + "'");
+  require(notices.Get(0).reason() ==
+                  parsev1::OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION &&
+              notices.Get(2).reason() == parsev1::OPTION_NOTICE_REASON_IGNORED_NOT_FORWARDED &&
+              notices.Get(3).reason() == parsev1::OPTION_NOTICE_REASON_READ_BY_ANOTHER_STAGE,
+          "each notice carries its typed reason");
+
+  {
+    parsev1::StreamDocumentRequest request;
+    *request.mutable_request() = convert.request();
+    auto stream_client = server->stub();
+    const EnvelopeRun run = run_stream_document(stream_client.get(), request);
+    require(run.status.ok(), "the stream finishes OK: " + run.status.error_message());
+    const auto outputs = std::ranges::find_if(
+        run.envelopes, [](const auto& envelope) { return envelope.has_source_outputs(); });
+    require(outputs != run.envelopes.end(), "the stream sends the source's outputs");
+    require(same_messages(outputs->source_outputs().option_notices(), notices),
+            "StreamDocument's source_outputs carries the unary notices; got '" +
+                paths(outputs->source_outputs().option_notices()) + "'");
+  }
+  {
+    parsev1::ChunkHierarchicalSourceRequest request;
+    *request.mutable_request()->add_sources() = source;
+    *request.mutable_request()->mutable_convert_options() = options;
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    parsev1::ChunkHierarchicalSourceResponse response;
+    const grpc::Status status = client->ChunkHierarchicalSource(&context, request, &response);
+    require(status.ok(), "the hierarchical chunks: " + status.error_message());
+    require(same_messages(response.response().option_notices(), notices),
+            "ChunkHierarchicalSource carries the unary notices; got '" +
+                paths(response.response().option_notices()) + "'");
+  }
+  {
+    parsev1::ChunkHybridSourceRequest request;
+    *request.mutable_request()->add_sources() = source;
+    *request.mutable_request()->mutable_convert_options() = options;
+    request.mutable_request()->mutable_chunking_options()->set_max_tokens(64);
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    parsev1::ChunkHybridSourceResponse response;
+    const grpc::Status status = client->ChunkHybridSource(&context, request, &response);
+    require(status.ok(), "the hybrid chunks: " + status.error_message());
+    require(same_messages(response.response().option_notices(), notices),
+            "ChunkHybridSource carries the unary notices; got '" +
+                paths(response.response().option_notices()) + "'");
+  }
+  {
+    parsev1::StreamChunksRequest request;
+    *request.mutable_hierarchical()->add_sources() = source;
+    *request.mutable_hierarchical()->mutable_convert_options() = options;
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto reader = client->StreamChunks(&context, request);
+    parsev1::StreamChunksResponse message;
+    std::optional<parsev1::StreamChunksSummary> summary;
+    while (reader->Read(&message)) {
+      if (message.has_summary()) summary = message.summary();
+    }
+    const grpc::Status status = reader->Finish();
+    require(status.ok() && summary.has_value(),
+            "StreamChunks ends with its summary: " + status.error_message());
+    require(same_messages(summary->option_notices(), notices),
+            "StreamChunks' summary carries the unary notices; got '" +
+                paths(summary->option_notices()) + "'");
+  }
+  {
+    convert.mutable_request()->clear_options();
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    parsev1::ConvertSourceResponse plain;
+    const grpc::Status status = client->ConvertSource(&context, convert, &plain);
+    require(status.ok(), "the plain request converts: " + status.error_message());
+    require(plain.response().option_notices().empty(),
+            "a request that sets no ignored option carries no notice; got '" +
+                paths(plain.response().option_notices()) + "'");
+  }
+}
+
 void verify_get_service_info(TestServer* server) {
   auto client = server->unary_stub();
   grpc::ClientContext context;
@@ -2414,6 +2861,41 @@ class RoutableDigitalSource final : public grparse::PageSource {
   }
 };
 
+// RoutableDigitalSource's three pages with a raster large enough to crop a
+// figure out of, for the runs that install the layout and figure passes.
+class ChartRasterSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return digital_.page_count(); }
+  std::optional<grparse::OcrPage> extract_digital_page(int page_number) const override {
+    return digital_.extract_digital_page(page_number);
+  }
+  // Every pixel is the page number, which is how FakeRecognizer tells the
+  // page, or a crop of it, apart.
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(200, 100, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+
+ private:
+  RoutableDigitalSource digital_;
+};
+
+// The layout pass of the chart runs: one picture on every page it is shown.
+class ChartRegionDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    return {{"picture", 0.9F, 10, 40, 90, 160}};
+  }
+};
+
+// The figure pass of the chart runs: every picture is a bar chart, the
+// verdict the enrichment leg sends a picture to its peer on.
+class BarChartClassifier final : public grparse::FigureClassifierBase {
+ public:
+  std::vector<grparse::FigureClass> classify(const cv::Mat&) override {
+    return {{"bar_chart", 0.9F}};
+  }
+};
+
 // Serves the inspector's routing contract: the classification first, then
 // one folded document, then the status trailer.
 class FakePdfInspector final : public pdfv1::PdfParseService::Service {
@@ -2441,6 +2923,12 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   // Holds the folded document and the status trailer back this long after
   // the info event: an inspector still reading a long document.
   void set_trailer_delay(std::chrono::milliseconds delay) { trailer_delay_ = delay; }
+  // Adds one picture the fold labels a chart and holds the pixels of: what
+  // the enrichment leg sends for its data table.
+  void set_chart_picture(std::string png) { chart_png_ = std::move(png); }
+  // Ends the call with INTERNAL after the info event: an inspector that
+  // classified the document and then died reading it.
+  void fail_after_info() { fail_after_info_ = true; }
   // When the trailer went out (steady clock); the epoch until then.
   std::chrono::steady_clock::time_point trailer_sent_at() const {
     std::lock_guard<std::mutex> lock(trailer_mutex_);
@@ -2483,6 +2971,9 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
       }
     }
     if (trailer_delay_ > 0ms) std::this_thread::sleep_for(trailer_delay_);
+    if (fail_after_info_) {
+      return grpc::Status(grpc::StatusCode::INTERNAL, "inspector died after its info event");
+    }
     docv1::Document document;
     document.mutable_body()->set_self_ref("#/body");
     document.mutable_furniture()->set_self_ref("#/furniture");
@@ -2530,6 +3021,24 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
         page.mutable_size()->set_height(792);
       }
     }
+    if (!chart_png_.empty()) {
+      const std::string ref = "#/pictures/" + std::to_string(document.pictures_size());
+      auto* chart = document.add_pictures();
+      chart->set_self_ref(ref);
+      chart->mutable_parent()->set_ref("#/body");
+      chart->set_label(docv1::DOC_ITEM_LABEL_CHART);
+      chart->add_source()->mutable_collector()->set_collector("pdf");
+      chart->mutable_image()->set_mimetype("image/png");
+      chart->mutable_image()->set_data(chart_png_);
+      // On a page, so the stream has a page event to carry it on.
+      auto* placed = chart->add_prov();
+      placed->set_page_no(1);
+      placed->mutable_bbox()->set_l(72);
+      placed->mutable_bbox()->set_t(700);
+      placed->mutable_bbox()->set_r(300);
+      placed->mutable_bbox()->set_b(500);
+      document.mutable_body()->add_children()->set_ref(ref);
+    }
     if (searchable_scan_) base->set_content_layer(docv1::CONTENT_LAYER_INVISIBLE);
     *event.mutable_document() = std::move(document);
     stream->Write(event);
@@ -2553,6 +3062,8 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   std::vector<pdfv1::OcrRecommendationReason> ocr_recommendation_reasons_;
   std::atomic<int> dials_{0};
   std::chrono::milliseconds trailer_delay_{0};
+  std::string chart_png_;
+  bool fail_after_info_ = false;
   mutable std::mutex trailer_mutex_;
   std::chrono::steady_clock::time_point trailer_sent_at_{};
 };
@@ -2596,16 +3107,29 @@ struct UnaryPdfRun {
 };
 
 // One unary ConvertSource for a .pdf against a gRParse whose only
-// configured collector is the given pdf inspector target.
-UnaryPdfRun run_unary_pdf(const std::string& pdf_target) {
+// configured collector is the given pdf inspector target. `page_images`
+// asks for a rendered image of every page; a non-empty `password` rides the
+// call's metadata as the candidate for an encrypted document.
+UnaryPdfRun run_unary_pdf(const std::string& pdf_target, bool page_images = false,
+                          const std::string& bytes = "%PDF-in-memory",
+                          const std::string& password = {},
+                          const std::string& enrich_target = {}, bool chart_passes = false) {
   FakeRecognizer recognizer;
+  ChartRegionDetector detector;
+  BarChartClassifier classifier;
+  grparse::PageScheduler::Options options{2, 3, 2, 3, 2, 2, 2};
+  options.capture_picture_images = chart_passes;
   grparse::PageScheduler scheduler(
-      recognizer, {2, 3, 2, 3, 2, 2, 2},
-      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+      recognizer, options,
+      [chart_passes](std::shared_ptr<const std::string>, bool, double,
+                     const std::string&) -> std::shared_ptr<grparse::PageSource> {
+        if (chart_passes) return std::make_shared<ChartRasterSource>();
         return std::make_shared<RoutableDigitalSource>();
-      });
+      },
+      chart_passes ? &detector : nullptr, nullptr, chart_passes ? &classifier : nullptr);
   grparse::CollectorTargets targets;
   targets.pdf = pdf_target;
+  targets.derender.target = enrich_target;
   grparse::DocumentParserService parser_service(
       scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
   int port = 0;
@@ -2618,11 +3142,12 @@ UnaryPdfRun run_unary_pdf(const std::string& pdf_target) {
       grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
   grpc::ClientContext context;
   context.set_deadline(std::chrono::system_clock::now() + 10s);
+  if (!password.empty()) context.AddMetadata("document-password", password);
   pipestream::parse::v1::ConvertSourceRequest request;
   auto* source = request.mutable_request()->add_sources()->mutable_file();
   source->set_filename("routing.pdf");
-  const std::string bytes = "%PDF-in-memory";
   source->set_base64_string(grparse::encode_base64(bytes.data(), bytes.size()));
+  if (page_images) request.mutable_request()->mutable_options()->set_include_page_images(true);
   UnaryPdfRun run;
   run.status = client->ConvertSource(&context, request, &run.response);
   server->Shutdown(std::chrono::system_clock::now() + 2s);
@@ -3879,17 +4404,25 @@ StreamPdfRun run_stream_pdf(
     const std::string& pdf_target, bool capture_page_images = false,
     const std::string& pdf_bytes = "%PDF-in-memory",
     const std::function<void(const pipestream::parse::v1::DocumentStreamEvent&)>& observe = {},
-    bool slim_collector_documents = false, std::optional<bool> repair_delta = std::nullopt) {
+    bool slim_collector_documents = false, std::optional<bool> repair_delta = std::nullopt,
+    const std::string& enrich_target = {}, bool chart_passes = false) {
   FakeRecognizer recognizer;
+  ChartRegionDetector detector;
+  BarChartClassifier classifier;
   grparse::PageScheduler::Options options{2, 3, 2, 3, 2, 2, 2};
   options.capture_page_images = capture_page_images;
+  options.capture_picture_images = chart_passes;
   grparse::PageScheduler scheduler(
       recognizer, options,
-      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+      [chart_passes](std::shared_ptr<const std::string>, bool, double,
+                     const std::string&) -> std::shared_ptr<grparse::PageSource> {
+        if (chart_passes) return std::make_shared<ChartRasterSource>();
         return std::make_shared<RoutableDigitalSource>();
-      });
+      },
+      chart_passes ? &detector : nullptr, nullptr, chart_passes ? &classifier : nullptr);
   grparse::CollectorTargets targets;
   targets.pdf = pdf_target;
+  targets.derender.target = enrich_target;
   grparse::DocumentStreamingService streaming_service(
       scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
   int port = 0;
@@ -4583,6 +5116,117 @@ bool warned(const docv1::Document& document, const std::string& collector,
 }
 
 
+// A one-page text PDF whose fold holds a formula with a box on a sized
+// page: the shape the enrich leg crops out of the rendered page.
+class FormulaPdfInspector final : public pdfv1::PdfParseService::Service {
+ public:
+  grpc::Status ParsePdf(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream)
+      override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    pdfv1::ParsePdfResponse event;
+    event.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_TEXT_BASED);
+    event.mutable_info()->set_page_count(1);
+    stream->Write(event);
+    docv1::Document document;
+    document.mutable_body()->set_self_ref("#/body");
+    document.mutable_furniture()->set_self_ref("#/furniture");
+    auto* text = document.add_texts()->mutable_text()->mutable_base();
+    text->set_self_ref("#/texts/0");
+    text->mutable_parent()->set_ref("#/body");
+    text->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+    text->set_text("The energy of a body at rest is given by");
+    text->add_prov()->set_page_no(1);
+    document.mutable_body()->add_children()->set_ref("#/texts/0");
+    auto* formula = document.add_texts()->mutable_formula()->mutable_base();
+    formula->set_self_ref("#/texts/1");
+    formula->mutable_parent()->set_ref("#/body");
+    formula->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
+    formula->set_text("E = mc2");
+    auto* prov = formula->add_prov();
+    prov->set_page_no(1);
+    prov->mutable_bbox()->set_l(100);
+    prov->mutable_bbox()->set_t(200);
+    prov->mutable_bbox()->set_r(300);
+    prov->mutable_bbox()->set_b(240);
+    prov->mutable_bbox()->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
+    document.mutable_body()->add_children()->set_ref("#/texts/1");
+    auto& page = (*document.mutable_pages())[1];
+    page.set_page_no(1);
+    page.mutable_size()->set_width(612);
+    page.mutable_size()->set_height(792);
+    event.Clear();
+    *event.mutable_document() = std::move(document);
+    stream->Write(event);
+    event.Clear();
+    event.mutable_status()->set_pages_extracted(1);
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+// Formula enrichment reads each formula from a crop of the rendered page.
+// When the PDF cannot be opened for that render the formula still goes to
+// the enrich service, with its text alone, so the parse must say that the
+// crop was missing: one typed warning from gRParse itself, counting the
+// items it stands for. The parse is still OK.
+void verify_unary_parse_says_when_enrichment_crops_are_missing() {
+  // This backend holds no such document, so the crop session cannot open it.
+  grparse_test::ScopedPdfBackend pdf_backend;
+  FormulaPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<RoutableDigitalSource>();
+      });
+  grparse::CollectorTargets targets;
+  targets.pdf = inspector_server.target();
+  // A reachable peer is enough to turn the enrich leg on; this one does not
+  // serve it, which the leg reports and the parse survives.
+  targets.derender.target = inspector_server.target();
+  grparse::DocumentParserService parser_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&parser_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "enrichment crop test server failed to start");
+  auto client = pipestream::parse::v1::ParseService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  pipestream::parse::v1::ConvertSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("formula.pdf");
+  const std::string bytes = "%PDF-formula-crop-fixture";
+  source->set_base64_string(grparse::encode_base64(bytes.data(), bytes.size()));
+  request.mutable_request()->mutable_options()->set_do_formula_enrichment(true);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  require(status.ok(), "a missing crop must not fail the parse: " + status.error_message());
+  const auto& document = response.response().document().doc();
+  const auto missing =
+      std::ranges::find_if(document.warnings(), [](const docv1::CollectorWarning& warning) {
+        return warning.code() == docv1::WARNING_CODE_ENRICHMENT_CROP_MISSING;
+      });
+  require(missing != document.warnings().end(),
+          "the document says the formula was enriched without its crop");
+  require(missing->source().collector() == "grparse-cv",
+          "gRParse renders the crops, so the warning is its own");
+  require(missing->has_count() && missing->count() == 1,
+          "the one warning counts the one formula left without a crop");
+  require(!missing->has_page_no() && !missing->has_item_ref(),
+          "a document that never opened names no page and no item");
+}
+
 void verify_pdf_searchable_scan_takes_the_cv_path() {
   FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/false,
                              /*searchable_scan=*/true);
@@ -4989,7 +5633,7 @@ void verify_streaming_pdf_fast_path_projects_pages() {
 constexpr std::size_t kLargePictureImageBytes = 4U << 20U;
 constexpr int kLargePictureTexts = 2000;
 
-// A collector Document dominated by one picture: a 4 MiB data URI on its
+// A collector Document dominated by one picture: 4 MiB of image bytes on its
 // PictureItem.image beside 2,000 short texts. Nothing is placed on a page,
 // so the stream carries it as the collector-document event alone.
 docv1::Document large_picture_document() {
@@ -5011,8 +5655,7 @@ docv1::Document large_picture_document() {
   picture->mutable_parent()->set_ref("#/body");
   picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
   picture->mutable_image()->set_mimetype("image/png");
-  picture->mutable_image()->set_uri("data:image/png;base64," +
-                                    std::string(kLargePictureImageBytes, 'A'));
+  picture->mutable_image()->set_data(std::string(kLargePictureImageBytes, 'A'));
   document.mutable_body()->add_children()->set_ref("#/pictures/0");
   return document;
 }
@@ -5072,6 +5715,72 @@ class LargeDocumentInspector final : public pdfv1::PdfParseService::Service {
   bool written_ = false;
   bool released_ = false;
 };
+
+// A collector that still spells a picture's bytes as a base64 data: URI.
+class DataUriPictureInspector final : public pdfv1::PdfParseService::Service {
+ public:
+  grpc::Status ParsePdf(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream)
+      override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    pdfv1::ParsePdfResponse event;
+    event.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_TEXT_BASED);
+    event.mutable_info()->set_page_count(1);
+    stream->Write(event);
+    docv1::Document document;
+    document.mutable_body()->set_self_ref("#/body");
+    document.mutable_furniture()->set_self_ref("#/furniture");
+    // Body text, or the inspector's reading is not taken at all.
+    auto* text = document.add_texts()->mutable_text()->mutable_base();
+    text->set_self_ref("#/texts/0");
+    text->mutable_parent()->set_ref("#/body");
+    text->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+    text->set_text("A figure follows.");
+    document.mutable_body()->add_children()->set_ref("#/texts/0");
+    auto* picture = document.add_pictures();
+    picture->set_self_ref("#/pictures/0");
+    picture->mutable_parent()->set_ref("#/body");
+    picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
+    // "\x89PNG\x00\xff" in base64.
+    picture->mutable_image()->set_uri("data:image/png;base64,iVBORwD/");
+    document.mutable_body()->add_children()->set_ref("#/pictures/0");
+    event.Clear();
+    *event.mutable_document() = std::move(document);
+    stream->Write(event);
+    event.Clear();
+    event.mutable_status();
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+// The stream answers with held image bytes spelled one way, as the unary
+// surface does: a collector Document whose picture still carries a base64
+// data: URI goes out with the bytes in ImageRef.data and no URI.
+void verify_stream_holds_a_collectors_data_uri_image_as_bytes() {
+  DataUriPictureInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun run = run_stream_pdf(inspector_server.target());
+  require(run.status.ok(), "data URI picture stream failed: " + run.status.error_message());
+  int pictures = 0;
+  for (const auto& event : run.events) {
+    if (!event.has_collector_document()) continue;
+    for (const auto& picture : event.collector_document().document().pictures()) {
+      ++pictures;
+      require(picture.image().data() == std::string("\x89PNG\x00\xff", 6),
+              "the streamed picture holds the data URI's bytes in ImageRef.data, got " +
+                  std::to_string(picture.image().data().size()) + " bytes");
+      require(picture.image().uri().empty() && picture.image().mimetype() == "image/png",
+              "the data URI is gone and its media type rides beside the bytes, got uri '" +
+                  picture.image().uri() + "'");
+    }
+  }
+  require(pictures == 1, "the collector's picture reached the stream, got " +
+                             std::to_string(pictures));
+}
 
 // A collector Document moves into its collector-document event; it is not
 // copied. The peak resident set is reset once the coordinator holds the
@@ -5165,7 +5874,7 @@ void verify_collector_document_moves_into_its_event() {
       ++collector_documents;
       const auto& document = event.collector_document().document();
       texts = document.texts_size();
-      if (document.pictures_size() == 1) image_bytes = document.pictures(0).image().uri().size();
+      if (document.pictures_size() == 1) image_bytes = document.pictures(0).image().data().size();
     }
   }
   const grpc::Status status = stream->Finish();
@@ -5174,8 +5883,7 @@ void verify_collector_document_moves_into_its_event() {
   require(status.ok(), "large document stream failed: " + status.error_message());
   require(collector_documents == 1 && pages == 0 && complete,
           "a Document placed on no page streams as one collector-document event, then complete");
-  require(texts == kLargePictureTexts &&
-              image_bytes == kLargePictureImageBytes + std::string_view("data:image/png;base64,").size(),
+  require(texts == kLargePictureTexts && image_bytes == kLargePictureImageBytes,
           "the collector-document event carries the whole Document");
   require(transfer_observations.load() == 1, "the collector transfer was observed exactly once");
 #if defined(__SANITIZE_ADDRESS__)
@@ -5384,6 +6092,101 @@ void verify_streaming_pdf_fast_path_skips_previews_when_off() {
   require(pdf_backend.backend().render_calls() == 0, "nothing was rendered");
 }
 
+// The typed preview failures among `warnings`: what a caller that asked for
+// page images reads to learn which ones it did not get.
+std::vector<docv1::CollectorWarning> preview_failures(
+    const google::protobuf::RepeatedPtrField<docv1::CollectorWarning>& warnings) {
+  std::vector<docv1::CollectorWarning> failures;
+  for (const docv1::CollectorWarning& warning : warnings) {
+    if (warning.code() == docv1::WARNING_CODE_PAGE_PREVIEW_FAILED) failures.push_back(warning);
+  }
+  return failures;
+}
+
+// A unary parse that asked for page images and lost one says which: the
+// response is still OK, the pages that rendered keep their images, and the
+// document carries a typed warning naming the page that has none.
+void verify_unary_pdf_fast_path_names_the_page_without_a_preview() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_two_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().fail_renders_of_page(1);
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun run =
+      run_unary_pdf(inspector_server.target(), /*page_images=*/true, kTwoPagePdf);
+  require(run.status.ok(), "a lost preview must not fail the parse: " + run.status.error_message());
+  const auto& document = run.response.response().document().doc();
+  require(document.pages().at(1).has_image(), "the page that rendered carries its image");
+  require(!document.pages().at(2).has_image(), "the page that failed carries none");
+  const auto failures = preview_failures(document.warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning for the one missing page image");
+  require(failures.front().has_page_no() && failures.front().page_no() == 2,
+          "the warning names the page without an image");
+  require(failures.front().source().collector() == "pdf",
+          "the warning rides the leg whose document lost the image");
+  require(!failures.front().message().empty(), "the warning keeps words for a person");
+}
+
+// A unary parse whose document could not be opened for rendering at all is
+// told once, about the document, instead of once for every page.
+void verify_unary_pdf_fast_path_says_when_no_preview_could_be_rendered() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun run =
+      run_unary_pdf(inspector_server.target(), /*page_images=*/true, kTwoPagePdf);
+  require(run.status.ok(), "missing previews must not fail the parse: " +
+                               run.status.error_message());
+  const auto& document = run.response.response().document().doc();
+  require(!document.pages().at(1).has_image() && !document.pages().at(2).has_image(),
+          "no page carries an image");
+  const auto failures = preview_failures(document.warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning about the document");
+  require(!failures.front().has_page_no(), "a document that never opened names no page");
+}
+
+// An encrypted PDF the inspector read with the request's password gets its
+// page images rendered with the same password.
+void verify_unary_pdf_fast_path_renders_previews_of_an_encrypted_pdf() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_two_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().require_password(kTwoPagePdf, "open-sesame");
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun run = run_unary_pdf(inspector_server.target(), /*page_images=*/true,
+                                        kTwoPagePdf, "open-sesame");
+  require(run.status.ok(), "encrypted fast-path parse failed: " + run.status.error_message());
+  const auto& document = run.response.response().document().doc();
+  require(preview_failures(document.warnings()).empty(),
+          "the request's password opens the document for previews");
+  require(document.pages().at(1).has_image() && document.pages().at(2).has_image(),
+          "both pages of the encrypted document carry their images");
+}
+
+// The streamed fast path reports the same loss: the collector document that
+// follows the pages carries the typed warning for the page with no preview.
+void verify_streaming_pdf_fast_path_names_the_page_without_a_preview() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_two_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().fail_renders_of_page(1);
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun run =
+      run_stream_pdf(inspector_server.target(), /*capture_page_images=*/true, kTwoPagePdf);
+  require(run.status.ok(), "a lost preview must not fail the stream: " +
+                               run.status.error_message());
+  require(run.events.size() == 4, "two pages, the document, complete");
+  require(run.events.at(0).page().page_meta().has_image(), "page one streams with its preview");
+  require(!run.events.at(1).page().page_meta().has_image(), "page two streams without one");
+  const auto& collector_document = run.events.at(2).collector_document();
+  const auto failures = preview_failures(collector_document.typed_warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning for the one missing preview");
+  require(failures.front().has_page_no() && failures.front().page_no() == 2,
+          "the warning names the page without a preview");
+  require(collector_document.warnings_size() == collector_document.typed_warnings_size(),
+          "the typed warning has its words beside it");
+}
+
 // Serves the inspector's page-document contract for a three-page text
 // document: each page's markdown, then its slice of the fold, then the
 // whole fold and the trailer. After page one's slice it waits until the
@@ -5564,6 +6367,68 @@ void verify_streaming_pdf_hands_the_rest_to_the_cv_path() {
     require(complete.typed_warnings(index).source().collector() == "grparse-cv",
             "the CV path is the source of the complete event's warnings");
   }
+}
+
+const std::string kThreePagePdf = "%PDF-three-page-preview-fixture";
+
+void add_three_page_pdf(grparse_test::FakePdfBackend& backend) {
+  backend.add_document(kThreePagePdf,
+                       {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
+                        grparse_test::text_page({"Three"})});
+}
+
+// Pages that stream one by one as the inspector reads them each ask the
+// preview session for their own image; a page that gets none is named on
+// the collector document that follows the pages.
+void verify_streaming_pdf_page_by_page_names_the_page_without_a_preview() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_three_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().fail_renders_of_page(1);
+  SlicingPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun run = run_stream_pdf(
+      inspector_server.target(), /*capture_page_images=*/true, kThreePagePdf,
+      [&inspector](const pipestream::parse::v1::DocumentStreamEvent& event) {
+        if (event.has_page() && event.page().page_number() == 1) inspector.first_page_read();
+      });
+  require(run.status.ok(), "streamed fast path failed: " + run.status.error_message());
+  require(run.events.size() == 5, "three page events, the collector document, then complete");
+  require(run.events.at(0).page().page_meta().has_image() &&
+              !run.events.at(1).page().page_meta().has_image() &&
+              run.events.at(2).page().page_meta().has_image(),
+          "pages one and three stream with their previews, page two without");
+  const auto failures = preview_failures(run.events.at(3).collector_document().typed_warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning for the one missing preview");
+  require(failures.front().has_page_no() && failures.front().page_no() == 2,
+          "the warning names the page without a preview");
+}
+
+// When recognition takes the document over after a streamed run, the run's
+// pages are already on the wire and no collector document follows them: a
+// preview one of them lost is said on the complete event instead.
+void verify_streaming_pdf_handed_to_the_cv_path_keeps_the_preview_warning() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_three_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().fail_renders_of_page(0);
+  SlicingPdfInspector inspector(/*needs_ocr_page=*/2);
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun run = run_stream_pdf(
+      inspector_server.target(), /*capture_page_images=*/true, kThreePagePdf,
+      [&inspector](const pipestream::parse::v1::DocumentStreamEvent& event) {
+        if (event.has_page() && event.page().page_number() == 1) inspector.first_page_read();
+      });
+  require(run.status.ok(), "the handed-over stream failed: " + run.status.error_message());
+  require(run.events.size() == 4, "three page events then complete; got " +
+                                      std::to_string(run.events.size()));
+  require(!run.events.at(0).page().page_meta().has_image(),
+          "the streamed page whose render failed carries no preview");
+  const auto& complete = run.events.back().complete();
+  const auto failures = preview_failures(complete.typed_warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning for the one missing preview");
+  require(failures.front().has_page_no() && failures.front().page_no() == 1,
+          "the warning names the streamed page without a preview");
+  require(complete.typed_warnings_size() == complete.warnings_size(),
+          "every warning on the complete event keeps its words beside it");
 }
 
 // Streams a three-page text document page by page whose whole-document
@@ -6339,6 +7204,625 @@ void verify_streaming_pdf_mixed_recommendation_stays_on_named_pages() {
           "page three keeps its embedded layer");
 }
 
+// The steps DocumentComplete.omitted_steps names, in wire order.
+std::vector<pipestream::parse::v1::StreamOmittedStep> omitted_steps(
+    const pipestream::parse::v1::DocumentComplete& complete) {
+  std::vector<pipestream::parse::v1::StreamOmittedStep> steps;
+  for (const int step : complete.omitted_steps()) {
+    steps.push_back(static_cast<pipestream::parse::v1::StreamOmittedStep>(step));
+  }
+  return steps;
+}
+
+// What a client holds for a streamed PDF once the stream ends: the page
+// events folded, the complete event's heading levels applied, then every
+// repair event.
+docv1::Document rebuild_streamed_pdf(const StreamPdfRun& run, const std::string& label) {
+  require(!run.events.empty() && run.events.back().has_complete(),
+          label + ": the stream closes with the complete event");
+  grparse::PageFold fold;
+  for (const auto& event : run.events) {
+    if (event.has_page()) fold.fold(event.page());
+  }
+  const auto& complete = run.events.back().complete();
+  const std::map<std::string, int32_t> levels(complete.section_header_levels().begin(),
+                                              complete.section_header_levels().end());
+  docv1::Document rebuilt = fold.document();
+  grparse::apply_section_header_levels(levels, &rebuilt);
+  for (const auto& event : run.events) {
+    if (event.has_repair()) {
+      require(grparse::apply_repair_delta(event.repair(), &rebuilt),
+              label + ": the repair event applies to the fold");
+    }
+  }
+  return rebuilt;
+}
+
+// A Document's form subtree in one comparable string: every field region
+// and field item, and under each item the text its children name, so two
+// documents compare equal only when the fields, their keys and their values
+// agree.
+std::string form_subtree(const docv1::Document& document) {
+  const auto text_at = [&document](const std::string& ref) -> std::string {
+    constexpr std::string_view prefix = "#/texts/";
+    if (!ref.starts_with(prefix)) return ref;
+    const int index = std::atoi(ref.c_str() + prefix.size());
+    if (index < 0 || index >= document.texts_size()) return ref + " (no such text)";
+    return document.texts(index).ShortDebugString();
+  };
+  std::string out;
+  for (const auto& region : document.field_regions()) {
+    out += "region " + region.ShortDebugString() + "\n";
+  }
+  for (const auto& item : document.field_items()) {
+    out += "item " + item.ShortDebugString() + "\n";
+    for (const auto& child : item.children()) out += "  " + text_at(child.ref()) + "\n";
+  }
+  return out;
+}
+
+// One routed PDF through both surfaces: the inspector classifies it for the
+// CV path, and a PDF backend reads one AcroForm widget in it. What
+// ConvertSource puts on the Document beside the CV path's items (the
+// inspector's source metadata, the route's typed warning) must reach the
+// stream's reader as the same typed data on the complete event, and the
+// widget must reach it as the same field item, in the repair event that
+// brings the folded pages up to the whole document. Both routes are
+// covered: the one settled by the inspector's trailer, and the one the
+// info event settles while the inspector still reads.
+void verify_streamed_cv_route_carries_what_the_unary_route_does() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  grparse_test::FakePdfPage form_page = grparse_test::text_page({"Form"});
+  grparse_test::pdfv1::FormField field;
+  field.set_kind(grparse_test::pdfv1::FORM_FIELD_KIND_TEXT);
+  field.set_name("customer_name");
+  field.set_value("Jordan Example");
+  field.mutable_rect()->set_x0(300);
+  field.mutable_rect()->set_y0(300);
+  field.mutable_rect()->set_x1(450);
+  field.mutable_rect()->set_y1(320);
+  form_page.form_fields.push_back(field);
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {form_page, grparse_test::text_page({"Two"}), grparse_test::text_page({"Three"})});
+
+  for (const bool settled_on_info : {false, true}) {
+    const std::string route =
+        settled_on_info ? "route settled on the info event" : "route settled on the trailer";
+    FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+    // A recommendation that gives no reason covers the whole document, so
+    // the stream submits the CV run before the inspector's trailer.
+    if (settled_on_info) inspector.set_ocr_recommended(true);
+    PdfInspectorServer inspector_server(&inspector);
+    const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+    require(unary.status.ok(), route + ": unary parse failed: " + unary.status.error_message());
+    const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+    require(stream.status.ok(), route + ": stream failed: " + stream.status.error_message());
+    require_equal(stream.recognizer_calls, unary.recognizer_calls,
+                  route + ": both surfaces recognize the same pages");
+    require(!stream.events.empty() && stream.events.back().has_complete(),
+            route + ": the stream closes with the complete event");
+    for (const auto& event : stream.events) {
+      require(!event.has_collector_document(),
+              route + ": no collector document stands for the CV pages");
+    }
+    const docv1::Document& document = unary.response.response().document().doc();
+    const auto& complete = stream.events.back().complete();
+
+    require(document.source_meta().language() == "fr-FR",
+            route + ": the unary Document takes the inspector's source metadata");
+    require(complete.has_source_meta(),
+            route + ": the complete event carries the inspector's source metadata");
+    require_equal(complete.source_meta().ShortDebugString(),
+                  document.source_meta().ShortDebugString(),
+                  route + ": the stream's source metadata is the unary Document's");
+
+    require(std::ranges::any_of(document.warnings(),
+                                [](const docv1::CollectorWarning& warning) {
+                                  return warning.code() == docv1::WARNING_CODE_ROUTED_TO_CV;
+                                }),
+            route + ": the unary Document says the inspector routed it to the CV path");
+    require_equal(complete.typed_warnings_size(), document.warnings_size(),
+                  route + ": the complete event carries as many typed warnings as the unary "
+                          "Document");
+    require_equal(complete.warnings_size(), complete.typed_warnings_size(),
+                  route + ": the string list stays in step with the typed one");
+    for (int index = 0; index < document.warnings_size(); ++index) {
+      // The one field that differs by design is the source: the unary
+      // Document files a routed leg's warnings under the planned collector
+      // (pdf), the complete event files all of its warnings under the CV
+      // collector whose pages it closes.
+      docv1::CollectorWarning expected = document.warnings(index);
+      require_equal(expected.source().collector(), "pdf",
+                    route + ": the unary Document files the routed leg's warnings under pdf");
+      expected.mutable_source()->set_collector("grparse-cv");
+      require_equal(complete.typed_warnings(index).ShortDebugString(),
+                    expected.ShortDebugString(),
+                    route + ": typed warning " + std::to_string(index) +
+                        " is the unary Document's, code and message included");
+      require_equal(complete.warnings(index), document.warnings(index).message(),
+                    route + ": the string list carries the same message");
+    }
+
+    require_equal(document.field_items_size(), 1,
+                  route + ": the unary Document holds the AcroForm widget");
+    const docv1::Document streamed = rebuild_streamed_pdf(stream, route);
+    require_equal(streamed.field_items_size(), 1,
+                  route + ": the stream delivers the AcroForm widget as a field item");
+    require_equal(form_subtree(streamed), form_subtree(document),
+                  route + ": the streamed form subtree is the unary Document's");
+    require(std::ranges::any_of(streamed.body().children(),
+                                [&streamed](const docv1::RefItem& child) {
+                                  return child.ref() == streamed.field_regions(0).self_ref();
+                                }),
+            route + ": the field region sits in the streamed body");
+    require(omitted_steps(complete).empty(),
+            route + ": the stream ran the widget step, so it names no step it left out");
+
+    // A client that opts out of the repair event has nothing that could
+    // carry a field item, so for it the step is still named as left out.
+    const StreamPdfRun without_delta = run_stream_pdf(
+        inspector_server.target(), false, "%PDF-in-memory", {}, false, /*repair_delta=*/false);
+    require(without_delta.status.ok(),
+            route + ": stream without the repair event failed: " +
+                without_delta.status.error_message());
+    require(omitted_steps(without_delta.events.back().complete()) ==
+                std::vector{pipestream::parse::v1::STREAM_OMITTED_STEP_FORM_FIELDS},
+            route + ": without the repair event the widget step is named as left out");
+  }
+}
+
+// A PDF whose inspector is down is read by the CV path on both surfaces.
+// The unary Document says so with a typed warning. The stream must say it
+// too, in the same words, beside the failure entry it already carries: a
+// client that reads warnings to learn how a document was read does not
+// look in collector_failures.
+void verify_streamed_pdf_fallback_is_a_typed_warning() {
+  FailingPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "unary parse with a down inspector failed: " +
+                                 unary.status.error_message());
+  const auto& unary_warnings = unary.response.response().document().doc().warnings();
+  const auto fallback = [](const docv1::CollectorWarning& warning) {
+    return warning.code() == docv1::WARNING_CODE_COLLECTOR_FALLBACK;
+  };
+  const auto said = std::ranges::find_if(unary_warnings, fallback);
+  require(said != unary_warnings.end(), "the unary Document carries the typed fallback warning");
+
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "stream with a down inspector failed: " +
+                                  stream.status.error_message());
+  require(!stream.events.empty() && stream.events.back().has_complete(),
+          "the stream closes with the complete event");
+  const auto& complete = stream.events.back().complete();
+  require_equal(complete.collector_failures_size(), 1,
+                "the complete event still names the failed inspector");
+  const auto typed = std::ranges::find_if(complete.typed_warnings(), fallback);
+  require(typed != complete.typed_warnings().end(),
+          "the complete event carries the typed fallback warning");
+  require_equal(typed->message(), said->message(),
+                "the stream states the fallback in the unary Document's words");
+  require_equal(complete.warnings_size(), complete.typed_warnings_size(),
+                "the string list stays in step with the typed one");
+  require(std::ranges::find(complete.warnings(), said->message()) != complete.warnings().end(),
+          "the string list carries the same message");
+}
+
+// The stream starts the CV run on an info event that recommends OCR for
+// the whole document, before the inspector has finished. An inspector that
+// then fails is a failure entry, and it must be a typed warning too: the
+// pages were read without the inspector's result.
+void verify_inspector_failure_after_an_early_cv_start_is_a_typed_warning() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  inspector.set_ocr_recommended(true);
+  inspector.fail_after_info();
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "stream whose inspector died failed: " +
+                                  stream.status.error_message());
+  require(!stream.events.empty() && stream.events.back().has_complete(),
+          "the stream closes with the complete event");
+  const auto& complete = stream.events.back().complete();
+  require_equal(complete.collector_failures_size(), 1,
+                "the complete event names the failed inspector");
+  const auto typed = std::ranges::find_if(
+      complete.typed_warnings(), [](const docv1::CollectorWarning& warning) {
+        return warning.code() == docv1::WARNING_CODE_COLLECTOR_FALLBACK;
+      });
+  require(typed != complete.typed_warnings().end(),
+          "the complete event carries the typed fallback warning");
+  require(typed->message().contains("inspector died after its info event") &&
+              typed->message().contains("already reading the document"),
+          "it says what failed and that recognition had already started: " + typed->message());
+  require_equal(complete.warnings_size(), complete.typed_warnings_size(),
+                "the string list stays in step with the typed one");
+}
+
+// Document.claims is the unary merge's record of each collector's
+// document-level account, kept because the merge resolves between them.
+// The stream merges nothing, so it carries no claim list; what each claim
+// of a CV-read PDF holds is on the complete event under the same
+// attribution: the service's own origin, and the inspector's source
+// metadata with every field naming the collector the claim names.
+void verify_stream_carries_what_the_unary_claims_hold() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "unary parse failed: " + unary.status.error_message());
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "stream failed: " + stream.status.error_message());
+  require(!stream.events.empty() && stream.events.back().has_complete(),
+          "the stream closes with the complete event");
+  const docv1::Document& document = unary.response.response().document().doc();
+  const auto& complete = stream.events.back().complete();
+
+  int source_meta_claims = 0;
+  int origin_claims = 0;
+  for (const docv1::CollectorClaim& claim : document.claims()) {
+    const std::string who = claim.source().collector();
+    require(claim.page_styles_size() == 0 && !claim.has_email() && !claim.has_media(),
+            "a CV-read PDF's claims hold an origin or source metadata only: " + who);
+    if (claim.has_source_meta()) {
+      ++source_meta_claims;
+      docv1::DocumentMeta streamed = complete.source_meta();
+      require(streamed.field_sources_size() > 0,
+              "the stream attributes the source metadata field by field");
+      for (const docv1::FieldSource& field : streamed.field_sources()) {
+        require_equal(field.source().collector(), who,
+                      "source_meta." + field.field() + " names the collector the claim names");
+      }
+      streamed.clear_field_sources();
+      require_equal(streamed.ShortDebugString(), claim.source_meta().ShortDebugString(),
+                    "the complete event's source metadata is the claim's account");
+    }
+    if (claim.has_origin()) {
+      ++origin_claims;
+      require_equal(who, std::string("grparse"), "the only origin claim is the service's own");
+      require_equal(complete.origin().filename(), claim.origin().filename(),
+                    "the complete event's origin names the claim's file");
+      require(complete.origin().binary_hash() == claim.origin().binary_hash(),
+              "the complete event's origin carries the claim's content hash");
+    }
+  }
+  require_equal(source_meta_claims, 1, "the unary Document holds the inspector's one claim");
+  require_equal(origin_claims, 1, "the unary Document holds the service's one claim");
+}
+
+// The inspector's fast path: the PDF's collector Document carries the form
+// subtree ConvertSource builds, and a client that folds the pages gets the
+// same from the repair event.
+void verify_streamed_fast_path_carries_the_form_fields() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  grparse_test::FakePdfPage form_page = grparse_test::text_page({"Form"});
+  grparse_test::pdfv1::FormField field;
+  field.set_kind(grparse_test::pdfv1::FORM_FIELD_KIND_TEXT);
+  field.set_name("customer_name");
+  field.set_value("Jordan Example");
+  field.mutable_rect()->set_x0(300);
+  field.mutable_rect()->set_y0(300);
+  field.mutable_rect()->set_x1(450);
+  field.mutable_rect()->set_y1(320);
+  form_page.form_fields.push_back(field);
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {form_page, grparse_test::text_page({"Two"}), grparse_test::text_page({"Three"})});
+
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "fast path: unary parse failed: " + unary.status.error_message());
+  const docv1::Document& document = unary.response.response().document().doc();
+  require_equal(document.field_items_size(), 1,
+                "fast path: the unary Document holds the AcroForm widget");
+
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "fast path: stream failed: " + stream.status.error_message());
+  const docv1::Document* whole = nullptr;
+  for (const auto& event : stream.events) {
+    if (event.has_collector_document()) whole = &event.collector_document().document();
+  }
+  require(whole != nullptr, "fast path: the text PDF's collector Document streams");
+  require_equal(form_subtree(*whole), form_subtree(document),
+                "fast path: the collector Document's form subtree is the unary Document's");
+  const docv1::Document streamed = rebuild_streamed_pdf(stream, "fast path");
+  require_equal(form_subtree(streamed), form_subtree(document),
+                "fast path: the folded pages and the repair event rebuild the same form subtree");
+  require(omitted_steps(stream.events.back().complete()).empty(),
+          "fast path: the stream ran the widget step");
+
+  // Slimmed, the collector Document leaves the form subtree to the repair
+  // event with everything else the events rebuild.
+  const StreamPdfRun slim = run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory",
+                                           {}, /*slim_collector_documents=*/true);
+  require(slim.status.ok(), "fast path, slim: stream failed: " + slim.status.error_message());
+  require_equal(form_subtree(rebuild_streamed_pdf(slim, "fast path, slim")),
+                form_subtree(document),
+                "fast path, slim: the events alone rebuild the form subtree");
+}
+
+// A small real PNG: the pixels of the chart the enrichment tests send.
+std::string chart_png() {
+  std::vector<unsigned char> png;
+  require(cv::imencode(".png", cv::Mat(8, 8, CV_8UC3, cv::Scalar(40, 90, 200)), png),
+          "the chart fixture encodes");
+  return std::string(png.begin(), png.end());
+}
+
+// The enrichment peer: answers every picture it is sent with one chart
+// table, and counts its calls.
+class ChartTableEnrichService final : public ai::pipestream::enrich::v1::EnrichService::Service {
+ public:
+  grpc::Status EnrichDocument(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::enrich::v1::EnrichDocumentResponse,
+                               ai::pipestream::enrich::v1::EnrichDocumentRequest>* stream)
+      override {
+    calls_.fetch_add(1);
+    std::vector<std::string> refs;
+    ai::pipestream::enrich::v1::EnrichDocumentRequest request;
+    while (stream->Read(&request)) {
+      if (request.has_image()) refs.push_back(request.image().self_ref());
+    }
+    ai::pipestream::enrich::v1::EnrichDocumentResponse event;
+    event.mutable_started()->set_chart_extractions(static_cast<uint32_t>(refs.size()));
+    stream->Write(event);
+    for (const std::string& ref : refs) {
+      event.Clear();
+      auto* annotation = event.mutable_annotation();
+      annotation->set_self_ref(ref);
+      annotation->set_model("chart-vlm");
+      auto* chart = annotation->mutable_chart_table();
+      chart->set_title("Revenue by region");
+      const char* texts[2][2] = {{"Region", "Q1"}, {"North", "120"}};
+      for (int row = 0; row < 2; ++row) {
+        for (int column = 0; column < 2; ++column) {
+          auto* cell = chart->mutable_table()->add_table_cells();
+          cell->set_start_row_offset_idx(row);
+          cell->set_end_row_offset_idx(row + 1);
+          cell->set_start_col_offset_idx(column);
+          cell->set_end_col_offset_idx(column + 1);
+          cell->set_row_span(1);
+          cell->set_col_span(1);
+          cell->set_text(texts[row][column]);
+          if (row == 0) cell->set_column_header(true);
+        }
+      }
+      stream->Write(event);
+    }
+    event.Clear();
+    event.mutable_complete()->set_succeeded(static_cast<uint32_t>(refs.size()));
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+
+  int calls() const { return calls_.load(); }
+
+ private:
+  std::atomic<int> calls_{0};
+};
+
+class EnrichServer {
+ public:
+  explicit EnrichServer(grpc::Service* service) {
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port_);
+    builder.RegisterService(service);
+    server_ = builder.BuildAndStart();
+    if (!server_ || port_ == 0) throw std::runtime_error("fake enrichment peer failed to start");
+  }
+  ~EnrichServer() {
+    if (server_) server_->Shutdown();
+  }
+  std::string target() const { return "127.0.0.1:" + std::to_string(port_); }
+
+ private:
+  int port_ = 0;
+  std::unique_ptr<grpc::Server> server_;
+};
+
+// The one picture of `document` the enrichment leg gave a chart table, as a
+// comparable string of what the leg adds (the meta table and the wire
+// annotations); empty when no picture has one.
+std::string derendered_chart(const docv1::Document& document) {
+  for (const auto& picture : document.pictures()) {
+    if (!picture.meta().has_tabular_chart()) continue;
+    std::string out = "meta " + picture.meta().tabular_chart().ShortDebugString();
+    for (const auto& annotation : picture.annotations()) {
+      if (annotation.has_tabular_chart()) {
+        out += "\nannotation " + annotation.tabular_chart().ShortDebugString();
+      }
+    }
+    return out;
+  }
+  return {};
+}
+
+// The enrichment leg on the inspector's fast path: the chart table
+// ConvertSource folds into the picture is in the stream's collector
+// Document, and a client folding the pages gets it from the repair event.
+void verify_streamed_fast_path_runs_the_enrichment_leg() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  inspector.set_chart_picture(chart_png());
+  PdfInspectorServer inspector_server(&inspector);
+  ChartTableEnrichService enrich;
+  EnrichServer enrich_server(&enrich);
+
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                          enrich_server.target());
+  require(unary.status.ok(), "enriched unary parse failed: " + unary.status.error_message());
+  const std::string expected = derendered_chart(unary.response.response().document().doc());
+  require(!expected.empty() && enrich.calls() == 1,
+          "the unary Document's chart carries the table the enrichment peer answered");
+
+  const StreamPdfRun stream =
+      run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                     std::nullopt, enrich_server.target());
+  require(stream.status.ok(), "enriched stream failed: " + stream.status.error_message());
+  require_equal(enrich.calls(), 2, "the stream dials the enrichment peer once, as unary does");
+  const docv1::Document* whole = nullptr;
+  for (const auto& event : stream.events) {
+    if (event.has_collector_document()) whole = &event.collector_document().document();
+  }
+  require(whole != nullptr, "the text PDF's collector Document streams");
+  require_equal(derendered_chart(*whole), expected,
+                "the collector Document's chart carries the unary Document's table");
+  require_equal(derendered_chart(rebuild_streamed_pdf(stream, "enriched fast path")), expected,
+                "the folded pages and the repair event rebuild the chart with its table");
+  require(omitted_steps(stream.events.back().complete()).empty(),
+          "the stream ran the enrichment leg, so it names no step it left out");
+}
+
+// The enrichment leg on the CV route: the pages streamed before anything
+// whole-document ran, so the chart's table reaches the client in the
+// repair event, and it is the table ConvertSource folds in.
+void verify_streamed_cv_route_runs_the_enrichment_leg() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  PdfInspectorServer inspector_server(&inspector);
+  ChartTableEnrichService enrich;
+  EnrichServer enrich_server(&enrich);
+
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                          enrich_server.target(), true);
+  require(unary.status.ok(), "enriched unary CV parse failed: " + unary.status.error_message());
+  const std::string expected = derendered_chart(unary.response.response().document().doc());
+  require(!expected.empty() && enrich.calls() == 1,
+          "the unary Document's recognized chart carries the enrichment peer's table");
+
+  const StreamPdfRun stream =
+      run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                     std::nullopt, enrich_server.target(), true);
+  require(stream.status.ok(), "enriched CV stream failed: " + stream.status.error_message());
+  require_equal(enrich.calls(), 2, "the CV stream dials the enrichment peer once");
+  bool chart_streamed_bare = false;
+  for (const auto& event : stream.events) {
+    if (!event.has_page()) continue;
+    for (const auto& picture : event.page().pictures()) {
+      chart_streamed_bare = chart_streamed_bare || !picture.meta().has_tabular_chart();
+    }
+  }
+  require(chart_streamed_bare, "the chart's page went out before the enrichment leg ran");
+  require_equal(derendered_chart(rebuild_streamed_pdf(stream, "enriched CV route")), expected,
+                "the repair event brings the chart the table the unary Document has");
+  require(omitted_steps(stream.events.back().complete()).empty(),
+          "the CV stream ran the enrichment leg");
+
+  // No repair event, no way to deliver the table: the leg is not run for
+  // nobody, and the complete event says the step was left out.
+  const StreamPdfRun without_delta =
+      run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                     /*repair_delta=*/false, enrich_server.target(), true);
+  require(without_delta.status.ok(),
+          "CV stream without the repair event failed: " + without_delta.status.error_message());
+  require_equal(enrich.calls(), 2, "a stream that cannot deliver the table does not ask for it");
+  require(omitted_steps(without_delta.events.back().complete()) ==
+              std::vector{pipestream::parse::v1::STREAM_OMITTED_STEP_ENRICHMENT},
+          "without the repair event the enrichment leg is named as left out");
+}
+
+// An enrichment leg that fails is said, in the words and with the code the
+// unary Document carries, on the complete event: the step ran, so it is not
+// named as left out, and its failure does not pass for a chart without data.
+void verify_streamed_enrichment_failure_is_stated() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  PdfInspectorServer inspector_server(&inspector);
+  const std::string nobody = "127.0.0.1:1";
+
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                          nobody, true);
+  require(unary.status.ok(), "unary parse with a dead enrichment peer failed: " +
+                                 unary.status.error_message());
+  std::vector<std::string> expected;
+  for (const auto& warning : unary.response.response().document().doc().warnings()) {
+    if (warning.message().starts_with("document enrich")) {
+      expected.push_back(warning.ShortDebugString());
+    }
+  }
+  require(!expected.empty(), "the unary Document says the enrichment leg failed");
+
+  const StreamPdfRun stream =
+      run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                     std::nullopt, nobody, true);
+  require(stream.status.ok(), "stream with a dead enrichment peer failed: " +
+                                  stream.status.error_message());
+  const auto& complete = stream.events.back().complete();
+  std::vector<std::string> said;
+  for (const auto& warning : complete.typed_warnings()) {
+    if (warning.message().starts_with("document enrich")) {
+      docv1::CollectorWarning as_unary = warning;
+      // The complete event files its warnings under the CV collector, as
+      // the unary Document files this leg's.
+      said.push_back(as_unary.ShortDebugString());
+    }
+  }
+  require(said == expected,
+          "the complete event states the failed enrichment leg as the unary Document does, "
+          "got " + std::to_string(said.size()) + " statements for " +
+              std::to_string(expected.size()));
+  require(derendered_chart(rebuild_streamed_pdf(stream, "failed enrichment")).empty(),
+          "a failed leg leaves the chart without a table");
+  require(omitted_steps(complete).empty(), "a leg that ran and failed is not named as left out");
+}
+
+// omitted_steps names a step ConvertSource would have run for the same
+// document on the same deployment only when the stream did not run it:
+// nothing when neither a PDF backend nor the enrichment peer is configured,
+// nothing when the stream ran both (whatever they found), and each step
+// when the stream had no event to deliver it on.
+void verify_stream_names_the_unary_steps_it_does_not_run() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  PdfInspectorServer inspector_server(&inspector);
+  {
+    const StreamPdfRun run = run_stream_pdf(inspector_server.target());
+    require(run.status.ok(), "plain stream failed: " + run.status.error_message());
+    require(run.events.back().complete().omitted_steps_size() == 0,
+            "a deployment with neither peer has no step for the stream to leave out");
+  }
+  {
+    // The Document has no picture to send, so the leg runs and dials nobody.
+    const StreamPdfRun run =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                       std::nullopt, "127.0.0.1:1");
+    require(run.status.ok(), "enrich-configured stream failed: " + run.status.error_message());
+    require(omitted_steps(run.events.back().complete()).empty(),
+            "with the enrichment peer configured the stream runs the leg and names nothing");
+  }
+  {
+    grparse_test::ScopedPdfBackend pdf_backend;
+    const StreamPdfRun run =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                       std::nullopt, "127.0.0.1:1");
+    require(run.status.ok(), "fully configured stream failed: " + run.status.error_message());
+    require(run.events.front().has_collector_document(),
+            "the text PDF takes the inspector's fast path");
+    // The backend was asked for the widgets (it holds no such document, and
+    // the complete event says the form could not be read), and the
+    // enrichment leg ran over a Document with nothing to send.
+    const auto& complete = run.events.back().complete();
+    require(omitted_steps(complete).empty(), "a fast-path PDF had both steps run");
+    require(std::ranges::any_of(complete.typed_warnings(),
+                                [](const docv1::CollectorWarning& warning) {
+                                  return warning.code() ==
+                                         docv1::WARNING_CODE_FORM_FIELDS_UNREADABLE;
+                                }),
+            "a widget read that failed is said on the complete event, typed");
+  }
+  {
+    // Slimmed and without the repair event, nothing on the stream carries
+    // an item the steps would change, so neither runs and both are named.
+    grparse_test::ScopedPdfBackend pdf_backend;
+    const StreamPdfRun run =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                       /*slim_collector_documents=*/true, /*repair_delta=*/false, "127.0.0.1:1");
+    require(run.status.ok(), "slim stream without the repair event failed: " +
+                                 run.status.error_message());
+    require(omitted_steps(run.events.back().complete()) ==
+                std::vector{pipestream::parse::v1::STREAM_OMITTED_STEP_FORM_FIELDS,
+                            pipestream::parse::v1::STREAM_OMITTED_STEP_ENRICHMENT},
+            "a stream with no event to deliver them on names both steps");
+  }
+}
+
 // One real parse through the chunking RPCs: the same source ConvertSource
 // takes, chunked instead of exported.
 void verify_hierarchical_chunk_rpc_carries_digest_and_offsets(TestServer* server) {
@@ -6374,10 +7858,9 @@ void verify_hierarchical_chunk_rpc_carries_digest_and_offsets(TestServer* server
             "the chunk span is the parse's own offset entry");
     require(chunk.page_numbers_size() == 1 && chunk.page_numbers(0) == index + 1,
             "the chunk carries the page it came from");
-    require(chunk.metadata().empty() &&
-                chunk.typed_metadata().at("text_source").string_value() == "ocr" &&
+    require(chunk.typed_metadata().at("text_source").string_value() == "ocr" &&
                 chunk.text_source() == ai::pipestream::parse::v1::CHUNK_TEXT_SOURCE_OCR,
-            "the recognized-text source rides typed, never as string metadata");
+            "the recognized-text source rides typed");
     const std::string producer =
         std::string("grparse-") + GRPARSE_VERSION + "-" + GRPARSE_ORT_PACKAGE_NAME;
     require(chunk.producer() == producer, "every chunk names the build that produced it");
@@ -6388,12 +7871,17 @@ void verify_hierarchical_chunk_rpc_carries_digest_and_offsets(TestServer* server
   require(response.response().documents().empty(),
           "the converted document rides along only when it is asked for");
   require(response.response().processing_time() >= 0.0, "processing time is reported");
-  const auto& info = response.response().chunking_info();
-  require(info.contains("chunker") && info.at("chunker").string_value() == "hierarchical",
-          "chunking_info names the hierarchical chunker");
-  require(info.contains("use_markdown_tables") &&
-              !info.at("use_markdown_tables").bool_value(),
-          "chunking_info carries use_markdown_tables");
+  // The chunker and the options it ran with, typed, every default filled
+  // in, so a reader never looks a key up in a bag.
+  require(response.response().has_chunker_settings() &&
+              response.response().chunker_settings().has_hierarchical(),
+          "the response names the hierarchical chunker in a typed field");
+  const auto& ran_with = response.response().chunker_settings().hierarchical();
+  require(!ran_with.use_markdown_tables() && !ran_with.include_raw_text(),
+          "the typed settings carry the request's own choices");
+  require(ran_with.has_use_markdown_images() && !ran_with.use_markdown_images() &&
+              ran_with.image_placeholder() == "![IMAGE]",
+          "and state the defaults the request left unset");
 }
 
 void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server) {
@@ -6428,15 +7916,17 @@ void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server) {
               identity.settings_digest().size() == 64 && !identity.build().empty(),
           "the document names the build, settings and options that produced it");
   require(chunk.chunk_key().size() == 64, "the hybrid chunk carries its storage key");
-  const auto& info = response.response().chunking_info();
-  require(info.contains("chunker") && info.at("chunker").string_value() == "hybrid",
-          "chunking_info names the hybrid chunker");
-  require(info.contains("max_tokens") && info.at("max_tokens").int_value() == 8,
-          "chunking_info carries the request budget");
-  require(info.contains("merge_peers") && info.at("merge_peers").bool_value(),
-          "chunking_info defaults merge_peers to true");
-  require(info.contains("tokenizer") && info.at("tokenizer").string_value() == "wordish/1",
-          "chunking_info defaults the tokenizer to wordish/1");
+  require(response.response().chunker_settings().has_hybrid(),
+          "the response names the hybrid chunker in a typed field");
+  const auto& ran_with = response.response().chunker_settings().hybrid();
+  require(ran_with.max_tokens() == 8, "the typed settings carry the request budget");
+  require(ran_with.has_merge_peers() && ran_with.merge_peers() &&
+              ran_with.tokenizer() == "wordish/1" &&
+              ran_with.has_use_markdown_images() && !ran_with.use_markdown_images() &&
+              ran_with.image_placeholder() == "![IMAGE]",
+          "and state the defaults the request left unset");
+  require(!ran_with.has_tokenizer_path(),
+          "a tokenizer path nobody set is not invented");
 
   pipestream::parse::v1::ChunkHybridSourceRequest without_budget;
   *without_budget.mutable_request()->add_sources() = request.request().sources(0);
@@ -6480,6 +7970,32 @@ StreamedChunks read_stream_chunks(TestServer* server,
   return streamed;
 }
 
+// The two retired bags are off the wire, not merely unwritten: a chunk has
+// no string `metadata` map and a chunk response no `chunking_info` map. A
+// reader takes typed_metadata and chunker_settings, and neither number nor
+// name can come back meaning something else.
+void verify_the_retired_chunk_maps_are_off_the_wire() {
+  struct Retired {
+    const google::protobuf::Descriptor* message;
+    int number;
+    const char* name;
+  };
+  const Retired retired[] = {
+      {pipestream::parse::v1::Chunk::descriptor(), 10, "metadata"},
+      {pipestream::parse::v1::ChunkDocumentResponse::descriptor(), 4, "chunking_info"},
+      {pipestream::parse::v1::StreamChunksSummary::descriptor(), 4, "chunking_info"},
+  };
+  for (const Retired& field : retired) {
+    const std::string where = std::string(field.message->name()) + "." + field.name;
+    require(field.message->FindFieldByNumber(field.number) == nullptr &&
+                field.message->FindFieldByName(field.name) == nullptr,
+            where + " is no longer a field");
+    require(field.message->IsReservedNumber(field.number) &&
+                field.message->IsReservedName(field.name),
+            where + ": its number and name are reserved");
+  }
+}
+
 // The streamed chunker sends exactly the unary chunks, one per message in
 // order, then one summary; a refused request sends nothing.
 void verify_stream_chunks_matches_the_unary_chunkers(TestServer* server) {
@@ -6511,8 +8027,10 @@ void verify_stream_chunks_matches_the_unary_chunkers(TestServer* server) {
   require(summary.summary().chunk_count() == chunks.size(), "the summary counts the chunks");
   require(summary.summary().documents().empty(),
           "the converted document rides along only when it is asked for");
-  require(summary.summary().chunking_info().at("chunker").string_value() == "hierarchical",
-          "the summary carries chunking_info");
+  require(summary.summary().chunker_settings().has_hierarchical() &&
+              summary.summary().chunker_settings().hierarchical().image_placeholder() ==
+                  "![IMAGE]",
+          "the summary carries the typed chunker settings");
 
   pipestream::parse::v1::StreamChunksRequest hybrid;
   *hybrid.mutable_hybrid()->add_sources() = unary.request().sources(0);
@@ -6715,6 +8233,163 @@ void verify_vlm_pipeline_document_carries_the_parse_identity() {
           "the VLM document's chunk carries its producer and storage key");
 }
 
+// Answers the page it is sent with a page Document whose table grid the peer
+// dropped at a cap, then closes with a trailer that counts one page document
+// more than it sent.
+class LossyVlmConvertService final
+    : public ai::pipestream::vlm::v1::VlmConvertService::Service {
+ public:
+  grpc::Status ConvertPages(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::vlm::v1::ConvertPagesResponse,
+                               ai::pipestream::vlm::v1::ConvertPagesRequest>* stream) override {
+    ai::pipestream::vlm::v1::ConvertPagesRequest request;
+    while (stream->Read(&request)) {
+    }
+    ai::pipestream::vlm::v1::ConvertPagesResponse event;
+    auto* page = event.mutable_page_document();
+    page->set_page_no(1);
+    auto* text = page->mutable_document()->add_texts()->mutable_text();
+    text->mutable_base()->set_self_ref("#/texts/0");
+    text->mutable_base()->set_text("vlm page");
+    (*page->mutable_document()->mutable_pages())[1].set_page_no(1);
+    auto* warning = page->add_warnings();
+    warning->set_code(ai::pipestream::vlm::v1::PAGE_WARNING_CODE_TABLE_GRID_OMITTED);
+    warning->set_message("grid above the cell budget");
+    stream->Write(event);
+    ai::pipestream::vlm::v1::ConvertPagesResponse done;
+    done.mutable_complete()->set_pages_started(1);
+    done.mutable_complete()->set_pages_ok(2);
+    stream->Write(done);
+    return grpc::Status::OK;
+  }
+};
+
+// What the VLM leg lost reaches the caller typed: the peer's page warning
+// and the leg's own trailer check arrive on Document.warnings with their
+// code, their page and the collector's name, not as words alone.
+void verify_vlm_pipeline_losses_reach_the_caller_typed() {
+  LossyVlmConvertService vlm;
+  grpc::ServerBuilder vlm_builder;
+  int vlm_port = 0;
+  vlm_builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &vlm_port);
+  vlm_builder.RegisterService(&vlm);
+  auto vlm_server = vlm_builder.BuildAndStart();
+  require(vlm_server && vlm_port != 0, "fake VLM convert peer failed to start");
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<FakeSource>();
+                                   });
+  grparse::CollectorTargets targets;
+  targets.vlm.target = "127.0.0.1:" + std::to_string(vlm_port);
+  grparse::DocumentParserService parser_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&parser_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "VLM pipeline test server failed to start");
+  auto client = pipestream::parse::v1::ParseService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  pipestream::parse::v1::ConvertSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("page.png");
+  // A 1x1 PNG: the VLM leg renders the image itself.
+  source->set_base64_string(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+  request.mutable_request()->mutable_options()->set_pipeline(
+      pipestream::parse::v1::PROCESSING_PIPELINE_VLM);
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  vlm_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  vlm_server->Wait();
+  require(status.ok(), "VLM pipeline conversion failed: " + status.error_message());
+
+  const docv1::CollectorWarning* grid = nullptr;
+  const docv1::CollectorWarning* counts = nullptr;
+  for (const auto& warning : response.response().document().doc().warnings()) {
+    if (warning.code() == docv1::WARNING_CODE_TABLE_GRID_OMITTED) grid = &warning;
+    if (warning.code() == docv1::WARNING_CODE_COLLECTOR_COUNT_MISMATCH) counts = &warning;
+  }
+  require(grid != nullptr && grid->source().collector() == "vlm-convert" &&
+              grid->has_page_no() && grid->page_no() == 1 && !grid->message().empty(),
+          "the peer's page warning arrives with its code and page");
+  require(counts != nullptr && counts->source().collector() == "vlm-convert" &&
+              !counts->has_page_no() && !counts->message().empty(),
+          "a trailer that miscounts the stream arrives as a typed count mismatch");
+}
+
+// The offset table is derived from the final Document, so a VLM-pipeline
+// conversion has one like every other path: ConvertSource returns its rows,
+// and the chunker, which reads the same table, gives each chunk its span.
+void verify_vlm_pipeline_response_carries_text_offsets() {
+  OneTextVlmConvertService vlm;
+  grpc::ServerBuilder vlm_builder;
+  int vlm_port = 0;
+  vlm_builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &vlm_port);
+  vlm_builder.RegisterService(&vlm);
+  auto vlm_server = vlm_builder.BuildAndStart();
+  require(vlm_server && vlm_port != 0, "fake VLM convert peer failed to start");
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<FakeSource>();
+                                   });
+  grparse::CollectorTargets targets;
+  targets.vlm.target = "127.0.0.1:" + std::to_string(vlm_port);
+  grparse::DocumentParserService parser_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&parser_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "VLM pipeline test server failed to start");
+  auto client = pipestream::parse::v1::ParseService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  pipestream::parse::v1::ConvertSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("page.png");
+  // A 1x1 PNG: the VLM leg renders the image itself.
+  source->set_base64_string(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+  auto* options = request.mutable_request()->mutable_options();
+  options->set_pipeline(pipestream::parse::v1::PROCESSING_PIPELINE_VLM);
+  options->add_to_formats(pipestream::parse::v1::OUTPUT_FORMAT_CHUNKS);
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  vlm_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  vlm_server->Wait();
+  require(status.ok(), "VLM pipeline conversion failed: " + status.error_message());
+  const auto& converted = response.response();
+  require_equal(converted.text_offsets_size(), 1,
+                "a VLM-pipeline response carries one offset row per text item");
+  const auto& row = converted.text_offsets(0);
+  require(row.self_ref() == "#/texts/0" && row.utf_start() == 0 &&
+              row.utf_end() == std::string_view("vlm page").size(),
+          "the row spans the VLM page's text: " + row.ShortDebugString());
+  require_equal(converted.chunks_size(), 1, "the VLM document chunks into its one text");
+  const auto& chunk = converted.chunks(0);
+  require(chunk.has_start_offset() && chunk.has_end_offset() && chunk.start_offset() == 0 &&
+              chunk.end_offset() == static_cast<std::int64_t>(row.utf_end()),
+          "the VLM document's chunk carries its span in the offset stream: " +
+              chunk.ShortDebugString());
+}
+
 // These RPC tests exercise orchestration, not model quality. Native model
 // acceptance is a separate gate against the packaged artifacts.
 class RecordingEmbedder final : public grparse::EmbeddingEngine {
@@ -6890,6 +8565,289 @@ void verify_disabled_embeddings_on_every_chunk_rpc(TestServer* server) {
               hybrid_watch->Finish().error_code() == grpc::StatusCode::FAILED_PRECONDITION,
           "watch hybrid refuses disabled embeddings");
   require(server->recognizer_calls() == parses, "no refused task parsed anything");
+}
+
+// ---------------------------------------------------------------------------
+// A model pass the deployment runs without (#410). Two pages that each hold
+// a paragraph, a table and a picture, so a warning raised per page would
+// arrive twice. Pixel (0, 0) of each raster is its page number.
+
+constexpr int kPassPages = 2;
+
+class PassSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return kPassPages; }
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(kSyntheticHeight, kSyntheticWidth, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+};
+
+class PassRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    const std::string page = std::to_string(image.at<unsigned char>(0, 0));
+    const auto line = [](std::string text, int left, int top, int right, int bottom) {
+      return grparse::OcrLine{
+          std::move(text), {{left, top}, {right, top}, {right, bottom}, {left, bottom}}, 0.9F};
+    };
+    return {kSyntheticWidth, kSyntheticHeight,
+            {line("Findings on page " + page, 40, 100, 400, 120),
+             line("Metric " + page, 40, 300, 240, 320), line("Value " + page, 320, 300, 520, 320),
+             line("Total " + page, 40, 360, 240, 380), line("Sum " + page, 320, 360, 520, 380)}};
+  }
+};
+
+class PassDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    std::vector<grparse::LayoutRegion> regions = {{"text", 0.9F, 36, 96, 564, 124}};
+    if (floats.load()) {
+      regions.push_back({"table", 0.9F, 36, 296, 564, 384});
+      regions.push_back({"picture", 0.9F, 36, 500, 300, 700});
+    }
+    return regions;
+  }
+  // False leaves the pages with their paragraph alone: nothing for the
+  // table or the figure pass to have worked on.
+  std::atomic<bool> floats{true};
+};
+
+class PassStructurer final : public grparse::TableStructurer {
+ public:
+  grparse::TableStructure recognize(const cv::Mat&) override {
+    grparse::TableStructure structure;
+    structure.rows = 1;
+    structure.cols = 1;
+    structure.cells = {grparse::StructuredCell{0, 0, 1, 1, false, 0, 0, 2, 2}};
+    return structure;
+  }
+};
+
+class PassClassifier final : public grparse::FigureClassifierBase {
+ public:
+  std::vector<grparse::FigureClass> classify(const cv::Mat&) override {
+    return {{"bar_chart", 0.9F}, {"other", 0.1F}};
+  }
+};
+
+// TestServer's shape with only the model passes the caller names installed,
+// which is how GRPARSE_LAYOUT, GRPARSE_TABLE_STRUCTURE and
+// GRPARSE_FIGURE_CLASSES=off leave a deployment's scheduler.
+class PassServer final {
+ public:
+  PassServer(bool layout, bool table_structure, bool figure_classes)
+      : scheduler_(recognizer_, {2, 3, 2, 3, 2, 2, 2},
+                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                     return std::make_shared<PassSource>();
+                   },
+                   layout ? &detector_ : nullptr, table_structure ? &structurer_ : nullptr,
+                   figure_classes ? &classifier_ : nullptr),
+        parser_service_(scheduler_,
+                        std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{})),
+        streaming_service_(scheduler_,
+                           std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{})) {
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port_);
+    builder.RegisterService(&parser_service_);
+    builder.RegisterService(&streaming_service_);
+    server_ = builder.BuildAndStart();
+    if (!server_ || port_ == 0) throw std::runtime_error("pass server failed to start");
+  }
+
+  ~PassServer() {
+    server_->Shutdown(std::chrono::system_clock::now() + 2s);
+    server_->Wait();
+  }
+
+  std::unique_ptr<pipestream::parse::v1::ParseStreamingService::Stub> stub() const {
+    return pipestream::parse::v1::ParseStreamingService::NewStub(
+        grpc::CreateChannel("127.0.0.1:" + std::to_string(port_), grpc::InsecureChannelCredentials()));
+  }
+
+  std::unique_ptr<pipestream::parse::v1::ParseService::Stub> unary_stub() const {
+    return pipestream::parse::v1::ParseService::NewStub(
+        grpc::CreateChannel("127.0.0.1:" + std::to_string(port_), grpc::InsecureChannelCredentials()));
+  }
+
+  void set_floats(bool floats) { detector_.floats.store(floats); }
+
+ private:
+  PassRecognizer recognizer_;
+  PassDetector detector_;
+  PassStructurer structurer_;
+  PassClassifier classifier_;
+  grparse::PageScheduler scheduler_;
+  grparse::DocumentParserService parser_service_;
+  grparse::DocumentStreamingService streaming_service_;
+  std::unique_ptr<grpc::Server> server_;
+  int port_ = 0;
+};
+
+// The pass-disabled codes among `warnings`, in the order they arrived, after
+// checking each is a whole-document warning from the CV path with words for
+// a person beside the code.
+template <typename Warnings>
+std::vector<docv1::WarningCode> disabled_pass_codes(const Warnings& warnings,
+                                                    const std::string& label) {
+  std::vector<docv1::WarningCode> codes;
+  for (const docv1::CollectorWarning& warning : warnings) {
+    if (warning.code() != docv1::WARNING_CODE_LAYOUT_PASS_DISABLED &&
+        warning.code() != docv1::WARNING_CODE_TABLE_STRUCTURE_PASS_DISABLED &&
+        warning.code() != docv1::WARNING_CODE_FIGURE_CLASSIFICATION_PASS_DISABLED) {
+      continue;
+    }
+    require(warning.source().collector() == "grparse-cv",
+            label + ": the CV path is the source; got " + warning.source().collector());
+    require(!warning.has_page_no() && !warning.has_item_ref(),
+            label + ": the warning is about the document, not one page or item: " +
+                warning.ShortDebugString());
+    require(warning.message().contains("this deployment runs without"),
+            label + ": the message says the deployment has no such model: " + warning.message());
+    codes.push_back(warning.code());
+  }
+  return codes;
+}
+
+std::string code_names(const std::vector<docv1::WarningCode>& codes) {
+  std::string names = "[";
+  for (const docv1::WarningCode code : codes) {
+    names += (names.size() > 1 ? ", " : "") + docv1::WarningCode_Name(code);
+  }
+  return names + "]";
+}
+
+// The unary ConvertSource and the page stream of one document must raise
+// exactly `expected`, each once.
+void require_disabled_pass_codes(const PassServer& server,
+                                 const pipestream::parse::v1::ConvertSourceRequest& request,
+                                 const std::vector<docv1::WarningCode>& expected,
+                                 const std::string& label) {
+  auto unary = server.unary_stub();
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = unary->ConvertSource(&context, request, &response);
+  require(status.ok(), label + ": unary conversion failed: " + status.error_message());
+  const docv1::Document& document = response.response().document().doc();
+  require(document.pages_size() == kPassPages, label + ": both pages were read");
+  const auto unary_codes = disabled_pass_codes(document.warnings(), label + " unary");
+  require(unary_codes == expected, label + ": Document.warnings carries " + code_names(expected) +
+                                       ", each once; got " + code_names(unary_codes));
+}
+
+void require_streamed_disabled_pass_codes(const PassServer& server,
+                                          const std::vector<docv1::WarningCode>& expected,
+                                          const std::string& label) {
+  auto client = server.stub();
+  const StreamRun run = run_chunks(client.get(), {chunk(true)});
+  require(run.status.ok(), label + ": stream failed: " + run.status.error_message());
+  require(!run.events.empty() && run.events.back().has_complete(),
+          label + ": the stream closes with the complete event");
+  const auto& complete = run.events.back().complete();
+  const auto codes = disabled_pass_codes(complete.typed_warnings(), label + " stream");
+  require(codes == expected, label + ": the complete event carries " + code_names(expected) +
+                                 ", each once; got " + code_names(codes));
+  require(complete.typed_warnings_size() == complete.warnings_size(),
+          label + ": every typed warning keeps its text twin");
+}
+
+// A pass that is off by deployment is said on every document it would have
+// worked on, once per document and typed, on the unary and the streamed
+// surface alike. Without layout nothing is told apart, which is one
+// warning, not three: there are no tables or pictures for the other two
+// passes to miss. With layout on, a document is told about the table or
+// figure pass only when it holds a table or a picture and the request did
+// not switch that pass off itself.
+void verify_a_disabled_model_pass_is_warned_once_per_document() {
+  const docv1::WarningCode layout = docv1::WARNING_CODE_LAYOUT_PASS_DISABLED;
+  const docv1::WarningCode tables = docv1::WARNING_CODE_TABLE_STRUCTURE_PASS_DISABLED;
+  const docv1::WarningCode figures = docv1::WARNING_CODE_FIGURE_CLASSIFICATION_PASS_DISABLED;
+  {
+    PassServer server(/*layout=*/false, /*table_structure=*/false, /*figure_classes=*/false);
+    require_disabled_pass_codes(server, unary_request(), {layout}, "no layout");
+    require_streamed_disabled_pass_codes(server, {layout}, "no layout");
+  }
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/false, /*figure_classes=*/false);
+    require_disabled_pass_codes(server, unary_request(), {tables, figures}, "layout only");
+    require_streamed_disabled_pass_codes(server, {tables, figures}, "layout only");
+
+    // The request's own false is the caller's choice, not the deployment's.
+    auto declined = unary_request();
+    declined.mutable_request()->mutable_options()->set_do_table_structure(false);
+    require_disabled_pass_codes(server, declined, {figures}, "tables declined");
+    declined.mutable_request()->mutable_options()->set_do_picture_classification(false);
+    require_disabled_pass_codes(server, declined, {}, "both declined");
+
+    // No table and no picture: neither pass had anything to work on.
+    server.set_floats(false);
+    require_disabled_pass_codes(server, unary_request(), {}, "paragraphs only");
+    require_streamed_disabled_pass_codes(server, {}, "paragraphs only");
+  }
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/true, /*figure_classes=*/false);
+    require_disabled_pass_codes(server, unary_request(), {figures}, "no figure classifier");
+  }
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/true, /*figure_classes=*/true);
+    auto asked = unary_request();
+    asked.mutable_request()->mutable_options()->set_do_table_structure(true);
+    asked.mutable_request()->mutable_options()->set_do_picture_classification(true);
+    require_disabled_pass_codes(server, asked, {}, "every pass on");
+    require_streamed_disabled_pass_codes(server, {}, "every pass on");
+  }
+}
+
+// A request that asks by name for a pass the deployment runs without is
+// turned down, typed, instead of answered OK without it: do_table_structure
+// and do_picture_classification set to true used to get the same document
+// as a request that set neither.
+void verify_an_explicit_request_for_a_disabled_pass_is_rejected() {
+  namespace parsev1 = pipestream::parse::v1;
+  const auto rejected = [](const PassServer& server, const parsev1::ConvertSourceRequest& request,
+                           const std::string& option, const std::string& label) {
+    auto client = server.unary_stub();
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 20s);
+    parsev1::ConvertSourceResponse response;
+    const grpc::Status status = client->ConvertSource(&context, request, &response);
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+            label + ": " + option + ": true must be rejected when the pass is off; got " +
+                (status.ok() ? std::string("OK") : status.error_message()));
+    require(status.error_message().contains(option),
+            label + ": the message names the option: " + status.error_message());
+    google::rpc::Status rich;
+    parsev1::OptionRejection rejection;
+    require(rich.ParseFromString(status.error_details()) && rich.details_size() == 1 &&
+                rich.details(0).UnpackTo(&rejection),
+            label + ": the refusal carries an OptionRejection");
+    require(rejection.option_path() == option &&
+                rejection.reason() == parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED &&
+                rejection.rejected_value_raw() == "true",
+            label + ": the OptionRejection names the option and its value; got " +
+                rejection.ShortDebugString());
+  };
+  const auto asking = [](bool tables, bool figures) {
+    auto request = unary_request();
+    if (tables) request.mutable_request()->mutable_options()->set_do_table_structure(true);
+    if (figures) request.mutable_request()->mutable_options()->set_do_picture_classification(true);
+    return request;
+  };
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/false, /*figure_classes=*/false);
+    rejected(server, asking(true, false), "do_table_structure", "layout only");
+    rejected(server, asking(false, true), "do_picture_classification", "layout only");
+  }
+  {
+    // Without layout there are no regions for either pass to run on.
+    PassServer server(/*layout=*/false, /*table_structure=*/false, /*figure_classes=*/false);
+    rejected(server, asking(true, false), "do_table_structure", "no layout");
+    rejected(server, asking(false, true), "do_picture_classification", "no layout");
+  }
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/true, /*figure_classes=*/false);
+    rejected(server, asking(true, true), "do_picture_classification", "no figure classifier");
+  }
 }
 
 }  // namespace
@@ -7185,7 +9143,10 @@ int main() {
         verify_unary_zip_target_delivers_an_archive(&server);
         verify_unary_unimplemented_targets_are_refused(&server);
         verify_stream_resolves_recognition_options();
+        verify_stream_carries_source_warnings_typed();
+        verify_a_cut_off_table_structure_decode_reaches_the_caller_typed();
         verify_unary_digital_path_bypasses_ocr();
+        verify_a_failed_sharper_picture_render_reaches_the_caller_typed();
         verify_wide_page_window_streams_completely();
         verify_deadline_cancels_scheduler_work();
         verify_unary_storage_suffix_routes_in_process(&server);
@@ -7195,10 +9156,13 @@ int main() {
         verify_structure_validation_on_the_wire(&server);
         verify_table_cell_limits_on_the_wire(&server);
         verify_stream_document_sends_the_whole_conversion(&server);
+        verify_ignored_options_are_noticed_on_every_surface(&server);
         verify_get_service_info(&server);
         verify_unary_callback_path_admits_concurrent_conversions();
         verify_unary_cancellation_finishes_without_wedging();
         verify_pdf_fast_path_skips_the_cv_pipeline();
+        verify_unary_parse_says_when_enrichment_crops_are_missing();
+        verify_stream_holds_a_collectors_data_uri_image_as_bytes();
         verify_pdf_searchable_scan_takes_the_cv_path();
         verify_pdf_classification_restricts_recognition();
         verify_pdf_ocr_recommendation_takes_the_cv_path();
@@ -7208,6 +9172,15 @@ int main() {
         verify_pdf_template_form_recommendation_forces_every_page();
         verify_pdf_mixed_recommendation_without_reasons_forces_every_page();
         verify_streaming_pdf_mixed_recommendation_stays_on_named_pages();
+        verify_streamed_cv_route_carries_what_the_unary_route_does();
+        verify_streamed_pdf_fallback_is_a_typed_warning();
+        verify_inspector_failure_after_an_early_cv_start_is_a_typed_warning();
+        verify_stream_carries_what_the_unary_claims_hold();
+        verify_streamed_fast_path_carries_the_form_fields();
+        verify_streamed_fast_path_runs_the_enrichment_leg();
+        verify_streamed_cv_route_runs_the_enrichment_leg();
+        verify_streamed_enrichment_failure_is_stated();
+        verify_stream_names_the_unary_steps_it_does_not_run();
         verify_pdf_collector_failure_degrades_to_the_cv_path();
         verify_queued_then_cancelled_call_never_dials_a_collector();
         verify_remote_legs_get_a_per_call_document_id();
@@ -7235,12 +9208,18 @@ int main() {
         verify_collector_document_moves_into_its_event();
         verify_streaming_pdf_fast_path_streams_page_by_page();
         verify_streaming_pdf_hands_the_rest_to_the_cv_path();
+        verify_streaming_pdf_page_by_page_names_the_page_without_a_preview();
+        verify_streaming_pdf_handed_to_the_cv_path_keeps_the_preview_warning();
         verify_streamed_pages_plus_repair_rebuild_the_document();
         verify_stream_is_invariant_under_worker_counts();
         verify_repair_delta_opt_out_keeps_no_fold();
         verify_structure_validation_reaches_cv_pages();
         verify_streaming_pdf_fast_path_renders_previews();
         verify_streaming_pdf_fast_path_skips_previews_when_off();
+        verify_unary_pdf_fast_path_names_the_page_without_a_preview();
+        verify_unary_pdf_fast_path_says_when_no_preview_could_be_rendered();
+        verify_unary_pdf_fast_path_renders_previews_of_an_encrypted_pdf();
+        verify_streaming_pdf_fast_path_names_the_page_without_a_preview();
         verify_pdf_without_backend_fails_precondition();
         verify_streaming_pdf_classification_restricts_recognition();
         verify_pages_stream_before_the_document_finishes();
@@ -7255,10 +9234,15 @@ int main() {
         verify_hierarchical_chunk_rpc_carries_digest_and_offsets(&server);
         verify_hybrid_chunk_rpc_merges_and_validates(&server);
         verify_stream_chunks_matches_the_unary_chunkers(&server);
+        verify_the_retired_chunk_maps_are_off_the_wire();
         verify_vlm_pipeline_document_carries_the_parse_identity();
+        verify_vlm_pipeline_losses_reach_the_caller_typed();
+        verify_vlm_pipeline_response_carries_text_offsets();
         verify_chunk_rpcs_refuse_targets_and_surface_failures(&server);
         verify_chunk_embeddings_rpc();
         verify_disabled_embeddings_on_every_chunk_rpc(&server);
+        verify_a_disabled_model_pass_is_warned_once_per_document();
+        verify_an_explicit_request_for_a_disabled_pass_is_rejected();
       },
   });
 }

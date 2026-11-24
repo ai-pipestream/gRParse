@@ -24,6 +24,7 @@
 
 #include "conversion_outputs.h"
 #include "grparse/call_executor.h"
+#include "grparse/chart_derender.h"
 #include "grparse/collector_cancel.h"
 #include "grparse/collector_coordinator.h"
 #include "grparse/confidence.h"
@@ -34,10 +35,13 @@
 #include "grparse/document_merge.h"
 #include "grparse/document_passwords.h"
 #include "grparse/document_repair.h"
+#include "grparse/image_ref.h"
 #include "grparse/page_previews.h"
 #include "grparse/page_projection.h"
+#include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
 #include "grparse/stream_delta.h"
+#include "model_pass_report.h"
 #include "parse_support.h"
 #include "source_parse.h"
 #include "storage/connectors.h"
@@ -122,6 +126,25 @@ std::function<pipestream::parse::v1::PageData*(int)> page_in(PageEvents* events)
     return event->message.mutable_page();
   };
 }
+
+// What a leg needs to finish a collector's Document before the reactor
+// sees it, copied off the reactor so the work runs on the leg's thread.
+struct OutcomePrep {
+  std::optional<RepairOptions> repair;
+  // Set when the enrichment leg runs on this stream's collector
+  // Documents (enrichment_deliverable).
+  std::shared_ptr<CollectorEndpoints> enrich;
+  std::chrono::system_clock::time_point deadline;
+};
+
+// What the leg did to the Document it delivers.
+struct PreparedOutcome {
+  // The ref renumbering the repair pass applied.
+  std::map<std::string, std::string> renamed;
+  // The enrichment leg ran on the Document; `warnings` is what it said.
+  bool enriched = false;
+  std::vector<Warning> warnings;
+};
 
 class DocumentStreamReactor final
     : public grpc::ServerBidiReactor<pipestream::parse::v1::DocumentChunk,
@@ -752,6 +775,11 @@ class DocumentStreamReactor final
       std::lock_guard<std::mutex> lock(mutex_);
       cv_started_ = std::chrono::steady_clock::now();
       cv_active_ = true;
+      cv_tuning_ = tuning;
+      // The CV pages of a PDF get its AcroForm widgets on their repair
+      // event. The bytes are kept for that read, which starts once the
+      // pages are recognized (on_scheduler_finish).
+      if (pdf && form_widgets_deliverable(false)) form_widget_bytes_ = bytes;
     }
     try {
       const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
@@ -792,13 +820,287 @@ class DocumentStreamReactor final
     }
   }
 
+  OutcomePrep outcome_prep() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    OutcomePrep prep;
+    prep.repair = repair_;
+    if (enrichment_deliverable(true)) prep.enrich = endpoints_;
+    prep.deadline = context_->deadline();
+    return prep;
+  }
+
+  // A collector's Document is complete the moment its leg has it, so the
+  // whole-document steps run on it there, on the leg's thread and outside
+  // every lock, in the order ConvertSource keeps: the repair pass, then the
+  // enrichment leg (a blocking call to another service). Streamed pages
+  // went out before the pass; the renumbering it applies is what lets the
+  // repair event name renamed refs instead of resending every item after a
+  // retired one.
+  //
+  // The same goes for the spelling of held images: a collector that still
+  // writes a base64 data: URI is read here, once, as the unary surface
+  // reads it at the merge, so the stream answers with bytes too.
+  //
+  // The stream has no request options, so the enrichment leg runs the jobs
+  // ConvertSource runs under its default options: the deployment's own
+  // (ChartDerenderOptions as GRPARSE_ENRICH_* configure it), which ask for
+  // no code or formula crop.
+  static PreparedOutcome prepare_outcome(const OutcomePrep& prep,
+                                         const std::weak_ptr<CallbackGate>& weak_gate,
+                                         CollectorOutcome* outcome) {
+    PreparedOutcome prepared;
+    hold_image_bytes(&outcome->document);
+    if (!outcome->success) return prepared;
+    if (prep.repair.has_value()) {
+      const ReferenceRenameLog log;
+      run_repair_pass(&outcome->document, *prep.repair);
+      prepared.renamed = log.renames();
+    }
+    if (prep.enrich != nullptr) {
+      ChartDerenderReport report =
+          derender_charts(prep.enrich->enrich_channel(), prep.enrich->derender(),
+                          &outcome->document, prep.deadline, leg_cancelled(weak_gate));
+      prepared.enriched = true;
+      prepared.warnings = std::move(report.warnings);
+    }
+    return prepared;
+  }
+
   static void deliver(const std::weak_ptr<CallbackGate>& weak_gate,
                       pipestream::parse::v1::Collector id, CollectorOutcome outcome,
-                      bool pages_streamed = false, uint64_t duration_ns = 0) {
-    with_reactor(
-        weak_gate, [id, &outcome, pages_streamed, duration_ns](DocumentStreamReactor& reactor) {
-          reactor.on_collector_done(id, std::move(outcome), pages_streamed, duration_ns);
-        });
+                      bool pages_streamed = false, uint64_t duration_ns = 0,
+                      std::optional<PdfFormWidgetAnswer> form_widgets = std::nullopt) {
+    PreparedOutcome prepared;
+    if (outcome.success) {
+      std::optional<OutcomePrep> prep;
+      with_reactor(weak_gate,
+                   [&prep](DocumentStreamReactor& reactor) { prep = reactor.outcome_prep(); });
+      if (!prep.has_value()) return;  // the call is gone
+      prepared = prepare_outcome(*prep, weak_gate, &outcome);
+    }
+    with_reactor(weak_gate, [id, &outcome, pages_streamed, duration_ns, &form_widgets,
+                             &prepared](DocumentStreamReactor& reactor) {
+      reactor.on_collector_done(id, std::move(outcome), pages_streamed, duration_ns,
+                                std::move(form_widgets), std::move(prepared));
+    });
+  }
+
+  // Whether this stream has an event that can carry a PDF's AcroForm
+  // widgets, which is what decides whether it asks a PDF backend for them.
+  // The repair event carries them for any pages; without it only a whole
+  // collector Document does, and a slimmed one leaves its items to the
+  // repair event. A stream with neither names the step as left out
+  // (name_omitted_steps_locked) instead of reading widgets for nobody.
+  bool form_widgets_deliverable(bool collector_document) const {
+    return pdf_form_widget_backend_configured() && post_steps_deliverable(collector_document);
+  }
+
+  // The same question for what the enrichment leg adds (a chart's table on
+  // its picture), with the same answer: the repair event, or a whole
+  // collector Document.
+  bool enrichment_deliverable(bool collector_document) const {
+    return enrichment_configured() && post_steps_deliverable(collector_document);
+  }
+
+  bool post_steps_deliverable(bool collector_document) const {
+    if (repair_delta_wanted()) return true;
+    return collector_document && !slim_collector_documents_.value_or(false);
+  }
+
+  // The enrichment leg exists on this deployment and has a job to run
+  // under default options: the condition ConvertSource runs it on.
+  bool enrichment_configured() const {
+    return endpoints_ != nullptr && endpoints_->has_derender() &&
+           endpoints_->derender().any_job();
+  }
+
+  // The streamed pages' fold once the whole-document passes ran on it: the
+  // terminal event's heading levels, the list grouping for CV pages, the
+  // repair pass, and the renumbering those applied.
+  struct PreparedFold {
+    pipestream::document::v1::Document after;
+    std::map<std::string, std::string> renamed;
+  };
+
+  // What the CV pages' post leg brings back.
+  struct CvPostAnswer {
+    // The fold the enrichment leg ran on, and what the leg said; absent
+    // when the leg was not asked for it.
+    std::optional<PreparedFold> fold;
+    std::vector<Warning> enrichment_warnings;
+    // The PDF backend's answer for the AcroForm widgets; absent when the
+    // leg was not asked for them.
+    std::optional<PdfFormWidgetAnswer> form_widgets;
+  };
+
+  // The heading levels the terminal event ships, clustered once from every
+  // CV page's header heights. The post leg needs them as soon as the pages
+  // are recognized, the complete event when the last part lands.
+  const std::map<std::string, int32_t>& levels_locked() {
+    if (!levels_.has_value()) {
+      levels_.emplace();
+      if (!header_heights_.empty()) *levels_ = section_header_levels(std::move(header_heights_));
+    }
+    return *levels_;
+  }
+
+  // The whole-document passes on the streamed pages' fold, as the unary
+  // path runs them on the CV Document: the heading levels, the list
+  // grouping for CV pages, the repair pass. Throws what the passes throw.
+  PreparedFold prepare_fold_locked() {
+    PreparedFold fold;
+    fold.after = stream_fold_.document();
+    apply_section_header_levels(levels_locked(), &fold.after);
+    const ReferenceRenameLog log;
+    if (fold_has_cv_) group_list_items(&fold.after);
+    if (repair_.has_value()) {
+      // The CV pages' pass counts toward the server's repair totals as
+      // the unary path's does; inspector pages already counted with
+      // their collector's Document.
+      if (fold_has_cv_) {
+        run_repair_pass(&fold.after, *repair_);
+      } else {
+        repair_document(&fold.after, *repair_);
+      }
+    }
+    fold.renamed = log.renames();
+    return fold;
+  }
+
+  // The steps ConvertSource runs on the finished CV Document that call
+  // another service: the enrichment leg over the repaired pages, and the
+  // AcroForm widget read of a PDF. Both run on one stream worker, off the
+  // reactor, cancelled with the client like every leg's; the leg holds the
+  // terminal event as one more part and its answer waits for
+  // settle_fold_locked, which folds it in and computes the repair event.
+  //
+  // It starts when recognition is done, not beside it. The enrichment leg
+  // reads the repaired document, which needs every page. The widget read
+  // then finds the document the page source uploaded already held by the
+  // backend, and names it by its hash instead of sending the bytes a
+  // second time.
+  //
+  // A worker the full queue refuses is a step that ran and failed, said on
+  // the complete event in each step's own words; the pages are not failed
+  // for it.
+  void start_cv_post_leg_locked() {
+    std::shared_ptr<const std::string> bytes = std::move(form_widget_bytes_);
+    form_widget_bytes_.reset();
+    std::shared_ptr<PreparedFold> fold;
+    if (enrichment_configured()) {
+      if (enrichment_deliverable(false) && !stream_fold_.empty() && !fold_settled_) {
+        try {
+          fold = std::make_shared<PreparedFold>(prepare_fold_locked());
+        } catch (const std::exception&) {
+          // settle_fold_locked runs the same passes when the last part
+          // lands, meets the same failure and says it there; the
+          // enrichment leg has no document to read.
+          fold.reset();
+        }
+      }
+      // No repair event to carry what the leg adds to these pages (the
+      // client turned it off, so the stream kept no fold of them), or no
+      // repaired document to read: the step is named as left out.
+      if (fold == nullptr) enrichment_left_out_ = true;
+    }
+    if (bytes == nullptr && fold == nullptr) return;
+    const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
+    const std::chrono::system_clock::time_point deadline = context_->deadline();
+    std::string refused;
+    try {
+      const bool queued =
+          executor_.submit([weak_gate, bytes, fold, endpoints = endpoints_, deadline] {
+            // The part this leg holds is settled whatever happens in it:
+            // a step that throws is a step that failed, said in its words.
+            CvPostAnswer answer;
+            if (fold != nullptr) {
+              try {
+                ChartDerenderReport report =
+                    derender_charts(endpoints->enrich_channel(), endpoints->derender(),
+                                    &fold->after, deadline, leg_cancelled(weak_gate));
+                answer.enrichment_warnings = std::move(report.warnings);
+              } catch (const std::exception& error) {
+                answer.enrichment_warnings.emplace_back(
+                    std::string("document enrich: not run: ") + error.what());
+              }
+              answer.fold = std::move(*fold);
+            }
+            if (bytes != nullptr) {
+              try {
+                answer.form_widgets = fetch_pdf_form_widgets_from_backend(
+                    *bytes, deadline, {}, leg_cancelled(weak_gate));
+              } catch (const std::exception& error) {
+                answer.form_widgets.emplace();
+                answer.form_widgets->warnings.emplace_back(
+                    pipestream::document::v1::WARNING_CODE_FORM_FIELDS_UNREADABLE,
+                    std::string("AcroForm widgets not read: ") + error.what());
+              }
+            }
+            with_reactor(weak_gate, [&answer](DocumentStreamReactor& reactor) {
+              reactor.on_cv_post_done(std::move(answer));
+            });
+          });
+      if (queued) {
+        // The leg reports through the lock held here, so the part is
+        // counted before it can be settled.
+        ++pending_parts_;
+        return;
+      }
+      refused = "the stream worker queue is full (GRPARSE_STREAM_QUEUE)";
+    } catch (const std::exception& error) {
+      refused = error.what();
+    }
+    keep_cv_post_locked(unrun_cv_post(bytes != nullptr, fold, refused));
+  }
+
+  // The answer of a post leg that could not run: each step it was asked for
+  // is stated as failed, and the prepared fold comes back as it went.
+  static CvPostAnswer unrun_cv_post(bool widgets, const std::shared_ptr<PreparedFold>& fold,
+                                    const std::string& why) {
+    CvPostAnswer answer;
+    if (fold != nullptr) {
+      answer.fold = std::move(*fold);
+      answer.enrichment_warnings.emplace_back("document enrich: not run: " + why);
+    }
+    if (widgets) {
+      answer.form_widgets.emplace();
+      answer.form_widgets->warnings.emplace_back(
+          pipestream::document::v1::WARNING_CODE_FORM_FIELDS_UNREADABLE,
+          "AcroForm widgets not read: " + why);
+    }
+    return answer;
+  }
+
+  void keep_cv_post_locked(CvPostAnswer answer) {
+    prepared_fold_ = std::move(answer.fold);
+    fold_enrichment_warnings_ = std::move(answer.enrichment_warnings);
+    form_widgets_ = std::move(answer.form_widgets);
+  }
+
+  void on_cv_post_done(CvPostAnswer answer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    keep_cv_post_locked(std::move(answer));
+    part_done_locked();
+    pump_locked();
+  }
+
+  // The widget step's warnings join the complete event's, as they join the
+  // CV collector's on the unary Document, and one the CV leg already said
+  // in the same words is not said twice.
+  void take_form_widget_warnings_locked(std::vector<Warning> warnings) {
+    form_widgets_ran_ = true;
+    for (Warning& warning : warnings) {
+      if (std::ranges::find(assembly_warnings_, warning) != assembly_warnings_.end()) continue;
+      assembly_warnings_.push_back(std::move(warning));
+    }
+  }
+
+  // The enrichment leg ran on one of the stream's documents. What it could
+  // not add it said, item by item where it knows the item, and that joins
+  // the complete event's warnings, the CV collector's on the unary
+  // Document.
+  void take_enrichment_warnings_locked(std::vector<Warning> warnings) {
+    std::ranges::move(warnings, std::back_inserter(assembly_warnings_));
   }
 
   // Queues one leg on the stream pool. A throw inside the leg (an
@@ -858,6 +1160,9 @@ class DocumentStreamReactor final
     CollectorDeadline deadline;
     PageScheduler::OcrTuning tuning;
     bool previews = false;
+    // The fast path's Document gets the AcroForm widgets (see
+    // form_widgets_deliverable).
+    bool form_widgets = false;
   };
 
   // The pdf routing leg: the inspector's classification decides whether the
@@ -877,7 +1182,7 @@ class DocumentStreamReactor final
   void spawn_pdf_router(std::shared_ptr<const std::string> bytes, bool pdf,
                         PageScheduler::OcrTuning tuning) {
     PdfLeg leg{endpoints_, std::move(bytes), pdf, context_->deadline(), std::move(tuning),
-               scheduler_.captures_page_images()};
+               scheduler_.captures_page_images(), pdf && form_widgets_deliverable(true)};
     start_leg(pipestream::parse::v1::COLLECTOR_PDF,
               [leg = std::move(leg)](const std::weak_ptr<CallbackGate>& weak_gate) mutable {
                 run_pdf_route(weak_gate, std::move(leg));
@@ -902,10 +1207,15 @@ class DocumentStreamReactor final
           deadline, leg.tuning.passwords, std::move(registry));
     }
     std::map<int, pipestream::document::v1::PageItem> previews;
-    const auto stream_page = [&weak_gate, &preview_session, &previews](PdfPageSlice slice) {
+    // The previews that could not be rendered, kept until the leg knows
+    // which event carries its warnings.
+    std::vector<Warning> preview_warnings;
+    const auto stream_page = [&weak_gate, &preview_session, &previews,
+                              &preview_warnings](PdfPageSlice slice) {
       if (preview_session.has_value()) {
-        preview_session->attach(&slice.document,
-                                std::pair<int, int>{slice.page_no, slice.page_no});
+        std::ranges::move(preview_session->attach(
+                              &slice.document, std::pair<int, int>{slice.page_no, slice.page_no}),
+                          std::back_inserter(preview_warnings));
         if (const auto page = slice.document.pages().find(slice.page_no);
             page != slice.document.pages().end()) {
           previews[slice.page_no] = page->second;
@@ -946,20 +1256,26 @@ class DocumentStreamReactor final
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - pdf_started)
             .count());
+    const PdfRouteDecision route = route_pdf_by_classification(parsed.classification);
+    // The request's own mode, before the route touches it: the CV run was
+    // forced exactly when the route had a selective request to force.
+    const bool forced =
+        route.force_ocr && leg.tuning.mode == PageScheduler::OcrTuning::Mode::kSelective;
     if (submitted_early) {
       // The CV run owns the result; the drained inspector settles the hold
-      // it kept on the terminal event, adding its failure if it failed.
+      // it kept on the terminal event, adding its failure if it failed and
+      // what the CV pages take from it if it did not.
       preview_session.reset();
       record_collector_call(
           pipestream::parse::v1::COLLECTOR_PDF,
           collector_call_status_for(parsed.outcome.success, parsed.outcome.code),
           pdf_elapsed_ns, parsed.outcome.warnings.size());
-      with_reactor(weak_gate, [&parsed](DocumentStreamReactor& reactor) {
+      with_reactor(weak_gate, [&parsed, &route, forced](DocumentStreamReactor& reactor) {
+        if (parsed.outcome.success) reactor.note_cv_route(parsed, route, forced);
         reactor.release_inspector_hold(parsed.outcome);
       });
       return;
     }
-    const PdfRouteDecision route = route_pdf_by_classification(parsed.classification);
     const bool streamed = parsed.streamed_pages > 0;
     if (parsed.outcome.success && route.fast_path) {
       if (streamed) {
@@ -974,11 +1290,22 @@ class DocumentStreamReactor final
       } else if (preview_session.has_value()) {
         // Rendered before the reactor sees the document, on this thread,
         // where the blocking work already is.
-        preview_session->attach(&parsed.outcome.document, leg.tuning.page_range);
+        std::ranges::move(
+            preview_session->attach(&parsed.outcome.document, leg.tuning.page_range),
+            std::back_inserter(preview_warnings));
       }
       preview_session.reset();
+      std::ranges::move(preview_warnings, std::back_inserter(parsed.outcome.warnings));
+      // The widgets are the PDF backend's to read, and this thread is where
+      // the leg's blocking calls already are; the reactor folds the answer
+      // in once the repair pass has run on the Document.
+      std::optional<PdfFormWidgetAnswer> form_widgets;
+      if (leg.form_widgets) {
+        form_widgets = fetch_pdf_form_widgets_from_backend(*leg.bytes, leg.deadline, {},
+                                                           leg_cancelled(weak_gate));
+      }
       deliver(weak_gate, pipestream::parse::v1::COLLECTOR_PDF, std::move(parsed.outcome),
-              streamed, pdf_elapsed_ns);
+              streamed, pdf_elapsed_ns, std::move(form_widgets));
       return;
     }
     preview_session.reset();
@@ -1000,10 +1327,17 @@ class DocumentStreamReactor final
         // Every page went out and only the Document's own checks failed:
         // the part settles on the collector's outcome, with nothing left
         // to recognize.
+        std::ranges::move(preview_warnings, std::back_inserter(parsed.outcome.warnings));
         deliver(weak_gate, pipestream::parse::v1::COLLECTOR_PDF, std::move(parsed.outcome),
                 /*pages_streamed=*/true, pdf_elapsed_ns);
         return;
       }
+      // The run's pages keep the previews they streamed with, and no
+      // collector document follows them: the ones that got none are said on
+      // the complete event.
+      with_reactor(weak_gate, [&preview_warnings](DocumentStreamReactor& reactor) {
+        reactor.note_preview_failures(std::move(preview_warnings));
+      });
       leg.tuning.page_range =
           std::pair<int, int>{first_left, leg.tuning.page_range.has_value()
                                               ? leg.tuning.page_range->second
@@ -1015,9 +1349,10 @@ class DocumentStreamReactor final
         pdf_elapsed_ns, parsed.outcome.warnings.size());
     if (parsed.outcome.success) {
       leg.tuning.ocr_pages.insert(route.ocr_pages.begin(), route.ocr_pages.end());
-      if (route.force_ocr && leg.tuning.mode == PageScheduler::OcrTuning::Mode::kSelective) {
-        leg.tuning.mode = PageScheduler::OcrTuning::Mode::kForce;
-      }
+      if (forced) leg.tuning.mode = PageScheduler::OcrTuning::Mode::kForce;
+      with_reactor(weak_gate, [&parsed, &route, forced](DocumentStreamReactor& reactor) {
+        reactor.note_cv_route(parsed, route, forced);
+      });
     } else {
       // The degradation stays visible: the pdf collector's failure rides
       // the complete event as a failure entry while the in-process CV path
@@ -1043,6 +1378,34 @@ class DocumentStreamReactor final
         std::to_string(first_left) + " onward went through the CV path");
   }
 
+  // Page images a streamed run asked for and did not get, when recognition
+  // takes the rest of the document and the run's own outcome is never
+  // delivered.
+  void note_preview_failures(std::vector<Warning> warnings) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::ranges::move(warnings, std::back_inserter(assembly_warnings_));
+  }
+
+  // The inspector read the document and the CV path produces its pages. No
+  // collector Document stands for those pages, so what the unary leg puts on
+  // the CV Document from the inspector's read (route_pdf_leg: the source
+  // metadata the CV path cannot read itself, and the route's typed warning)
+  // is kept here for the complete event. The inspector's own extraction
+  // warnings describe the extraction that was not taken, and stay behind on
+  // both surfaces.
+  void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (parsed.outcome.document.has_source_meta()) {
+      inspector_source_meta_ = parsed.outcome.document.source_meta();
+      // Each field names the collector that answered it, the record the
+      // merge leaves on the unary Document's source metadata.
+      pipestream::document::v1::CollectorSource claimant;
+      claimant.set_collector(collector_name(pipestream::parse::v1::COLLECTOR_PDF));
+      claim_fields(&*inspector_source_meta_, claimant);
+    }
+    route_warnings_.push_back(cv_route_warning(parsed.classification, route, forced));
+  }
+
   // The CV run started on the info event while the inspector still
   // streams: the terminal event waits for the inspector as one more part,
   // so a failure it ends with still rides the complete event.
@@ -1051,14 +1414,22 @@ class DocumentStreamReactor final
     ++pending_parts_;
   }
 
+  // An inspector that fails is a failure entry on the complete event, and
+  // a typed warning there too (WARNING_CODE_COLLECTOR_FALLBACK, as on the
+  // unary Document): the pages were read without the inspector's result,
+  // and a client learns how a document was read from its warnings.
   void release_inspector_hold(const CollectorOutcome& outcome) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!outcome.success) {
+      static constexpr std::string_view kAlreadyReading =
+          "the CV path was already reading the document on the inspector's OCR recommendation";
       record_part_failure_locked(
           pipestream::parse::v1::COLLECTOR_PDF,
-          grpc::Status(outcome.code, outcome.error +
-                                         "; the CV path was already reading the document on "
-                                         "the inspector's OCR recommendation"));
+          grpc::Status(outcome.code, outcome.error + "; " + std::string(kAlreadyReading)));
+      route_warnings_.push_back(
+          Warning(pipestream::document::v1::WARNING_CODE_COLLECTOR_FALLBACK,
+                  "pdf collector failed (" + outcome.error + "); " +
+                      std::string(kAlreadyReading)));
     }
     part_done_locked();
     pump_locked();
@@ -1069,6 +1440,7 @@ class DocumentStreamReactor final
     record_part_failure_locked(
         pipestream::parse::v1::COLLECTOR_PDF,
         grpc::Status(outcome.code, outcome.error + "; fell back to the in-process CV path"));
+    route_warnings_.push_back(pdf_fallback_warning(outcome.error));
   }
 
   // An in-process collector runs on a stream worker for the same reason a
@@ -1199,6 +1571,7 @@ class DocumentStreamReactor final
       event->message.set_total_pages(total_pages_);
       append_page_data(*page_it->second, next_page_, &assembly_cursor_, event->message.mutable_page(),
                        &assembly_warnings_);
+      pass_demand_.note(*page_it->second);
       page_scores_.push_back(page_confidence(*page_it->second, next_page_));
       fold_locked(event->message.page());
       fold_has_cv_ = true;
@@ -1227,9 +1600,18 @@ class DocumentStreamReactor final
       status = grpc::Status(grpc::StatusCode::INTERNAL,
                             "scheduler completed before every page was assembled");
     }
+    if (status.ok()) {
+      // A pass this deployment runs without is said once for the document,
+      // on the complete event, now that every page has shown what it held.
+      for (Warning& warning :
+           disabled_pass_warnings(scheduler_.model_passes(), cv_tuning_, pass_demand_)) {
+        assembly_warnings_.push_back(std::move(warning));
+      }
+    }
     record_collector_done_cv_locked(status);
     if (status.ok()) {
       ++succeeded_parts_;
+      start_cv_post_leg_locked();
     } else {
       record_part_failure_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, status);
     }
@@ -1240,23 +1622,28 @@ class DocumentStreamReactor final
   // `pages_streamed`: the collector's pages already went out one by one
   // (the inspector's streamed fast path), so only the whole Document
   // follows here.
+  //
+  // `form_widgets`: what a PDF backend answered for the document's AcroForm
+  // widgets, when this is the inspector's fast-path Document and the leg
+  // asked (run_pdf_route).
   void on_collector_done(pipestream::parse::v1::Collector collector, CollectorOutcome outcome,
-                         bool pages_streamed = false, uint64_t duration_ns = 0) {
+                         bool pages_streamed = false, uint64_t duration_ns = 0,
+                         std::optional<PdfFormWidgetAnswer> form_widgets = std::nullopt,
+                         PreparedOutcome prepared = {}) {
     record_collector_call(collector,
                           collector_call_status_for(outcome.success, outcome.code),
                           duration_ns, outcome.warnings.size());
-    // A collector's Document is complete the moment it lands here, and this
-    // is where it is projected and emitted, so the repair pass runs on it
-    // first, on the caller's thread and outside the reactor lock: it is
-    // straight-line work on the outcome alone.
-    // Streamed pages went out before the pass; the renumbering it applies
-    // is what lets the repair event name renamed refs instead of resending
-    // every item after a retired one.
-    std::map<std::string, std::string> renamed;
-    if (outcome.success && repair_.has_value()) {
-      const ReferenceRenameLog log;
-      run_repair_pass(&outcome.document, *repair_);
-      renamed = log.renames();
+    // A successful outcome arrives prepared (prepare_outcome, on the leg's
+    // thread): repaired, enriched where the stream runs that leg, its held
+    // images as bytes.
+    const std::map<std::string, std::string>& renamed = prepared.renamed;
+    // The widgets join the repaired body, the order ConvertSource keeps,
+    // and before the structural rules read the Document, as there. The
+    // Document then carries the form subtree whole, and the repair event
+    // below brings a client folding the pages to the same.
+    const bool widgets_folded = outcome.success && form_widgets.has_value();
+    if (widgets_folded && form_widgets->answered) {
+      fold_pdf_form_widgets(form_widgets->pages, form_widgets->engine, &outcome.document);
     }
     google::protobuf::RepeatedPtrField<pipestream::parse::v1::StructureFinding> findings;
     const grpc::Status structure_status =
@@ -1270,6 +1657,16 @@ class DocumentStreamReactor final
       request_finish_locked(structure_status);
       return;
     }
+    if (outcome.success) {
+      // The order the unary Document's warnings keep: enrichment, then the
+      // widgets.
+      if (prepared.enriched) {
+        take_enrichment_warnings_locked(std::move(prepared.warnings));
+      } else if (enrichment_configured()) {
+        enrichment_left_out_ = true;
+      }
+    }
+    if (widgets_folded) take_form_widget_warnings_locked(std::move(form_widgets->warnings));
     if (outcome.success) {
       // A collector's finished document reaches the stream as page events
       // first, the same shape the CV pipeline emits page by page, so a
@@ -1318,6 +1715,7 @@ class DocumentStreamReactor final
           events_.push_back(std::move(page_event));
         }
       }
+      const bool delta_sent = delta.has_value();
       if (delta.has_value()) {
         auto delta_event = std::make_unique<Event>();
         delta_event->message.set_document_id(document_id_);
@@ -1325,7 +1723,15 @@ class DocumentStreamReactor final
         *delta_event->message.mutable_repair() = std::move(*delta);
         events_.push_back(std::move(delta_event));
       }
-      if (paged && slim_collector_documents_.value_or(false)) slim(&outcome.document);
+      if (paged && slim_collector_documents_.value_or(false)) {
+        slim(&outcome.document);
+        // The form subtree goes with the items its field items name, when a
+        // repair event went out to carry it.
+        if (delta_sent) {
+          outcome.document.clear_field_regions();
+          outcome.document.clear_field_items();
+        }
+      }
       auto event = std::make_unique<Event>();
       event->message.set_document_id(document_id_);
       event->message.set_total_pages(total_pages_);
@@ -1375,8 +1781,7 @@ class DocumentStreamReactor final
                                 : first_failure_status_);
       return;
     }
-    std::map<std::string, int32_t> levels;
-    if (!header_heights_.empty()) levels = section_header_levels(std::move(header_heights_));
+    const std::map<std::string, int32_t> levels = levels_locked();
     google::protobuf::RepeatedPtrField<pipestream::parse::v1::StructureFinding> findings;
     const grpc::Status fold_status = settle_fold_locked(levels, &findings);
     if (!fold_status.ok()) {
@@ -1404,11 +1809,45 @@ class DocumentStreamReactor final
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
                     complete->add_typed_warnings());
     }
+    // The route's statement follows the CV path's warnings, the order it
+    // has on the unary Document, and like every warning on this event it
+    // names the CV collector, whose pages it is about.
+    for (const Warning& warning : route_warnings_) {
+      complete->add_warnings(warning.message);
+      stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
+                    complete->add_typed_warnings());
+    }
+    if (inspector_source_meta_.has_value()) {
+      *complete->mutable_source_meta() = std::move(*inspector_source_meta_);
+    }
+    name_omitted_steps_locked(complete);
     if (const auto confidence = document_confidence(page_scores_)) {
       *complete->mutable_confidence() = *confidence;
     }
     events_.push_back(std::move(event));
     request_finish_locked(grpc::Status::OK);
+  }
+
+  // The unary path ends with two steps over the whole document, each a
+  // call to another service, and the stream runs both: the AcroForm widgets
+  // of a PDF, delivered on the repair event or in the PDF collector's own
+  // Document, and the enrichment leg, run on every collector Document
+  // before it is delivered and on the CV pages' fold before its repair
+  // event. A step is named here when this stream did not run it on a
+  // document it delivered: no event could carry what the step adds
+  // (post_steps_deliverable), or, for the widgets, the pages came from
+  // neither the PDF collector nor the CV pipeline. Each is named only when
+  // ConvertSource with default options would have run it for this document
+  // on this deployment, so the complete event never lets a stream pass for
+  // the unary result where it is not. A step that ran and failed is not
+  // named: its warning on the complete event says what it could not add.
+  void name_omitted_steps_locked(pipestream::parse::v1::DocumentComplete* complete) const {
+    if (pdf_ && pdf_form_widget_backend_configured() && !form_widgets_ran_) {
+      complete->add_omitted_steps(pipestream::parse::v1::STREAM_OMITTED_STEP_FORM_FIELDS);
+    }
+    if (enrichment_configured() && enrichment_left_out_) {
+      complete->add_omitted_steps(pipestream::parse::v1::STREAM_OMITTED_STEP_ENRICHMENT);
+    }
   }
 
   // The CV pipeline's pages (and an inspector-streamed prefix ahead of
@@ -1435,22 +1874,36 @@ class DocumentStreamReactor final
     pipestream::document::v1::Document after;
     std::map<std::string, std::string> renamed;
     try {
-      after = stream_fold_.document();
-      apply_section_header_levels(levels, &after);
-      if (repair_delta_wanted()) before = after;
-      const ReferenceRenameLog log;
-      if (fold_has_cv_) group_list_items(&after);
-      if (repair_.has_value()) {
-        // The CV pages' pass counts toward the server's repair totals as
-        // the unary path's does; inspector pages already counted with
-        // their collector's Document.
-        if (fold_has_cv_) {
-          run_repair_pass(&after, *repair_);
-        } else {
-          repair_document(&after, *repair_);
-        }
+      if (repair_delta_wanted()) {
+        before = stream_fold_.document();
+        apply_section_header_levels(levels, &before);
       }
-      renamed = log.renames();
+      if (prepared_fold_.has_value()) {
+        // The post leg ran the passes when the pages were recognized, and
+        // the enrichment leg on their result.
+        after = std::move(prepared_fold_->after);
+        renamed = std::move(prepared_fold_->renamed);
+        prepared_fold_.reset();
+        take_enrichment_warnings_locked(std::move(fold_enrichment_warnings_));
+      } else {
+        PreparedFold fold = prepare_fold_locked();
+        after = std::move(fold.after);
+        renamed = std::move(fold.renamed);
+        // These pages never met the enrichment leg: no repair event to
+        // carry what it adds, or pages the CV pipeline did not finish.
+        if (enrichment_configured()) enrichment_left_out_ = true;
+      }
+      // The AcroForm widgets join the repaired body, the order ConvertSource
+      // keeps; the delta below carries them as the form subtree. Only a
+      // client that takes the repair event had them read
+      // (form_widgets_deliverable).
+      if (form_widgets_.has_value()) {
+        if (form_widgets_->answered) {
+          fold_pdf_form_widgets(form_widgets_->pages, form_widgets_->engine, &after);
+        }
+        take_form_widget_warnings_locked(std::move(form_widgets_->warnings));
+        form_widgets_.reset();
+      }
     } catch (const std::exception& error) {
       if (validates) {
         // The document the rules were asked to check does not exist, and
@@ -1673,6 +2126,34 @@ class DocumentStreamReactor final
   // What the page assembly had to approximate rather than map, shipped with
   // the terminal event.
   std::vector<Warning> assembly_warnings_;
+  // The AcroForm widget step of a PDF. The bytes are held from the CV
+  // run's submission until its pages are recognized and the widget leg
+  // takes them; the leg's answer waits here for settle_fold_locked. `ran`:
+  // the step's result is on the stream (folded into the fast path's
+  // Document or into the CV pages' repair event, or said as a typed
+  // warning), so it is not named as left out.
+  std::shared_ptr<const std::string> form_widget_bytes_;
+  bool form_widgets_ran_ = false;
+  std::optional<PdfFormWidgetAnswer> form_widgets_;
+  // The enrichment leg. A document of this stream went out without it (a
+  // collector Document or the streamed pages' fold that no event could
+  // deliver its additions for): the complete event names the step. The
+  // fold the CV pages' post leg prepared and enriched, and what the leg
+  // said, wait here for settle_fold_locked.
+  bool enrichment_left_out_ = false;
+  std::optional<PreparedFold> prepared_fold_;
+  std::vector<Warning> fold_enrichment_warnings_;
+  // section_header_levels of the CV pages, computed once (levels_locked).
+  std::optional<std::map<std::string, int32_t>> levels_;
+  // What the routed CV pages take from the inspector's read (see
+  // note_cv_route), held for the complete event.
+  std::vector<Warning> route_warnings_;
+  std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
+  // What the CV pages held for the table and figure passes, and the tuning
+  // they ran under: together they decide which pass the deployment runs
+  // without is named on the complete event (model_pass_report.h).
+  PassDemand pass_demand_;
+  PageScheduler::OcrTuning cv_tuning_;
   grpc::Status finish_status_;
   std::vector<pipestream::parse::v1::Collector> requested_collectors_;
   // Recognition fields resolved from the first chunk that set each one;
@@ -1809,7 +2290,12 @@ class SourceStreamReactor final
       std::lock_guard<std::mutex> lock(mutex_);
       queue_status_locked(pipestream::parse::v1::StreamStatus::PHASE_QUEUED, std::nullopt);
     }
-    if (!executor.submit([this] { run(); })) {
+    // run() catches what a parse throws, but it also builds, measures and
+    // queues envelopes outside those catches; a throw there (an allocation,
+    // say) reaches the executor, which hands it to abandon() so the call is
+    // still finished.
+    if (!executor.submit([this] { run(); },
+                         [this](std::exception_ptr failure) { abandon(std::move(failure)); })) {
       {
         std::lock_guard<std::mutex> lock(mutex_);
         envelopes_.clear();
@@ -1865,6 +2351,7 @@ class SourceStreamReactor final
       *single.add_sources() = convert.sources(index);
       *single.mutable_options() = convert.options();
       const auto started = std::chrono::steady_clock::now();
+      source_open_ = true;
       SourceParse parsed;
       grpc::Status status;
       try {
@@ -1897,7 +2384,8 @@ class SourceStreamReactor final
       if (status.ok()) {
         status = refuse_oversized_envelope(
             *final_document, "Document", index,
-            "StreamProcessDocument delivers the same conversion page by page");
+            "StreamProcessDocument delivers the document page by page, and names on its "
+            "complete event the steps it does not run (DocumentComplete.omitted_steps)");
       }
       if (status.ok()) {
         status = refuse_oversized_envelope(*source_outputs, "source_outputs", index,
@@ -1905,9 +2393,11 @@ class SourceStreamReactor final
       }
       if (stopped()) {
         record_source_completion(parsed, grpc::Status(grpc::StatusCode::CANCELLED, ""), started);
+        source_open_ = false;
         break;
       }
       record_source_completion(parsed, status, started);
+      source_open_ = false;
       pipestream::parse::v1::StreamSourceResult result;
       result.set_source_index(source_index);
       // A source that failed before it was named keeps the name it was sent
@@ -1981,6 +2471,28 @@ class SourceStreamReactor final
     }
     Finish(cancelled ? grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled")
                      : grpc::Status::OK);
+  }
+
+  // The call's end when run() exited by exception: the status the throw
+  // maps to, in place of the envelopes run() had still to produce. Called by
+  // the executor on the worker run() was on, so nothing else is queueing.
+  // What was queued behind the write in flight is dropped (a failed call's
+  // partial feed is not worth holding the charge for); that one write is
+  // waited for, as before every Finish here.
+  void abandon(std::exception_ptr failure) {
+    grpc::Status status = status_from_exception(std::move(failure));
+    // A source whose completion run() had not yet counted is a failure.
+    if (std::exchange(source_open_, false)) {
+      record_document_completion("other", DocumentCompletionStatus::kFailure, 0);
+    }
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (envelopes_.size() > (write_in_flight_ ? 1U : 0U)) {
+        envelopes_.erase(envelopes_.begin() + (write_in_flight_ ? 1 : 0), envelopes_.end());
+      }
+      wait_drained(lock);
+    }
+    Finish(std::move(status));
   }
 
   bool stopped() {
@@ -2092,6 +2604,9 @@ class SourceStreamReactor final
   uint32_t succeeded_ = 0;
   uint32_t partially_succeeded_ = 0;
   uint32_t failed_ = 0;
+  // The worker's own: a source is being converted and its completion has
+  // not been counted yet.
+  bool source_open_ = false;
 };
 
 }  // namespace

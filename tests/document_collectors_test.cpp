@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include <google/protobuf/util/message_differencer.h>
 #include <grpcpp/grpcpp.h>
 
 #include "ai/pipestream/asr/v1/asr_service.grpc.pb.h"
@@ -115,6 +116,8 @@ class ServerFixture {
 class FakeAsrService final : public asrv1::AsrService::Service {
  public:
   asrv1::TranscribeOptions last_options;
+  // What the decoder met, sent on the trailer as grpc-asr sends it.
+  std::vector<asrv1::DecodeWarning> decode_warnings;
 
   grpc::Status Transcribe(
       grpc::ServerContext*,
@@ -145,6 +148,9 @@ class FakeAsrService final : public asrv1::AsrService::Service {
     stream->Write(event);
     event.Clear();
     event.mutable_complete()->set_language("en");
+    for (const asrv1::DecodeWarning& warning : decode_warnings) {
+      *event.mutable_complete()->add_decode_warnings() = warning;
+    }
     stream->Write(event);
     return grpc::Status::OK;
   }
@@ -191,6 +197,57 @@ void verify_asr_collects_document() {
               outcome.document.texts(0).text().base().text() == "from asr",
           "the collector's own Document arrives unchanged");
   require(outcome.warnings.empty(), "asr has no trailer warnings to surface");
+}
+
+// grpc-asr ends a transcript OK when the decoder skipped over errors or
+// decoded less audio than the media says it holds, and says so only on its
+// trailer. Each finding has to reach the document as a typed warning, or a
+// transcript of two thirds of a recording reads as a whole one.
+void verify_asr_surfaces_decode_warnings() {
+  FakeAsrService service;
+  asrv1::DecodeWarning errors;
+  errors.set_code(asrv1::DECODE_WARNING_CODE_DECODER_ERRORS);
+  errors.set_message("[mp3 @ 0x1] Header missing");
+  errors.set_error_count(3);
+  service.decode_warnings.push_back(errors);
+  asrv1::DecodeWarning cut;
+  cut.set_code(asrv1::DECODE_WARNING_CODE_SHORTER_THAN_DECLARED);
+  cut.set_message("decoded 41.000 s of 60.000 s");
+  cut.set_declared_duration_ms(60000);
+  cut.set_decoded_duration_ms(41000);
+  service.decode_warnings.push_back(cut);
+  asrv1::DecodeWarning unknown;
+  unknown.set_code(static_cast<asrv1::DecodeWarningCode>(99));
+  unknown.set_message("a finding this build does not know");
+  service.decode_warnings.push_back(unknown);
+  ServerFixture server(&service);
+  const auto outcome = grparse::collect_asr_document(server.channel(), "small", "clip.mp3",
+                                                     std::string(1024U, 'x'));
+  require(outcome.success, "a transcript with decode warnings still succeeds: " + outcome.error);
+  std::string seen;
+  for (const grparse::Warning& warning : outcome.warnings) seen += "[" + warning.message + "]";
+  require(outcome.warnings.size() == 3, "each decode warning is one warning, got " + seen);
+
+  const grparse::Warning& first = outcome.warnings[0];
+  require(first.code == docv1::WARNING_CODE_SOURCE_STRUCTURE_MALFORMED,
+          "decoder errors are a malformed source the decoder recovered from: " + seen);
+  require(first.count == uint64_t{3}, "the warning stands for the decoder's three error lines");
+  require(first.message.find("Header missing") != std::string::npos,
+          "the decoder's own line stays in the words: " + first.message);
+
+  const grparse::Warning& second = outcome.warnings[1];
+  require(second.code == docv1::WARNING_CODE_SOURCE_INPUT_INCOMPLETE,
+          "less audio than the media states is an incomplete source: " + seen);
+  require(second.duration_kept_ms == uint64_t{41000} &&
+              second.duration_total_ms == uint64_t{60000},
+          "the decoded and the stated length are typed, not only in the words");
+
+  // A code this build does not know is still a finding: it keeps the
+  // peer's words and no typed meaning it does not have.
+  const grparse::Warning& third = outcome.warnings[2];
+  require(third.code == docv1::WARNING_CODE_UNSPECIFIED &&
+              third.message.find("a finding this build does not know") != std::string::npos,
+          "an unknown decode warning code passes its words on: " + seen);
 }
 
 void verify_asr_forwards_pipeline_options() {
@@ -1097,13 +1154,14 @@ void verify_epub_book_folds_chapters_and_images() {
   require(picture.parent().ref() == "#/groups/0",
           "the image sits in the chapter that references it, not at the body");
   require(picture.image().mimetype() == "image/jpeg" &&
-              picture.image().uri().starts_with("data:image/jpeg;base64,"),
-          "the image is inlined under the manifest's media type");
+              !picture.image().data().empty() && picture.image().uri().empty(),
+          "the image's bytes are held under the manifest's media type, with no URI");
   // The image spine item is a picture of the bytes its chapter event
   // carried; no resource event ever named it.
   const auto& plate = book.pictures(1);
   require(plate.parent().ref() == "#/groups/2" &&
-              plate.image().uri() == "data:image/svg+xml;base64,PHN2Zy8+" &&
+              plate.image().data() == "<svg/>" && plate.image().mimetype() == "image/svg+xml" &&
+              plate.image().uri().empty() &&
               plate.source_size() == 1 && plate.source(0).collector().collector() == "epub",
           "the image spine item becomes its chapter's picture, inlined from the chapter event");
   require(book.body().children_size() == 3,
@@ -1941,10 +1999,14 @@ void verify_lol_html_folds_full_api_surface() {
       server.channel(), lol_html_options(), "<!DOCTYPE html>");
   require(outcome.success, "full lol-html API collection succeeds: " + outcome.error);
 
-  const auto& custom = outcome.document.body().meta().custom_fields();
-  const auto enc = custom.find("lol_html.encoding");
-  require(enc != custom.end() && enc->second.string_value() == "UTF-8",
-          "ExtractStarted.encoding lands in body.meta.custom_fields");
+  // The encoding the peer decoded the page with is a fact about the source:
+  // it has a typed home on the origin and rides no value map.
+  require(outcome.document.origin().has_source_encoding() &&
+              outcome.document.origin().source_encoding() == "UTF-8",
+          "ExtractStarted.encoding lands in origin.source_encoding: " +
+              outcome.document.origin().ShortDebugString());
+  require(!outcome.document.body().meta().custom_fields().contains("lol_html.encoding"),
+          "the encoding rides no custom field");
 
   // Doctype with public_id, system_id, and byte span.
   const auto& dt = outcome.document.texts(0).text().base();
@@ -2020,11 +2082,21 @@ void verify_lol_html_folds_full_api_surface() {
               ld_node.prov(0).byte_range().start() == 300 &&
               ld_node.prov(0).byte_range().end() == 355,
           "text node inherits active element origin and records its byte span");
+  // The script is decoded: the entry names the dialect, the vocabulary and
+  // the one thing the block describes, and points at the item that holds
+  // the script's text. It carries no JSON text of its own.
+  docv1::StructuredData expected_ld;
+  expected_ld.set_dialect(docv1::STRUCTURED_DATA_KIND_JSON_LD);
+  expected_ld.add_contexts("https://schema.org");
+  expected_ld.set_item_ref(ld_node.self_ref());
+  expected_ld.add_items()->add_types("Article");
   require(outcome.document.structured_data_size() == 1 &&
-              outcome.document.structured_data(0).kind() == "json-ld" &&
-              outcome.document.structured_data(0).json() ==
-                  "{\"@context\":\"https://schema.org\",\"@type\":\"Article\"}",
-          "JSON-LD script text populates Document.structured_data");
+              google::protobuf::util::MessageDifferencer::Equals(
+                  outcome.document.structured_data(0), expected_ld),
+          "the JSON-LD script is decoded into typed items: " +
+              (outcome.document.structured_data_size() == 1
+                   ? outcome.document.structured_data(0).ShortDebugString()
+                   : std::string("no single entry")));
 
   // EndTagFound folds as closing tag and clears active element state.
   const auto& script_close = outcome.document.texts(11).text().base();
@@ -2217,6 +2289,159 @@ void verify_lol_html_instance_identity_and_raw_nodes() {
           "nested match group is parented to the enclosing instance group");
 }
 
+// Three JSON-LD scripts: one that says something of every value shape, one
+// that is not JSON, and one that defines its terms in an inline context.
+constexpr std::string_view kArticleJsonLd = R"json({
+  "@context": "https://schema.org",
+  "@id": "https://example.org/a",
+  "@type": "Article",
+  "headline": "Parsing at scale",
+  "author": {"@type": "Person", "name": "Ada"},
+  "wordCount": 1200,
+  "ratingValue": 4.5,
+  "isAccessibleForFree": true,
+  "about": ["search", {"@id": "https://example.org/topics/rag"}],
+  "name": {"@value": "Analyse", "@language": "de"},
+  "datePublished": {"@value": "2026-11-24", "@type": "Date"},
+  "comment": null
+})json";
+constexpr std::string_view kBrokenJsonLd = R"json({"@type": "Article",})json";
+constexpr std::string_view kInlineContextJsonLd =
+    R"json({"@context": {"title": "http://purl.org/dc/terms/title"}, "@type": "Thing", "title": "T"})json";
+
+class JsonLdLolHtmlService final : public lolv1::LolHtmlService::Service {
+ public:
+  grpc::Status Extract(grpc::ServerContext*,
+      grpc::ServerReaderWriter<lolv1::ExtractResponse, lolv1::ExtractRequest>* stream) override {
+    lolv1::ExtractRequest request;
+    while (stream->Read(&request)) {}
+    uint64_t ordinal = 0;
+    for (const std::string_view block : {kArticleJsonLd, kBrokenJsonLd, kInlineContextJsonLd}) {
+      ++ordinal;
+      lolv1::ExtractResponse event;
+      auto* el = event.mutable_element();
+      el->set_rule_id("links");
+      el->set_match_ordinal(ordinal);
+      el->set_tag_name("script");
+      el->set_tag_name_raw("script");
+      el->set_namespace_(lolv1::NAMESPACE_HTML);
+      el->set_can_have_content(true);
+      auto* type = el->add_attributes();
+      type->set_name("type");
+      type->set_name_raw("type");
+      type->set_value("application/ld+json");
+      type->set_value_present(true);
+      stream->Write(event);
+      event.Clear();
+      auto* node = event.mutable_text();
+      node->set_rule_id("links");
+      node->set_match_ordinal(ordinal);
+      node->set_text(std::string(block));
+      node->set_last_in_node(true);
+      node->set_text_type(lolv1::TEXT_TYPE_SCRIPT_DATA);
+      stream->Write(event);
+      event.Clear();
+      event.mutable_end_tag()->set_rule_id("links");
+      event.mutable_end_tag()->set_match_ordinal(ordinal);
+      event.mutable_end_tag()->set_name("script");
+      stream->Write(event);
+    }
+    lolv1::ExtractResponse event;
+    event.mutable_finished()->set_bytes_parsed(900);
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+// A JSON-LD script is machine-readable data, so it reaches the document as
+// typed items a consumer reads without parsing JSON, and a block that
+// cannot be decoded says so with a typed warning on the item that holds
+// its text.
+void verify_lol_html_decodes_json_ld() {
+  JsonLdLolHtmlService service;
+  ServerFixture server(&service);
+  const auto outcome =
+      grparse::collect_lol_html_document(server.channel(), lol_html_options(), "<script/>");
+  require(outcome.success, "lol-html collection with JSON-LD succeeds: " + outcome.error);
+  const auto ref_of = [&](std::string_view text) {
+    for (const auto& item : outcome.document.texts()) {
+      if (item.text().base().text() == text) return item.text().base().self_ref();
+    }
+    return std::string("(no item holds the script text)");
+  };
+  require(outcome.document.structured_data_size() == 3,
+          "each JSON-LD script is one structured data entry, got " +
+              std::to_string(outcome.document.structured_data_size()));
+
+  docv1::StructuredData article;
+  article.set_dialect(docv1::STRUCTURED_DATA_KIND_JSON_LD);
+  article.add_contexts("https://schema.org");
+  article.set_item_ref(ref_of(kArticleJsonLd));
+  auto* item = article.add_items();
+  item->set_id("https://example.org/a");
+  item->add_types("Article");
+  const auto property = [&](const char* name) {
+    auto* added = item->add_properties();
+    added->set_name(name);
+    return added;
+  };
+  property("headline")->add_values()->set_text("Parsing at scale");
+  auto* author = property("author")->add_values()->mutable_item();
+  author->add_types("Person");
+  auto* author_name = author->add_properties();
+  author_name->set_name("name");
+  author_name->add_values()->set_text("Ada");
+  property("wordCount")->add_values()->set_integer(1200);
+  property("ratingValue")->add_values()->set_number(4.5);
+  property("isAccessibleForFree")->add_values()->set_boolean(true);
+  auto* about = property("about");
+  about->add_values()->set_text("search");
+  about->add_values()->set_reference("https://example.org/topics/rag");
+  auto* name = property("name")->add_values();
+  name->set_text("Analyse");
+  name->set_language("de");
+  auto* published = property("datePublished")->add_values();
+  published->set_text("2026-11-24");
+  published->set_datatype("Date");
+  property("comment");  // Stated with no value: the name stays, no value does.
+  require(google::protobuf::util::MessageDifferencer::Equals(
+              outcome.document.structured_data(0), article),
+          "every value shape of the block is a typed value: " +
+              outcome.document.structured_data(0).ShortDebugString());
+
+  docv1::StructuredData broken;
+  broken.set_dialect(docv1::STRUCTURED_DATA_KIND_JSON_LD);
+  broken.set_item_ref(ref_of(kBrokenJsonLd));
+  require(google::protobuf::util::MessageDifferencer::Equals(
+              outcome.document.structured_data(1), broken),
+          "a block that is not JSON keeps its entry and has no items: " +
+              outcome.document.structured_data(1).ShortDebugString());
+
+  docv1::StructuredData inline_context;
+  inline_context.set_dialect(docv1::STRUCTURED_DATA_KIND_JSON_LD);
+  inline_context.set_item_ref(ref_of(kInlineContextJsonLd));
+  auto* thing = inline_context.add_items();
+  thing->add_types("Thing");
+  auto* title = thing->add_properties();
+  title->set_name("title");
+  title->add_values()->set_text("T");
+  require(google::protobuf::util::MessageDifferencer::Equals(
+              outcome.document.structured_data(2), inline_context),
+          "a block with an inline context keeps its items under the names it wrote: " +
+              outcome.document.structured_data(2).ShortDebugString());
+
+  std::string seen;
+  for (const grparse::Warning& warning : outcome.warnings) seen += "[" + warning.message + "]";
+  require(outcome.warnings.size() == 2, "the two blocks that lost something each warn: " + seen);
+  require(outcome.warnings[0].code == docv1::WARNING_CODE_STRUCTURED_DATA_NOT_DECODED &&
+              outcome.warnings[0].item_ref == ref_of(kBrokenJsonLd),
+          "the block that is not JSON is named by a typed warning on its item: " + seen);
+  require(outcome.warnings[1].code == docv1::WARNING_CODE_SOURCE_CONSTRUCT_UNMAPPED &&
+              outcome.warnings[1].item_ref == ref_of(kInlineContextJsonLd) &&
+              outcome.warnings[1].count == uint64_t{1},
+          "the inline context that is not decoded is named too: " + seen);
+}
+
 void verify_lol_html_without_rules_never_dials() {
   const auto outcome =
       grparse::collect_lol_html_document(nullptr, std::nullopt, "<p>hi</p>");
@@ -2245,9 +2470,14 @@ class FakeWarcService final : public warcv1::WarcService::Service {
   enum class Mode {
     kOk,
     kFramingError,
+    kFramingErrorWithoutPosition,
+    kNotAnArchive,
+    kPayloadReadError,
     kTransportError,
+    kTransportErrorMidStream,
     kTruncated,
     kCharsets,
+    kContentEncoded,
     kRequestBeforeResponse
   };
   explicit FakeWarcService(Mode mode) : mode_(mode) {}
@@ -2275,6 +2505,39 @@ class FakeWarcService final : public warcv1::WarcService::Service {
     }
     std::vector<warcv1::ParseWarcResponse> out;
     warcv1::ParseWarcResponse event;
+    if (mode_ == Mode::kNotAnArchive) {
+      // Bytes with no WARC framing at all, as fastwarc-grpc answers them:
+      // one non-recoverable error with no position, then a clean end.
+      auto* fatal = event.mutable_record_error();
+      fatal->set_stream_pos(0);
+      fatal->set_recoverable(false);
+      fatal->set_message("invalid WARC version line");
+      out.push_back(event);
+      return send(*stream, out, config.response_batch_size());
+    }
+    if (mode_ == Mode::kPayloadReadError) {
+      // The contract's mid-record failure: the error arrives inside the
+      // record's sequence, and the record_end that follows reports the bytes
+      // streamed before it.
+      auto* start = event.mutable_record_start()->mutable_metadata();
+      start->set_record_type(warcv1::WARC_RECORD_TYPE_RESOURCE);
+      start->set_stream_pos(4096);
+      start->set_content_length(23);
+      out.push_back(event);
+      event.Clear();
+      event.mutable_payload_chunk()->set_data("half a pay");
+      out.push_back(event);
+      event.Clear();
+      auto* fatal = event.mutable_record_error();
+      fatal->set_stream_pos(4096);
+      fatal->set_recoverable(false);
+      fatal->set_message("failed to read record payload: unexpected end of file");
+      out.push_back(event);
+      event.Clear();
+      event.mutable_record_end()->set_payload_length(10);
+      out.push_back(event);
+      return send(*stream, out, config.response_batch_size());
+    }
     if (mode_ == Mode::kTruncated) {
       // One textual record past the 64 KiB fold cap, in two chunks.
       auto* start = event.mutable_record_start()->mutable_metadata();
@@ -2323,6 +2586,35 @@ class FakeWarcService final : public warcv1::WarcService::Service {
       record("gbk", "\xC4\xE3\xBA\xC3 ok", 7);
       record("ISO-8859-1", "caf\xE9", 4);
       record("utf-8", std::string(65535, 'a') + "\xC3\xA9", 65537);
+      return send(*stream, out, config.response_batch_size());
+    }
+    if (mode_ == Mode::kContentEncoded) {
+      // Two HTML responses as a crawler stored them: one body still gzip
+      // compressed, as its Content-Encoding says, and one sent as it is.
+      const auto record = [&](uint64_t position, const std::string& encoding,
+                               const std::string& data) {
+        auto* meta = event.mutable_record_start()->mutable_metadata();
+        meta->set_record_type(warcv1::WARC_RECORD_TYPE_RESPONSE);
+        meta->set_stream_pos(position);
+        meta->set_is_http(true);
+        meta->set_http_parsed(true);
+        meta->set_http_content_type("text/html");
+        meta->set_content_length(data.size());
+        meta->mutable_http_headers()->set_status_line("HTTP/1.1 200 OK");
+        add_header(meta->mutable_http_headers(), "Content-Type", "text/html");
+        add_header(meta->mutable_http_headers(), "content-encoding", encoding);
+        out.push_back(event);
+        event.Clear();
+        event.mutable_payload_chunk()->set_data(data);
+        out.push_back(event);
+        event.Clear();
+        event.mutable_record_end()->set_payload_length(data.size());
+        out.push_back(event);
+        event.Clear();
+      };
+      // A gzip member's first bytes: magic, deflate, no flags, then data.
+      record(0, "GZIP", std::string("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xcb\x48\xcd\xc9", 14));
+      record(512, "identity", "<p>plain</p>");
       return send(*stream, out, config.response_batch_size());
     }
     if (mode_ == Mode::kRequestBeforeResponse) {
@@ -2378,16 +2670,22 @@ class FakeWarcService final : public warcv1::WarcService::Service {
     out.push_back(event);
     event.Clear();
     if (mode_ == Mode::kRequestBeforeResponse) return send(*stream, out, config.response_batch_size());
+    if (mode_ == Mode::kTransportErrorMidStream) {
+      // The response record arrives whole, then the call dies.
+      send(*stream, out, config.response_batch_size());
+      return grpc::Status(grpc::StatusCode::INTERNAL, "socket went away");
+    }
     auto* skipped = event.mutable_record_error();
     skipped->set_stream_pos(64);
     skipped->set_recoverable(true);
     skipped->set_message("bad http headers");
     out.push_back(event);
     event.Clear();
-    if (mode_ == Mode::kFramingError) {
-      // Terminal by contract: the server sends this last and ends OK.
+    if (mode_ == Mode::kFramingError || mode_ == Mode::kFramingErrorWithoutPosition) {
+      // Terminal by contract: the server sends this last and ends OK. The
+      // contract leaves the position zero when the parser exposes none.
       auto* fatal = event.mutable_record_error();
-      fatal->set_stream_pos(128);
+      fatal->set_stream_pos(mode_ == Mode::kFramingError ? 128 : 0);
       fatal->set_recoverable(false);
       fatal->set_message("warc framing lost");
       out.push_back(event);
@@ -2611,6 +2909,16 @@ void verify_fastwarc_response_supersedes_the_request_record() {
           "the response record supersedes the request record's provenance");
 }
 
+// The last warning of `outcome`, which must carry `code`.
+grparse::Warning require_last_warning(const grparse::CollectorOutcome& outcome,
+                                      docv1::WarningCode code, const std::string& what) {
+  require(!outcome.warnings.empty(), what + ": no warning at all");
+  const grparse::Warning& last = outcome.warnings.back();
+  require(last.code == code,
+          what + ": " + docv1::WarningCode_Name(last.code) + " \"" + last.message + "\"");
+  return last;
+}
+
 void verify_fastwarc_framing_error_keeps_records() {
   FakeWarcService service(FakeWarcService::Mode::kFramingError);
   ServerFixture server(&service);
@@ -2618,9 +2926,66 @@ void verify_fastwarc_framing_error_keeps_records() {
       grparse::collect_fastwarc_document(server.channel(), "WARC/1.0 fake bytes");
   require(outcome.success && outcome.document.groups_size() == 1,
           "a non-recoverable framing error keeps the records already folded");
-  require(outcome.warnings.size() == 2 &&
-              outcome.warnings[1].message.contains("framing error at stream offset 128"),
-          "the framing error surfaces as a warning, not a failure");
+  require(outcome.warnings.size() == 2, "the skipped record and the lost framing both warn");
+  const grparse::Warning truncated = require_last_warning(
+      outcome, docv1::WARNING_CODE_ARCHIVE_TRUNCATED,
+      "lost framing after a folded record is a typed truncation");
+  require(truncated.bytes_kept == uint64_t{128} && !truncated.bytes_total.has_value(),
+          "the offset the framing was lost at is typed, and the archive's size is not known");
+  require(truncated.message.contains("warc framing lost"),
+          "the service's own words stay in the message");
+}
+
+// fastwarc-grpc reports a framing error at position zero: its parser exposes
+// no offset there. A zero after a folded record is "not known", never "kept
+// nothing".
+void verify_fastwarc_framing_error_without_a_position_states_no_offset() {
+  FakeWarcService service(FakeWarcService::Mode::kFramingErrorWithoutPosition);
+  ServerFixture server(&service);
+  const auto outcome =
+      grparse::collect_fastwarc_document(server.channel(), "WARC/1.0 fake bytes");
+  require(outcome.success && outcome.document.groups_size() == 1,
+          "the record before the lost framing is kept");
+  const grparse::Warning truncated = require_last_warning(
+      outcome, docv1::WARNING_CODE_ARCHIVE_TRUNCATED,
+      "lost framing after a folded record is a typed truncation");
+  require(!truncated.bytes_kept.has_value() && !truncated.bytes_total.has_value(),
+          "an offset the service did not report is not stated");
+}
+
+// Bytes that are no archive at all end the stream OK after one framing
+// error. Nothing was read, so there is no document to hand back.
+void verify_fastwarc_lost_framing_without_records_is_a_failure() {
+  FakeWarcService service(FakeWarcService::Mode::kNotAnArchive);
+  ServerFixture server(&service);
+  const auto outcome =
+      grparse::collect_fastwarc_document(server.channel(), "these bytes are no archive");
+  require(!outcome.success,
+          "an archive that framed no record at all is not an empty success");
+  require(outcome.code == grpc::StatusCode::INVALID_ARGUMENT,
+          "the bytes are what failed, so the leg says INVALID_ARGUMENT");
+  require(outcome.error.contains("invalid WARC version line"),
+          "the service's framing error is the failure's message: " + outcome.error);
+}
+
+// A payload that could not be read to its end closes its record and ends
+// the stream: the record keeps the bytes that arrived and the archive is
+// typed as cut at that record.
+void verify_fastwarc_payload_read_failure_keeps_the_open_record() {
+  FakeWarcService service(FakeWarcService::Mode::kPayloadReadError);
+  ServerFixture server(&service);
+  const auto outcome =
+      grparse::collect_fastwarc_document(server.channel(), "WARC/1.0 fake bytes");
+  require(outcome.success && outcome.document.groups_size() == 1,
+          "the record whose payload failed part way is folded: " + outcome.error);
+  const auto& last_text = outcome.document.texts(outcome.document.texts_size() - 1);
+  require(last_text.text().base().text() == "half a pay",
+          "the payload bytes that arrived before the failure are kept");
+  const grparse::Warning truncated = require_last_warning(
+      outcome, docv1::WARNING_CODE_ARCHIVE_TRUNCATED,
+      "a payload read failure ends the archive there, typed");
+  require(truncated.bytes_kept == uint64_t{4096},
+          "the cut is at the record whose payload failed");
 }
 
 void verify_fastwarc_transport_failure_without_records() {
@@ -2634,6 +2999,25 @@ void verify_fastwarc_transport_failure_without_records() {
           "the transport message survives");
 }
 
+// The records that arrived before the call died are kept, and the caller is
+// told in a typed warning that the stream did not reach its end.
+void verify_fastwarc_transport_failure_after_records_is_typed() {
+  FakeWarcService service(FakeWarcService::Mode::kTransportErrorMidStream);
+  ServerFixture server(&service);
+  const auto outcome =
+      grparse::collect_fastwarc_document(server.channel(), "WARC/1.0 fake bytes");
+  require(outcome.success && outcome.document.groups_size() == 1,
+          "the record that arrived before the failure is kept: " + outcome.error);
+  const grparse::Warning incomplete = require_last_warning(
+      outcome, docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
+      "a stream that failed after records is typed as incomplete");
+  require(incomplete.message.contains("socket went away"),
+          "the transport message stays in the warning");
+}
+
+// The cut is a typed warning on the payload's item. The text itself is the
+// kept prefix and nothing else: a sentence about the cut inside it would be
+// chunked and embedded as if the page had said it.
 void verify_fastwarc_truncates_payload_text() {
   FakeWarcService service(FakeWarcService::Mode::kTruncated);
   ServerFixture server(&service);
@@ -2641,13 +3025,21 @@ void verify_fastwarc_truncates_payload_text() {
       grparse::collect_fastwarc_document(server.channel(), "WARC/1.0 fake bytes");
   require(outcome.success && outcome.document.groups_size() == 1,
           "the oversized record still folds");
-  const std::string suffix =
-      "\n[fastwarc: payload truncated to the first 65536 of 71680 bytes]";
-  const std::string& payload = outcome.document.texts(5).text().base().text();
-  require(payload.size() == 65536 + suffix.size() &&
-              payload.starts_with(std::string(16, 'a')) &&
-              payload.ends_with(suffix),
-          "the payload folds to the 64 KiB cap with the truncation noted");
+  const auto& payload_item = outcome.document.texts(5).text().base();
+  require(payload_item.text() == std::string(65536, 'a') &&
+              payload_item.orig() == payload_item.text(),
+          "the payload folds to the 64 KiB cap and holds nothing but the payload");
+  for (const auto& text : outcome.document.texts()) {
+    require(!text.text().base().text().contains("truncated"),
+            "no item's text speaks about the truncation");
+  }
+  require(outcome.warnings.size() == 1, "the cut raises one warning");
+  const grparse::Warning truncated = require_last_warning(
+      outcome, docv1::WARNING_CODE_PAYLOAD_TRUNCATED, "a payload cut at the cap is typed");
+  require(truncated.item_ref == payload_item.self_ref(),
+          "the warning names the item that holds the kept prefix: " + truncated.item_ref);
+  require(truncated.bytes_kept == uint64_t{65536} && truncated.bytes_total == uint64_t{71680},
+          "the kept and the full payload sizes are typed");
 }
 
 void verify_fastwarc_payload_text_is_utf8() {
@@ -2667,12 +3059,53 @@ void verify_fastwarc_payload_text_is_utf8() {
   require(payloads[0] == "\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD ok",
           "undecoded GBK bytes become U+FFFD, the ASCII around them stays");
   require(payloads[1] == "caf\xC3\xA9", "a declared latin-1 payload is transcoded");
-  require(payloads[2].starts_with(std::string(65535, 'a') + "\n[fastwarc: payload truncated"),
-          "a character split by the cap is dropped, not replaced");
+  require(payloads[2] == std::string(65535, 'a'),
+          "a character split by the cap is dropped, not replaced, and nothing is appended");
   std::string serialized;
   require(outcome.document.SerializeToString(&serialized), "the document serializes");
-  require(outcome.warnings.size() == 1 && outcome.warnings[0].message.contains("charset gbk"),
+  require(outcome.warnings.size() == 2 && outcome.warnings[0].message.contains("charset gbk"),
           "the undecoded charset is named once");
+  const grparse::Warning truncated = require_last_warning(
+      outcome, docv1::WARNING_CODE_PAYLOAD_TRUNCATED, "the record cut at the cap is typed");
+  require(truncated.bytes_kept == uint64_t{65535} && truncated.bytes_total == uint64_t{65537},
+          "bytes_kept counts the bytes the text was made from, without the split character");
+}
+
+// A body stored under a Content-Encoding is compressed bytes, not text.
+// Nothing here decodes it, so it is left out and the record says so, typed;
+// it must not arrive as a run of U+FFFD that reads as the page's text.
+void verify_fastwarc_leaves_an_encoded_payload_out() {
+  FakeWarcService service(FakeWarcService::Mode::kContentEncoded);
+  ServerFixture server(&service);
+  const auto outcome =
+      grparse::collect_fastwarc_document(server.channel(), "WARC/1.0 fake bytes");
+  require(outcome.success && outcome.document.groups_size() == 2,
+          "both records fold: " + outcome.error);
+  for (const auto& text : outcome.document.texts()) {
+    require(!text.text().base().text().contains("\xEF\xBF\xBD"),
+            "no compressed byte reaches the document as a replacement character: " +
+                text.text().base().self_ref());
+  }
+  const auto& encoded = outcome.document.groups(0);
+  const std::string& last_ref = encoded.children(encoded.children_size() - 1).ref();
+  const int last = std::stoi(last_ref.substr(last_ref.rfind('/') + 1));
+  require(outcome.document.texts(last).text().base().text() == "payload-length: 14",
+          "the encoded record keeps its metadata items and carries no payload text");
+  require(outcome.warnings.size() == 1, "the one encoded body raises the one warning");
+  const grparse::Warning not_decoded = require_last_warning(
+      outcome, docv1::WARNING_CODE_PAYLOAD_NOT_DECODED,
+      "a body left out for its encoding is typed");
+  require(not_decoded.item_ref == "#/groups/0",
+          "the warning names the record whose payload was left out: " + not_decoded.item_ref);
+  require(not_decoded.message.contains("gzip"),
+          "the encoding is named: " + not_decoded.message);
+  const auto& plain = outcome.document.groups(1);
+  const std::string& plain_ref = plain.children(plain.children_size() - 1).ref();
+  require(outcome.document.texts(std::stoi(plain_ref.substr(plain_ref.rfind('/') + 1)))
+                  .text()
+                  .base()
+                  .text() == "<p>plain</p>",
+          "an identity encoding changes nothing: that body is text");
 }
 
 }  // namespace
@@ -2762,7 +3195,8 @@ std::vector<calaminev1::StreamWorksheetRangeResponse> calamine_sheet_events(uint
     batch = event.mutable_rows();
     calaminev1::WorksheetRow* data = batch->add_rows();
     data->set_row_index(2);
-    data->add_values()->set_int_value(7);
+    // One past 2^53: the first integer a double cannot hold.
+    data->add_values()->set_int_value(9007199254740993);
     auto* formula_cell = data->add_values();
     formula_cell->set_float_value(2.5);
     formula_cell->set_formula("5/2");
@@ -2936,6 +3370,82 @@ class FailingSheetCalamineService final : public calaminev1::CalamineService::Se
   int closed_ = 0;
 };
 
+// "row R, col C" of a table's origin, for a failure message.
+std::string origin_text(const docv1::TableData& data) {
+  return "row " + std::to_string(data.origin().row()) + ", col " +
+         std::to_string(data.origin().col());
+}
+
+// One sheet whose cells sit at C5:E7 under a declared table of the same
+// range. The row stream anchors every row at column A, so each row leads
+// with two empty values.
+class OffsetSheetCalamineService final : public calaminev1::CalamineService::Service {
+ public:
+  grpc::Status OpenWorkbook(
+      grpc::ServerContext*,
+      grpc::ServerReader<calaminev1::OpenWorkbookRequest>* reader,
+      calaminev1::OpenWorkbookResponse* response) override {
+    calaminev1::OpenWorkbookRequest frame;
+    while (reader->Read(&frame)) {
+    }
+    response->set_workbook_id("wb-5");
+    response->set_detected_format(calaminev1::WORKBOOK_FORMAT_XLSX);
+    calaminev1::Sheet* sheet = response->mutable_metadata()->add_sheets();
+    sheet->set_name("Stock");
+    sheet->set_typ(calaminev1::SHEET_TYPE_WORKSHEET);
+    sheet->set_visible(calaminev1::SHEET_VISIBLE_VISIBLE);
+    return grpc::Status::OK;
+  }
+
+  grpc::Status StreamWorksheetRange(
+      grpc::ServerContext*, const calaminev1::StreamWorksheetRangeRequest*,
+      grpc::ServerWriter<calaminev1::StreamWorksheetRangeResponse>* writer) override {
+    calaminev1::StreamWorksheetRangeResponse event;
+    event.mutable_started()->set_sheet_name("Stock");
+    auto* declared = event.mutable_started()->add_tables();
+    declared->set_name("StockList");
+    declared->mutable_range()->mutable_start()->set_row(4);
+    declared->mutable_range()->mutable_start()->set_col(2);
+    declared->mutable_range()->mutable_end()->set_row(6);
+    declared->mutable_range()->mutable_end()->set_col(4);
+    declared->set_header_row_count(1);
+    for (const auto* name : {"Region", "Units", "Price"}) declared->add_columns(name);
+    writer->Write(event);
+    event.Clear();
+    calaminev1::WorksheetRowGap* gap = event.mutable_row_gap();
+    gap->set_first_row_index(0);
+    gap->set_row_count(4);
+    writer->Write(event);
+    event.Clear();
+    calaminev1::WorksheetRowBatch* batch = event.mutable_rows();
+    calaminev1::WorksheetRow* labels = batch->add_rows();
+    labels->set_row_index(4);
+    labels->add_values()->mutable_empty();
+    labels->add_values()->mutable_empty();
+    for (const auto* label : {"Region", "Units", "Price"}) {
+      labels->add_values()->set_string_value(label);
+    }
+    for (uint32_t row = 5; row < 7; ++row) {
+      calaminev1::WorksheetRow* line = batch->add_rows();
+      line->set_row_index(row);
+      line->add_values()->mutable_empty();
+      line->add_values()->mutable_empty();
+      line->add_values()->set_string_value(row == 5 ? "North" : "South");
+      line->add_values()->set_int_value(row == 5 ? 12 : 7);
+      line->add_values()->set_float_value(row == 5 ? 3.5 : 4.25);
+    }
+    writer->Write(event);
+    return grpc::Status::OK;
+  }
+
+  grpc::Status CloseWorkbook(grpc::ServerContext*,
+                             const calaminev1::CloseWorkbookRequest*,
+                             calaminev1::CloseWorkbookResponse* response) override {
+    response->set_closed(true);
+    return grpc::Status::OK;
+  }
+};
+
 // What both wires must fold the fake's workbook into.
 void require_calamine_fold(const grparse::CollectorOutcome& outcome) {
   const docv1::Document& document = outcome.document;
@@ -2985,9 +3495,13 @@ void require_calamine_fold(const grparse::CollectorOutcome& outcome) {
       cells[cell.start_col_offset_idx()] = &cell;
     }
   }
-  require(cells[0] != nullptr && cells[0]->text() == "7" &&
-              cells[0]->value().number() == 7,
-          "an int cell folds as a number");
+  // The source states an integer, so the cell holds that integer: a double
+  // would hold 9007199254740992 and say nothing.
+  require(cells[0] != nullptr && cells[0]->text() == "9007199254740993" &&
+              cells[0]->value().kind_case() == docv1::CellValue::kInteger &&
+              cells[0]->value().integer() == 9007199254740993,
+          "an int cell folds as the exact integer, got " +
+              (cells[0] != nullptr ? cells[0]->value().ShortDebugString() : std::string("no cell")));
   require(cells[1] != nullptr && cells[1]->text() == "2.5" &&
               cells[1]->value().number() == 2.5 && cells[1]->value().formula_source() == "5/2",
           "a float cell folds as a number with its shortest spelling");
@@ -3045,6 +3559,8 @@ void verify_calamine_folds_sheets() {
           "every chunk of the upload reaches the stream");
   require(service.closed() == 0, "the stream leaves no handle to close");
   require(outcome.warnings.empty(), "declared headers produce no inference warning");
+  require(outcome.incomplete_sheets.empty(),
+          "a stream read to its done event leaves no sheet short");
   require_calamine_fold(outcome);
 }
 
@@ -3060,6 +3576,8 @@ void verify_calamine_falls_back_to_handles_on_unimplemented() {
               && outcome.warnings[0].message.contains("handle path"),
           "the fallback is announced as a warning, never silent");
   require(service.closed() == 1, "the workbook handle is closed on success");
+  require(outcome.incomplete_sheets.empty(),
+          "every sheet's stream ended OK, so none is short");
   require_calamine_fold(outcome);
 }
 
@@ -3070,6 +3588,7 @@ enum class CalamineScript {
   kNoDoneAfterCells,   // one cell, then the stream ends without done
   kNoDoneNoCells,      // metadata, then the stream ends without done
   kExhausted,          // metadata, then RESOURCE_EXHAUSTED
+  kDiesInSecondSheet,  // three sheets: one whole, one cell of the second, UNAVAILABLE
 };
 
 class ScriptedParseWorkbookService final : public calaminev1::CalamineService::Service {
@@ -3083,13 +3602,15 @@ class ScriptedParseWorkbookService final : public calaminev1::CalamineService::S
     calaminev1::ParseWorkbookRequest frame;
     while (stream->Read(&frame)) {
     }
-    const bool two = script_ == CalamineScript::kFirstSheetFails;
+    const int sheet_count = script_ == CalamineScript::kDiesInSecondSheet ? 3
+                            : script_ == CalamineScript::kFirstSheetFails ? 2
+                            : 1;
     calaminev1::ParseWorkbookResponse event;
-    for (const char* name : {"Alpha", "Beta"}) {
+    for (const char* name : {"Alpha", "Beta", "Gamma"}) {
+      if (event.metadata().metadata().sheets_size() == sheet_count) break;
       calaminev1::Sheet* sheet = event.mutable_metadata()->mutable_metadata()->add_sheets();
       sheet->set_name(name);
       sheet->set_visible(calaminev1::SHEET_VISIBLE_VISIBLE);
-      if (!two) break;
     }
     stream->Write(event);
     auto range = [&](uint32_t index, auto fill) {
@@ -3122,6 +3643,10 @@ class ScriptedParseWorkbookService final : public calaminev1::CalamineService::S
         return grpc::Status::OK;
       case CalamineScript::kExhausted:
         return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "dense-cell budget");
+      case CalamineScript::kDiesInSecondSheet:
+        range(0, one_cell);
+        range(1, one_cell);
+        return grpc::Status(grpc::StatusCode::UNAVAILABLE, "worker died");
     }
     event.Clear();
     event.mutable_done();
@@ -3150,6 +3675,14 @@ bool has_calamine_warning(const grparse::CollectorOutcome& outcome, const std::s
   return false;
 }
 
+// The names of the sheets the leg says it did not read to the end, in the
+// order it lists them.
+std::vector<std::string> incomplete_sheet_names(const grparse::CollectorOutcome& outcome) {
+  std::vector<std::string> names;
+  for (const auto& sheet : outcome.incomplete_sheets) names.push_back(sheet.name);
+  return names;
+}
+
 grparse::CollectorOutcome run_calamine_script(CalamineScript script, int* handle_calls) {
   ScriptedParseWorkbookService service(script);
   ServerFixture server(&service);
@@ -3166,6 +3699,9 @@ void verify_calamine_stream_failures() {
           "a sheet after a failed one still folds: " + outcome.error);
   require(has_calamine_warning(outcome, "Alpha failed: cell table corrupt"),
           "the failed sheet is a warning naming it");
+  require(incomplete_sheet_names(outcome) == std::vector<std::string>{"Alpha"} &&
+              outcome.incomplete_sheets[0].reason == "cell table corrupt",
+          "the failed sheet, and only it, is named as not read to the end");
 
   outcome = run_calamine_script(CalamineScript::kOnlySheetFails, &handle_calls);
   require(!outcome.success && outcome.code == grpc::StatusCode::INVALID_ARGUMENT
@@ -3175,6 +3711,13 @@ void verify_calamine_stream_failures() {
   outcome = run_calamine_script(CalamineScript::kNoDoneAfterCells, &handle_calls);
   require(outcome.success && has_calamine_warning(outcome, "without its done event"),
           "a stream cut short after cells is a partial success with a warning");
+  require(incomplete_sheet_names(outcome) == std::vector<std::string>{"Alpha"},
+          "the sheet the stream stopped in is named as not read to the end");
+  for (const auto& warning : outcome.warnings) {
+    require(!warning.message.contains("without its done event") ||
+                warning.code == docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
+            "the cut-short stream states its code");
+  }
 
   outcome = run_calamine_script(CalamineScript::kNoDoneNoCells, &handle_calls);
   require(!outcome.success && outcome.code == grpc::StatusCode::UNAVAILABLE,
@@ -3249,6 +3792,42 @@ void verify_calamine_sheet_failure_still_closes() {
           "a sheet that produced nothing fails the leg naming the sheet");
   require(service.closed() == 1,
           "the workbook handle is closed even when the read fails");
+}
+
+// The shared schema's TableData.origin: a sheet table holds its used range
+// only, and says where grid cell (0, 0) sits in the sheet. calamine's rows
+// arrive anchored at column A and at their sheet rows, so the fold used to
+// write a table with four blank rows and two blank columns ahead of the
+// data.
+void verify_calamine_cuts_a_sheet_table_to_its_used_range() {
+  OffsetSheetCalamineService service;
+  ServerFixture server(&service);
+  const auto outcome = grparse::collect_calamine_document(server.channel(), "bytes");
+  require(outcome.success, "calamine collection succeeds: " + outcome.error);
+  require(outcome.document.tables_size() == 1, "the sheet folds into one table");
+  const docv1::TableData& data = outcome.document.tables(0).data();
+  require(data.has_origin() && data.origin().row() == 4 && data.origin().col() == 2,
+          "the table's origin is its first cell, C5, got " + origin_text(data));
+  require(data.num_rows() == 3 && data.num_cols() == 3,
+          "the table holds the used range only, got " + std::to_string(data.num_rows()) +
+              " x " + std::to_string(data.num_cols()));
+  require(data.table_cells_size() == 9, "every cell of the range folds");
+  const docv1::TableCell& first = data.table_cells(0);
+  require(first.start_row_offset_idx() == 0 && first.start_col_offset_idx() == 0 &&
+              first.text() == "Region" && first.column_header(),
+          "grid cell (0, 0) is C5, and the declared header row is marked there");
+  const docv1::TableCell& last = data.table_cells(8);
+  require(last.start_row_offset_idx() == 2 && last.end_row_offset_idx() == 3 &&
+              last.start_col_offset_idx() == 2 && last.end_col_offset_idx() == 3 &&
+              last.value().number() == 4.25 && !last.column_header(),
+          "E7 sits at its sheet address minus the origin");
+  require(data.columns_size() == 3 && data.columns(1).name() == "Units",
+          "a declared table across the used width names the columns");
+  require(data.declared_tables(0).range().start().row() == 4 &&
+              data.declared_tables(0).range().start().col() == 2,
+          "the declaration keeps the sheet's own addresses");
+  require(data.row_prov_size() == 3 && data.row_prov(0).grid().row() == 4,
+          "row provenance keeps the sheet's own rows");
 }
 
 void verify_calamine_unreachable_endpoint_degrades() {
@@ -3381,6 +3960,190 @@ void verify_calamine_fanout_keeps_its_body_when_the_primary_failed() {
   require(result.document.groups_size() == 2 && result.document.tables_size() == 2 &&
               result.document.named_ranges_size() == 1,
           "with no primary body, the calamine reading is the document");
+}
+
+// The routed libreoffice primary's reading of a workbook: one sheet group
+// per name, each holding a table of two rows it read in full.
+grparse::CollectorOutcome office_workbook_outcome(const std::vector<std::string>& sheets) {
+  grparse::CollectorOutcome outcome;
+  outcome.success = true;
+  docv1::Document& document = outcome.document;
+  document.mutable_body()->set_self_ref("#/body");
+  document.mutable_furniture()->set_self_ref("#/furniture");
+  for (const std::string& name : sheets) {
+    docv1::GroupItem* group = document.add_groups();
+    group->set_self_ref("#/groups/" + std::to_string(document.groups_size() - 1));
+    group->mutable_parent()->set_ref("#/body");
+    group->set_name(name);
+    group->set_label(docv1::GROUP_LABEL_SHEET);
+    document.mutable_body()->add_children()->set_ref(group->self_ref());
+    docv1::TableItem* table = document.add_tables();
+    table->set_self_ref("#/tables/" + std::to_string(document.tables_size() - 1));
+    table->mutable_parent()->set_ref(group->self_ref());
+    table->set_label(docv1::DOC_ITEM_LABEL_TABLE);
+    table->add_source()->mutable_collector()->set_collector("libreoffice");
+    group->add_children()->set_ref(table->self_ref());
+    for (int row = 0; row < 2; ++row) {
+      docv1::TableCell* cell = table->mutable_data()->add_table_cells();
+      cell->set_start_row_offset_idx(row);
+      cell->set_end_row_offset_idx(row + 1);
+      cell->set_start_col_offset_idx(0);
+      cell->set_end_col_offset_idx(1);
+      cell->set_row_span(1);
+      cell->set_col_span(1);
+      cell->set_text("libreoffice " + name + " row " + std::to_string(row));
+    }
+    table->mutable_data()->set_num_rows(2);
+    table->mutable_data()->set_num_cols(1);
+  }
+  return outcome;
+}
+
+// Runs the routed workbook plan: the libreoffice reading of `sheets`, then
+// `calamine` as the fan-out leg beside it.
+grparse::CoordinatorResult run_workbook_plan(const std::vector<std::string>& sheets,
+                                             grparse::CollectorOutcome calamine) {
+  std::vector<grparse::PlannedCollector> plan;
+  plan.push_back({parsev1::COLLECTOR_LIBREOFFICE,
+                  [sheets] { return office_workbook_outcome(sheets); }});
+  grparse::PlannedCollector leg;
+  leg.id = parsev1::COLLECTOR_CALAMINE;
+  leg.office_fanout = true;
+  leg.run = [calamine = std::move(calamine)] { return calamine; };
+  plan.push_back(std::move(leg));
+  return grparse::run_collectors(std::move(plan), stamped_base(kXlsxMimetype));
+}
+
+// The sheet table at `index` still holds the two rows libreoffice read, the
+// table names libreoffice alone as its reader, and the caller is told so by
+// code: a calamine warning that names the table and says its cells were
+// not adopted.
+void require_libreoffice_cells_stand(const grparse::CoordinatorResult& result, int index,
+                                     const std::string& sheet) {
+  const docv1::TableItem& table = result.document.tables(index);
+  require(table.data().table_cells_size() == 2 &&
+              table.data().table_cells(0).text() == "libreoffice " + sheet + " row 0" &&
+              table.data().table_cells(1).text() == "libreoffice " + sheet + " row 1",
+          "sheet " + sheet + " keeps the cells libreoffice read in full, found " +
+              std::to_string(table.data().table_cells_size()) + " cell(s)");
+  require(table.source_size() == 1 && table.source(0).collector().collector() == "libreoffice",
+          "sheet " + sheet + " names libreoffice alone as the reader of its cells");
+  bool told = false;
+  for (const auto& [collector, warning] : result.warnings) {
+    if (collector == parsev1::COLLECTOR_CALAMINE &&
+        warning.code == docv1::WARNING_CODE_SHEET_CELLS_NOT_ADOPTED &&
+        warning.item_ref == table.self_ref()) {
+      require(warning.message.contains("'" + sheet + "'"), "the words name the sheet too");
+      told = true;
+    }
+  }
+  require(told, "sheet " + sheet + " has a SHEET_CELLS_NOT_ADOPTED warning on " +
+                    table.self_ref());
+}
+
+// The sheet table at `index` took calamine's one cell, and nothing says its
+// cells were held back.
+void require_calamine_cells_adopted(const grparse::CoordinatorResult& result, int index,
+                                    const std::string& sheet) {
+  const docv1::TableItem& table = result.document.tables(index);
+  require(table.data().table_cells_size() == 1 && table.data().table_cells(0).text() == "42" &&
+              table.source(0).collector().collector() == "calamine",
+          "sheet " + sheet + ", read to its end, takes calamine's cells");
+  for (const auto& [collector, warning] : result.warnings) {
+    require(warning.item_ref != table.self_ref(),
+            "no warning is about sheet " + sheet + ": " + warning.message);
+  }
+}
+
+// A calamine leg that reads a workbook only in part is still a successful
+// leg, but a sheet it did not read to the end is not the sheet: libreoffice
+// read every cell of it, and those cells must stand. Swapping them for the
+// part calamine got through loses cells behind an OK status.
+void verify_calamine_partial_read_keeps_libreoffice_cells() {
+  int handle_calls = 0;
+  // The stream dies inside the second of three sheets. Nothing marks the
+  // end of a sheet's part but the next sheet's first event or the done
+  // event, so the second sheet cannot be told from a complete one by its
+  // cells; the third never started.
+  auto outcome = run_calamine_script(CalamineScript::kDiesInSecondSheet, &handle_calls);
+  require(outcome.success, "a stream cut short after cells is a partial success: " +
+                               outcome.error);
+  require(incomplete_sheet_names(outcome) == std::vector<std::string>{"Beta", "Gamma"},
+          "the sheet the stream stopped in and the one never begun are named");
+  auto result = run_workbook_plan({"Alpha", "Beta", "Gamma"}, std::move(outcome));
+  require(result.succeeded == 2 && result.document.tables_size() == 3,
+          "both legs contribute and the workbook keeps its three sheet tables");
+  require_calamine_cells_adopted(result, 0, "Alpha");
+  require_libreoffice_cells_stand(result, 1, "Beta");
+  require_libreoffice_cells_stand(result, 2, "Gamma");
+
+  // A terminal in-band error ends one sheet's part and the stream goes on:
+  // the failed sheet keeps libreoffice's cells, the one after it is adopted.
+  outcome = run_calamine_script(CalamineScript::kFirstSheetFails, &handle_calls);
+  require(outcome.success, "a sheet after a failed one still folds: " + outcome.error);
+  result = run_workbook_plan({"Alpha", "Beta"}, std::move(outcome));
+  require_libreoffice_cells_stand(result, 0, "Alpha");
+  require_calamine_cells_adopted(result, 1, "Beta");
+}
+
+// The handle path of a server that predates ParseWorkbook: three sheets, of
+// which the first reads whole and the second fails after one cell.
+class DiesInSecondSheetHandleService final : public calaminev1::CalamineService::Service {
+ public:
+  grpc::Status OpenWorkbook(
+      grpc::ServerContext*,
+      grpc::ServerReader<calaminev1::OpenWorkbookRequest>* reader,
+      calaminev1::OpenWorkbookResponse* response) override {
+    calaminev1::OpenWorkbookRequest frame;
+    while (reader->Read(&frame)) {
+    }
+    response->set_workbook_id("wb-3");
+    for (const char* name : {"Alpha", "Beta", "Gamma"}) {
+      calaminev1::Sheet* sheet = response->mutable_metadata()->add_sheets();
+      sheet->set_name(name);
+      sheet->set_visible(calaminev1::SHEET_VISIBLE_VISIBLE);
+    }
+    return grpc::Status::OK;
+  }
+
+  grpc::Status StreamWorksheetRange(
+      grpc::ServerContext*, const calaminev1::StreamWorksheetRangeRequest* request,
+      grpc::ServerWriter<calaminev1::StreamWorksheetRangeResponse>* writer) override {
+    calaminev1::StreamWorksheetRangeResponse event;
+    calaminev1::WorksheetRow* row = event.mutable_rows()->add_rows();
+    row->set_row_index(0);
+    row->add_values()->set_int_value(42);
+    writer->Write(event);
+    if (request->sheet().sheet_index() == 1) {
+      return grpc::Status(grpc::StatusCode::INTERNAL, "sheet read blew up");
+    }
+    return grpc::Status::OK;
+  }
+
+  grpc::Status CloseWorkbook(grpc::ServerContext*,
+                             const calaminev1::CloseWorkbookRequest*,
+                             calaminev1::CloseWorkbookResponse* response) override {
+    response->set_closed(true);
+    return grpc::Status::OK;
+  }
+};
+
+// The handle path stops at the first sheet that fails, so the failed sheet
+// and every sheet after it keep libreoffice's cells.
+void verify_calamine_handle_partial_read_keeps_libreoffice_cells() {
+  DiesInSecondSheetHandleService service;
+  ServerFixture server(&service);
+  auto outcome = grparse::collect_calamine_document(server.channel(), "bytes");
+  require(outcome.success && outcome.protocol == grparse::CollectorProtocol::kLegacyFallback,
+          "a later sheet's failure on the handle path is a partial success: " + outcome.error);
+  require(incomplete_sheet_names(outcome) == std::vector<std::string>{"Beta", "Gamma"},
+          "the failed sheet and the one never asked for are named");
+  const auto result = run_workbook_plan({"Alpha", "Beta", "Gamma"}, std::move(outcome));
+  require(result.succeeded == 2 && result.document.tables_size() == 3,
+          "both legs contribute and the workbook keeps its three sheet tables");
+  require_calamine_cells_adopted(result, 0, "Alpha");
+  require_libreoffice_cells_stand(result, 1, "Beta");
+  require_libreoffice_cells_stand(result, 2, "Gamma");
 }
 
 }  // namespace
@@ -4019,6 +4782,7 @@ int main() {
       verify_asr_request_model_needs_no_deployment_model,
       verify_asr_option_failure_status_survives,
       verify_asr_collects_document,
+      verify_asr_surfaces_decode_warnings,
       verify_asr_forwards_pipeline_options,
       verify_transport_class_collapses_to_unavailable,
       verify_email_collects_document_and_warnings,
@@ -4043,6 +4807,7 @@ int main() {
       verify_epub_book_survives_a_failing_chapter,
       verify_markup_forwards_hint_and_collects,
       verify_lol_html_forwards_rules_and_folds,
+      verify_lol_html_decodes_json_ld,
       verify_lol_html_without_rules_never_dials,
       verify_lol_html_in_band_error_is_terminal,
       verify_lol_html_captures_page_identity,
@@ -4053,19 +4818,27 @@ int main() {
       verify_fastwarc_captures_web_provenance,
       verify_fastwarc_response_supersedes_the_request_record,
       verify_fastwarc_framing_error_keeps_records,
+      verify_fastwarc_framing_error_without_a_position_states_no_offset,
+      verify_fastwarc_lost_framing_without_records_is_a_failure,
+      verify_fastwarc_payload_read_failure_keeps_the_open_record,
       verify_fastwarc_transport_failure_without_records,
+      verify_fastwarc_transport_failure_after_records_is_typed,
       verify_fastwarc_truncates_payload_text,
       verify_fastwarc_payload_text_is_utf8,
+      verify_fastwarc_leaves_an_encoded_payload_out,
       verify_fastwarc_streams_both_ways_without_deadlock,
       verify_fastwarc_deadline_is_a_failure,
       verify_calamine_folds_sheets,
       verify_calamine_falls_back_to_handles_on_unimplemented,
       verify_calamine_stream_failures,
       verify_calamine_sheet_failure_still_closes,
+      verify_calamine_cuts_a_sheet_table_to_its_used_range,
       verify_calamine_terminal_error_does_not_wait_out_the_deadline,
       verify_calamine_unreachable_endpoint_degrades,
       verify_calamine_fanout_merges_without_a_second_body,
       verify_calamine_fanout_keeps_its_body_when_the_primary_failed,
+      verify_calamine_partial_read_keeps_libreoffice_cells,
+      verify_calamine_handle_partial_read_keeps_libreoffice_cells,
       verify_pdf_collects_document_classification_and_warnings,
       verify_pdf_scanned_reports_the_ocr_page_set,
       verify_pdf_routing_decision_logic,
