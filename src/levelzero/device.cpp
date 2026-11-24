@@ -59,6 +59,8 @@ Device::~Device() {
 }
 
 ze_module_handle_t Device::module(const unsigned char* spirv, size_t size, std::string_view what) {
+  std::lock_guard lock(modules_mutex_);
+  if (const auto found = modules_.find(spirv); found != modules_.end()) return found->second;
   auto desc = ze_desc<ze_module_desc_t>(ZE_STRUCTURE_TYPE_MODULE_DESC);
   desc.format = ZE_MODULE_FORMAT_IL_SPIRV;
   desc.inputSize = size;
@@ -78,6 +80,7 @@ ze_module_handle_t Device::module(const unsigned char* spirv, size_t size, std::
   if (built != ZE_RESULT_SUCCESS) {
     throw std::runtime_error(std::format("the {} kernels did not build ({}): {}", what, ze_name(built), text));
   }
+  modules_.emplace(spirv, module);
   return module;
 }
 
