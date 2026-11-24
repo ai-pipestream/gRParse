@@ -103,6 +103,10 @@ void* Device::allocate(size_t bytes) {
 }
 
 void Device::upload(void* device_memory, const void* host, size_t bytes) {
+  // Nothing to copy: a graph with no weights of some kind (no dense
+  // convolution, say) uploads an empty block, and a zero-byte copy from a
+  // null pointer aborts inside some builds of the compute runtime.
+  if (bytes == 0) return;
   auto desc = ze_desc<ze_command_queue_desc_t>(ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC);
   desc.mode = ZE_COMMAND_QUEUE_MODE_SYNCHRONOUS;
   ze_command_list_handle_t list = nullptr;

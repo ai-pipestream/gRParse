@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -174,9 +175,9 @@ fs::path write_model(const Conv& conv) {
 
 std::string named(const Conv& conv, int batch, bool fp16) {
   const Case& c = conv.shape;
-  return std::format("ci {} co {} kernel {} stride {} groups {} on {}x{}, activation {}, batch {}, {}", c.ci, c.co,
-                     c.kernel, c.stride, c.groups, c.height, c.width, name_of(conv.activation), batch,
-                     fp16 ? "half" : "float");
+  return std::format("ci {} co {} kernel {} stride {} groups {} on {}x{}, activation {}, {}{}", c.ci, c.co, c.kernel,
+                     c.stride, c.groups, c.height, c.width, name_of(conv.activation),
+                     batch > 0 ? std::format("batch {}, ", batch) : "", fp16 ? "half" : "float");
 }
 
 // Whether `got` is `want`: the same value where no activation follows (so
@@ -209,6 +210,9 @@ int main() {
               integers(static_cast<size_t>(c.co), -4, 4), activation};
     const fs::path path = write_model(conv);
     for (const bool fp16 : {false, true}) {
+      // Named before it runs: a kernel that kills the process leaves its case as the log's last line.
+      std::println("{}", named(conv, 0, fp16));
+      std::fflush(stdout);
       try {
         lz::graph::GraphModel model(*device, path, lz::graph::GraphOptions{.fp16 = fp16, .poison_arena = true});
         for (const int batch : {1, 2, 16}) {
