@@ -19,7 +19,12 @@ void ze_check(ze_result_t result, std::string_view step) {
 
 Device& Device::shared(int gpu_index) {
   static std::mutex mutex;
-  static std::map<int, std::unique_ptr<Device>> devices;
+  // Not destroyed at exit. A model owned by some other static (the table
+  // engine's encoder, an OCR session pool) releases kernels and memory
+  // through the device while statics are torn down, and this map, built
+  // after such an owner, would be torn down before it.  The context ends
+  // with the process.
+  static auto& devices = *new std::map<int, std::unique_ptr<Device>>();
   std::lock_guard lock(mutex);
   auto& slot = devices[gpu_index];
   if (slot == nullptr) slot = std::make_unique<Device>(gpu_index);
