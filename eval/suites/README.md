@@ -40,8 +40,9 @@ python3 eval/suites/frozen.py manifest <dir> --suite <name> --version <N> --sour
 | `acm-table` | 193 | `ec6728fdf2d97617b089638a96e77b44be63b3af081d9b089ad2a10fb976c095` | the 96 acm-text papers with tables; truth = the reference cells (443 tables, 30,460 cells) |
 | `acm-formula` | 388 | `0da2be487954bb95fbdcd31dab3c9d503ee4a872a83926ed3d291ca5bfa5e813` | 19 papers, 168 display formulas matched to their arXiv LaTeX, the arXiv sources, docling-serve 1.36.0 JSON with formula enrichment |
 | `realdata` | 1,810 | `7236c0d14bd6bd262152ee052767ed14830b0876eefb7a1a7a43ea869ad1d8b0` | the RustFS `realdata` bucket (court, doclaynet, dpbench, napierone, napierone-password, ...), object keys as relpaths under `docs/`; no truth or reference yet |
+| `vlm` | 410 | `1d61c7b84f682a057988f939e457ec18c2785b763c76c372135f4f415d50aa32` | 50 DP-Bench pages (200 DPI PNG, 63 tables) and their DP-Bench truth; reference/e8a4a2c holds grpc-vlm-convert's Nemotron Parse responses per mode with that eval's scores and harness |
 
-`vlm` has no v1 yet.
+
 
 ## Scorers
 
@@ -83,6 +84,14 @@ characters, soft hyphens, line-break hyphenation, case) is folded by
   `latex_norm.py` and scored as exact token match and token edit distance.
   The summary gives coverage, exact count and median distance per side and
   the candidate's per-formula wins, losses and ties against the reference.
+
+- `vlm`: drives grpc-vlm-convert's HTTP front end over the pages, one
+  page per request, for each Nemotron Parse mode (single, double, triple),
+  and scores each response against the DP-Bench truth: TEDS and TEDS-struct
+  per table (`vlm/teds.py`, exact tree edit distance, stdlib only), tables
+  paired by order or vertical position, and the edit similarity of the page
+  text outside tables. `vlm/run.py --score-only` scores saved responses;
+  it gives the reference/e8a4a2c scores exactly.
 
 `acm_table/truth.py` and `acm_formula/truth.py` are the builders that wrote
 the frozen truth files; they stay here so a later version is built the same

@@ -41,6 +41,8 @@ from suites import history, report  # noqa: E402
 PARSE_METRICS = frozenset({"clean_rate", "success_rate"})
 CAPPED_METRICS = frozenset({"wrong_column_cells"})
 DEFAULT_SCORE_TOLERANCE = 0.002
+# Flavors whose gRParse runs models on an accelerator; the vlm suite runs no gRParse.
+ACCELERATED = frozenset({"cuda", "openvino"})
 
 
 def load_run(folder: Path) -> tuple[dict[str, Any], dict[str, dict[str, str]]]:
@@ -117,7 +119,7 @@ def capped_metrics(base: dict[str, Any], cand: dict[str, Any]) -> list[dict[str,
 
 
 def fallbacks(cand: dict[str, Any]) -> dict[str, Any] | None:
-    if cand["flavor"] == "cpu":
+    if cand["flavor"] not in ACCELERATED:
         return None
     count = cand["accelerator"]["ep_fallbacks"]
     if count is None:

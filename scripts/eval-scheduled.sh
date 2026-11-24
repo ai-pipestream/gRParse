@@ -105,7 +105,33 @@ fi
 
 summary=()
 worst=0
+# The vlm suite runs the converter the host serves, not a gRParse stack.
+vlm_suite() {
+  local results=${EVAL_RESULTS_DIR:-/mnt/nas-eval-rw/history} corpus=${EVAL_CORPUS_ROOT:-/mnt/nas-eval}/vlm/v1 folder
+  if [ -z "${EVAL_VLM_CONVERT_URL:-}" ]; then echo "eval-scheduled: $conf names no EVAL_VLM_CONVERT_URL" >&2; return 2; fi
+  local cmd=(python3 eval/suites/vlm/run.py --corpus "$corpus" --host "$host" --results "$results"
+             --convert-url "$EVAL_VLM_CONVERT_URL" --converter-commit "$EVAL_VLM_CONVERTER_COMMIT"
+             --vlm-endpoint "${EVAL_VLM_ENDPOINT:-}" --vlm-model "${EVAL_VLM_MODEL:-}")
+  if [ "$dry_run" = 1 ]; then echo "[eval-scheduled] ${cmd[*]}" >&2; return 0; fi
+  folder=$("${cmd[@]}" | tail -n 1) || return 2
+  if ! grep -q "^vlm	$host	" "$results/baselines.tsv" 2>/dev/null; then
+    echo "[eval-scheduled] no vlm baseline for $host yet: $folder" >&2
+    return 0
+  fi
+  python3 eval/suites/compare.py --results "$results" --suite vlm --host "$host" --run "$(basename "$folder")" \
+    ${target_metric:+--target "$target_metric"}
+}
+
 for suite in $suites; do
+  if [ "$suite" = vlm ]; then
+    set +e
+    vlm_suite
+    status=$?
+    set -e
+    summary+=("vlm exit $status")
+    if [ "$status" != 0 ] && [ "$status" -gt "$worst" ]; then worst=$status; fi
+    continue
+  fi
   args=(--suite "$suite" --host "$host" --flavor "$EVAL_FLAVOR" --images-file "$images_file" --models-image)
   if [ -n "$target_metric" ]; then args+=(--target-metric "$target_metric"); fi
   if [ "$suite" = acm-formula ]; then

@@ -39,5 +39,8 @@ out=$(EVENT=workflow_dispatch IN_IMAGES="grparse=pipestreamai/grparse@sha256:abc
 if grep -q 'eval-pin-images' <<<"$out"; then fail "dispatch images still pinned"; fi
 grep -q 'grparse=pipestreamai/grparse@sha256:abc' <<<"$out" || fail "dispatch images not used"
 if EVENT=push REF_NAME=main sh "$wf" krick >/dev/null 2>&1; then fail "non-tag push ran"; fi
+out=$(EVAL_SYSTEMCTL="echo systemctl" EVAL_RESULTS_DIR=/r "$script" --host krick-1 --suites vlm --images-file /dev/null --dry-run 2>&1)
+grep -q -- 'vlm/run.py --corpus /mnt/nas-eval/vlm/v1 --host krick-1 --results /r --convert-url http://127.0.0.1:28059/v1/convert --converter-commit e8a4a2c' <<<"$out" \
+  || fail "vlm suite not driven: $out"
 if "$script" --host nowhere --dry-run >/dev/null 2>&1; then fail "unknown host passed"; fi
 echo "eval-scheduled-test: OK"
