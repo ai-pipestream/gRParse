@@ -22,8 +22,9 @@ Device& Device::shared(int gpu_index) {
   // Not destroyed at exit. A model owned by some other static (the table
   // engine's encoder, an OCR session pool) releases kernels and memory
   // through the device while statics are torn down, and this map, built
-  // after such an owner, would be torn down before it.  The context ends
-  // with the process.
+  // after such an owner, would be torn down before it.  The driver
+  // releases the context and whatever is left on the device when the
+  // process ends, as the table decoder's allocations already assume.
   static auto& devices = *new std::map<int, std::unique_ptr<Device>>();
   std::lock_guard lock(mutex);
   auto& slot = devices[gpu_index];

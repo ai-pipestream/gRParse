@@ -47,7 +47,9 @@ class Device {
   // A module from SPIR-V, built for this device; throws with the build log.
   // Built once for each SPIR-V blob and kept with the device: every model
   // that asks for the same blob shares the module and creates kernels of
-  // its own from it.
+  // its own from it.  The build runs under a lock of this device alone,
+  // which nothing else takes, so it cannot deadlock with the OpenVINO
+  // compile gate or a session's own lock.
   ze_module_handle_t module(const unsigned char* spirv, size_t size, std::string_view what);
   // A kernel of `module` with its group size set.
   ze_kernel_handle_t kernel(ze_module_handle_t module, const char* name, uint32_t x, uint32_t y, uint32_t z);
