@@ -291,7 +291,8 @@ void softmax_rows(__global const real* in, __global real* out, int cols) {
   for (int c = get_local_id(0); c < cols; c += 256) RSTORE(out, r * cols + c, exp(RLOAD(row, c) - m) / s);
 }
 
-// op: 0 add, 1 sub, 2 mul, 3 div, 4 pow.
+// op: 0 add, 1 sub, 2 mul, 3 div, 4 pow; on whole numbers 5 div truncated,
+// 6 mod with the divisor's sign, 7 equal and 8 and (both 0 or 1).
 __kernel void binary(__global const real* a, __global const real* b, __global real* out, nd_t s, int count, int op) {
   const int index = get_global_id(0);
   if (index >= count) return;
@@ -304,12 +305,21 @@ __kernel void binary(__global const real* a, __global const real* b, __global re
     case 1: v = x - y; break;
     case 2: v = x * y; break;
     case 3: v = x / y; break;
+    case 5: v = (float)((int)x / (int)y); break;
+    case 6: {
+      const int m = (int)x % (int)y;
+      v = (float)(m != 0 && (m < 0) != ((int)y < 0) ? m + (int)y : m);
+      break;
+    }
+    case 7: v = x == y ? 1.0f : 0.0f; break;
+    case 8: v = x != 0.0f && y != 0.0f ? 1.0f : 0.0f; break;
     default: v = (y == 2.0f) ? x * x : pow(x, y); break;
   }
   RSTORE(out, index, v);
 }
 
-// op: 0 relu, 1 sigmoid, 2 hard sigmoid, 3 clip [alpha, beta], 4 sqrt, 5 hard swish (the ONNX operator).
+// op: 0 relu, 1 sigmoid, 2 hard sigmoid, 3 clip [alpha, beta], 4 sqrt, 5 hard swish (the ONNX operator),
+// 6 erf, 7 log, 8 sign, 9 not (of 0 or 1), 10 nonzero (a Cast to bool), 11 truncate.
 __kernel void unary(__global const real* in, __global real* out, int count, int op, float alpha, float beta) {
   const int index = get_global_id(0);
   if (index >= count) return;
@@ -321,6 +331,12 @@ __kernel void unary(__global const real* in, __global real* out, int count, int 
     case 2: v = fmin(fmax(alpha * x + beta, 0.0f), 1.0f); break;
     case 3: v = fmin(fmax(x, alpha), beta); break;
     case 5: v = x * fmin(fmax(x * (1.0f / 6.0f) + 0.5f, 0.0f), 1.0f); break;
+    case 6: v = erf(x); break;
+    case 7: v = log(x); break;
+    case 8: v = x > 0.0f ? 1.0f : x < 0.0f ? -1.0f : 0.0f; break;
+    case 9: v = x == 0.0f ? 1.0f : 0.0f; break;
+    case 10: v = x != 0.0f ? 1.0f : 0.0f; break;
+    case 11: v = trunc(x); break;
     default: v = sqrt(x); break;
   }
   RSTORE(out, index, v);
@@ -372,32 +388,6 @@ __kernel void to_real(__global const float* in, __global real* out, int count) {
 __kernel void from_real(__global const real* in, __global float* out, int count) {
   const int index = get_global_id(0);
   if (index < count) out[index] = RLOAD(in, index);
-}
-
-// Each row's best column and its value as four floats, (index, value) over
-// every column and then over every column but the last; the first of equal
-// values wins.  One group of 256 per row.
-__kernel __attribute__((reqd_work_group_size(256, 1, 1)))
-void reduce_rows(__global const real* in, __global float* out, int cols) {
-  const size_t r = get_group_id(0);
-  __global const real* row = in + r * cols;
-  float best = -INFINITY;
-  int at = INT_MAX;
-  for (int c = get_local_id(0); c < cols - 1; c += 256) {
-    const float v = RLOAD(row, c);
-    if (v > best) {
-      best = v;
-      at = c;
-    }
-  }
-  const float top = work_group_reduce_max(best);
-  const int index = work_group_reduce_min(best == top ? at : INT_MAX);
-  if (get_local_id(0) != 0) return;
-  const float last = RLOAD(row, cols - 1);
-  out[r * 4 + 0] = last > top ? (float)(cols - 1) : (float)index;
-  out[r * 4 + 1] = last > top ? last : top;
-  out[r * 4 + 2] = (float)index;
-  out[r * 4 + 3] = top;
 }
 
 #ifdef GRAPH_FP16

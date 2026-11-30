@@ -116,8 +116,10 @@ and `github` in each, and `gh` logged in.
    failures and VRAM headroom"), and `grparse_ort_ep_fallbacks_total` must
    be 0 (placement is strict: a refusal fails startup, so a non-zero count on
    a live server means a pooled session was rebuilt and refused), and every
-   `grparse_ort_sessions` series must have `actual="OpenVINO"` except the
-   table model's declared pin. Confirm the host has real VRAM headroom: a co-tenant
+   `grparse_ort_sessions` series must have `actual="LevelZero"` (on a GPU
+   device every image model runs on the native graph runtime, README "Intel
+   GPUs"; `scripts/test/gpu-placement-test.sh` checks the series against
+   `tests/data/gpu_placement/openvino.prom`). Confirm the host has real VRAM headroom: a co-tenant
    holding the card near-full turns kernel compiles into crashes (exit 139).
    The CUDA image has the same kind of receipt on a host with an NVIDIA GPU
    (krick's RTX 4080 is the fleet's): `scripts/test/gpu-placement-cuda-test.sh

@@ -135,3 +135,29 @@ __kernel void binary_same(__global const real* a, __global const real* b, __glob
   const float x = RLOAD(a, i), y = RLOAD(b, i);
   RSTORE(out, i, op == 0 ? x + y : x * y);
 }
+
+// Each row's best column and its value as four floats, (index, value) over
+// every column and then over every column but the last; the first of equal
+// values wins.  One group of 256 per row.
+__kernel __attribute__((reqd_work_group_size(256, 1, 1)))
+void reduce_rows(__global const real* in, __global float* out, int cols) {
+  const size_t r = get_group_id(0);
+  __global const real* row = in + r * cols;
+  float best = -INFINITY;
+  int at = INT_MAX;
+  for (int c = get_local_id(0); c < cols - 1; c += 256) {
+    const float v = RLOAD(row, c);
+    if (v > best) {
+      best = v;
+      at = c;
+    }
+  }
+  const float top = work_group_reduce_max(best);
+  const int index = work_group_reduce_min(best == top ? at : INT_MAX);
+  if (get_local_id(0) != 0) return;
+  const float last = RLOAD(row, cols - 1);
+  out[r * 4 + 0] = last > top ? (float)(cols - 1) : (float)index;
+  out[r * 4 + 1] = last > top ? last : top;
+  out[r * 4 + 2] = (float)index;
+  out[r * 4 + 3] = top;
+}

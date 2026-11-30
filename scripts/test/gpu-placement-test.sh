@@ -11,8 +11,9 @@
 # skips, so a host that lost its GPU cannot pass.
 #
 # Checks, in order:
-#   1. no /dev/dri in the container: startup must fail with OpenVINO's
-#      "Device GPU is not available" (no CPU session is built);
+#   1. no /dev/dri in the container: startup must fail on the first model
+#      with "Level Zero initialization" (every image model runs on the Level
+#      Zero graph runtime; no CPU session is built in its place);
 #   2. GRPARSE_OPENVINO_DEVICE=AUTO:GPU,CPU: startup must fail (device lists
 #      let OpenVINO move work to CPU on its own);
 #   3. with the GPU, two boots in a row: the grparse_ort_sessions series must
@@ -64,7 +65,7 @@ expect_startup_failure() {
   echo "failed as required (exit $code)"
 }
 
-expect_startup_failure "no GPU device" "Device GPU is not available"
+expect_startup_failure "no GPU device" "Level Zero initialization"
 expect_startup_failure "AUTO device list" "AUTO, HETERO, MULTI and BATCH device lists" \
   "${gpu_args[@]}" -e GRPARSE_OPENVINO_DEVICE=AUTO:GPU,CPU
 

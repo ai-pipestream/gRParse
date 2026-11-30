@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "grparse_inference_model.h"
+#include "levelzero/graph_runtime_internal.h"
 
 namespace grparse::levelzero {
 // graph_kernels.cl as SPIR-V, generated at build time (cmake/LevelZero.cmake).
@@ -22,31 +23,8 @@ extern const size_t kGraphKernelsFp16SpirvSize;
 namespace grparse::levelzero::graph {
 namespace {
 
-using Shape = std::vector<int64_t>;
-
-size_t numel(const Shape& shape) {
-  return std::accumulate(shape.begin(), shape.end(), size_t{1}, [](size_t a, int64_t d) { return a * size_t(d); });
-}
-
-std::string shown(const Shape& shape) {
-  std::string out = "[";
-  for (size_t i = 0; i < shape.size(); ++i) out += (i ? "," : "") + std::to_string(shape[i]);
-  return out + "]";
-}
-
-// Kernel argument structs, laid out as graph_kernels.cl declares them.
-struct NdArgs {
-  int rank = 0;
-  int dims[6] = {};
-  int a[6] = {};
-  int b[6] = {};
-};
 struct GemmArgs {
   int m, n, k, a_g, a_m, a_k, b_g, b_k, b_n, c_g, c_m, c_n, bias_on, act;
-  float alpha, beta;
-};
-struct ConvArgs {
-  int n, ci, ih, iw, co, oh, ow, kh, kw, sh, sw, ph, pw, groups, act;
   float alpha, beta;
 };
 struct MergeArgs {
@@ -80,41 +58,18 @@ uint16_t half_bits(float value) {
 // after the bytes, on a 4-byte boundary.
 size_t image_widths_at(const Shape& shape) { return (numel(shape) + 3) / 4 * 4; }
 
-// The outputs a conv_pointwise sub-group sums at once: the narrowest of
-// its three tiles that holds them all, 64 for a wider layer.
-size_t pointwise_tile(int outputs) { return outputs <= 16 ? 16 : outputs <= 32 ? 32 : 64; }
-
-uint32_t groups_for(size_t count, uint32_t group) { return uint32_t((count + group - 1) / group); }
-
 }  // namespace
 
-struct GraphModel::Kernels {
-  ze_kernel_handle_t gemm, conv_gemm, conv_depthwise, conv_direct, conv_transpose, pool2d, row_mean, layer_norm, softmax_rows,
-      binary, unary, gather_nd, copy_blocks, resize_nearest, global_average_pool, to_real, from_real, gemm_xmx,
-      pack_patches, pack_tokens;
-  // kernels_detector.cl
-  ze_kernel_handle_t gap_partial, gap_finish, scale_merge, conv_transpose2_8, conv_transpose2_1, conv_planes_xmx,
-      shift_copy, conv_few_terms, image_to_real, conv_pointwise_16, conv_pointwise_32, conv_pointwise_64;
-  // kernels_mobile.cl
-  ze_kernel_handle_t channel_scale, binary_same;
-  ze_kernel_handle_t reduce_rows;
-};
-
-// A value during one call: its shape, and either host integers or a place
-// in device memory (the weight block or the arena).
-struct GraphModel::Value {
-  Shape shape;
-  bool host = false;
-  std::vector<int64_t> ints;
-  bool in_weights = false;
-  size_t offset = 0;  // floats into the weight block or the arena
-  bool live = false;
-};
-
 GraphModel::GraphModel(Device& device, const std::filesystem::path& model, GraphOptions options)
-    : device_(device), ir_(lower_onnx(model)), fp16_(options.fp16), reduce_rows_(options.reduce_rows),
-      poison_arena_(options.poison_arena),
+    : GraphModel(device, lower_onnx(model), model.string(), options) {}
+
+GraphModel::GraphModel(Device& device, IrGraph graph, const std::string& what, const GraphOptions& options)
+    : device_(device), ir_(std::move(graph)), fp16_(options.fp16), reduce_rows_(options.reduce_rows),
+      poison_arena_(options.poison_arena), split_sums_(options.split_sums && !options.fp16),
       esize_(options.fp16 ? 2 : 4) {
+  if (fp16_ && ir_.integers) {
+    throw std::runtime_error(what + ": holds indices as floats, which half cannot: it runs in float");
+  }
   last_use_.assign(ir_.values.size(), 0);
   for (size_t index = 0; index < ir_.nodes.size(); ++index) {
     for (int input : ir_.nodes[index].inputs) {
@@ -137,11 +92,26 @@ GraphModel::GraphModel(Device& device, const std::filesystem::path& model, Graph
       k("conv_few_terms", 16, 4), k("image_to_real", 256, 1), fp16_ ? nullptr : k("conv_pointwise_16", 16, 1), fp16_ ? nullptr : k("conv_pointwise_32", 16, 1),
       fp16_ ? nullptr : k("conv_pointwise_64", 16, 1),
       k("channel_scale", 16, 16), k("binary_same", 256, 1), k("reduce_rows", 256, 1)});
-  weights_ = static_cast<float*>(device_.allocate(std::max<size_t>(ir_.weights.size(), 16) * sizeof(float)));
+  more_ = std::make_unique<MoreKernels>(MoreKernels{
+      k("grid_sample", 256, 1), k("topk_rows", 256, 1), k("gather_elements", 256, 1), k("row_reduce", 256, 1),
+      {}, {}, nullptr, {}, nullptr});
+  if (!fp16_) {
+    const char* const tiles[3] = {"16", "32", "64"};
+    for (int t = 0; t < 3; ++t) {
+      more_->conv_planes[t] = k((std::string("conv_planes_") + tiles[t]).c_str(), 16, 1);
+      more_->conv_rows2[t] = k((std::string("conv_rows2_") + tiles[t]).c_str(), 16, 1);
+      more_->matmul_tokens[t] = k((std::string("matmul_tokens_") + tiles[t]).c_str(), 16, 1);
+    }
+    more_->conv_segments_sum = k("conv_segments_sum", 16, 1);
+    more_->matmul_segments_sum = k("matmul_segments_sum", 256, 1);
+  }
+  // With room after the last weight: matmul_tokens reads a tile past a row's end.
+  weights_ = static_cast<float*>(device_.allocate((std::max<size_t>(ir_.weights.size(), 16) + 64) * sizeof(float)));
   device_.upload(weights_, ir_.weights.data(), ir_.weights.size() * sizeof(float));
   if (fp16_) build_fp16_weights();
   if (fp16_) build_plane_weights();
-  if (!fp16_) build_pointwise_weights();
+  if (split_sums_) build_split_weights();
+  if (!fp16_ && !split_sums_) build_pointwise_weights();
   auto queue_desc = ze_desc<ze_command_queue_desc_t>(ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC);
   queue_desc.mode = ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS;
   ze_check(zeCommandQueueCreate(device_.context(), device_.device(), &queue_desc, &queue_), "command queue");
@@ -218,7 +188,8 @@ void GraphModel::build_pointwise_weights() {
   for (size_t index = 0; index < ir_.nodes.size(); ++index) {
     const IrNode& node = ir_.nodes[index];
     if (node.op != IrOp::kConv || node.groups != 1 || node.kernel_h != 1 || node.kernel_w != 1 ||
-        node.stride_h != 1 || node.stride_w != 1 || node.pad_h != 0 || node.pad_w != 0) {
+        node.stride_h != 1 || node.stride_w != 1 || node.pad_h != 0 || node.pad_w != 0 || node.pad_h_end != 0 ||
+        node.pad_w_end != 0) {
       continue;
     }
     const size_t ci = size_t(node.k), co = size_t(node.out_channels), tile = pointwise_tile(node.out_channels);
@@ -369,6 +340,40 @@ std::vector<HostTensor> GraphModel::execute(const Plan& plan, const void* input,
   return outputs;
 }
 
+// One launch into the list being recorded, with a barrier after it; under
+// run_profiled it also signals a timestamp event of its own.
+void GraphModel::append_launch(ze_kernel_handle_t kernel, ze_group_count_t groups) {
+  ze_event_handle_t signal = nullptr;
+  if (profiling_) {
+    const size_t at = profile_nodes_.size();
+    if (at == profile_events_.size()) {
+      if (profile_pool_ == nullptr) {
+        auto pool = ze_desc<ze_event_pool_desc_t>(ZE_STRUCTURE_TYPE_EVENT_POOL_DESC);
+        pool.flags = ZE_EVENT_POOL_FLAG_KERNEL_TIMESTAMP | ZE_EVENT_POOL_FLAG_HOST_VISIBLE;
+        pool.count = 4096;
+        ze_device_handle_t device = device_.device();
+        ze_check(zeEventPoolCreate(device_.context(), &pool, 1, &device, &profile_pool_), "event pool");
+      }
+      auto desc = ze_desc<ze_event_desc_t>(ZE_STRUCTURE_TYPE_EVENT_DESC);
+      desc.index = uint32_t(at);
+      desc.signal = ZE_EVENT_SCOPE_FLAG_HOST;
+      ze_event_handle_t event = nullptr;
+      ze_check(zeEventCreate(profile_pool_, &desc, &event), "event");
+      profile_events_.push_back(event);
+    }
+    signal = profile_events_[at];
+    profile_nodes_.push_back(current_node_);
+  }
+  ze_check(zeCommandListAppendLaunchKernel(list_, kernel, &groups, signal, 0, nullptr), "graph launch");
+  ze_check(zeCommandListAppendBarrier(list_, nullptr, 0, nullptr), "graph barrier");
+}
+
+char* GraphModel::address(const Value& v, char* arena) const {
+  char* base = arena;
+  if (v.in_weights) base = fp16_ ? static_cast<char*>(weights_real_) : reinterpret_cast<char*>(weights_);
+  return base + v.offset * esize_;
+}
+
 void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
   std::vector<Value> values(ir_.values.size());
   for (size_t id = 0; id < ir_.values.size(); ++id) {
@@ -408,44 +413,24 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
     if (--holders[v.offset] == 0) free_blocks[v.offset] = (numel(v.shape) + kBlock - 1) / kBlock * kBlock;
   };
   std::vector<std::pair<size_t, std::function<void(char*)>>> launches;
-  // A value's device address: constants read as activations come from the
-  // `real` copy of the weight block.
-  const auto ptr = [this](const Value& v, char* arena) {
-    char* base = arena;
-    if (v.in_weights) base = fp16_ ? static_cast<char*>(weights_real_) : reinterpret_cast<char*>(weights_);
-    return base + v.offset * esize_;
-  };
-  const auto args = [](ze_kernel_handle_t kernel, std::initializer_list<std::pair<size_t, const void*>> list) {
-    uint32_t index = 0;
-    for (const auto& [size, value] : list) ze_check(zeKernelSetArgumentValue(kernel, index++, size, value), "kernel argument");
-  };
-  const auto launch = [this](ze_kernel_handle_t kernel, ze_group_count_t groups) {
-    ze_event_handle_t signal = nullptr;
-    if (profiling_) {
-      const size_t at = profile_nodes_.size();
-      if (at == profile_events_.size()) {
-        if (profile_pool_ == nullptr) {
-          auto pool = ze_desc<ze_event_pool_desc_t>(ZE_STRUCTURE_TYPE_EVENT_POOL_DESC);
-          pool.flags = ZE_EVENT_POOL_FLAG_KERNEL_TIMESTAMP | ZE_EVENT_POOL_FLAG_HOST_VISIBLE;
-          pool.count = 4096;
-          ze_device_handle_t device = device_.device();
-          ze_check(zeEventPoolCreate(device_.context(), &pool, 1, &device, &profile_pool_), "event pool");
-        }
-        auto desc = ze_desc<ze_event_desc_t>(ZE_STRUCTURE_TYPE_EVENT_DESC);
-        desc.index = uint32_t(at);
-        desc.signal = ZE_EVENT_SCOPE_FLAG_HOST;
-        ze_event_handle_t event = nullptr;
-        ze_check(zeEventCreate(profile_pool_, &desc, &event), "event");
-        profile_events_.push_back(event);
-      }
-      signal = profile_events_[at];
-      profile_nodes_.push_back(current_node_);
-    }
-    ze_check(zeCommandListAppendLaunchKernel(list_, kernel, &groups, signal, 0, nullptr), "graph launch");
-    ze_check(zeCommandListAppendBarrier(list_, nullptr, 0, nullptr), "graph barrier");
-  };
-  const auto P = [](const auto& value) { return std::pair<size_t, const void*>{sizeof(value), &value}; };
+  const auto ptr = [this](const Value& v, char* arena) { return address(v, arena); };
+  const auto args = set_arguments;
+  const auto launch = [this](ze_kernel_handle_t kernel, ze_group_count_t groups) { append_launch(kernel, groups); };
+  const auto P = [](const auto& value) { return argument(value); };
 
+  // A view holds its source's block too: it is free once both are released.
+  const auto alias = [&](Value& out, Value& source, Shape shape) {
+    out.shape = std::move(shape);
+    out.in_weights = source.in_weights;
+    out.offset = source.offset;
+    out.host = source.host;
+    out.ints = source.ints;
+    if (!source.in_weights && !source.host && source.live) {
+      out.live = true;
+      ++holders[source.offset];
+    }
+  };
+  Recording more{values, place, release, alias, launches};
   Value& in = values[size_t(ir_.input)];
   in.shape = input_shape;
   place(in);
@@ -461,26 +446,29 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
       if (i >= node.inputs.size() || node.inputs[i] < 0 || !operand(i).host) fail("an input is not a host integer");
       return operand(i).ints;
     };
-    const auto view = [&](Value& source, Shape shape) {
-      out.shape = std::move(shape);
-      out.in_weights = source.in_weights;
-      out.offset = source.offset;
-      out.host = source.host;
-      out.ints = source.ints;
-      if (!source.in_weights && !source.host && source.live) {
-        // The view holds the source's block too: it is free once both are released.
-        out.live = true;
-        ++holders[source.offset];
-      }
-    };
+    const auto view = [&](Value& source, Shape shape) { alias(out, source, std::move(shape)); };
     switch (node.op) {
+      case IrOp::kSlice:
+      case IrOp::kGridSample:
+      case IrOp::kTopK:
+      case IrOp::kGatherElements:
+      case IrOp::kReduce:
+        record_more(more, index);  // graph_runtime_more.cpp
+        break;
       case IrOp::kHost: {
         const std::string& op = node.onnx_op;
         Value& a = operand(0);
-        if (op == "Shape") {
+        if (op == "Expand" || op == "Tile" || (op == "Gather" && !a.host)) {
+          record_more(more, index);
+        } else if (op == "Shape") {
           out.host = true;
           out.ints = a.shape;
-          out.shape = {int64_t(a.shape.size())};
+          if (node.ints.size() == 2) {  // the dimensions from start to end
+            const int64_t rank = int64_t(a.shape.size());
+            const auto clamp = [rank](int64_t at) { return std::clamp(at < 0 ? at + rank : at, int64_t{0}, rank); };
+            out.ints.assign(a.shape.begin() + clamp(node.ints[0]), a.shape.begin() + std::max(clamp(node.ints[0]), clamp(node.ints[1])));
+          }
+          out.shape = {int64_t(out.ints.size())};
         } else if (op == "Cast") {
           view(a, a.shape);
         } else if (op == "Gather") {
@@ -643,25 +631,31 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
               c.oh = c.ih * c.sh;
               c.ow = c.iw * c.sw;
             } else {
-              const auto extent = [&](int size, int k, int s, int p) {
-                const int span = size + 2 * p - k;
+              const auto extent = [&](int size, int k, int s, int pads) {
+                const int span = size + pads - k;
                 return (node.ceil_mode ? (span + s - 1) / s : span / s) + 1;
               };
-              c.oh = extent(c.ih, c.kh, c.sh, c.ph);
-              c.ow = extent(c.iw, c.kw, c.sw, c.pw);
+              c.oh = extent(c.ih, c.kh, c.sh, c.ph + node.pad_h_end);
+              c.ow = extent(c.iw, c.kw, c.sw, c.pw + node.pad_w_end);
             }
             out.shape = {c.n, c.co, c.oh, c.ow};
             place(out);
             const size_t w = node.weights, b = node.bias;
+            // The large models' dense convolutions: their terms in parallel segments (graph_runtime_more.cpp).
+            if (split_sums_ && split_offsets_[index] != SIZE_MAX && !a.in_weights) {
+              body = record_split_convolution(more, index, c, a, out);
+              break;
+            }
             const bool pointwise = node.op == IrOp::kConv && c.kh == 1 && c.kw == 1 && c.sh == 1 && c.sw == 1 &&
-                                   c.ph == 0 && c.pw == 0 && c.groups == 1;
+                                   c.ph == 0 && c.pw == 0 && node.pad_h_end == 0 && node.pad_w_end == 0 && c.groups == 1;
             const bool depthwise = node.op == IrOp::kConv && c.groups == c.ci && c.groups == c.co;
             // In float a pointwise convolution reads its input planes and its transposed weights in place.
-            const size_t direct = !fp16_ && pointwise && !a.in_weights ? pointwise_offsets_[index] : SIZE_MAX;
+            const size_t direct =
+                !fp16_ && !split_sums_ && pointwise && !a.in_weights ? pointwise_offsets_[index] : SIZE_MAX;
             const int max_pool = node.op == IrOp::kMaxPool, include_pad = node.count_include_pad;
             // A size-keeping dense convolution over whole runs reads its input planes in place.
             const size_t planes = fp16_ && node.op == IrOp::kConv && !a.in_weights && c.oh == c.ih && c.ow == c.iw &&
-                                              (c.ih * c.iw) % 8 == 0
+                                              node.pad_h_end == c.ph && node.pad_w_end == c.pw && (c.ih * c.iw) % 8 == 0
                                       ? planes_offsets_[index]
                                       : SIZE_MAX;
             // Its last read spans 32 planes from the last whole block of 32 channels.
@@ -796,6 +790,10 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
             }
             const size_t w = node.weights, b = node.bias;
             const bool constant = node.op == IrOp::kMatMulConst;
+            if (split_sums_ && constant && !a.in_weights) {
+              body = record_split_matmul(more, index, g.m, a, out);
+              break;
+            }
             const size_t xmx = fp16_ && constant ? xmx_offsets_[index] : SIZE_MAX;
             const int kp = (g.k + 31) / 32 * 32, colsp = (g.m + 63) / 64 * 64;
             size_t scratch_offset = 0;

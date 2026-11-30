@@ -126,10 +126,12 @@ class InferenceModel {
 
 // Builds the model on the process selection (set_ort_ep_selection): native
 // TensorRT when the selection is CUDA in a build that carries TensorRT
-// (native_tensorrt_build), an ONNX Runtime session (make_session's policy)
-// otherwise.  Native TensorRT never falls back: a model that will not build
-// as an engine throws ep_refusal's error with the builder's message, and no
-// ONNX Runtime session is built in its place.
+// (native_tensorrt_build); the Level Zero graph runtime when level_zero_ocr()
+// (the layout detectors and the figure classifier, src/level_zero_model.h);
+// an ONNX Runtime session (make_session's policy) otherwise.  A native
+// runtime never falls back: a model that will not build as an engine, or
+// that the graph runtime does not lower, throws ep_refusal's error with the
+// cause, and no ONNX Runtime session is built in its place.
 std::unique_ptr<InferenceModel> make_inference_model(const ModelSpec& spec);
 
 // Whether CUDA device `cuda_device` exists and initializes, in a build that
@@ -155,10 +157,11 @@ ModelShapePolicy ocr_net_shapes(OcrNet net);
 // has nothing to warm (ONNX Runtime).
 std::vector<std::vector<TensorSpec>> ocr_prewarm_sets(OcrNet net);
 
-// Whether the RapidOCR nets run natively through Level Zero under the
-// process selection: a build that carries the graph runtime (the Intel
-// image) with OpenVINO selected on a GPU device.  No shape is compiled in
-// there, so nothing is bucketed or warmed.
+// Whether the image models (the RapidOCR nets, layout, figure classes) run
+// natively through Level Zero under the process selection: a build that
+// carries the graph runtime (the Intel image) with OpenVINO selected on a
+// GPU device.  No shape is compiled in there, so nothing is bucketed or
+// warmed.
 bool level_zero_ocr();
 
 // Whether the recognition net's output arrives reduced on the device: per
