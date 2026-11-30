@@ -1,0 +1,193 @@
+# VLM overlay: a vision language model server inside the stack, for the
+# enrich service (formulas, charts, picture descriptions) and vlm-convert
+# (the VLM pipeline). Without it both dial whatever ENRICH_VLM_URL and
+# VLM_ENDPOINT name, and a fresh machine has nothing there.
+#
+#   docker compose -f compose.stack.yaml -f compose.stack.vlm.yaml \
+#     --profile heavy --profile vlm-nvidia up
+#   docker compose -f compose.stack.yaml -f compose.stack.openvino.yaml \
+#     -f compose.stack.vlm.yaml --profile heavy --profile vlm-intel up
+#
+# Pick exactly one of the two profiles; both services answer to the name
+# `vlm-server` on the stack network, so two at once would split requests.
+#
+#   vlm-nvidia - llama.cpp's CUDA 13 server on the first NVIDIA GPU
+#   vlm-intel  - llama.cpp's SYCL server on the first Intel GPU (Arc,
+#                Battlemage), the build grpc-vlm-convert's
+#                serving/llama-vlm-intel runs on an Arc Pro B70
+#
+# There is no CPU profile: a 7B vision model on CPU is not a working path,
+# and nothing here moves to CPU by itself. --device names the GPU, and
+# llama.cpp refuses to start on a device name it cannot find. -ngl 99 puts
+# every layer on it, and -lv 3 keeps the load lines that show where the
+# weights and the vision projector went.
+#
+# The model is Qwen2.5-VL-7B-Instruct (Apache-2.0) at Q4_K_M with its Q8_0
+# vision projector, 5.5 GB together. A one-shot service downloads both from
+# one pinned Hugging Face revision into the `vlm-models` volume and checks
+# each sha256 before the server may start: a file that hashes differently
+# never gets its name and the start fails. A second start downloads nothing.
+#
+# What the overlay sets on the other services:
+#   - enrich: ENRICH_VLM_URL and ENRICH_VLM_MODEL, so a formula image gets
+#     the LaTeX prompt with the text layer as a hint (a general VLM does
+#     not know the <formula> token),
+#   - vlm-convert: GRPC_VLM_ENDPOINT.
+# Exporting ENRICH_VLM_URL or VLM_ENDPOINT still wins.
+#
+# Nothing is published on the host. To reach the server from outside, add a
+# ports entry and put a key in front of it (llama-server reads
+# LLAMA_API_KEY; ENRICH_VLM_API_KEY and GRPC_VLM_API_KEY send it).
+#
+# Memory: the weights are 5.5 GB before the context; on a 16 GB card the
+# server shares the card with gRParse's TensorRT engines (#489 measures it).
+
+x-vlm-fetch: &vlm-fetch
+  entrypoint: ["/bin/sh", "/vlm-fetch.sh"]
+  command: []
+  configs:
+    - source: vlm-fetch
+      target: /vlm-fetch.sh
+  environment:
+    VLM_MODEL_REPO: ggml-org/Qwen2.5-VL-7B-Instruct-GGUF
+    VLM_MODEL_REVISION: 508edd0afaa66bb9e9f40587acc2184f02daf1f6
+    VLM_MODEL_FILES: >-
+      Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf=9258bf05b12686d097ff3b6b18d968ab393649780aa2b3cd67fec43d50554392
+      mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf=2ddb555391bae966e412deab9e07b58afa18bcc06930ba0f1c78a3695ab9e506
+  volumes:
+    - vlm-models:/models
+  restart: "no"
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+x-vlm-server: &vlm-server
+  expose:
+    - "8080"
+  networks:
+    default:
+      aliases:
+        - vlm-server
+  volumes:
+    - vlm-models:/models:ro
+  healthcheck:
+    test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+    interval: 30s
+    timeout: 5s
+    start_period: 300s
+    retries: 3
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  vlm-models-nvidia:
+    <<: *vlm-fetch
+    profiles: ["vlm-nvidia"]
+    image: ghcr.io/ggml-org/llama.cpp@sha256:e4415a86dde9ef26968227c038b4bfbac65e912d8d061b5e107941b0e15d9fb2
+
+  vlm-server-nvidia:
+    <<: *vlm-server
+    profiles: ["vlm-nvidia"]
+    image: ghcr.io/ggml-org/llama.cpp@sha256:e4415a86dde9ef26968227c038b4bfbac65e912d8d061b5e107941b0e15d9fb2
+    command:
+      - -m
+      - /models/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
+      - --mmproj
+      - /models/mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf
+      - --alias
+      - Qwen2.5-VL-7B-Instruct
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --device
+      - CUDA0
+      - -ngl
+      - "99"
+      - -c
+      - "${VLM_CONTEXT:-8192}"
+      - -lv
+      - "3"
+    gpus: all
+    depends_on:
+      vlm-models-nvidia:
+        condition: service_completed_successfully
+
+  vlm-models-intel:
+    <<: *vlm-fetch
+    profiles: ["vlm-intel"]
+    image: ghcr.io/ggml-org/llama.cpp@sha256:9555920f49faed298614a85fbcc1027bb6762837d5beb8e4c198725e95ebb471
+
+  vlm-server-intel:
+    <<: *vlm-server
+    profiles: ["vlm-intel"]
+    image: ghcr.io/ggml-org/llama.cpp@sha256:9555920f49faed298614a85fbcc1027bb6762837d5beb8e4c198725e95ebb471
+    command:
+      - -m
+      - /models/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
+      - --mmproj
+      - /models/mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf
+      - --alias
+      - Qwen2.5-VL-7B-Instruct
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --device
+      - SYCL0
+      - -ngl
+      - "99"
+      - -c
+      - "${VLM_CONTEXT:-8192}"
+      - -lv
+      - "3"
+    devices:
+      - /dev/dri:/dev/dri
+    depends_on:
+      vlm-models-intel:
+        condition: service_completed_successfully
+
+  enrich:
+    environment:
+      ENRICH_VLM_URL: "${ENRICH_VLM_URL:-http://vlm-server:8080}"
+      ENRICH_VLM_MODEL: "${ENRICH_VLM_MODEL:-Qwen2.5-VL-7B-Instruct}"
+
+  vlm-convert:
+    environment:
+      GRPC_VLM_ENDPOINT: "${VLM_ENDPOINT:-http://vlm-server:8080}"
+
+configs:
+  # Downloads each file of VLM_MODEL_FILES (name=sha256) from one revision
+  # of VLM_MODEL_REPO into /models. A file already there with the right
+  # hash is kept; anything else is fetched to a .part name (curl overwrites
+  # a stale one), checked, and only then given its name, so the server never
+  # opens a partial or foreign file.
+  vlm-fetch:
+    content: |
+      set -eu
+      base="https://huggingface.co/$${VLM_MODEL_REPO}/resolve/$${VLM_MODEL_REVISION}"
+      for entry in $${VLM_MODEL_FILES}; do
+        name=$${entry%%=*}
+        want=$${entry#*=}
+        path="/models/$${name}"
+        if [ -f "$${path}" ] && [ "$$(sha256sum "$${path}" | cut -d' ' -f1)" = "$${want}" ]; then
+          echo "vlm-fetch: $${name} present and verified"
+          continue
+        fi
+        echo "vlm-fetch: downloading $${name}"
+        curl -fL --retry 5 --retry-delay 5 -o "$${path}.part" "$${base}/$${name}"
+        got=$$(sha256sum "$${path}.part" | cut -d' ' -f1)
+        if [ "$${got}" != "$${want}" ]; then
+          echo "vlm-fetch: $${name} sha256 $${got}, expected $${want}; leaving $${name}.part unused" >&2
+          exit 1
+        fi
+        mv -f "$${path}.part" "$${path}"
+        echo "vlm-fetch: $${name} verified"
+      done
+
+volumes:
+  # The VLM weights (about 5.5 GB), filled once by the vlm-models service.
+  vlm-models:

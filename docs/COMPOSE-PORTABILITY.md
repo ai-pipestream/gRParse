@@ -53,6 +53,31 @@ grpc-pdfium, the PDF backend gRParse reads every PDF through. The base's
 collector target variables are deliberately wired to profile services, so
 requesting a format whose profile is down fails loudly.
 
+## VLM server
+
+Formula, chart and picture enrichment (grpc-enrich) and the VLM pipeline
+(grpc-vlm-convert), both in the `heavy` profile, call a vision language
+model over HTTP. `compose.stack.vlm.yaml` runs one inside the stack:
+llama.cpp serving Qwen2.5-VL-7B-Instruct, with the weights (5.5 GB)
+downloaded once from a pinned Hugging Face revision into a volume and
+checked by sha256 before the server starts. Layer it anywhere after the
+base file and name the profile for the host's GPU:
+
+```sh
+docker compose -f compose.stack.yaml -f compose.stack.standalone.yaml \
+  -f compose.stack.vlm.yaml -f compose.stack.models.yaml \
+  --profile heavy --profile vlm-nvidia up
+docker compose -f compose.stack.yaml -f compose.stack.openvino.yaml \
+  -f compose.stack.standalone.yaml -f compose.stack.vlm.yaml \
+  -f compose.stack.models.yaml --profile heavy --profile vlm-intel up
+```
+
+There is no CPU profile, and the server refuses to start when its GPU is
+not there. Without the overlay, export `ENRICH_VLM_URL` and `VLM_ENDPOINT`
+for a server elsewhere; with neither, enrichment requests fail and say so.
+The overlay has been validated as configuration only. It has not been run
+on an NVIDIA or an Intel host yet.
+
 ## Platform recipes
 
 | Host | Overlay order and expected accelerator | Status |
