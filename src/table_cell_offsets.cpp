@@ -1,10 +1,13 @@
 #include "grparse/table_cell_offsets.h"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
+
+#include "grparse/collector_coordinator.h"
 
 namespace grparse {
 namespace {
@@ -82,6 +85,20 @@ std::optional<std::string> walk(const google::protobuf::Message& message, const 
 
 std::optional<std::string> table_cell_offset_error(const docv1::Document& document) {
   return walk(document, std::string());
+}
+
+std::optional<std::string> table_data_offset_error(const docv1::TableData& table) {
+  return walk(table, std::string());
+}
+
+bool reject_invalid_table_cells(CollectorOutcome* outcome) {
+  if (outcome == nullptr || !outcome->success) return false;
+  auto error = table_cell_offset_error(outcome->document);
+  if (!error.has_value()) return false;
+  outcome->success = false;
+  outcome->code = grpc::StatusCode::INVALID_ARGUMENT;
+  outcome->error = "collector returned an invalid TableCell: " + std::move(*error);
+  return true;
 }
 
 }  // namespace grparse

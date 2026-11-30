@@ -123,13 +123,7 @@ CoordinatorResult run_collectors(std::vector<PlannedCollector> collectors,
     }
     // docling-core rejects a TableCell with a negative or inverted offset
     // (#887); a collector's document that carries one is not accepted.
-    if (outcome.success) {
-      if (auto error = table_cell_offset_error(outcome.document)) {
-        outcome.success = false;
-        outcome.code = grpc::StatusCode::INVALID_ARGUMENT;
-        outcome.error = "collector returned an invalid TableCell: " + std::move(*error);
-      }
-    }
+    reject_invalid_table_cells(&outcome);
     if (!outcome.success) {
       record_collector_call(collectors[index].id,
                             collector_call_status_for(false, outcome.code),

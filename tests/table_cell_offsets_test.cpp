@@ -3,18 +3,37 @@
 // accepted. Cells are built as protobuf, round-tripped on the wire, and the
 // coordinator is driven with a collector that returns them.
 
+#include <chrono>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <grpcpp/grpcpp.h>
+#include <opencv2/core.hpp>
+
 #include "ai/pipestream/document/v1/document.pb.h"
+#include "ai/pipestream/email/v1/email_service.grpc.pb.h"
+#include "ai/pipestream/enrich/v1/enrich_service.grpc.pb.h"
+#include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
+#include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
+#include "grparse/base64.h"
+#include "grparse/chart_derender.h"
 #include "grparse/collector_coordinator.h"
+#include "grparse/document_collectors.h"
+#include "grparse/document_parser_service.h"
+#include "grparse/page_scheduler.h"
 #include "grparse/table_cell_offsets.h"
 #include "support/check.h"
 
 namespace docv1 = ai::pipestream::document::v1;
+namespace emailv1 = ai::pipestream::email::v1;
+namespace enrichv1 = ai::pipestream::enrich::v1;
 namespace parsev1 = ai::pipestream::parse::v1;
+namespace pdfv1 = ai::pipestream::pdf::v1;
 
 namespace {
 
@@ -155,6 +174,301 @@ void verify_the_coordinator_refuses_a_collector_document() {
           "only the valid document's table is in the merge");
 }
 
+class FakeEmailCollector final : public emailv1::EmailParseService::Service {
+ public:
+  explicit FakeEmailCollector(docv1::Document document) : document_(std::move(document)) {}
+
+  grpc::Status ParseEmail(
+      grpc::ServerContext* /*context*/,
+      grpc::ServerReaderWriter<emailv1::ParseEmailResponse, emailv1::ParseEmailRequest>* stream)
+      override {
+    emailv1::ParseEmailRequest request;
+    while (stream->Read(&request)) {
+    }
+    emailv1::ParseEmailResponse info;
+    info.mutable_email_info()->set_format(emailv1::EMAIL_FORMAT_EML);
+    info.mutable_email_info()->set_subject("cells");
+    stream->Write(info);
+
+    emailv1::ParseEmailResponse doc_event;
+    *doc_event.mutable_document() = document_;
+    stream->Write(doc_event);
+
+    emailv1::ParseEmailResponse trailer;
+    trailer.mutable_status()->set_state(emailv1::ParseStatus::STATE_OK);
+    stream->Write(trailer);
+    return grpc::Status::OK;
+  }
+
+ private:
+  docv1::Document document_;
+};
+
+class FakePdfCollector final : public pdfv1::PdfParseService::Service {
+ public:
+  FakePdfCollector(docv1::Document whole, std::optional<docv1::Document> page_slice = std::nullopt)
+      : whole_(std::move(whole)), page_slice_(std::move(page_slice)) {}
+
+  grpc::Status ParsePdf(
+      grpc::ServerContext* /*context*/,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream) override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    pdfv1::ParsePdfResponse info;
+    info.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_TEXT_BASED);
+    info.mutable_info()->set_page_count(1);
+    stream->Write(info);
+
+    pdfv1::ParsePdfResponse page;
+    page.mutable_page()->set_page_no(1);
+    page.mutable_page()->set_markdown("| a |\n| --- |\n| x |");
+    stream->Write(page);
+
+    if (page_slice_.has_value()) {
+      pdfv1::ParsePdfResponse slice;
+      slice.mutable_page_document()->set_page_no(1);
+      *slice.mutable_page_document()->mutable_document() = *page_slice_;
+      stream->Write(slice);
+    }
+
+    pdfv1::ParsePdfResponse doc_event;
+    *doc_event.mutable_document() = whole_;
+    stream->Write(doc_event);
+
+    pdfv1::ParsePdfResponse trailer;
+    trailer.mutable_status()->set_pages_extracted(1);
+    stream->Write(trailer);
+    return grpc::Status::OK;
+  }
+
+ private:
+  docv1::Document whole_;
+  std::optional<docv1::Document> page_slice_;
+};
+
+class FakeEnrichPeer final : public enrichv1::EnrichService::Service {
+ public:
+  explicit FakeEnrichPeer(docv1::TableData table) : table_(std::move(table)) {}
+
+  grpc::Status EnrichDocument(
+      grpc::ServerContext* /*context*/,
+      grpc::ServerReaderWriter<enrichv1::EnrichDocumentResponse, enrichv1::EnrichDocumentRequest>*
+          stream) override {
+    enrichv1::EnrichDocumentRequest request;
+    while (stream->Read(&request)) {
+    }
+    enrichv1::EnrichDocumentResponse started;
+    started.mutable_started()->set_chart_extractions(1);
+    stream->Write(started);
+
+    enrichv1::EnrichDocumentResponse note;
+    auto* annotation = note.mutable_annotation();
+    annotation->set_self_ref("#/pictures/0");
+    annotation->set_model("granite-vision");
+    *annotation->mutable_chart_table()->mutable_table() = table_;
+    stream->Write(note);
+
+    enrichv1::EnrichDocumentResponse done;
+    done.mutable_complete()->set_succeeded(1);
+    stream->Write(done);
+    return grpc::Status::OK;
+  }
+
+ private:
+  docv1::TableData table_;
+};
+
+class UnusedPageSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+  cv::Mat render_page(int /*page_number*/) const override {
+    return cv::Mat(1, 1, CV_8UC1, cv::Scalar(0));
+  }
+};
+
+class UnusedRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& /*image*/) override { return {10, 10, {}}; }
+};
+
+struct BoundService {
+  std::unique_ptr<grpc::Server> server;
+  int port = 0;
+
+  explicit BoundService(grpc::Service* service) {
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+    builder.RegisterService(service);
+    server = builder.BuildAndStart();
+    if (!server || port == 0) throw std::runtime_error("failed to start fake service");
+  }
+
+  ~BoundService() {
+    if (server) server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  }
+
+  std::string target() const { return "127.0.0.1:" + std::to_string(port); }
+};
+
+void verify_stream_process_document_refuses_invalid_collector_cells() {
+  FakeEmailCollector bad_email(table_document(cell(-1, 1, 0, 1)));
+  FakePdfCollector good_pdf(table_document(cell(0, 1, 0, 1)));
+  BoundService email_server(&bad_email);
+  BoundService pdf_server(&good_pdf);
+
+  grparse::CollectorTargets targets;
+  targets.email = email_server.target();
+  targets.pdf = pdf_server.target();
+  UnusedRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {1, 2, 1, 2, 1, 1, 1},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<UnusedPageSource>();
+      });
+  grparse::DocumentStreamingService streaming(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  BoundService stream_server(&streaming);
+  auto channel =
+      grpc::CreateChannel(stream_server.target(), grpc::InsecureChannelCredentials());
+  auto stub = parsev1::ParseStreamingService::NewStub(channel);
+
+  // Sole collector with an invalid TableCell fails the stream INVALID_ARGUMENT.
+  {
+    grpc::ClientContext ctx;
+    auto call = stub->StreamProcessDocument(&ctx);
+    parsev1::DocumentChunk chunk;
+    chunk.set_document_id("doc-bad");
+    chunk.set_filename("bad.eml");
+    chunk.set_content_type("message/rfc822");
+    chunk.add_collectors(parsev1::COLLECTOR_EMAIL);
+    chunk.set_data("From: a@b\r\n\r\nhi");
+    chunk.set_complete(true);
+    require(call->Write(chunk), "writes chunk");
+    call->WritesDone();
+    parsev1::DocumentStreamEvent event;
+    int collector_docs = 0;
+    while (call->Read(&event)) {
+      if (event.has_collector_document()) ++collector_docs;
+    }
+    const grpc::Status status = call->Finish();
+    require_equal(collector_docs, 0, "no invalid collector_document is emitted");
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                status.error_message().contains("collector returned an invalid TableCell") &&
+                status.error_message().contains(
+                    "tables[0].data.table_cells[1].start_row_offset_idx (-1) must be >= 0"),
+            "StreamProcessDocument fails INVALID_ARGUMENT naming the invalid cell: " +
+                status.error_message());
+  }
+
+  // Paired with a valid collector, the stream keeps the valid Document and
+  // reports the invalid collector in DocumentComplete.collector_failures.
+  {
+    grpc::ClientContext ctx;
+    auto call = stub->StreamProcessDocument(&ctx);
+    parsev1::DocumentChunk chunk;
+    chunk.set_document_id("doc-mixed");
+    chunk.set_filename("mixed.bin");
+    chunk.add_collectors(parsev1::COLLECTOR_EMAIL);
+    chunk.add_collectors(parsev1::COLLECTOR_PDF);
+    chunk.set_data("%PDF-1.4\n");
+    chunk.set_complete(true);
+    require(call->Write(chunk), "writes mixed chunk");
+    call->WritesDone();
+    parsev1::DocumentStreamEvent event;
+    std::vector<parsev1::Collector> delivered;
+    parsev1::DocumentComplete complete;
+    bool saw_complete = false;
+    while (call->Read(&event)) {
+      if (event.has_collector_document()) {
+        delivered.push_back(event.collector_document().collector());
+      } else if (event.has_complete()) {
+        complete = event.complete();
+        saw_complete = true;
+      }
+    }
+    const grpc::Status status = call->Finish();
+    require(status.ok() && saw_complete, "surviving collector finishes the stream OK");
+    require(delivered.size() == 1 && delivered[0] == parsev1::COLLECTOR_PDF,
+            "only the valid PDF collector document is emitted");
+    require(complete.collector_failures_size() == 1 &&
+                complete.collector_failures(0).collector() == parsev1::COLLECTOR_EMAIL &&
+                complete.collector_failures(0).error().contains(
+                    "collector returned an invalid TableCell"),
+            "the invalid email collector is reported on DocumentComplete");
+  }
+}
+
+void verify_pdf_fast_path_refuses_invalid_page_slice_cells() {
+  docv1::Document valid = table_document(cell(0, 1, 0, 1));
+  docv1::Document bad_slice = table_document(cell(2, 1, 0, 1));
+  FakePdfCollector bad_pdf(valid, bad_slice);
+  BoundService pdf_server(&bad_pdf);
+  auto channel = grpc::CreateChannel(pdf_server.target(), grpc::InsecureChannelCredentials());
+
+  int sink_calls = 0;
+  const grparse::PdfParseResult parsed = grparse::collect_pdf(
+      channel, "%PDF-1.4\n", grparse::kNoCollectorDeadline, std::nullopt, {},
+      [&sink_calls](grparse::PdfPageSlice /*slice*/) {
+        ++sink_calls;
+        return true;
+      });
+  require_equal(sink_calls, 0, "an invalid page_document slice is never handed to page_sink");
+  require_equal(parsed.streamed_pages, 0, "streamed_pages stays 0");
+  require(!parsed.outcome.success &&
+              parsed.outcome.code == grpc::StatusCode::INVALID_ARGUMENT &&
+              parsed.outcome.error.contains(
+                  "page_document[1].tables[0].data.table_cells[1].end_row_offset_idx (1) "
+                  "must be >= start_row_offset_idx (2)"),
+          "collect_pdf convicts the outcome with the slice path: " + parsed.outcome.error);
+}
+
+void verify_chart_derender_refuses_invalid_chart_table_cells() {
+  static constexpr std::string_view kPng = "\x89PNG\r\n\x1a\nchart";
+  docv1::Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  docv1::PictureItem* picture = document.add_pictures();
+  picture->set_self_ref("#/pictures/0");
+  picture->mutable_parent()->set_ref("#/body");
+  picture->set_label(docv1::DOC_ITEM_LABEL_CHART);
+  document.mutable_body()->add_children()->set_ref("#/pictures/0");
+  picture->mutable_image()->set_mimetype("image/png");
+  picture->mutable_image()->set_uri(
+      "data:image/png;base64," + grparse::encode_base64(kPng.data(), kPng.size()));
+
+  docv1::TableData bad_table;
+  bad_table.set_num_rows(2);
+  bad_table.set_num_cols(2);
+  *bad_table.add_table_cells() = cell(0, 1, 0, 1);
+  *bad_table.add_table_cells() = cell(0, -1, 0, 1);
+
+  enrichv1::ItemAnnotation direct;
+  direct.set_self_ref("#/pictures/0");
+  direct.set_model("granite-vision");
+  *direct.mutable_chart_table()->mutable_table() = bad_table;
+  require(!grparse::fold_chart_table(direct, "http://vlm", &document),
+          "fold_chart_table refuses an invalid TableCell");
+  require(document.pictures(0).annotations_size() == 0 && !document.pictures(0).has_meta(),
+          "picture stays untouched after fold_chart_table refusal");
+
+  FakeEnrichPeer enrich_peer(bad_table);
+  BoundService enrich_server(&enrich_peer);
+  auto channel =
+      grpc::CreateChannel(enrich_server.target(), grpc::InsecureChannelCredentials());
+  grparse::ChartDerenderOptions options;
+  options.target = enrich_server.target();
+  options.do_chart_extraction = true;
+  const grparse::ChartDerenderReport report = grparse::derender_charts(channel, options, &document);
+  require_equal(report.chart_tables, 0, "no invalid chart table folded");
+  require_equal(report.annotations_not_applied, 1, "counted as not applied");
+  require(document.pictures(0).annotations_size() == 0, "picture still has no tabular_chart");
+  require(!report.warnings.empty() &&
+              report.warnings[0].code == docv1::WARNING_CODE_ENRICHMENT_NOT_APPLIED &&
+              report.warnings[0].message.contains(
+                  "table_cells[1].end_row_offset_idx (-1) must be >= 0"),
+          "derender_charts emits WARNING_CODE_ENRICHMENT_NOT_APPLIED naming the cell path");
+}
+
 }  // namespace
 
 int main() {
@@ -163,5 +477,8 @@ int main() {
       verify_each_rule_is_rejected_by_path,
       verify_cells_outside_table_cells_are_checked,
       verify_the_coordinator_refuses_a_collector_document,
+      verify_stream_process_document_refuses_invalid_collector_cells,
+      verify_pdf_fast_path_refuses_invalid_page_slice_cells,
+      verify_chart_derender_refuses_invalid_chart_table_cells,
   });
 }
