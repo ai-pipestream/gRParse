@@ -10,7 +10,10 @@
 // the caller while the typed value is unset, unless docling's own field is
 // closed (Nemotron's pass names are a Literal), which makes it unknown.
 
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <grpcpp/support/status.h>
 
@@ -31,6 +34,59 @@ grpc::Status validate_nemotron_parse(
 // apply.
 ai::pipestream::vlm::v1::NemotronParseOptions collector_nemotron_parse(
     const ai::pipestream::parse::v1::NemotronParseOptions& options);
+
+// docling's preset id for a VlmPipelinePreset member ("granite_docling_v2_2b");
+// nullopt for UNSPECIFIED and a number the enum does not have.
+std::optional<std::string_view> vlm_pipeline_preset_id(
+    ai::pipestream::parse::v1::VlmPipelinePreset preset);
+
+// The member a docling preset id names; nullopt for an id the enum does not
+// have (a raw id, forwarded as the model name).
+std::optional<ai::pipestream::parse::v1::VlmPipelinePreset> vlm_pipeline_preset_named(
+    std::string_view id);
+
+// vlm_pipeline_preset_enum (field 77) against vlm_pipeline_preset (field
+// 30, the raw id): a typed value must be a member other than UNSPECIFIED,
+// and a raw id set beside it must name the same member.
+grpc::Status validate_vlm_pipeline_preset(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options, const std::string& surface);
+
+// The preset a checked request selects: the typed value, else the member
+// the raw id names. nullopt when neither names a member.
+std::optional<ai::pipestream::parse::v1::VlmPipelinePreset> selected_vlm_pipeline_preset(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options);
+
+// What docling's preset registry gives a preset gRParse forwards by its
+// model repository instead of by id (Granite Docling v2): the repo id, the
+// response format and the page prompt. nullopt for every other preset.
+struct VlmPresetModel {
+  std::string_view repo_id;
+  ai::pipestream::parse::v1::ResponseFormat response_format;
+  std::string_view prompt;
+};
+std::optional<VlmPresetModel> vlm_preset_model(
+    ai::pipestream::parse::v1::VlmPipelinePreset preset);
+
+// docling DocLangOptions.tasks checks: a present selection must name at
+// least one task, values and values_raw are mutually exclusive, every value
+// is a member other than UNSPECIFIED and every raw name names one, and
+// tasks need the doclang response format (`format`, the model spec's).
+grpc::Status validate_doclang(const ai::pipestream::parse::v1::DocLangOptions& options,
+                              const std::string& path,
+                              std::optional<ai::pipestream::parse::v1::ResponseFormat> format,
+                              const std::string& surface);
+
+// The tasks of a checked DocLangOptions, duplicates collapsed in first-seen
+// order (docling's dict.fromkeys). nullopt is docling's None: the full page.
+std::optional<std::vector<ai::pipestream::parse::v1::DocLangTask>> doclang_tasks(
+    const ai::pipestream::parse::v1::DocLangOptions& options);
+
+// docling's doclang_prompt: "<doclang>" for no tasks, else
+// "<doclang> [<table>, <layout>]".
+std::string doclang_prompt(const std::vector<ai::pipestream::parse::v1::DocLangTask>& tasks);
+
+// docling's name for a DocLangTask member ("section_header").
+std::optional<std::string_view> doclang_task_name(ai::pipestream::parse::v1::DocLangTask task);
 
 // Each engine override's torch_dtype_enum against its torch_dtype string.
 grpc::Status validate_engine_overrides(const ai::pipestream::parse::v1::VlmModelSpec& spec,

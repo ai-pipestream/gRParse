@@ -1258,6 +1258,90 @@ message VlmConvertOptions {
   // collector, which runs docling's page, detection and crop calls. Omitted
   // fields keep the model defaults (single pass).
   optional NemotronParseOptions nemotron_parse = 7;
+  // docling VlmConvertOptions.doclang (slim 2.155.0, serve tag 8): the page
+  // tasks for a model with the doclang response format (Granite Docling
+  // v2). Unset, or set without doclang_tasks, converts the full page.
+  optional DocLangOptions doclang = 8;
+}
+
+// docling DocLangTask (slim 2.155.0): a task Granite Docling v2 does on a
+// page, prompted as "<doclang> [<task>, ...]". Value numbers match serve.
+enum DocLangTask {
+  DOCLANG_TASK_UNSPECIFIED = 0;
+  DOCLANG_TASK_OCR = 1;
+  DOCLANG_TASK_LAYOUT = 2;
+  DOCLANG_TASK_TABLE = 3;
+  DOCLANG_TASK_PICTURE = 4;
+  DOCLANG_TASK_DETAILED = 5;
+  DOCLANG_TASK_FORMULA = 6;
+  DOCLANG_TASK_CODE = 7;
+  DOCLANG_TASK_CAPTION = 8;
+  DOCLANG_TASK_SECTION_HEADER = 9;
+  DOCLANG_TASK_LIST = 10;
+  DOCLANG_TASK_FOOTNOTE = 11;
+  DOCLANG_TASK_PAGE_HEADER = 12;
+  DOCLANG_TASK_PAGE_FOOTER = 13;
+  DOCLANG_TASK_SMILES = 14;
+  DOCLANG_TASK_CLASSIFICATION = 15;
+  DOCLANG_TASK_DESCRIPTION = 16;
+}
+
+// docling DocLangOptions.tasks (list[DocLangTask] | None). The message is
+// the list: present means a list, absent means None. values and values_raw
+// are mutually exclusive, and a present selection with neither is the
+// empty list docling rejects. values_raw holds docling's task names
+// ("section_header") for a client that forwards them verbatim; a name this
+// enum does not have is kept here and rejected, never dropped. Order has no
+// effect and duplicates collapse.
+message DocLangTaskSelection {
+  repeated DocLangTask values = 1;
+  repeated string values_raw = 2;
+}
+
+// docling DocLangOptions (slim 2.155.0).
+message DocLangOptions {
+  // Unset is docling's None: the full page.
+  DocLangTaskSelection doclang_tasks = 1;
+}
+
+// VlmPipelinePreset is docling VlmConvertOptions.list_preset_ids() on slim
+// 2.155.0. Value numbers match serve's VlmPipelinePreset. A preset id this
+// enum does not have travels in ConvertDocumentOptions.vlm_pipeline_preset
+// (field 30), the raw id.
+enum VlmPipelinePreset {
+  VLM_PIPELINE_PRESET_UNSPECIFIED = 0;
+  VLM_PIPELINE_PRESET_SMOLDOCLING = 1;
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING = 2;
+  VLM_PIPELINE_PRESET_DEEPSEEK_OCR = 3;
+  VLM_PIPELINE_PRESET_GRANITE_VISION = 4;
+  VLM_PIPELINE_PRESET_PIXTRAL = 5;
+  VLM_PIPELINE_PRESET_GOT_OCR = 6;
+  VLM_PIPELINE_PRESET_PHI4 = 7;
+  VLM_PIPELINE_PRESET_QWEN = 8;
+  VLM_PIPELINE_PRESET_NANONETS_OCR2 = 9;
+  VLM_PIPELINE_PRESET_NEMOTRON_PARSE_V2 = 10;
+  VLM_PIPELINE_PRESET_NEMOTRON_PARSE_V3_5 = 11;
+  VLM_PIPELINE_PRESET_MINERU2_PRO = 12;
+  VLM_PIPELINE_PRESET_GEMMA_12B = 13;
+  VLM_PIPELINE_PRESET_GEMMA_27B = 14;
+  VLM_PIPELINE_PRESET_DOLPHIN = 15;
+  VLM_PIPELINE_PRESET_GLM_OCR = 16;
+  VLM_PIPELINE_PRESET_MINICPM_OCR = 17;
+  VLM_PIPELINE_PRESET_LIGHTONOCR = 18;
+  VLM_PIPELINE_PRESET_LIGHTONOCR3_08B = 19;
+  VLM_PIPELINE_PRESET_LIGHTONOCR3_4B = 20;
+  VLM_PIPELINE_PRESET_FALCON_OCR = 21;
+  VLM_PIPELINE_PRESET_CHANDRA_OCR2 = 22;
+  VLM_PIPELINE_PRESET_SURYA_OCR2_5 = 23;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR = 24;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR2 = 25;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR2_MLX = 26;
+  VLM_PIPELINE_PRESET_DOTS_OCR = 27;
+  VLM_PIPELINE_PRESET_DOTS_MOCR = 28;
+  // ibm-granite/granite-docling-v2-500m, doclang output (slim 2.155.0).
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M = 29;
+  // ibm-granite/granite-docling-v2-2b, doclang output (slim 2.155.0).
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B = 30;
 }
 
 message PictureDescriptionVlmEngineOptions {
@@ -1611,6 +1695,12 @@ message TesseractCliOcrOptions {
   optional string tesseract_cmd = 2;
   optional string path = 3;
   optional int32 psm = 4;
+  // docling TesseractCliOcrOptions.embed_render_dpi (slim 2.154.0, serve tag
+  // 5). Unset keeps docling's default of true (the rendered 72 * scale DPI
+  // is written into the image sent to the CLI); false writes none. This
+  // server does not run the tesseract CLI, so a request that names the arm
+  // is UNIMPLEMENTED and the rejection names this field when it is set.
+  optional bool embed_render_dpi = 5;
 }
 
 message RapidOcrOptions {
@@ -1750,7 +1840,10 @@ message ConvertDocumentOptions {
   optional VlmModelApi vlm_pipeline_model_api = 28;
   // Enable chart extraction
   optional bool do_chart_extraction = 29;
-  // Preset for VLM pipeline configuration
+  // Preset for VLM pipeline configuration: docling's preset id, the raw
+  // value (serve's vlm_pipeline_preset_raw, same tag). An id that
+  // VlmPipelinePreset names must agree with vlm_pipeline_preset_enum when
+  // both are set; any other id is forwarded as the model name.
   optional string vlm_pipeline_preset = 30;
   // Preset for picture description configuration
   optional string picture_description_preset = 31;
@@ -1899,6 +1992,9 @@ message ConvertDocumentOptions {
   // gRParse field 76 is reserved for it (serve's 62-70 are preset enums
   // that this message cannot use).
   optional FormattingFallbackMode formatting_fallback_mode = 76;
+  // Serve's typed vlm_pipeline_preset (serve tag 62, which is
+  // structure_repairs here). Field 30 stays the raw id.
+  optional VlmPipelinePreset vlm_pipeline_preset_enum = 77;
 }
 
 // HeadingHierarchyOptions mirrors the upstream PdfHeadingHierarchyOptions.

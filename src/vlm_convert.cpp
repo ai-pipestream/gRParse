@@ -24,6 +24,7 @@
 #include "grparse/in_memory_document.h"
 #include "grparse/page_previews.h"
 #include "grparse/page_source_watch.h"
+#include "grparse/table_cell_offsets.h"
 #include "vlm_custom_options.h"
 
 namespace grparse {
@@ -231,6 +232,13 @@ void apply_vlm_convert_options(const parsev1::ConvertDocumentOptions& convert,
     if (custom.has_nemotron_parse()) {
       options->nemotron_parse = collector_nemotron_parse(custom.nemotron_parse());
     }
+    // docling VlmConvertOptions.page_prompt: a task list replaces the model
+    // spec's prompt with "<doclang> [<task>, ...]"; None keeps the spec's.
+    if (custom.has_doclang()) {
+      if (const auto tasks = doclang_tasks(custom.doclang()); tasks.has_value()) {
+        options->prompt = doclang_prompt(*tasks);
+      }
+    }
   }
   if (convert.has_vlm_pipeline_model() &&
       convert.vlm_pipeline_model() != parsev1::VLM_MODEL_TYPE_UNSPECIFIED) {
@@ -280,7 +288,27 @@ void apply_vlm_convert_options(const parsev1::ConvertDocumentOptions& convert,
       options->response_format_raw = std::string(response_format_name(*format).value_or(""));
     }
   }
-  if (convert.has_vlm_pipeline_preset() && !convert.vlm_pipeline_preset().empty()) {
+  // A preset (typed at field 77, or a docling id at field 30) is forwarded
+  // by its docling id, except the presets docling serves from a model
+  // repository the collector has no preset for (Granite Docling v2): those
+  // go as the repo id with the preset's response format and page prompt. A
+  // prompt already set (a doclang task list) is kept. An id the enum does
+  // not have is forwarded verbatim as the model name.
+  const std::optional<parsev1::VlmPipelinePreset> preset = selected_vlm_pipeline_preset(convert);
+  if (const auto model = preset ? vlm_preset_model(*preset) : std::nullopt; model.has_value()) {
+    options->preset = vlmv1::VLM_PRESET_RAW;
+    options->preset_raw = std::string(model->repo_id);
+    if (const auto collector = vlm_collector_response_format(model->response_format);
+        collector.has_value()) {
+      options->response_format = *collector;
+      options->response_format_raw =
+          std::string(response_format_name(model->response_format).value_or(""));
+    }
+    if (options->prompt.empty()) options->prompt = std::string(model->prompt);
+  } else if (preset.has_value()) {
+    options->preset = vlmv1::VLM_PRESET_RAW;
+    options->preset_raw = std::string(vlm_pipeline_preset_id(*preset).value_or(""));
+  } else if (convert.has_vlm_pipeline_preset() && !convert.vlm_pipeline_preset().empty()) {
     options->preset = vlmv1::VLM_PRESET_RAW;
     options->preset_raw = convert.vlm_pipeline_preset();
   }
@@ -404,6 +432,9 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
   struct Answers {
     int pages_ok = 0;
     int pages_failed = 0;
+    // Page documents the peer sent as answers and this side refused (an
+    // invalid TableCell); counted in pages_failed, and in the peer's ok count.
+    int pages_rejected = 0;
     // The outcome of every page the peer answered, by page number.
     std::map<int, VlmPageOutcome> outcomes;
     std::vector<Warning> warnings;
@@ -462,6 +493,28 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
             answers.warnings.push_back(Warning(warning_code_for(warning.code()),
                                                page_warning_text(page.page_no(), warning))
                                            .on_page(page_no));
+          }
+          // A fragment with a negative or inverted TableCell offset is not
+          // a document docling-core accepts (#887): the page fails, typed,
+          // and nothing of it merges.
+          if (auto invalid = table_cell_offset_error(page.document())) {
+            ++answers.pages_failed;
+            ++answers.pages_rejected;
+            answers.warnings.push_back(
+                Warning(docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED,
+                        "vlm convert: page " + std::to_string(page_no) +
+                            ": invalid TableCell: " + *invalid)
+                    .on_page(page_no));
+            answers.outcomes[page_no] = {.page_no = page_no,
+                                         .status = VlmPageStatus::kFailed,
+                                         .error = "invalid TableCell: " + *invalid,
+                                         .raw_text = {}};
+            if (options.abort_on_error && !answers.abort_error.has_value()) {
+              answers.abort_error = answers.warnings.back().message;
+              reader_aborted.store(true);
+              context.TryCancel();
+            }
+            return;
           }
           docv1::Document fragment = page.document();
           type_generation_stop_reasons(&fragment);
@@ -680,9 +733,11 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
   }
   // The trailer's own counts are held to the stream they close.
   const vlmv1::ConvertComplete& complete = *answers.complete;
+  // A page document refused here is one the peer counted ok.
   if (complete.pages_started() != static_cast<uint32_t>(report.pages_sent) ||
-      complete.pages_ok() != static_cast<uint32_t>(report.pages_ok) ||
-      complete.pages_failed() != static_cast<uint32_t>(report.pages_failed)) {
+      complete.pages_ok() != static_cast<uint32_t>(report.pages_ok + answers.pages_rejected) ||
+      complete.pages_failed() !=
+          static_cast<uint32_t>(report.pages_failed - answers.pages_rejected)) {
     report.warnings.push_back(Warning(
         docv1::WARNING_CODE_COLLECTOR_COUNT_MISMATCH,
         "vlm convert: ConvertComplete counts " + std::to_string(complete.pages_started()) +

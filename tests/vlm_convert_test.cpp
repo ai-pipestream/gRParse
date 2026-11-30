@@ -1043,6 +1043,141 @@ void verify_endpoints_lazy_channel() {
 
 }  // namespace
 
+// Granite Docling v2 on the wire (#513): the typed preset at field 77
+// reaches grpc-vlm-convert as the model repository with the doclang
+// response format, and a DocLang task list as docling's page prompt.
+void verify_granite_v2_and_doclang_tasks_reach_the_peer() {
+  cv::Mat image(16, 12, CV_8UC3, cv::Scalar(1, 2, 3));
+  std::vector<unsigned char> png;
+  require(cv::imencode(".png", image, png, grparse::kPngEncodeParams), "encode fixture");
+  const auto bytes = std::make_shared<const std::string>(
+      reinterpret_cast<const char*>(png.data()), png.size());
+  const auto seen_for = [&](const parsev1::ConvertDocumentOptions& convert) {
+    require(grparse::validate_options(convert, "ConvertSource").ok(), "the request is valid");
+    FakeVlmConvertService peer;
+    ServerFixture server(&peer);
+    grparse::VlmConvertOptions options;
+    grparse::apply_vlm_convert_options(convert, &options);
+    options.target = server.target();
+    options.timeout = std::chrono::milliseconds(5000);
+    docv1::Document document;
+    document.mutable_body()->set_self_ref("#/body");
+    const auto report =
+        grparse::convert_vlm_pages(server.channel(), options, bytes, /*pdf=*/false, &document);
+    require(report.success, "the page converts: " + report.error);
+    // The options frame as the peer parsed it off the wire.
+    return peer.seen().options;
+  };
+
+  parsev1::ConvertDocumentOptions full_page;
+  full_page.set_vlm_pipeline_preset_enum(parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B);
+  const vlmv1::ConvertOptions full = seen_for(full_page);
+  require(full.preset() == vlmv1::VLM_PRESET_RAW &&
+              full.preset_raw() == "ibm-granite/granite-docling-v2-2b" &&
+              full.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG &&
+              full.response_format_raw() == "doclang" && full.prompt() == "<doclang>",
+          "preset 30 reaches the peer as its repo, doclang, full page: " + full.preset_raw() +
+              " / " + full.prompt());
+
+  parsev1::ConvertDocumentOptions small;
+  small.set_vlm_pipeline_preset_enum(parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M);
+  require(seen_for(small).preset_raw() == "ibm-granite/granite-docling-v2-500m",
+          "preset 29 reaches the peer as its repo");
+
+  parsev1::ConvertDocumentOptions tasks = small;
+  auto* cfg = tasks.mutable_vlm_pipeline_custom_config();
+  cfg->mutable_engine_options()->set_engine_type(parsev1::VLM_ENGINE_TYPE_API_OPENAI);
+  cfg->mutable_model_spec()->set_name("Granite-Docling-v2-500M");
+  cfg->mutable_model_spec()->set_default_repo_id("ibm-granite/granite-docling-v2-500m");
+  cfg->mutable_model_spec()->set_response_format(parsev1::RESPONSE_FORMAT_DOCLANG);
+  auto* selection = cfg->mutable_doclang()->mutable_doclang_tasks();
+  selection->add_values(parsev1::DOCLANG_TASK_TABLE);
+  selection->add_values(parsev1::DOCLANG_TASK_OCR);
+  selection->add_values(parsev1::DOCLANG_TASK_TABLE);
+  const vlmv1::ConvertOptions with_tasks = seen_for(tasks);
+  require(with_tasks.prompt() == "<doclang> [<table>, <ocr>]" &&
+              with_tasks.preset_raw() == "ibm-granite/granite-docling-v2-500m" &&
+              with_tasks.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG,
+          "the task list reaches the peer as the page prompt: " + with_tasks.prompt());
+
+  // An empty task list never reaches the peer.
+  parsev1::ConvertDocumentOptions empty = tasks;
+  empty.mutable_vlm_pipeline_custom_config()->mutable_doclang()->mutable_doclang_tasks()
+      ->Clear();
+  const auto refused = grparse::validate_options(empty, "ConvertSource");
+  require(refused.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              refused.error_message().contains("doclang_tasks"),
+          "an empty task list is refused before the dial: " + refused.error_message());
+}
+
+// A peer page document whose TableCell has an inverted range (docling-core
+// #887) is not merged: the page fails, typed, and the other page stands.
+class InvalidTableVlmConvertService final : public vlmv1::VlmConvertService::Service {
+ public:
+  grpc::Status ConvertPages(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<vlmv1::ConvertPagesResponse, vlmv1::ConvertPagesRequest>*
+          stream) override {
+    vlmv1::ConvertPagesRequest request;
+    while (stream->Read(&request)) {
+    }
+    for (const uint32_t page_no : {1u, 2u}) {
+      vlmv1::ConvertPagesResponse event;
+      auto* page = event.mutable_page_document();
+      page->set_page_no(page_no);
+      auto* table = page->mutable_document()->add_tables();
+      table->set_self_ref("#/tables/0");
+      auto* cell = table->mutable_data()->add_table_cells();
+      cell->set_text("cell-" + std::to_string(page_no));
+      cell->set_start_row_offset_idx(page_no == 2 ? 3 : 0);
+      cell->set_end_row_offset_idx(1);
+      cell->set_start_col_offset_idx(0);
+      cell->set_end_col_offset_idx(1);
+      (*page->mutable_document()->mutable_pages())[page_no].set_page_no(page_no);
+      stream->Write(event);
+    }
+    vlmv1::ConvertPagesResponse done;
+    // The peer counts both pages ok; this side refuses one.
+    done.mutable_complete()->set_pages_started(2);
+    done.mutable_complete()->set_pages_ok(2);
+    stream->Write(done);
+    return grpc::Status::OK;
+  }
+};
+
+void verify_a_page_with_an_invalid_table_cell_fails_that_page() {
+  for (const bool abort_on_error : {false, true}) {
+    InvalidTableVlmConvertService peer;
+    ServerFixture server(&peer);
+    grparse::VlmConvertOptions options;
+    options.target = server.target();
+    options.timeout = std::chrono::milliseconds(5000);
+    options.abort_on_error = abort_on_error;
+    docv1::Document document;
+    document.mutable_body()->set_self_ref("#/body");
+    const auto report = grparse::convert_vlm_pages(server.channel(), options, pages_tiff(2),
+                                                   /*pdf=*/false, &document);
+    if (abort_on_error) {
+      require(!report.success && report.error.contains("invalid TableCell"),
+              "abort_on_error fails the leg on the refused page: " + report.error);
+      continue;
+    }
+    require(report.success && report.pages_ok == 1 && report.pages_failed == 1,
+            "page 1 converts and page 2 fails: " + report.error);
+    require(document.tables_size() == 1 &&
+                document.tables(0).data().table_cells(0).text() == "cell-1",
+            "only the valid page's table merges");
+    require(report.pages.size() == 2 && report.pages[1].status == grparse::VlmPageStatus::kFailed &&
+                report.pages[1].error.contains("end_row_offset_idx (1) must be >= "
+                                               "start_row_offset_idx (3)"),
+            "page 2's outcome names the rule");
+    const auto unmapped = warnings_with(report, docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED);
+    require(unmapped.size() == 1 && unmapped[0].page_no == 2, "one typed warning on page 2");
+    require(warnings_with(report, docv1::WARNING_CODE_COLLECTOR_COUNT_MISMATCH).empty(),
+            "the refused page is reconciled with the peer's ok count");
+  }
+}
+
 int main() {
   return grparse_test::run_test_main("vlm-convert-test", "all checks passed", {
       verify_apply_maps_granite_docling_and_raw_api_url,
@@ -1066,5 +1201,7 @@ int main() {
       verify_cancel_reaches_a_stalled_render,
       verify_cancel_reaches_a_hung_open,
       verify_endpoints_lazy_channel,
+      verify_granite_v2_and_doclang_tasks_reach_the_peer,
+      verify_a_page_with_an_invalid_table_cell_fails_that_page,
   });
 }

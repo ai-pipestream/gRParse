@@ -918,6 +918,7 @@ add_library(grparse_core STATIC
   src/conversion_outputs.cpp
   src/task_registry.cpp
   src/vlm_custom_options.cpp
+  src/table_cell_offsets.cpp
   src/option_rejection.cpp
   src/model_pass_report.cpp
   src/service_health.cpp
@@ -1022,6 +1023,8 @@ if(BUILD_TESTING)
     assembly-floats-test
     convert-options-test
     vlm-custom-options-test
+    slim-2155-options-test
+    table-cell-offsets-test
     engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test
