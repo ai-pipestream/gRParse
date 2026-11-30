@@ -9,6 +9,7 @@ then `ctest -L grparse -LE "stack|eval|bench" -j16` and `scripts/check-skips.sh`
 | ctest-base-eb5c2bd.txt | origin/main eb5c2bd | build 0, 135 tests, 124 passed, 11 skipped, 0 failed, check-skips 0 |
 | ctest-794ed7b.txt | 794ed7b (built from the working tree before commit; only docs/DOCLING-PARITY.md changed after the build started) | build 0, 137 tests, 126 passed, 11 skipped, 0 failed, check-skips 0 |
 | ctest-990a230.txt | 990a230 (grpc-vlm-convert 298fcd22463d33d401778b95dea7b59b71969400 vendored; #512, #513, #519) | proto-contract 0, build 0, 137 tests, 126 passed, 11 skipped, 0 failed, check-skips 0 |
+| ctest-e94cdc6.txt | e94cdc6 (StreamProcessDocument, PDF page_document slices, and enrich ChartTable TableCell offset rejection; #514) | build 0, 137 tests, 126 passed, 11 skipped, 0 failed, check-skips 0 |
 
 The 11 skips are the model, embedding and emulator tiers (no pinned models or
 emulators on krick); CI runs them.
