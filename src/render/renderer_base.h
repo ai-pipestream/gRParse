@@ -65,6 +65,10 @@ std::string trimmed(const std::string& text);
 // spelled-out punctuation ones.
 std::string code_fence_language(const ai::pipestream::document::v1::CodeItem& code);
 
+// The lowercased language name for Markdown fences and HTML `language-*`
+// classes, matching docling-core (`UNKNOWN` and `UNSPECIFIED` become empty).
+std::string code_export_language(const ai::pipestream::document::v1::CodeItem& code);
+
 // What one document's tables may cost together. Each table is already
 // capped on its own, but a document of many capped tables could still
 // render gigabytes; a renderer (or the chunker) keeps one budget per
