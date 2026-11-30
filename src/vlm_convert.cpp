@@ -234,7 +234,9 @@ void apply_vlm_convert_options(const parsev1::ConvertDocumentOptions& convert,
     }
     // docling VlmConvertOptions.page_prompt: a task list replaces the model
     // spec's prompt with "<doclang> [<task>, ...]"; None keeps the spec's.
+    // The typed DocLangOptions message also rides ConvertOptions.doclang.
     if (custom.has_doclang()) {
+      options->doclang = collector_doclang(custom.doclang());
       if (const auto tasks = doclang_tasks(custom.doclang()); tasks.has_value()) {
         options->prompt = doclang_prompt(*tasks);
       }
@@ -296,7 +298,7 @@ void apply_vlm_convert_options(const parsev1::ConvertDocumentOptions& convert,
   // not have is forwarded verbatim as the model name.
   const std::optional<parsev1::VlmPipelinePreset> preset = selected_vlm_pipeline_preset(convert);
   if (const auto model = preset ? vlm_preset_model(*preset) : std::nullopt; model.has_value()) {
-    options->preset = vlmv1::VLM_PRESET_RAW;
+    options->preset = model->collector_preset;
     options->preset_raw = std::string(model->repo_id);
     if (const auto collector = vlm_collector_response_format(model->response_format);
         collector.has_value()) {
@@ -638,6 +640,9 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
       if (!options.prompt.empty()) request_options->set_prompt(options.prompt);
       if (options.nemotron_parse) {
         *request_options->mutable_nemotron_parse() = *options.nemotron_parse;
+      }
+      if (options.doclang) {
+        *request_options->mutable_doclang() = *options.doclang;
       }
       if (options.scale > 0.0) request_options->set_scale(options.scale);
       if (!options.endpoint.empty()) request_options->set_endpoint(options.endpoint);

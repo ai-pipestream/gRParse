@@ -264,10 +264,12 @@ std::optional<VlmPresetModel> vlm_preset_model(parsev1::VlmPipelinePreset preset
   // docling stage_model_specs GRANITE_DOCLING_V2_*_MODEL_SPEC_BASE.
   switch (preset) {
     case parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M:
-      return VlmPresetModel{"ibm-granite/granite-docling-v2-500m",
+      return VlmPresetModel{vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_500M,
+                            "ibm-granite/granite-docling-v2-500m",
                             parsev1::RESPONSE_FORMAT_DOCLANG, kDocLangPagePrompt};
     case parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B:
-      return VlmPresetModel{"ibm-granite/granite-docling-v2-2b",
+      return VlmPresetModel{vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_2B,
+                            "ibm-granite/granite-docling-v2-2b",
                             parsev1::RESPONSE_FORMAT_DOCLANG, kDocLangPagePrompt};
     default:
       return std::nullopt;
@@ -358,6 +360,17 @@ std::string doclang_prompt(const std::vector<parsev1::DocLangTask>& tasks) {
   }
   prompt += "]";
   return prompt;
+}
+
+vlmv1::DocLangOptions collector_doclang(const parsev1::DocLangOptions& options) {
+  vlmv1::DocLangOptions out;
+  const auto tasks = doclang_tasks(options);
+  if (!tasks.has_value()) return out;
+  auto* selection = out.mutable_doclang_tasks();
+  for (const auto task : *tasks) {
+    selection->add_values(static_cast<vlmv1::DocLangTask>(static_cast<int>(task)));
+  }
+  return out;
 }
 
 vlmv1::NemotronParseOptions collector_nemotron_parse(
