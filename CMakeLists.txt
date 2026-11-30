@@ -919,6 +919,11 @@ add_library(grparse_core STATIC
   src/task_registry.cpp
   src/vlm_custom_options.cpp
   src/table_cell_offsets.cpp
+  src/iwork/cell_format.cpp
+  src/iwork/iwa_stream.cpp
+  src/iwork/iwa_tables.cpp
+  src/iwork/legacy_tables.cpp
+  src/iwork/iwork_tables.cpp
   src/option_rejection.cpp
   src/model_pass_report.cpp
   src/service_health.cpp
@@ -1027,6 +1032,7 @@ if(BUILD_TESTING)
     table-cell-offsets-test
     webvtt-parity-test
     dclx-archive-parity-test
+    iwork-cell-values-test
     engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test
@@ -1120,6 +1126,7 @@ if(BUILD_TESTING)
   set_tests_properties(source-digest-script PROPERTIES TIMEOUT 60 LABELS grparse)
   # The YAML export test loads its output back to check the scalar tags.
   target_link_libraries(document-render-test PRIVATE yaml-cpp::yaml-cpp)
+  target_link_libraries(iwork-cell-values-test PRIVATE miniz)
   # The image builds stage the runtime library closure with
   # scripts/stage-runtime-closure.sh (the runtime bases carry nothing but
   # glibc). Its own check runs with the suite, so a build stage whose ldd
