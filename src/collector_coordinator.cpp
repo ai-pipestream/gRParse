@@ -12,6 +12,7 @@
 #include "grparse/document_collectors.h"
 #include "grparse/document_merge.h"
 #include "grparse/prometheus_metrics.h"
+#include "grparse/table_cell_offsets.h"
 #include "grparse/workbook_cells.h"
 
 namespace pipestream = ai::pipestream;
@@ -119,6 +120,15 @@ CoordinatorResult run_collectors(std::vector<PlannedCollector> collectors,
     uint64_t warning_count = outcome.warnings.size();
     for (auto& warning : outcome.warnings) {
       result.warnings.emplace_back(collectors[index].id, std::move(warning));
+    }
+    // docling-core rejects a TableCell with a negative or inverted offset
+    // (#887); a collector's document that carries one is not accepted.
+    if (outcome.success) {
+      if (auto error = table_cell_offset_error(outcome.document)) {
+        outcome.success = false;
+        outcome.code = grpc::StatusCode::INVALID_ARGUMENT;
+        outcome.error = "collector returned an invalid TableCell: " + std::move(*error);
+      }
     }
     if (!outcome.success) {
       record_collector_call(collectors[index].id,

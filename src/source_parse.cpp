@@ -190,6 +190,7 @@ bool implemented_option(std::string_view name) {
       "vlm_pipeline_model_local",
       "vlm_pipeline_model_api",
       "vlm_pipeline_preset",
+      "vlm_pipeline_preset_enum",
       "ocr_preset",
       "table_structure_preset",
       "layout_preset",
@@ -575,14 +576,20 @@ grpc::Status validate_vlm_selection(const pipestream::parse::v1::ConvertDocument
   if (options.has_vlm_pipeline_model_api()) {
     ++engines;
   }
-  if (options.has_vlm_pipeline_preset() && !options.vlm_pipeline_preset().empty()) {
+  // The typed preset (field 77) and its raw id (field 30) are one
+  // selection; validate_vlm_pipeline_preset makes them agree.
+  if ((options.has_vlm_pipeline_preset() && !options.vlm_pipeline_preset().empty()) ||
+      options.has_vlm_pipeline_preset_enum()) {
     ++engines;
   }
   if (engines > 1) {
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         surface + ": vlm_pipeline_model, vlm_pipeline_model_local, "
                                   "vlm_pipeline_model_api, and vlm_pipeline_preset "
-                                  "are mutually exclusive");
+                                  "(or vlm_pipeline_preset_enum) are mutually exclusive");
+  }
+  if (auto s = grparse::validate_vlm_pipeline_preset(options, surface); !s.ok()) {
+    return s;
   }
   if (options.has_vlm_pipeline_model() &&
       !pipestream::parse::v1::VlmModelType_IsValid(options.vlm_pipeline_model())) {
@@ -720,9 +727,16 @@ grpc::Status validate_custom_configs(const pipestream::parse::v1::ConvertDocumen
         return s;
       }
     }
+    if (cfg.has_doclang()) {
+      if (auto s = validate_doclang(cfg.doclang(), "vlm_pipeline_custom_config.doclang",
+                                    named_response_format(cfg.model_spec()), surface);
+          !s.ok()) {
+        return s;
+      }
+    }
     if (auto s = require_supported_fields(cfg, "vlm_pipeline_custom_config",
                                          {"engine_options", "model_spec", "scale",
-                                          "nemotron_parse"}); !s.ok()) {
+                                          "nemotron_parse", "doclang"}); !s.ok()) {
       return s;
     }
     if (auto s = require_supported_fields(cfg.model_spec(), "vlm_pipeline_custom_config.model_spec",

@@ -273,16 +273,28 @@ bool ocr_options_engine_unimplemented(
   return false;
 }
 
+// Names the arm, and docling's embed_render_dpi when a tesseract_cli
+// request sets it, so the caller sees which field this server cannot apply.
+grpc::Status unimplemented_ocr_engine(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options) {
+  if (options.has_tesseract_cli() && options.tesseract_cli().has_embed_render_dpi()) {
+    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                        std::string("option 'ocr_options.tesseract_cli.embed_render_dpi' (") +
+                            (options.tesseract_cli().embed_render_dpi() ? "true" : "false") +
+                            ") is not implemented: this server does not run the tesseract "
+                            "CLI (only ocr_auto and rapidocr are served)");
+  }
+  return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                      "option 'ocr_options' names an OCR engine this server "
+                      "does not run (only ocr_auto and rapidocr are served)");
+}
+
 }  // namespace
 
 grpc::Status resolve_replace_broken_text_layer(
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
     std::optional<bool>* out) {
-  if (ocr_options_engine_unimplemented(options)) {
-    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
-                        "option 'ocr_options' names an OCR engine this server "
-                        "does not run (only ocr_auto and rapidocr are served)");
-  }
+  if (ocr_options_engine_unimplemented(options)) return unimplemented_ocr_engine(options);
   // These messages also describe engines/configuration this implementation
   // cannot apply. Reject every explicitly present unsupported field, including
   // explicit defaults, rather than silently accepting a different request.
@@ -322,11 +334,7 @@ grpc::Status resolve_replace_broken_text_layer(
 grpc::Status resolve_rapidocr_detect_orientation(
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
     std::optional<bool>* out) {
-  if (ocr_options_engine_unimplemented(options)) {
-    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
-                        "option 'ocr_options' names an OCR engine this server "
-                        "does not run (only ocr_auto and rapidocr are served)");
-  }
+  if (ocr_options_engine_unimplemented(options)) return unimplemented_ocr_engine(options);
   std::optional<bool> nested;
   if (options.has_rapidocr() && options.rapidocr().has_detect_orientation()) {
     nested = options.rapidocr().detect_orientation();

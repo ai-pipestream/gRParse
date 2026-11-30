@@ -27,6 +27,7 @@
 #include "grparse/in_memory_document.h"
 #include "grparse/page_previews.h"
 #include "grparse/page_source_watch.h"
+#include "grparse/table_cell_offsets.h"
 
 namespace grparse {
 namespace {
@@ -275,6 +276,11 @@ VlmConvertReport convert_lighton_pages(const std::shared_ptr<grpc::Channel>& cha
       const int page_no = static_cast<int>(page->page_no()) + offset;
       if (auto reason = finish_reason_text(page_no, page->finish_reason())) {
         report.warnings.push_back(std::move(*reason));
+      }
+      // docling-core rejects negative and inverted TableCell offsets (#887).
+      if (auto invalid = table_cell_offset_error(page->document())) {
+        refuse("page " + std::to_string(page_no) + ": invalid TableCell: " + *invalid);
+        break;
       }
       fragments.emplace(page->page_no(), std::move(*page->mutable_document()));
     } else if (event.has_page_failure()) {
