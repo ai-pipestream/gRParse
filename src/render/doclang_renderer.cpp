@@ -23,27 +23,54 @@ using namespace grparse::render;
 
 class DoclangRenderer : RendererBase {
  public:
-  DoclangRenderer(const docv1::Document& document, bool include_namespace,
+  DoclangRenderer(const docv1::Document& document, bool include_namespace, bool add_page_breaks,
                   const PictureUri& picture_uri)
-      : RendererBase(document), include_namespace_(include_namespace), picture_uri_(picture_uri) {
+      : RendererBase(document),
+        include_namespace_(include_namespace),
+        add_page_breaks_(add_page_breaks),
+        picture_uri_(picture_uri) {
+    if (add_page_breaks_) {
+      for (const auto& [page_no, _] : document_.pages()) {
+        if (page_no >= 1) declared_pages_.push_back(page_no);
+      }
+      std::ranges::sort(declared_pages_);
+    }
     claim_satellites();
   }
 
   using RendererBase::report_omissions;
 
   std::string render() {
-    // The root grpc-xml sniffs: the doclang local name in its NS_DOCLANG
-    // namespace. Without the namespace it falls back to the local name.
+    out_.clear();
+    render_children(document_.body(), 1);
+    std::string body = std::move(out_);
     out_ = include_namespace_ ? "<doclang xmlns=\"http://docling-project.org/ns/doclang/v1\">\n"
                               : "<doclang>\n";
-    render_children(document_.body(), 1);
+    if (add_page_breaks_ && !declared_pages_.empty()) {
+      const int first_page = first_content_page_.value_or(declared_pages_.front());
+      const int last_page = last_content_page_.value_or(first_page);
+      const int leading = static_cast<int>(
+          std::ranges::lower_bound(declared_pages_, first_page) - declared_pages_.begin());
+      const int trailing = static_cast<int>(
+          declared_pages_.end() - std::ranges::upper_bound(declared_pages_, last_page));
+      for (int i = 0; i < leading; ++i) line(1, "<page_break/>");
+      out_.append(body);
+      for (int i = 0; i < trailing; ++i) line(1, "<page_break/>");
+    } else {
+      out_.append(body);
+    }
     out_.append("</doclang>");
     return out_;
   }
 
  private:
   const bool include_namespace_;
+  const bool add_page_breaks_;
   const PictureUri& picture_uri_;
+  std::vector<int> declared_pages_;
+  std::optional<int> first_content_page_;
+  std::optional<int> prev_content_page_;
+  std::optional<int> last_content_page_;
   std::string out_;
   // A table's or picture's captions and footnotes (its satellites) render
   // with it and nowhere else, and so does everything nested under them;
@@ -57,6 +84,26 @@ class DoclangRenderer : RendererBase {
     out_.append(static_cast<size_t>(depth) * 2, ' ');
     out_.append(text);
     out_.push_back('\n');
+  }
+
+  // Advance DocLang page-break tracking before an item whose first provenance
+  // names a positive page_no, bounded by declared_pages_ (docling-core #993).
+  void note_item_page(int page_no, int depth) {
+    if (!add_page_breaks_ || satellite_depth_ > 0 || page_no < 1) return;
+    if (!first_content_page_.has_value()) {
+      first_content_page_ = page_no;
+      prev_content_page_ = page_no;
+      last_content_page_ = page_no;
+      return;
+    }
+    if (page_no != *prev_content_page_) {
+      const auto skipped = std::ranges::upper_bound(declared_pages_, page_no) -
+                           std::ranges::upper_bound(declared_pages_, *prev_content_page_);
+      const int breaks = std::max(1, static_cast<int>(skipped));
+      for (int i = 0; i < breaks; ++i) line(depth, "<page_break/>");
+      prev_content_page_ = page_no;
+      last_content_page_ = std::max(*last_content_page_, page_no);
+    }
   }
 
   static std::string element(const std::string& tag, const std::string& attributes,
@@ -311,6 +358,7 @@ class DoclangRenderer : RendererBase {
     if (item.item_case() == docv1::BaseTextItem::kCode) {
       const auto& code = item.code();
       if (excluded_layer(code.content_layer())) return;
+      if (!code.prov().empty()) note_item_page(code.prov(0).page_no(), depth);
       const std::string language = code_fence_language(code);
       const std::string attributes =
           language.empty() ? std::string()
@@ -320,6 +368,7 @@ class DoclangRenderer : RendererBase {
     }
     const auto* base = text_base(item);
     if (base == nullptr || excluded_layer(base->content_layer())) return;
+    if (!base->prov().empty()) note_item_page(base->prov(0).page_no(), depth);
     switch (item.item_case()) {
       case docv1::BaseTextItem::kTitle:
         render_host(item, base->text(), "title", "", depth, Nest::kWhenBare, false);
@@ -468,6 +517,7 @@ class DoclangRenderer : RendererBase {
 
   void render_table(const docv1::TableItem& table, int depth) {
     if (excluded_layer(table.content_layer())) return;
+    if (!table.prov().empty()) note_item_page(table.prov(0).page_no(), depth);
     render_satellites(table.captions(), "caption", depth);
     render_grid(table, depth);
     render_satellites(table.footnotes(), "footnote", depth);
@@ -512,6 +562,7 @@ class DoclangRenderer : RendererBase {
 
   void render_picture(const docv1::PictureItem& picture, int depth) {
     if (excluded_layer(picture.content_layer())) return;
+    if (!picture.prov().empty()) note_item_page(picture.prov(0).page_no(), depth);
     render_satellites(picture.captions(), "caption", depth);
     const std::string uri = picture_uri_ ? picture_uri_(picture) : std::string();
     const std::string open =
@@ -535,9 +586,9 @@ class DoclangRenderer : RendererBase {
 namespace render {
 
 std::string render_doclang_markup(const docv1::Document& document, bool include_namespace,
-                                  const PictureUri& picture_uri,
+                                  bool add_page_breaks, const PictureUri& picture_uri,
                                   parsev1::RenderOmissions* omissions) {
-  DoclangRenderer renderer(document, include_namespace, picture_uri);
+  DoclangRenderer renderer(document, include_namespace, add_page_breaks, picture_uri);
   std::string markup = renderer.render();
   renderer.report_omissions(omissions);
   return markup;
@@ -582,7 +633,8 @@ std::string render_doclang(const docv1::Document& document, const DoclangOptions
       };
       break;
   }
-  return render::render_doclang_markup(document, options.include_namespace, picture_uri,
+  return render::render_doclang_markup(document, options.include_namespace,
+                                       options.add_page_breaks.value_or(false), picture_uri,
                                        omissions);
 }
 

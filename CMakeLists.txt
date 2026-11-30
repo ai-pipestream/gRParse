@@ -1026,6 +1026,7 @@ if(BUILD_TESTING)
     slim-2155-options-test
     table-cell-offsets-test
     webvtt-parity-test
+    dclx-archive-parity-test
     engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test
