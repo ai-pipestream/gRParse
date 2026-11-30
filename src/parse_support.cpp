@@ -170,12 +170,18 @@ CollectorOutcome run_remote_collector(
     case pipestream::parse::v1::COLLECTOR_MARKUP: {
       CollectorOutcome outcome = collect_markup_document(
           endpoints->channel(id), filename, content_type, bytes, inbound_deadline, cancelled);
-      // An HTML page's <title> is the document's title; the collector
-      // records it as metadata only. Whole pages only: an epub chapter's
-      // title is the chapter's, and the book folds those on its own.
-      if (outcome.success &&
-          markup_format_for(filename, content_type) == pipestream::markup::v1::MARKUP_FORMAT_HTML) {
-        promote_source_title(&outcome.document);
+      // An HTML page's <title> and a WebVTT file's WEBVTT header description
+      // are the document's title (Docling WebVTTDocumentBackend adds vtt.title
+      // as a body TitleItem); the collector records them on source_meta.title.
+      // Whole documents only: an epub chapter's title is the chapter's, and
+      // the book folds those on its own.
+      if (outcome.success) {
+        const auto fmt = markup_format_for(filename, content_type);
+        if (fmt == pipestream::markup::v1::MARKUP_FORMAT_HTML ||
+            fmt == pipestream::markup::v1::MARKUP_FORMAT_VTT ||
+            outcome.document.origin().mimetype() == "text/vtt") {
+          promote_source_title(&outcome.document);
+        }
       }
       return outcome;
     }

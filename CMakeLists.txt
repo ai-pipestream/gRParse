@@ -1025,6 +1025,7 @@ if(BUILD_TESTING)
     vlm-custom-options-test
     slim-2155-options-test
     table-cell-offsets-test
+    webvtt-parity-test
     engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test
