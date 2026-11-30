@@ -1,0 +1,19 @@
+# Receipts: docling-slim 2.155.0 parity (2026-11-30)
+
+Built on krick in `pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1`:
+`cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DGRPARSE_WERROR=ON -DGRPARSE_ORT_PACKAGE=cpu -DOpenCV_DIR=/opt/opencv/lib/cmake/opencv5`,
+then `ctest -L grparse -LE "stack|eval|bench" -j16` and `scripts/check-skips.sh`.
+
+| File | Tree | Result |
+|---|---|---|
+| ctest-base-eb5c2bd.txt | origin/main eb5c2bd | build 0, 135 tests, 124 passed, 11 skipped, 0 failed, check-skips 0 |
+| ctest-794ed7b.txt | 794ed7b (built from the working tree before commit; only docs/DOCLING-PARITY.md changed after the build started) | build 0, 137 tests, 126 passed, 11 skipped, 0 failed, check-skips 0 |
+
+The 11 skips are the model, embedding and emulator tiers (no pinned models or
+emulators on krick); CI runs them.
+
+New tests: `slim-2155-options-test` (descriptors, wire bytes, round trips,
+preset and doclang validation, prompt, forward), `table-cell-offsets-test`
+(offset rules, grid and unplaced cells, collector rejection), and
+vlm-convert-test `verify_granite_v2_and_doclang_tasks_reach_the_peer`,
+`verify_a_page_with_an_invalid_table_cell_fails_that_page`.
