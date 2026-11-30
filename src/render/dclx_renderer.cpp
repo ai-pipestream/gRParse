@@ -2,7 +2,8 @@
 // declaration in include/grparse/document_render.h.
 //
 // The member layout follows docling-core's save_as_doclang_archive and the
-// doclang packager it calls: document.xml, pages/<page_no>.<ext>,
+// doclang packager it calls: document.xml, pages/<archive_page_no>.<ext>
+// (numbered consecutively from 1 in ascending declared-page order, #993),
 // assets/image_<NNNNNN>_<hash>.<ext>, and the packager's own
 // [Content_Types].xml and _rels/.rels. Where gRParse differs it is on
 // purpose:
@@ -122,8 +123,9 @@ std::string render_dclx(const docv1::Document& document, const DoclangOptions& o
       return path;
     };
   }
-  std::string markup = render::render_doclang_markup(document, options.include_namespace,
-                                                     picture_uri, omissions);
+  std::string markup =
+      render::render_doclang_markup(document, options.include_namespace,
+                                    options.add_page_breaks.value_or(true), picture_uri, omissions);
   markup.push_back('\n');  // docling writes the serialization plus a newline
 
   members.push_back({"[Content_Types].xml", kContentTypes});
@@ -131,17 +133,23 @@ std::string render_dclx(const docv1::Document& document, const DoclangOptions& o
   members.push_back({"document.xml", std::move(markup)});
 
   // Page images in both modes. std::map: the proto map iterates in hash
-  // order, and the archive must not.
+  // order, and the archive must not. Declared pages (>= 1) are numbered
+  // consecutively from 1 in ascending page order (docling-core #993), even
+  // when an earlier declared page carries no image.
   std::map<int, const docv1::PageItem*> pages;
-  for (const auto& [page_no, page] : document.pages()) pages.emplace(page_no, &page);
+  for (const auto& [page_no, page] : document.pages()) {
+    if (page_no >= 1) pages.emplace(page_no, &page);
+  }
+  int archive_page_no = 0;
   for (const auto& [page_no, page] : pages) {
-    // The packager accepts positive page numbers only.
-    if (page_no < 1 || !page->has_image()) continue;
+    (void)page_no;
+    ++archive_page_no;
+    if (!page->has_image()) continue;
     auto decoded = render::held_encoded_image(page->image());
     if (!decoded.has_value()) continue;
     auto image = render::archive_image(std::move(*decoded));
     if (!image.has_value()) continue;
-    members.push_back({"pages/" + std::to_string(page_no) + "." + image->extension,
+    members.push_back({"pages/" + std::to_string(archive_page_no) + "." + image->extension,
                        std::move(image->bytes)});
   }
 
