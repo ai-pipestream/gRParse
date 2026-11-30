@@ -1072,17 +1072,21 @@ void verify_granite_v2_and_doclang_tasks_reach_the_peer() {
   parsev1::ConvertDocumentOptions full_page;
   full_page.set_vlm_pipeline_preset_enum(parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B);
   const vlmv1::ConvertOptions full = seen_for(full_page);
-  require(full.preset() == vlmv1::VLM_PRESET_RAW &&
+  require(full.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_2B &&
               full.preset_raw() == "ibm-granite/granite-docling-v2-2b" &&
               full.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG &&
-              full.response_format_raw() == "doclang" && full.prompt() == "<doclang>",
-          "preset 30 reaches the peer as its repo, doclang, full page: " + full.preset_raw() +
-              " / " + full.prompt());
+              full.response_format_raw() == "doclang" && full.prompt() == "<doclang>" &&
+              !full.has_doclang(),
+          "preset 30 reaches the peer as its preset, repo, doclang, full page: " +
+              full.preset_raw() + " / " + full.prompt());
 
   parsev1::ConvertDocumentOptions small;
   small.set_vlm_pipeline_preset_enum(parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M);
-  require(seen_for(small).preset_raw() == "ibm-granite/granite-docling-v2-500m",
-          "preset 29 reaches the peer as its repo");
+  const vlmv1::ConvertOptions small_seen = seen_for(small);
+  require(small_seen.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_500M &&
+              small_seen.preset_raw() == "ibm-granite/granite-docling-v2-500m" &&
+              small_seen.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG,
+          "preset 29 reaches the peer as its preset and repo");
 
   parsev1::ConvertDocumentOptions tasks = small;
   auto* cfg = tasks.mutable_vlm_pipeline_custom_config();
@@ -1096,9 +1100,22 @@ void verify_granite_v2_and_doclang_tasks_reach_the_peer() {
   selection->add_values(parsev1::DOCLANG_TASK_TABLE);
   const vlmv1::ConvertOptions with_tasks = seen_for(tasks);
   require(with_tasks.prompt() == "<doclang> [<table>, <ocr>]" &&
+              with_tasks.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_500M &&
               with_tasks.preset_raw() == "ibm-granite/granite-docling-v2-500m" &&
-              with_tasks.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG,
-          "the task list reaches the peer as the page prompt: " + with_tasks.prompt());
+              with_tasks.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG &&
+              with_tasks.has_doclang() && with_tasks.doclang().has_doclang_tasks() &&
+              with_tasks.doclang().doclang_tasks().values_size() == 2 &&
+              with_tasks.doclang().doclang_tasks().values(0) == vlmv1::DOC_LANG_TASK_TABLE &&
+              with_tasks.doclang().doclang_tasks().values(1) == vlmv1::DOC_LANG_TASK_OCR,
+          "the typed task list and page prompt reach the peer: " + with_tasks.prompt());
+
+  // Omitted doclang_tasks on a present DocLangOptions reaches the peer as None (full page).
+  parsev1::ConvertDocumentOptions omitted_tasks = tasks;
+  omitted_tasks.mutable_vlm_pipeline_custom_config()->mutable_doclang()->clear_doclang_tasks();
+  const vlmv1::ConvertOptions seen_omitted = seen_for(omitted_tasks);
+  require(seen_omitted.has_doclang() && !seen_omitted.doclang().has_doclang_tasks() &&
+              seen_omitted.prompt() == "<doclang>",
+          "omitted tasks reach the peer as full-page (None), not an empty list");
 
   // An empty task list never reaches the peer.
   parsev1::ConvertDocumentOptions empty = tasks;

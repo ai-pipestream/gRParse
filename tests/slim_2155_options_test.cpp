@@ -457,20 +457,23 @@ grparse::VlmConvertOptions applied(const parsev1::ConvertDocumentOptions& option
 void verify_granite_v2_presets_reach_the_collector_by_repo() {
   const struct {
     parsev1::VlmPipelinePreset preset;
+    vlmv1::VlmPreset collector_preset;
     const char* id;
     const char* repo;
   } cases[] = {
-      {parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M, "granite_docling_v2_500m",
+      {parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M,
+       vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_500M, "granite_docling_v2_500m",
        "ibm-granite/granite-docling-v2-500m"},
-      {parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B, "granite_docling_v2_2b",
+      {parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B,
+       vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_2B, "granite_docling_v2_2b",
        "ibm-granite/granite-docling-v2-2b"},
   };
   for (const auto& entry : cases) {
     parsev1::ConvertDocumentOptions typed;
     typed.set_vlm_pipeline_preset_enum(entry.preset);
     const auto from_typed = applied(typed);
-    require(from_typed.preset == vlmv1::VLM_PRESET_RAW && from_typed.preset_raw == entry.repo,
-            std::string(entry.id) + ": the typed preset sends the repo id");
+    require(from_typed.preset == entry.collector_preset && from_typed.preset_raw == entry.repo,
+            std::string(entry.id) + ": the typed preset sends the collector preset and repo id");
     require(from_typed.response_format == vlmv1::RESPONSE_FORMAT_DOCLANG &&
                 from_typed.response_format_raw == "doclang",
             std::string(entry.id) + ": the doclang response format");
@@ -513,6 +516,11 @@ void verify_doclang_tasks_reach_the_collector() {
     const auto collector = applied(options);
     require_equal(collector.prompt, std::string("<doclang> [<ocr>, <table>]"),
                   "the task list is the page prompt, duplicates collapsed");
+    require(collector.doclang.has_value() && collector.doclang->has_doclang_tasks() &&
+                collector.doclang->doclang_tasks().values_size() == 2 &&
+                collector.doclang->doclang_tasks().values(0) == vlmv1::DOC_LANG_TASK_OCR &&
+                collector.doclang->doclang_tasks().values(1) == vlmv1::DOC_LANG_TASK_TABLE,
+            "typed DocLangOptions carries the collapsed task list");
     require(collector.response_format == vlmv1::RESPONSE_FORMAT_DOCLANG &&
                 collector.preset_raw == "ibm-granite/granite-docling-v2-2b",
             "the custom spec's repo and doclang format reach the collector");
@@ -521,15 +529,24 @@ void verify_doclang_tasks_reach_the_collector() {
     auto options = doclang_custom(parsev1::RESPONSE_FORMAT_DOCLANG);
     options.mutable_vlm_pipeline_custom_config()->mutable_doclang()->mutable_doclang_tasks()
         ->add_values_raw("section_header");
-    require_equal(applied(options).prompt, std::string("<doclang> [<section_header>]"),
+    const auto collector = applied(options);
+    require_equal(collector.prompt, std::string("<doclang> [<section_header>]"),
                   "raw task names reach the prompt as the members they name");
+    require(collector.doclang.has_value() &&
+                collector.doclang->doclang_tasks().values_size() == 1 &&
+                collector.doclang->doclang_tasks().values(0) ==
+                    vlmv1::DOC_LANG_TASK_SECTION_HEADER,
+            "validated raw task names map to typed DocLangTask values");
   }
   {
     auto options = doclang_custom(parsev1::RESPONSE_FORMAT_DOCLANG);
     options.mutable_vlm_pipeline_custom_config()->mutable_model_spec()->set_prompt("<doclang>");
     options.mutable_vlm_pipeline_custom_config()->mutable_doclang();
-    require_equal(applied(options).prompt, std::string("<doclang>"),
+    const auto collector = applied(options);
+    require_equal(collector.prompt, std::string("<doclang>"),
                   "None keeps the model spec's own prompt (full page)");
+    require(collector.doclang.has_value() && !collector.doclang->has_doclang_tasks(),
+            "None leaves collector doclang_tasks unset, never an empty list");
   }
   {
     // A typed preset beside a custom config with tasks: the tasks' prompt

@@ -43,6 +43,9 @@ struct VlmConvertOptions {
   // Nemotron Parse 3.5 passes (docling's NemotronParseOptions), forwarded
   // as ConvertOptions.nemotron_parse; unset keeps the single page pass.
   std::optional<ai::pipestream::vlm::v1::NemotronParseOptions> nemotron_parse;
+  // DocLang page tasks (docling's DocLangOptions), forwarded as
+  // ConvertOptions.doclang; unset or without doclang_tasks converts the full page.
+  std::optional<ai::pipestream::vlm::v1::DocLangOptions> doclang;
   // Rasterization DPI for PDF pages; rasters ignore it. Zero keeps 200 DPI.
   double render_dpi = 0.0;
   // Optional ConvertOptions.scale hint forwarded to the peer.

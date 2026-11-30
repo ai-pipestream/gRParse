@@ -56,10 +56,11 @@ grpc::Status validate_vlm_pipeline_preset(
 std::optional<ai::pipestream::parse::v1::VlmPipelinePreset> selected_vlm_pipeline_preset(
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options);
 
-// What docling's preset registry gives a preset gRParse forwards by its
-// model repository instead of by id (Granite Docling v2): the repo id, the
-// response format and the page prompt. nullopt for every other preset.
+// What docling's preset registry gives a preset gRParse forwards with its
+// collector preset, model repository, response format and page prompt
+// (Granite Docling v2). nullopt for every other preset.
 struct VlmPresetModel {
+  ai::pipestream::vlm::v1::VlmPreset collector_preset;
   std::string_view repo_id;
   ai::pipestream::parse::v1::ResponseFormat response_format;
   std::string_view prompt;
@@ -87,6 +88,12 @@ std::string doclang_prompt(const std::vector<ai::pipestream::parse::v1::DocLangT
 
 // docling's name for a DocLangTask member ("section_header").
 std::optional<std::string_view> doclang_task_name(ai::pipestream::parse::v1::DocLangTask task);
+
+// Maps a checked DocLangOptions onto grpc-vlm-convert's DocLangOptions:
+// absent doclang_tasks stays absent (None, full page); present tasks collapse
+// duplicates in first-seen order into typed DocLangTask values.
+ai::pipestream::vlm::v1::DocLangOptions collector_doclang(
+    const ai::pipestream::parse::v1::DocLangOptions& options);
 
 // Each engine override's torch_dtype_enum against its torch_dtype string.
 grpc::Status validate_engine_overrides(const ai::pipestream::parse::v1::VlmModelSpec& spec,
