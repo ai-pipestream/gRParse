@@ -35,7 +35,7 @@ set(GRPARSE_TIER_LOOPBACK
   prometheus-metrics-test page-scheduler-test page-previews-test
   ort-session-ep-test service-health-test repository-target-test
   table-cell-offsets-test webvtt-parity-test dclx-archive-parity-test
-  iwork-cell-values-test)
+  iwork-cell-values-test renderer-parity-518-test)
 set(GRPARSE_TIER_MODELS
   layout-engine-test table-structure-engine-test figure-classifier-test
   chunk-hf-model-test tensorrt-model-test)

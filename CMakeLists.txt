@@ -899,6 +899,7 @@ add_library(grparse_core STATIC
   src/render/latex_renderer.cpp
   src/chunking/token_counter.cpp
   src/chunking/sentence_rules.cpp
+  src/chunking/heading_content.cpp
   src/chunking/chunker.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
@@ -1033,6 +1034,7 @@ if(BUILD_TESTING)
     webvtt-parity-test
     dclx-archive-parity-test
     iwork-cell-values-test
+    renderer-parity-518-test
     engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test

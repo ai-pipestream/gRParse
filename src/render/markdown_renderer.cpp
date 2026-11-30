@@ -261,20 +261,46 @@ class MarkdownRenderer : public MarkdownWalk {
     return out;
   }
 
-  // The item's own text, or the rendering of the single inline group that is
-  // its whole content, with a checkbox label spelled out in front. `pending`
-  // reports whether the post-processing still has to run over the result.
+  // Returns the leading inline group that holds `base`'s text when `base`'s
+  // own text is empty: any item whose sole child is an inline group, or a
+  // title, section header, or list item whose first child is an inline group.
+  std::string inline_content_group(const std::string& ref, const docv1::TextItemBase& base,
+                                   TextClass kind) const {
+    if (!base.text().empty()) return std::string();
+    const auto children = children_of(ref);
+    if (children.empty()) return std::string();
+    if (children.size() > 1 && kind != TextClass::kTitle &&
+        kind != TextClass::kSectionHeader && kind != TextClass::kListItem) {
+      return std::string();
+    }
+    return is_inline_group(children.front()) ? children.front() : std::string();
+  }
+
+  static std::string collapse_hard_breaks(std::string text) {
+    std::size_t pos = 0;
+    while ((pos = text.find("  \n", pos)) != std::string::npos) {
+      text.replace(pos, 3, "\n");
+      ++pos;
+    }
+    return heading_line_breaks(std::move(text));
+  }
+
+  // The item's own text, or the rendering of its leading inline group, with a
+  // checkbox label spelled out in front. `pending` reports whether
+  // post-processing still has to run over the result.
   std::string text_content(const std::string& ref, const docv1::TextItemBase& base,
-                           bool* pending) {
+                           TextClass kind, bool* pending, bool* used_inline_group) {
     std::string text = base.text();
     *pending = true;
-    // A text item whose only content is one inline group renders that group
-    // and skips its own processing: the children carry the formatting.
-    const auto children = children_of(ref);
-    if (text.empty() && children.size() == 1 && is_inline_group(children.front())) {
-      text = consume(children.front()) ? serialize(children.front(), 0, false, nullptr)
-                                       : std::string();
+    *used_inline_group = false;
+    const std::string child_group = inline_content_group(ref, base, kind);
+    if (!child_group.empty()) {
+      text = consume(child_group) ? serialize(child_group, 0, false, nullptr) : std::string();
+      if (kind == TextClass::kTitle || kind == TextClass::kSectionHeader) {
+        text = collapse_hard_breaks(std::move(text));
+      }
       *pending = false;
+      *used_inline_group = true;
     }
     if (base.label() == docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED) {
       text = "- [x] " + text;
@@ -289,7 +315,7 @@ class MarkdownRenderer : public MarkdownWalk {
   std::string headed_part(const std::string& ref, const docv1::BaseTextItem& item,
                           TextClass kind, std::string text, bool* pending,
                           const docv1::Formatting* formatting,
-                          const std::string* hyperlink) {
+                          const std::string* hyperlink, std::string* content_indent) {
     if (*pending) {
       text = kind == TextClass::kListItem ? md_line_breaks(text)
                                           : heading_line_breaks(text);
@@ -298,11 +324,26 @@ class MarkdownRenderer : public MarkdownWalk {
     }
     if (kind == TextClass::kListItem) {
       const std::string prefix = list_item_prefix(ref, item);
+      if (content_indent != nullptr && !prefix.empty()) {
+        content_indent->assign(prefix.size() + 1, ' ');
+      }
       return prefix.empty() ? text : prefix + " " + text;
     }
     if (kind == TextClass::kTitle) return "# " + text;
     const int level = std::max(item.section_header().level(), 1);
     return std::string(static_cast<std::size_t>(level) + 1, '#') + " " + text;
+  }
+
+  void append_list_continuations(const std::string& ref, const std::string& content_indent,
+                                 std::vector<std::string>* res_parts) {
+    const auto children = children_of(ref);
+    const bool sublists_only = std::ranges::all_of(children, [this](const std::string& c) {
+      return consumed_.contains(c) || is_list_group(c);
+    });
+    if (sublists_only) return;
+    for (const auto& part : get_parts(ref, 0, false)) {
+      res_parts->push_back(indent_lines(part.text, content_indent));
+    }
   }
 
   std::string serialize_text(const std::string& ref,
@@ -321,15 +362,18 @@ class MarkdownRenderer : public MarkdownWalk {
         base->has_hyperlink() ? &base->hyperlink() : nullptr;
 
     bool processing_pending = true;
-    const std::string text = text_content(ref, *base, &processing_pending);
+    bool used_inline_group = false;
+    const std::string text =
+        text_content(ref, *base, kind, &processing_pending, &used_inline_group);
 
     std::string text_part;
+    std::string content_indent;
     bool escape_html_chars = true;
     bool escape_underscore_chars = true;
     if (kind == TextClass::kListItem || kind == TextClass::kTitle ||
         kind == TextClass::kSectionHeader) {
       text_part = headed_part(ref, item, kind, text, &processing_pending, formatting,
-                              hyperlink);
+                              hyperlink, &content_indent);
     } else if (kind == TextClass::kFormula) {
       escape_html_chars = false;
       escape_underscore_chars = false;
@@ -347,7 +391,19 @@ class MarkdownRenderer : public MarkdownWalk {
       res_parts.push_back(text_part);
       *first_span = ref;
     }
-    std::string out = join(res_parts, inline_scope ? " " : "\n\n");
+    if (kind == TextClass::kListItem) {
+      append_list_continuations(ref, content_indent, &res_parts);
+    }
+    const std::string_view sep = inline_scope ? " " : "\n\n";
+    std::string out;
+    if (kind == TextClass::kListItem && res_parts.size() > 1) {
+      const std::string_view first_sep =
+          (!text_part.empty() && !used_inline_group && base->text().empty()) ? "\n" : sep;
+      std::vector<std::string> tail(res_parts.begin() + 1, res_parts.end());
+      out = res_parts.front() + std::string(first_sep) + join(tail, sep) + "\n";
+    } else {
+      out = join(res_parts, sep);
+    }
     if (processing_pending) {
       out = post_process(out, escape_html_chars, escape_underscore_chars, formatting,
                          hyperlink);
@@ -355,52 +411,11 @@ class MarkdownRenderer : public MarkdownWalk {
     return out;
   }
 
-  // Longest run of consecutive backticks. Zero when the text has none.
-  static int longest_backtick_run(std::string_view text) {
-    int best = 0;
-    int run = 0;
-    for (const char c : text) {
-      if (c == '`') {
-        ++run;
-        if (run > best) best = run;
-      } else {
-        run = 0;
-      }
-    }
-    return best;
-  }
-
-  // CommonMark code span: one more tick than any run inside, and a padding
-  // space when the text starts or ends with a tick or with a space on both
-  // ends (after newlines are read as spaces) and is not only spaces.
-  static std::string code_span(const std::string& text) {
-    const std::string ticks(static_cast<std::size_t>(longest_backtick_run(text) + 1), '`');
-    std::string normalized;
-    normalized.reserve(text.size());
-    for (std::size_t i = 0; i < text.size(); ++i) {
-      if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') {
-        normalized.push_back(' ');
-        ++i;
-      } else if (text[i] == '\n' || text[i] == '\r') {
-        normalized.push_back(' ');
-      } else {
-        normalized.push_back(text[i]);
-      }
-    }
-    const bool only_spaces = normalized.find_first_not_of(' ') == std::string::npos;
-    const bool edge_spaces = !normalized.empty() && normalized.front() == ' ' &&
-                             normalized.back() == ' ' && !only_spaces;
-    const bool pad =
-        (!text.empty() && (text.front() == '`' || text.back() == '`')) || edge_spaces;
-    const std::string gap = pad ? " " : "";
-    return ticks + gap + text + gap + ticks;
-  }
-
   // A fence longer than any backtick run inside, and at least three.
-  static std::string code_fence(const std::string& text) {
+  static std::string code_fence(const std::string& text, std::string_view lang) {
     const int length = std::max(3, longest_backtick_run(text) + 1);
     const std::string fence(static_cast<std::size_t>(length), '`');
-    return fence + "\n" + text + "\n" + fence;
+    return fence + std::string(lang) + "\n" + text + "\n" + fence;
   }
 
   // A code item reaches the renderer two ways: through its own variant, or
@@ -427,8 +442,10 @@ class MarkdownRenderer : public MarkdownWalk {
     // Inline code, and any code carrying a hyperlink, uses a code span whose
     // delimiter no backtick run inside can close. A block uses a fence.
     const bool backticks = inline_scope || hyperlink != nullptr;
+    const std::string lang =
+        own_variant ? code_export_language(item.code()) : std::string();
     std::vector<std::string> res_parts;
-    res_parts.push_back(backticks ? code_span(text) : code_fence(text));
+    res_parts.push_back(backticks ? inline_code_span(text) : code_fence(text, lang));
     *first_span = ref;
     if (own_variant) {
       const std::string footnotes = serialize_footnotes(item.code().footnotes());

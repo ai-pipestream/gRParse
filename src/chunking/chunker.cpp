@@ -20,6 +20,7 @@
 #include "../render/canonical_json_writer.h"
 #include "../render/renderer_base.h"
 #include "../targets/sha256.h"
+#include "heading_content.h"
 #include "sentence_rules.h"
 #include "token_counter.h"
 
@@ -540,29 +541,6 @@ class Chunker {
     return headings;
   }
 
-  // A heading shadows every recorded heading at or below its own level.
-  // docling-core #924: when a heading's own text is empty and it has exactly
-  // one inline text, formula, or code child, that child's serialized text is
-  // the heading context stored in DocMeta.headings.
-  std::string rich_heading_text(const docv1::SectionHeaderItem& header) const {
-    const std::string& own = header.base().text();
-    if (!trimmed(own).empty()) return own;
-    if (header.base().children_size() != 1) return own;
-    const std::string& ref = header.base().children(0).ref();
-    const auto* child = text_at(ref);
-    if (child == nullptr) return own;
-    switch (child->item_case()) {
-      case docv1::BaseTextItem::kText:
-        return child->text().base().text();
-      case docv1::BaseTextItem::kFormula:
-        return child->formula().base().text();
-      case docv1::BaseTextItem::kCode:
-        return child->code().text();
-      default:
-        return own;
-    }
-  }
-
   void record_heading(int level, const std::string& text) {
     while (!trail_.empty() && trail_.back().first >= level) trail_.pop_back();
     if (!trimmed(text).empty()) trail_.emplace_back(level, text);
@@ -657,6 +635,10 @@ class Chunker {
         emit_list(ref, *group, depth);
         return;
       }
+      if (group->label() == docv1::GROUP_LABEL_INLINE) {
+        emit_inline_group(ref, depth);
+        return;
+      }
       // Every other group is structure, not content: it emits nothing of its
       // own and its children chunk in place.
       for (const auto& child : group->children()) walk(child.ref(), depth + 1);
@@ -695,32 +677,36 @@ class Chunker {
     note_not_serialized(ref);
   }
 
+  void emit_inline_group(const std::string& ref, int depth) {
+    std::vector<std::string> item_refs;
+    std::vector<std::string> overflow_refs;
+    collect_inline_group_runs(document_, ref, caption_refs_, &visited_, &item_refs, &overflow_refs);
+    WorkChunk chunk;
+    chunk.headings = trail_texts();
+    for (const auto& item_ref : item_refs) {
+      const auto* text = text_at(item_ref);
+      if (text == nullptr) continue;
+      absorb(&chunk, item_ref);
+      chunk.text.append(inline_run_text(*text));
+    }
+    if (!trimmed(chunk.text).empty()) {
+      mark_exact(&chunk);
+      chunks_.push_back(std::move(chunk));
+    }
+    for (const auto& other_ref : overflow_refs) walk(other_ref, depth + 1);
+  }
+
   void emit_text(const std::string& ref, const docv1::BaseTextItem& item) {
     // A caption or footnote chunks through the item that claims it.
     if (caption_refs_.contains(ref)) return;
     if (item.item_case() == docv1::BaseTextItem::kTitle) {
-      record_heading(0, item.title().base().text());
+      record_heading(0, resolve_rich_heading_text(document_, item.title().base(), &visited_));
       return;
     }
     if (item.item_case() == docv1::BaseTextItem::kSectionHeader) {
       const auto& header = item.section_header();
-      record_heading(header.level(), rich_heading_text(header));
-      // When #924 folds a single inline child into the heading context, that
-      // child must not also walk as its own chunk under the header.
-      if (trimmed(header.base().text()).empty() && header.base().children_size() == 1) {
-        const std::string& child_ref = header.base().children(0).ref();
-        if (const auto* child = text_at(child_ref)) {
-          switch (child->item_case()) {
-            case docv1::BaseTextItem::kText:
-            case docv1::BaseTextItem::kFormula:
-            case docv1::BaseTextItem::kCode:
-              visited_.insert(child_ref);
-              break;
-            default:
-              break;
-          }
-        }
-      }
+      record_heading(header.level(),
+                     resolve_rich_heading_text(document_, header.base(), &visited_));
       return;
     }
     WorkChunk chunk;
