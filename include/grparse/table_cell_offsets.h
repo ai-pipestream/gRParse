@@ -14,6 +14,8 @@
 
 namespace grparse {
 
+struct CollectorOutcome;
+
 // The first TableCell in `document` that breaks a rule, as
 // "<path>: <rule>" (the path names the field from the Document root, for
 // example "tables[0].data.table_cells[3].end_row_offset_idx (-1) must be >= 0").
@@ -21,5 +23,15 @@ namespace grparse {
 // message tree is checked (table_cells, grid, unplaced_cells, chart data).
 std::optional<std::string> table_cell_offset_error(
     const ai::pipestream::document::v1::Document& document);
+
+// Same check scoped to one TableData message (for example an enrich peer's
+// ChartTable before it is folded into a picture).
+std::optional<std::string> table_data_offset_error(
+    const ai::pipestream::document::v1::TableData& table);
+
+// Turns a successful CollectorOutcome carrying an invalid TableCell into an
+// INVALID_ARGUMENT collector failure naming the rule and path. Returns true
+// when the outcome was rejected.
+bool reject_invalid_table_cells(CollectorOutcome* outcome);
 
 }  // namespace grparse
