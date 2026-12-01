@@ -255,6 +255,29 @@ void verify_response_formats_cover_docling_and_reach_the_collector() {
                 status.error_message().contains("mineru2"),
             "a mineru2 VLM leg is refused by field before any page: " + status.error_message());
   }
+  {
+    require(static_cast<int>(vlmv1::RESPONSE_FORMAT_SURYA_HTML) == 14 &&
+                static_cast<int>(parsev1::RESPONSE_FORMAT_SURYA_HTML) == 14,
+            "collector and parse ResponseFormat agree on SURYA_HTML = 14");
+    parsev1::ConvertDocumentOptions req;
+    req.mutable_vlm_pipeline_model_api()->set_response_format(
+        parsev1::RESPONSE_FORMAT_SURYA_HTML);
+    std::string bytes;
+    require(req.SerializeToString(&bytes), "SURYA_HTML ConvertDocumentOptions serializes");
+    parsev1::ConvertDocumentOptions back;
+    require(back.ParseFromString(bytes) && back.vlm_pipeline_model_api().has_response_format() &&
+                back.vlm_pipeline_model_api().response_format() ==
+                    parsev1::RESPONSE_FORMAT_SURYA_HTML,
+            "RESPONSE_FORMAT_SURYA_HTML round-trips on ConvertDocumentOptions wire");
+
+    parsev1::ConvertDocumentOptions raw_only;
+    raw_only.mutable_vlm_pipeline_model_local()->set_response_format_raw("custom_unknown_format");
+    require(raw_only.SerializeToString(&bytes) && back.ParseFromString(bytes) &&
+                !back.vlm_pipeline_model_local().has_response_format() &&
+                back.vlm_pipeline_model_local().response_format_raw() ==
+                    "custom_unknown_format",
+            "unknown response format stays in response_format_raw without coercing enum");
+  }
 
   parsev1::ConvertDocumentOptions local;
   local.mutable_vlm_pipeline_model_local()->set_repo_id("ibm-granite/granite-docling-258M");
