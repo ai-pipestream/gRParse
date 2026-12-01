@@ -1418,10 +1418,12 @@ rebuild in place; restart the container.
 
 ## Intel GPUs (OpenVINO)
 
-`Dockerfile.openvino` builds an Intel variant with no CUDA anywhere: ONNX
-Runtime 1.24.1 with the OpenVINO execution provider (OpenVINO 2025.4.1 and its
-Intel GPU/CPU/NPU plugins, from Intel's prebuilt distribution) plus the NEO
-OpenCL compute runtime. It targets Arc discrete cards (Battlemage/Alchemist),
+`Dockerfile.openvino` builds an Intel variant with no CUDA anywhere: the NEO
+compute runtime, whose Level Zero driver runs every image model on a GPU
+device through gRParse's own graph runtime (below), plus ONNX Runtime 1.24.1
+with the OpenVINO execution provider (OpenVINO 2025.4.1 and its Intel
+GPU/CPU/NPU plugins, from Intel's prebuilt distribution) for the `NPU` and
+`CPU` devices and the native OpenVINO embedding backend. It targets Arc discrete cards (Battlemage/Alchemist),
 integrated Xe graphics, CPUs, and NPUs:
 
 ```bash

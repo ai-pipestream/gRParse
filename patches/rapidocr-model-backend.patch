@@ -15,7 +15,7 @@ index 8f65217..7e1530c 100644
  
      void setGpuIndex(int gpuIndex);
  
-+    // gRParse: compiles every bucketed input shape now (native OpenVINO).
++    // gRParse: runs ocr_prewarm_sets' shapes now; no runtime lists any today.
 +    void prewarm();
 +
      void initModel(const std::string &pathStr);
@@ -31,9 +31,9 @@ index 8f65217..7e1530c 100644
      Ort::Env env = Ort::Env(ORT_LOGGING_LEVEL_ERROR, "AngleNet");
      Ort::SessionOptions sessionOptions = Ort::SessionOptions();
 +    // gRParse: the net runs through grparse::InferenceModel
-+    // (patches/rapidocr-model-backend.patch): an ONNX Runtime session on the
-+    // cpu and cuda flavors, native OpenVINO on the openvino flavor.  Declared
-+    // after env so it is destroyed first.
++    // (patches/rapidocr-model-backend.patch): native TensorRT on the cuda
++    // flavor, the Level Zero graph runtime on an Intel GPU, an ONNX Runtime
++    // session otherwise.  Declared after env so it is destroyed first.
 +    std::unique_ptr<grparse::InferenceModel> model;
      int numThread = 0;
  
@@ -59,7 +59,7 @@ index 0a111d3..7fdd251 100644
  
      void setGpuIndex(int gpuIndex);
  
-+    // gRParse: compiles every bucketed input shape now (native OpenVINO).
++    // gRParse: runs ocr_prewarm_sets' shapes now; no runtime lists any today.
 +    void prewarm();
 +
      void initModel(const std::string &pathStr, const std::string &keysPath);
@@ -74,9 +74,9 @@ index 0a111d3..7fdd251 100644
      Ort::Env env = Ort::Env(ORT_LOGGING_LEVEL_ERROR, "CrnnNet");
      Ort::SessionOptions sessionOptions = Ort::SessionOptions();
 +    // gRParse: the net runs through grparse::InferenceModel
-+    // (patches/rapidocr-model-backend.patch): an ONNX Runtime session on the
-+    // cpu and cuda flavors, native OpenVINO on the openvino flavor.  Declared
-+    // after env so it is destroyed first.
++    // (patches/rapidocr-model-backend.patch): native TensorRT on the cuda
++    // flavor, the Level Zero graph runtime on an Intel GPU, an ONNX Runtime
++    // session otherwise.  Declared after env so it is destroyed first.
 +    std::unique_ptr<grparse::InferenceModel> model;
      int numThread = 0;
  
@@ -102,7 +102,7 @@ index a9da912..38363d4 100644
  
      void setGpuIndex(int gpuIndex);
  
-+    // gRParse: compiles every bucketed input shape now (native OpenVINO).
++    // gRParse: runs ocr_prewarm_sets' shapes now; no runtime lists any today.
 +    void prewarm();
 +
      void initModel(const std::string &pathStr);
@@ -117,9 +117,9 @@ index a9da912..38363d4 100644
      Ort::Env env = Ort::Env(ORT_LOGGING_LEVEL_ERROR, "DbNet");
      Ort::SessionOptions sessionOptions = Ort::SessionOptions();
 +    // gRParse: the net runs through grparse::InferenceModel
-+    // (patches/rapidocr-model-backend.patch): an ONNX Runtime session on the
-+    // cpu and cuda flavors, native OpenVINO on the openvino flavor.  Declared
-+    // after env so it is destroyed first.
++    // (patches/rapidocr-model-backend.patch): native TensorRT on the cuda
++    // flavor, the Level Zero graph runtime on an Intel GPU, an ONNX Runtime
++    // session otherwise.  Declared after env so it is destroyed first.
 +    std::unique_ptr<grparse::InferenceModel> model;
      int numThread = 0;
  
