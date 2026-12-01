@@ -1,0 +1,22 @@
+Ticket: ai-pipestream/gRParse#390 (Add HeadingHierarchyOptions numbering keywords for non-English headings)
+Host: krick
+Date: 2026-11-30
+Base commit: 6cf3d615b53b00b3161a0ffa6bc227f1bc8c8b4c (plus #390 changes)
+Deps pin: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+
+Changes:
+- parse_types.proto: added HeadingNumberingKeywords (family = 1, words = 2) with no *_raw field, and HeadingHierarchyOptions.numbering_keywords = 11, numbering_number_words = 12.
+- src/heading_numbering_lexicon.{h,cpp}: added UTF-8 Latin case-folding keyword lexicon and validation rejecting undeclared custom families, reserved numeral scheme names, blank/duplicate families, empty/cross-family duplicate words, and empty number words.
+- include/grparse/heading_hierarchy.h, src/heading_hierarchy.cpp, src/source_parse.{h,cpp}: wired validation, option mapping, custom family precedence, and non-English heading level inference into infer_heading_hierarchy.
+- tests/heading_numbering_keywords_test.cpp, CMakeLists.txt, docs/DOCLING-PARITY.md: added wire round-trip, validation, non-English heading, and custom family precedence tests and updated parity table.
+
+Command:
+unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+
+Relevant output:
+ 37/144 Test  #70: heading-hierarchy-test ................   Passed    0.02 sec
+ 44/144 Test  #14: convert-options-test ..................   Passed    0.03 sec
+132/144 Test  #71: heading-numbering-keywords-test .......   Passed    0.01 sec
+100% tests passed, 0 tests failed out of 144
+Total Test time (real) =  23.89 sec
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]

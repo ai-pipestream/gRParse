@@ -27,6 +27,7 @@
 #include "grparse/document_passwords.h"
 #include "grparse/document_render.h"
 #include "grparse/document_repair.h"
+#include "grparse/heading_hierarchy.h"
 #include "grparse/inflight_bytes.h"
 #include "grparse/ocr_preset_policy.h"
 #include "grparse/page_scheduler.h"
@@ -121,6 +122,10 @@ bool s3_source_verify_ssl(const ai::pipestream::parse::v1::S3Source& source);
 std::expected<std::vector<ai::pipestream::parse::v1::HeadingNumberingScheme>, grpc::Status>
 resolve_numbering_schemes(const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
                           const std::string& surface);
+
+// Maps ConvertDocumentOptions heading-hierarchy fields (including
+// numbering_keywords and numbering_number_words) into HeadingOptions.
+HeadingOptions heading_options_from(const ai::pipestream::parse::v1::ConvertDocumentOptions& options);
 
 // The typed code/formula preset ConvertDocumentOptions.code_formula_preset
 // names. Unset, empty and "default" resolve to Docling's default,

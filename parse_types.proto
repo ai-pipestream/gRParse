@@ -1997,6 +1997,17 @@ message ConvertDocumentOptions {
   optional VlmPipelinePreset vlm_pipeline_preset_enum = 77;
 }
 
+// Extra keyword markers for one heading-numbering family (Docling
+// HeadingHierarchyOptions.numbering_keywords).
+message HeadingNumberingKeywords {
+  // Built-in keyword family ("part", "chapter", "division", "subdivision",
+  // "article") or a custom family listed in numbering_schemes_raw.
+  string family = 1;
+  // Case-insensitive keyword spellings for that family (include abbreviation
+  // dots as part of the word, e.g. "art.").
+  repeated string words = 2;
+}
+
 // HeadingHierarchyOptions mirrors the upstream PdfHeadingHierarchyOptions.
 // Every field is honoured by heading_hierarchy.cpp: bookmarks come from
 // Document.outline (a document without an outline has no bookmark to match),
@@ -2037,6 +2048,14 @@ message HeadingHierarchyOptions {
   // built-in vocabulary (dotted decimals, letters, roman, Appendix).
   // Unspecified or unknown values are rejected.
   repeated HeadingNumberingScheme numbering_schemes = 10;
+  // Extra keyword markers per family for non-English headings (Docling
+  // HeadingHierarchyOptions.numbering_keywords). Each family must be one of
+  // the five built-in keyword families or a custom family also listed in
+  // numbering_schemes_raw.
+  repeated HeadingNumberingKeywords numbering_keywords = 11;
+  // Extra number words accepted as the enumerator after a keyword marker
+  // (Docling HeadingHierarchyOptions.numbering_number_words, case-insensitive).
+  repeated string numbering_number_words = 12;
 }
 
 // ============================================================================
