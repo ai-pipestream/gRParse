@@ -4,7 +4,11 @@
 // with an ONNX Runtime session (exactly the session make_session and
 // make_rapidocr_session build); the cuda flavor backs it with native TensorRT
 // (src/tensorrt/): one engine per model, built at startup with explicit
-// optimization profiles, and no ONNX Runtime session anywhere.
+// optimization profiles, and no ONNX Runtime session anywhere.  The openvino
+// flavor backs it with its own Level Zero graph runtime on a GPU device
+// (src/levelzero/, src/level_zero_model.cpp), again with no ONNX Runtime
+// session, and with an ONNX Runtime OpenVINO session on the NPU and CPU
+// devices.
 
 #include <cstddef>
 #include <cstdint>
@@ -139,8 +143,9 @@ std::unique_ptr<InferenceModel> make_inference_model(const ModelSpec& spec);
 // Always false, with a detail saying so, in a build without TensorRT.
 bool tensorrt_device_present(int cuda_device, std::string* detail);
 
-// An ONNX Runtime session behind the interface (make_cpu_session's result,
-// for the ORT flavors' existing CPU retreat).
+// An ONNX Runtime session behind the interface (make_cpu_session's result):
+// the CPU reference the GPU checks compare a native model against
+// (grparse-tensorrt-check, the Level Zero layout and figure checks).
 std::unique_ptr<InferenceModel> wrap_ort_session(Ort::Session session);
 
 // The three RapidOCR nets (patches/rapidocr-model-backend.patch).

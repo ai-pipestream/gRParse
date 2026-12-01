@@ -64,16 +64,16 @@ ONNX Runtime with the OpenVINO execution provider for the `NPU` and `CPU`
 devices. `GRPARSE_ORT_EP` selects the
 provider at startup from what the linked runtime actually offers, and the
 server fails loudly when the requested provider is absent or cannot
-initialize.  An OpenVINO session build retries with bounded backoff and then
-fails loudly; the OCR nets never degrade to CPU, and the one sanctioned CPU
-retreat is the table-structure model the plugin rejects on every device
+initialize.  An OpenVINO session build (NPU and CPU devices) retries with
+bounded backoff and then fails loudly; no image model degrades to CPU on any
+device, and table structure refuses to start on the NPU and CPU devices
 (README "Intel GPUs").
 
 | Target | Typical EP | Notes |
 |---|---|---|
-| NVIDIA GeForce (e.g. 4080 SUPER) | `CUDAExecutionProvider` (+ optional TensorRT later) | Current default path in compose/docs |
-| **Intel Arc B70** (and other Intel GPUs) | **OpenVINO Execution Provider** (GPU/NPU as applicable), or ORT + oneDNN | First-class target alongside NVIDIA |
-| Server CPU fallback | `CPUExecutionProvider` / OpenVINO CPU | Dev and degraded mode; still pooled warm sessions |
+| NVIDIA GeForce (e.g. 4080 SUPER) | native TensorRT (`Dockerfile`), no ONNX Runtime session | Default image (`latest`) |
+| **Intel Arc B70** (and other Intel GPUs) | gRParse's Level Zero graph runtime (`Dockerfile.openvino`, `GPU` device), no ONNX Runtime session; ONNX Runtime's OpenVINO provider on the `NPU` and `CPU` devices | First-class target alongside NVIDIA |
+| CPU | `CPUExecutionProvider` (`Dockerfile.cpu`), chosen explicitly with `GRPARSE_ORT_EP=cpu` | Never a fallback for a GPU that failed; still pooled warm sessions |
 | Windows-only experiments | DirectML | Not required for Linux product path |
 
 **Rules**
