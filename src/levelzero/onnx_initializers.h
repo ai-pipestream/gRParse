@@ -4,7 +4,7 @@
 // a native runtime to take a model's weights and graph from the file the
 // models image already ships, without an ONNX library: the graph's nodes
 // (op type, inputs, outputs, attributes), its initializers and its Constant
-// nodes' tensors, FLOAT, INT64 and INT32 elements.
+// nodes' tensors, FLOAT, INT64, INT32 and BOOL elements.
 
 #include <cstdint>
 #include <filesystem>
@@ -17,9 +17,9 @@ namespace grparse::levelzero {
 
 struct OnnxTensor {
   std::vector<int64_t> dims;
-  int data_type = 0;            // TensorProto.DataType: 1 FLOAT, 6 INT32, 7 INT64
+  int data_type = 0;            // TensorProto.DataType: 1 FLOAT, 6 INT32, 7 INT64, 9 BOOL
   std::vector<float> values;    // FLOAT
-  std::vector<int64_t> ints;    // INT64 and INT32
+  std::vector<int64_t> ints;    // INT64, INT32 and BOOL (0 or 1)
 };
 
 struct OnnxAttribute {

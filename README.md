@@ -1423,9 +1423,10 @@ on Ubuntu hosts, so the container user needs the host's render group added
 (`--group-add` with the numeric gid; a named `render` group does not exist
 inside the image). The `compose.stack.openvino.yaml` overlay does this with
 `GRPARSE_RENDER_GID` (default 990; set it in `.env` when
-`stat -c %g /dev/dri/renderD128` differs). Without it OCR startup fails
-loudly with the device error: the session build retries and then throws, and
-the server refuses to boot rather than run OCR on CPU. The image
+`stat -c %g /dev/dri/renderD128` differs). Without it startup fails
+loudly on the first model with the device error (`Level Zero
+initialization ... failed`), and the server refuses to boot rather than run
+anything on CPU. The image
 stages the NEO compute runtime, the OpenCL loader and the graphics compiler
 from the build stage; its runtime base is plain `ubuntu:26.04` behind the
 `GRPARSE_RUNTIME_IMAGE` build arg ("Runtime image" above says why).
@@ -1433,10 +1434,10 @@ from the build stage; its runtime base is plain `ubuntu:26.04` behind the
 Verified on an Arc B70 (Battlemage): detection/recognition/classification,
 layout, table structure and figure classification all run on the GPU.
 
-**OCR and table structure run on no framework.** On a GPU device
+**The image models run on no framework.** On a GPU device
 (`GRPARSE_OPENVINO_DEVICE=GPU` or `GPU.<n>`, the n-th Level Zero GPU) the
-three RapidOCR nets and the table structure encoder run on gRParse's own
-graph runtime (`src/levelzero/`): the ONNX file is read and lowered at
+three RapidOCR nets, the table structure encoder, the layout detector and
+the figure classifier run on gRParse's own graph runtime (`src/levelzero/`): the ONNX file is read and lowered at
 startup (`graph_ir.cpp`; a convolution with its batch norm, bias and
 activation is one operation, as is a LayerNorm), and its operations are
 OpenCL C kernels (`graph_kernels.cl`, `kernels_*.cl`) compiled to SPIR-V at
@@ -1473,22 +1474,85 @@ Xe cores; tables that arrive together share a launch), with its weights read
 from `slanet_plus_step.onnx`. `grparse-table-decoder-check` compares it with
 the CPU path on real table crops.
 
+The layout detector (`layout_heron.onnx`: a ResNet, a hybrid encoder and
+six decoder layers of deformable attention; `layout_publaynet.onnx` under
+`GRPARSE_LAYOUT_MODEL=picodet` lowers too) and the figure classifier
+(`figure_classifier.onnx`, an EfficientNet) go through the same lowering.
+What their exporter left around the weights and shapes is folded first
+(`graph_fold.cpp`: an attention's projections written as one tensor that is
+Split and Transposed, a batch size multiplied into Reshape targets), a batch
+norm frozen into a Mul and an Add folds into its convolution, and the
+detector's own operators are kernels of their own (`kernels_query.cl`):
+GridSample, TopK as a rank count with no sort, GatherElements. The device
+holds floats only: the indices TopK returns, and the floor division and
+modulus the exporter wrote on them, are whole numbers held as floats (exact
+up to 2^24), which is why such a graph runs in float and is refused in half.
+The detector's second input, the page size its boxes are scaled to, is bound
+to 1 x 1 when the graph is lowered (`src/level_zero_model.cpp`) and the
+boxes are multiplied by the page's size on the host, the multiplication the
+graph ends with. Both models run in float; nothing here has a half option.
+
+Their dense convolutions and linear layers use kernels of their own
+(`kernels_split.cl`). A float convolution kernel that walks a layer's terms
+one after another is bound by that walk, 2048 input channels being 2048
+reads in a row while most of the GPU idles, so a layer's terms are cut into
+segments that are summed side by side and added at the end. On the B70 that
+took the detector from 54 ms to 28 ms a page and the classifier from 8 ms to
+1.8 ms a figure, at the same float results. `grparse-layout-check` and
+`grparse-figure-check` in the image are the receipts, as `grparse-ocr-check`
+is: each model against ONNX Runtime on CPU on real pages, the working memory
+NaN before every call.
+
+Against ONNX Runtime's CPU provider on the 101 acm-text papers (896 pages;
+the 96 acm-table papers are among them), the CPU run reading 16 line crops a
+call as the GPU path does: the same 39,139 text items, 442 tables, 816
+pictures and 485 groups, with every text, cell and box the same. A layout
+region's confidence differs by at most 3.7e-4 and a figure's class
+confidence by at most 6e-6, and no picture's best class changes (on the
+OpenVINO provider the class confidences were off by up to 0.023 and 3 of
+the 816 pictures named another class). One text item takes another label:
+on one page a `key_value_region` scored 0.5786 overlaps a `text` region
+scored 0.5785 on CPU and 0.5788 here, so here `text` comes first, as it did
+on the OpenVINO provider.
+
+The detector is slower a page than the OpenVINO provider was, and the
+classifier faster. Measured on krick-1 (Arc Pro B70) on 2026-11-30 with the
+machine shared, its load average between 29 and 61 during the runs: the
+layout engine alone on `tests/data/report_page.png` (`grparse-layout-tool`,
+60 repeats, three rounds taken in turn with the previous build) takes a
+median of 27.1 to 30.9 ms a page where the provider in single precision
+took 20.5 to 21.2, its slowest page 38.6 to 49.2 ms where the provider's
+took 135.9 to 354.1. Its session is ready in 0.8 to 1.8 s (2.2 to 4.1 s
+with the provider's kernel cache warm, 14.4 s without) and the tool's
+process peaks at 0.59 GB of resident memory (1.01 GB). Through the server
+on the 101 acm-text papers (896 pages, the two builds run in turn, twice
+each), the layout stage's median was 31.2 to 31.6 ms a page (30.8 to
+36.3 ms before) and a figure took 4.9 to 5.0 ms (9.5 to 13.6 ms before).
+`grparse-graph-profile` (built with the tests) prints a model's time per
+call and per operation; of the detector's 26 ms on the GPU, 14 are
+convolutions, which run near what the card's float arithmetic gives, and 7
+its linear layers.
+
 All of these report `actual="LevelZero"` on `grparse_ort_sessions`
 (`model="OCR detection"`, `"OCR direction"`, `"OCR recognition"`,
-`"table structure encoder"`, `"table structure decoder"`). A missing Level
-Zero driver, an operator the lowering does not know or a kernel the driver
-will not build fails startup, counted as a refusal, and nothing runs in its
-place; a device lost mid-run fails the call with `UNAVAILABLE`. On any other
-OpenVINO device (`NPU`, `CPU`) the OCR nets stay on the OpenVINO provider and
-table structure refuses to start. Layout and figure classification still
-run on the OpenVINO provider.
+`"layout"`, `"table structure encoder"`, `"table structure decoder"`,
+`"figure classes"`), so on a GPU device no image model builds an ONNX
+Runtime session and the OpenVINO provider is not loaded for them. A missing
+Level Zero driver, an operator the lowering does not know or a kernel the
+driver will not build fails startup, counted as a refusal, and nothing runs
+in its place; a device lost mid-run fails the call with `UNAVAILABLE`. On
+any other OpenVINO device (`NPU`, `CPU`) the OCR nets, layout and figure
+classification stay on the OpenVINO provider and table structure refuses to
+start.
 
 The image defaults to `GRPARSE_ORT_EP=openvino` with
 `GRPARSE_OPENVINO_DEVICE=GPU`; set the device to `GPU.<n>`, `NPU`, `NPU.<n>`
 or `CPU`. Device lists (`AUTO:`, `HETERO:`, `MULTI:`, `BATCH:`) are refused at
 startup, because they let OpenVINO move work to its CPU plugin on its own. `GRPARSE_OPENVINO_CACHE_DIR` points the plugin at a
 writable directory to keep compiled blobs in, which skips the recompile on
-every session create (unset by default: the container runs read-only). Give
+every session create (unset by default: the container runs read-only). On a
+GPU device no image model goes through the plugin any more, so nothing is
+compiled into it there; on `NPU` and `CPU` it is used as before. Give
 it room: the GPU plugin compiles a kernel set per input size, so OCR crops
 and turned rasters add blobs continually (2400 files after a handful of
 documents); the compose overlay uses a named volume, because a small tmpfs
@@ -1496,11 +1560,11 @@ fills up, and a truncated blob then makes the OpenCL loader abort. The
 directory has to be writable by uid 65532: the image ships
 `/var/cache/openvino` owned by that user, so a named volume mounted there
 inherits the ownership on first use, while a bind mount needs
-`chown 65532` on the host. The
-layout session asks for single precision explicitly; the GPU plugin's default
-half precision loses that detector real detections and drifts its boxes, while
-the figure classifier keeps the plugin's own choice (and so do the OCR nets
-on a device where they still run on the provider).
+`chown 65532` on the host. Where
+layout runs on the provider its session asks for single precision
+explicitly; the plugin's default half precision loses that detector real
+detections and drifts its boxes, while the figure classifier and the OCR
+nets keep the plugin's own choice there.
 
 ### Intermittent IGC failures and VRAM headroom
 
