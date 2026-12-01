@@ -1546,6 +1546,25 @@ enum AsrModelType {
   ASR_MODEL_TYPE_WHISPER_MEDIUM_TRANSFORMERS = 27;
   ASR_MODEL_TYPE_WHISPER_LARGE_TRANSFORMERS = 28;
   ASR_MODEL_TYPE_WHISPER_TURBO_TRANSFORMERS = 29;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX_WHISPER = 30;
+  ASR_MODEL_TYPE_WHISPER_SMALL_MLX_WHISPER = 31;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_MLX_WHISPER = 32;
+  ASR_MODEL_TYPE_WHISPER_BASE_MLX_WHISPER = 33;
+  ASR_MODEL_TYPE_WHISPER_LARGE_MLX_WHISPER = 34;
+  ASR_MODEL_TYPE_WHISPER_TURBO_MLX_WHISPER = 35;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX_AUDIO = 36;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS_MLX_AUDIO = 37;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B_MLX_AUDIO = 38;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_MLX_AUDIO = 39;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_MLX_AUDIO = 40;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_MLX_AUDIO = 41;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_MLX_AUDIO = 42;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS_TRANSFORMERS = 43;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B_TRANSFORMERS = 44;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_TRANSFORMERS = 45;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_TRANSFORMERS = 46;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_TRANSFORMERS = 47;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_TRANSFORMERS = 48;
 }
 
 // Engine arm for ASR (docling AsrEngineConfig / inline vs API).
@@ -1556,6 +1575,7 @@ enum AsrEngineKind {
   ASR_ENGINE_KIND_MLX_WHISPER = 3;      // not served: UNIMPLEMENTED
   ASR_ENGINE_KIND_NATIVE_WHISPER = 4;   // not served: UNIMPLEMENTED
   ASR_ENGINE_KIND_REMOTE = 5;           // OpenAI-compatible remote (typed on grpc-asr)
+  ASR_ENGINE_KIND_MLX_AUDIO = 6;        // not served: UNIMPLEMENTED
 }
 
 message InlineAsrTransformersOptions {
@@ -1577,6 +1597,18 @@ message InlineAsrMlxWhisperOptions {
 
 message InlineAsrNativeWhisperOptions {
   optional bool condition_on_previous_text = 1;
+}
+
+message InlineAsrMlxAudioOptions {
+  optional string language = 1;
+  optional int32 max_new_tokens = 2;  // default 1024
+  optional string prompt = 3;
+  optional string revision = 4;       // default "main"
+  repeated string supported_devices = 5;  // device names, open
+  optional AsrTask task = 6;
+  optional string task_raw = 7;
+  optional bool transformers_fallback = 8;
+  optional bool trust_remote_code = 9;
 }
 
 // Options gRParse forwards to grpc-asr for audio/video. Fields the peer
@@ -1613,6 +1645,9 @@ message AsrPipelineOptions {
   // AsrPipelineOptions.keep_media). Unset or false keeps Docling's default
   // of not keeping media; forwarded to grpc-asr.
   optional bool keep_media = 19;
+  // MLX Audio inline options (docling InlineAsrMlxAudioOptions), forwarded
+  // to grpc-asr TranscribeOptions.mlx_audio = 22.
+  optional InlineAsrMlxAudioOptions mlx_audio = 20;
 }
 
 // OcrMode mirrors docling slim OcrOptions.mode / serve OcrMode.
