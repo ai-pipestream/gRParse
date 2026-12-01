@@ -196,3 +196,4 @@ Serve/sister tickets: #501 (serve sync + slim 2.155.0 + callback admission), #50
 ### Recorded gaps (no convert-request field)
 
 - `ScriptPositionOptions.enabled` (default `false`, docling #4815, v2.148.0) and `PdfPipelineOptions.use_embedded_picture_images` (default `false`, docling #5143, v2.149.0): PDF pipeline options rather than `ConvertDocumentsOptions` fields; gRParse has no PDF pipeline options message today, so no field is added to `ConvertDocumentOptions`. When a PDF pipeline options message is introduced, reserve `ScriptPositionOptions.enabled = 1` and a typed bool `use_embedded_picture_images` with no `*_raw` companions (#322).
+- `XBRLBackendOptions.source_uri` (docling #4689, v2.150.0): backend-specific option rather than a `ConvertDocumentsOptions` field; gRParse has no XBRL collector, so no collector or convert-request field is added (#323).
