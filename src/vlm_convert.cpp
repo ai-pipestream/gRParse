@@ -145,6 +145,10 @@ docv1::VlmStopReason vlm_stop_reason(std::string_view finish_reason) {
 
 void type_generation_stop_reasons(docv1::Document* document) { type_stop_reasons_in(document); }
 
+docv1::Document take_page_fragment(vlmv1::PageDocument* page) {
+  return std::move(*page->mutable_document());
+}
+
 namespace {
 
 struct ResponseFormatName {
@@ -538,7 +542,7 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
             }
             return;
           }
-          docv1::Document fragment = page.document();
+          docv1::Document fragment = take_page_fragment(event.mutable_page_document());
           type_generation_stop_reasons(&fragment);
           merge_documents(std::move(fragment), document, claimant);
           ++answers.pages_ok;
