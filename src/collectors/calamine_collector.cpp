@@ -1,8 +1,9 @@
 // grpc-calamine client: the wire carries no document event, so the fold
 // happens here. One ParseWorkbook stream uploads the bytes and streams every
 // sheet's cells back, and each sheet folds into a sheet group holding one
-// TableItem in absolute row and column offsets (the shape the office fold
-// gives libreoffice sheets). The workbook lives on the server for that
+// TableItem cut to the sheet's used range, its origin saying where that
+// starts (the shape the office fold gives libreoffice sheets). The workbook
+// lives on the server for that
 // stream only. A server older than ParseWorkbook answers UNIMPLEMENTED and
 // gets the handle path instead: OpenWorkbook, one StreamWorksheetRange per
 // sheet, and CloseWorkbook on every path, success or failure.
@@ -18,13 +19,16 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "calamine/v1/calamine_service.grpc.pb.h"
 #include "collector_support.h"
+#include "grparse/office_fold/grid_cells.h"
 #include "grparse/workbook_cells.h"
+#include "selector_types.h"
 #include "google/protobuf/util/time_util.h"
 
 namespace calaminev1 = calamine::v1;
@@ -240,14 +244,17 @@ class CalamineFold {
     }
   }
 
-  // Closes the sheet: spans its merged areas and marks its header band.
-  // Returns the number of header cells marked.
+  // Closes the sheet: spans its merged areas, cuts the table to its used
+  // range and marks its header band. The cells sat at their sheet addresses
+  // until here, which is where the merged areas look for them. Returns the
+  // number of header cells marked.
   int end_sheet() {
     if (current_ == nullptr) return 0;
     current_->set_num_rows(static_cast<int32_t>(num_rows_));
     current_->set_num_cols(static_cast<int32_t>(num_cols_));
     apply_merged_areas(current_, merged_);
     merged_.clear();
+    office_fold::cut_to_used_range(current_);
     const bool declared = !current_->declared_tables().empty();
     const int marked = mark_sheet_header(current_);
     current_ = nullptr;
@@ -292,7 +299,7 @@ class CalamineFold {
     for (const calaminev1::DefinedName& name : metadata.defined_names()) {
       docv1::NamedRange* range = document_.add_named_ranges();
       range->set_name(name.name());
-      range->set_kind("named");
+      set_named_range_kind("named", range);
       // The definition arrives as calamine spells it (a reference string or
       // a formula); it is an expression, not a resolved rectangle.
       range->set_expression(name.definition());
@@ -321,7 +328,9 @@ class CalamineFold {
         typed = false;
         break;
       case calaminev1::CellData::kIntValue:
-        value.set_number(static_cast<double>(data.int_value()));
+        // The source states an integer: it stays one. A double holds
+        // integers exactly only up to 2^53.
+        value.set_integer(data.int_value());
         text = std::to_string(data.int_value());
         break;
       case calaminev1::CellData::kFloatValue:
@@ -409,7 +418,7 @@ class CalamineFold {
 // warnings.
 bool fold_range_event(CalamineFold& fold, const std::string& sheet_name,
                       const calaminev1::StreamWorksheetRangeResponse& event,
-                      std::vector<std::string>& warnings, std::string& error) {
+                      std::vector<Warning>& warnings, std::string& error) {
   switch (event.event_case()) {
     case calaminev1::StreamWorksheetRangeResponse::kStarted:
       fold.merged(event.started());
@@ -442,7 +451,7 @@ bool fold_range_event(CalamineFold& fold, const std::string& sheet_name,
 
 // Closes a folded sheet, warning when its header band was inferred.
 void end_sheet(CalamineFold& fold, const std::string& sheet_name,
-               std::vector<std::string>& warnings) {
+               std::vector<Warning>& warnings) {
   if (fold.end_sheet() > 0) {
     warnings.push_back("sheet '" + sheet_name
                        + "': header row inferred by the labels-over-data band "
@@ -545,8 +554,14 @@ CollectorOutcome collect_via_handle(calaminev1::CalamineService::Stub* stub,
       return outcome;
     }
     // Sheets already folded survive a later sheet's failure: a partially
-    // read workbook is a partial success, not a failed parse.
-    outcome.warnings.push_back("sheet " + sheet.name() + " failed: " + why);
+    // read workbook is a partial success, not a failed parse. The read stops
+    // here, so this sheet and every sheet after it are named as not read to
+    // the end: what the fold holds of them is a part, or nothing.
+    outcome.warnings.push_back(Warning(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
+                                       "sheet " + sheet.name() + " failed: " + why));
+    for (int unread = sheet_index - 1; unread < opened.metadata().sheets_size(); ++unread) {
+      outcome.incomplete_sheets.push_back({opened.metadata().sheets(unread).name(), why});
+    }
     break;
   }
 
@@ -594,6 +609,8 @@ CollectorOutcome collect_via_parse_workbook(calaminev1::CalamineService::Stub* s
   std::string protocol_detail;
   int current = -1;
   bool current_failed = false;
+  // The sheets whose range part has started, by index.
+  std::set<int> begun;
   int sheets_failed = 0;
   std::string first_failure;
   calaminev1::ParseWorkbookResponse event;
@@ -618,6 +635,7 @@ CollectorOutcome collect_via_parse_workbook(calaminev1::CalamineService::Stub* s
           if (current >= 0) end_sheet(fold, sheets[current].name(), outcome.warnings);
           current = static_cast<int>(index);
           current_failed = false;
+          begun.insert(current);
           fold.begin_sheet(current, sheets[current]);
         }
         // A terminal error ends this sheet's part only; the server moves on
@@ -633,6 +651,7 @@ CollectorOutcome collect_via_parse_workbook(calaminev1::CalamineService::Stub* s
           }
           outcome.warnings.push_back("sheet " + sheets[current].name()
                                      + " failed: " + error);
+          outcome.incomplete_sheets.push_back({sheets[current].name(), error});
         }
         break;
       }
@@ -689,9 +708,20 @@ CollectorOutcome collect_via_parse_workbook(calaminev1::CalamineService::Stub* s
     }
     // Sheets already folded survive a later failure: a partially read
     // workbook is a partial success, not a failed parse.
-    outcome.warnings.push_back("calamine stream failed after "
-                               + std::to_string(fold.sheets_folded())
-                               + " sheet(s): " + why);
+    outcome.warnings.push_back(Warning(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
+                                       "calamine stream failed after "
+                                           + std::to_string(fold.sheets_folded())
+                                           + " sheet(s): " + why));
+    // Nothing ends a sheet's part but the next sheet's first event or the
+    // done event, so the sheet the stream stopped in cannot be told from a
+    // whole one by its cells, and a sheet whose part never started was not
+    // read at all. Neither is a reading of the sheet to its end.
+    for (int index = 0; index < static_cast<int>(sheets.size()); ++index) {
+      const bool stopped_inside = index == current && !current_failed;
+      if (stopped_inside || !begun.contains(index)) {
+        outcome.incomplete_sheets.push_back({sheets[index].name(), why});
+      }
+    }
   }
   outcome.success = true;
   return outcome;

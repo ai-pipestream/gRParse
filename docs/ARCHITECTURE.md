@@ -58,8 +58,10 @@ Native runtimes come first and ONNX Runtime is the last resort: the CUDA image
 (`Dockerfile`) runs every image model on native TensorRT, with no ONNX
 Runtime session behind it (README "NVIDIA GPUs (TensorRT)"), and ONNX
 Runtime remains the CPU image's runtime. The Intel image
-(`Dockerfile.openvino`) is ONNX Runtime with the OpenVINO execution provider
-and its GPU/CPU/NPU plugins. `GRPARSE_ORT_EP` selects the
+(`Dockerfile.openvino`) runs every image model on its own Level Zero graph
+runtime on a GPU device (`src/levelzero/`, README "Intel GPUs"), and carries
+ONNX Runtime with the OpenVINO execution provider for the `NPU` and `CPU`
+devices. `GRPARSE_ORT_EP` selects the
 provider at startup from what the linked runtime actually offers, and the
 server fails loudly when the requested provider is absent or cannot
 initialize.  An OpenVINO session build retries with bounded backoff and then

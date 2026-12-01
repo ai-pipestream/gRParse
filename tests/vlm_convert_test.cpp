@@ -2,6 +2,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -254,6 +255,65 @@ void verify_response_formats_cover_docling_and_reach_the_collector() {
                 status.error_message().contains("mineru2"),
             "a mineru2 VLM leg is refused by field before any page: " + status.error_message());
   }
+  {
+    require(static_cast<int>(vlmv1::RESPONSE_FORMAT_SURYA_HTML) == 14 &&
+                static_cast<int>(parsev1::RESPONSE_FORMAT_SURYA_HTML) == 14,
+            "collector and parse ResponseFormat agree on SURYA_HTML = 14");
+    parsev1::ConvertDocumentOptions req;
+    req.mutable_vlm_pipeline_model_api()->set_response_format(
+        parsev1::RESPONSE_FORMAT_SURYA_HTML);
+    std::string bytes;
+    require(req.SerializeToString(&bytes), "SURYA_HTML ConvertDocumentOptions serializes");
+    parsev1::ConvertDocumentOptions back;
+    require(back.ParseFromString(bytes) && back.vlm_pipeline_model_api().has_response_format() &&
+                back.vlm_pipeline_model_api().response_format() ==
+                    parsev1::RESPONSE_FORMAT_SURYA_HTML,
+            "RESPONSE_FORMAT_SURYA_HTML round-trips on ConvertDocumentOptions wire");
+
+    parsev1::ConvertDocumentOptions raw_only;
+    raw_only.mutable_vlm_pipeline_model_local()->set_response_format_raw("custom_unknown_format");
+    require(raw_only.SerializeToString(&bytes) && back.ParseFromString(bytes) &&
+                !back.vlm_pipeline_model_local().has_response_format() &&
+                back.vlm_pipeline_model_local().response_format_raw() ==
+                    "custom_unknown_format",
+            "unknown response format stays in response_format_raw without coercing enum");
+  }
+  {
+    require(static_cast<int>(vlmv1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN) == 15 &&
+                static_cast<int>(parsev1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN) == 15,
+            "collector and parse ResponseFormat agree on LIGHTONOCR_MARKDOWN = 15");
+    parsev1::ConvertDocumentOptions req;
+    req.mutable_vlm_pipeline_model_api()->set_response_format(
+        parsev1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN);
+    std::string bytes;
+    require(req.SerializeToString(&bytes), "LIGHTONOCR_MARKDOWN ConvertDocumentOptions serializes");
+    parsev1::ConvertDocumentOptions back;
+    require(back.ParseFromString(bytes) && back.vlm_pipeline_model_api().has_response_format() &&
+                back.vlm_pipeline_model_api().response_format() ==
+                    parsev1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN,
+            "RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN round-trips on ConvertDocumentOptions wire");
+  }
+  {
+    require(static_cast<int>(vlmv1::RESPONSE_FORMAT_UNLIMITED_OCR2) == 16 &&
+                static_cast<int>(parsev1::RESPONSE_FORMAT_UNLIMITED_OCR2) == 16,
+            "collector and parse ResponseFormat agree on UNLIMITED_OCR2 = 16");
+    parsev1::ConvertDocumentOptions req;
+    req.mutable_vlm_pipeline_model_api()->set_response_format(
+        parsev1::RESPONSE_FORMAT_UNLIMITED_OCR2);
+    std::string bytes;
+    require(req.SerializeToString(&bytes), "UNLIMITED_OCR2 ConvertDocumentOptions serializes");
+    parsev1::ConvertDocumentOptions back;
+    require(back.ParseFromString(bytes) && back.vlm_pipeline_model_api().has_response_format() &&
+                back.vlm_pipeline_model_api().response_format() ==
+                    parsev1::RESPONSE_FORMAT_UNLIMITED_OCR2,
+            "RESPONSE_FORMAT_UNLIMITED_OCR2 round-trips on ConvertDocumentOptions wire");
+
+    parsev1::ConvertDocumentOptions preset_req;
+    preset_req.set_pipeline(parsev1::PROCESSING_PIPELINE_VLM);
+    preset_req.set_vlm_pipeline_preset("unlimited_ocr2");
+    require(grparse::validate_options(preset_req, "parse").ok(),
+            "vlm_pipeline_preset string 'unlimited_ocr2' is accepted");
+  }
 
   parsev1::ConvertDocumentOptions local;
   local.mutable_vlm_pipeline_model_local()->set_repo_id("ibm-granite/granite-docling-258M");
@@ -351,11 +411,21 @@ void verify_convert_rasters_dials_and_merges() {
     require(generation->finish_reason() == "length", "finish_reason keeps the verbatim value");
   }
   require(report.warnings.size() == 2 &&
-              report.warnings[0] ==
+              report.warnings[0].message ==
                   "vlm convert: page 1: PAGE_WARNING_CODE_TABLE_TRUNCATED: kept 500 of 90000 "
                   "rows (#/tables/0)" &&
-              report.warnings[1] == "vlm convert: page 1: page warning 77",
+              report.warnings[1].message == "vlm convert: page 1: page warning 77",
           "the fragment's cap warnings reach the report by code name");
+  require(report.warnings[0].code == docv1::WARNING_CODE_SOURCE_CONTENT_TRUNCATED &&
+              report.warnings[0].page_no == 1 && report.warnings[0].item_ref.empty(),
+          "a cap warning is typed and names its page; the fragment's own ref is not an "
+          "item_ref of the merged document");
+  require(report.warnings[1].code == docv1::WARNING_CODE_UNSPECIFIED &&
+              report.warnings[1].page_no == 1,
+          "a page warning code this build does not know keeps its page and no code");
+  require(report.pages.size() == 1 && report.pages[0].page_no == 1 &&
+              report.pages[0].status == grparse::VlmPageStatus::kOk,
+          "the converted page has an ok outcome");
   const FakeVlmConvertService::Seen seen = fake.seen();
   require(seen.options_first && seen.options.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING &&
               seen.options.endpoint() == "http://vlm.test:9" && seen.page_nos.size() == 1 &&
@@ -691,6 +761,7 @@ class InterleavingVlmConvertService final : public vlmv1::VlmConvertService::Ser
       ++answered;
     }
     vlmv1::ConvertPagesResponse done;
+    done.mutable_complete()->set_pages_started(answered);
     done.mutable_complete()->set_pages_ok(answered);
     stream->Write(done);
     return grpc::Status::OK;
@@ -724,6 +795,233 @@ void verify_answers_are_read_while_pages_go_out() {
           "the convert finishes long before its deadline");
   require(report.success && report.pages_sent == kPages && report.pages_ok == kPages,
           "every page was answered: " + report.error);
+  require(report.warnings.empty(), "a stream that reconciles raises nothing");
+}
+
+// Reads every page, then answers from a script: one PageDocument per number
+// in `documents` (a number may repeat, or name a page that was never sent),
+// the PageRaw events as given, and the trailer when there is one. The stream
+// always ends OK, the way a peer that stops early without failing does.
+class ScriptedVlmConvertService final : public vlmv1::VlmConvertService::Service {
+ public:
+  struct Script {
+    std::vector<uint32_t> documents;
+    std::vector<vlmv1::PageRaw> raws;
+    std::optional<vlmv1::ConvertComplete> trailer;
+  };
+
+  explicit ScriptedVlmConvertService(Script script) : script_(std::move(script)) {}
+
+  grpc::Status ConvertPages(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<vlmv1::ConvertPagesResponse, vlmv1::ConvertPagesRequest>*
+          stream) override {
+    vlmv1::ConvertPagesRequest request;
+    while (stream->Read(&request)) {
+    }
+    for (const uint32_t page_no : script_.documents) {
+      vlmv1::ConvertPagesResponse event;
+      auto* page = event.mutable_page_document();
+      page->set_page_no(page_no);
+      auto* text = page->mutable_document()->add_texts()->mutable_text();
+      text->mutable_base()->set_self_ref("#/texts/0");
+      text->mutable_base()->set_text("page-" + std::to_string(page_no));
+      (*page->mutable_document()->mutable_pages())[page_no].set_page_no(page_no);
+      stream->Write(event);
+    }
+    for (const vlmv1::PageRaw& raw : script_.raws) {
+      vlmv1::ConvertPagesResponse event;
+      *event.mutable_page_raw() = raw;
+      stream->Write(event);
+    }
+    if (script_.trailer.has_value()) {
+      vlmv1::ConvertPagesResponse done;
+      *done.mutable_complete() = *script_.trailer;
+      stream->Write(done);
+    }
+    return grpc::Status::OK;
+  }
+
+ private:
+  const Script script_;
+};
+
+vlmv1::ConvertComplete trailer_of(uint32_t started, uint32_t ok, uint32_t failed) {
+  vlmv1::ConvertComplete complete;
+  complete.set_pages_started(started);
+  complete.set_pages_ok(ok);
+  complete.set_pages_failed(failed);
+  return complete;
+}
+
+vlmv1::PageRaw raw_of(uint32_t page_no, const std::string& text, const std::string& error) {
+  vlmv1::PageRaw raw;
+  raw.set_page_no(page_no);
+  raw.set_text(text);
+  raw.set_error(error);
+  return raw;
+}
+
+// A multi-page TIFF of `count` small pages.
+std::shared_ptr<const std::string> pages_tiff(int count) {
+  std::vector<cv::Mat> pages;
+  for (int index = 0; index < count; ++index) {
+    pages.emplace_back(16, 12, CV_8UC3, cv::Scalar(index + 1, 2, 3));
+  }
+  std::vector<unsigned char> tiff;
+  require(cv::imencodemulti(".tiff", pages, tiff), "encode the multi-page fixture");
+  return std::make_shared<const std::string>(reinterpret_cast<const char*>(tiff.data()),
+                                             tiff.size());
+}
+
+struct ScriptedConvert {
+  grparse::VlmConvertReport report;
+  docv1::Document document;
+};
+
+// Sends `pages` pages to a peer that answers from `script`.
+ScriptedConvert convert_against(ScriptedVlmConvertService::Script script, int pages,
+                                bool abort_on_error = false) {
+  ScriptedVlmConvertService peer(std::move(script));
+  ServerFixture server(&peer);
+  grparse::VlmConvertOptions options;
+  options.target = server.target();
+  options.timeout = std::chrono::milliseconds(5000);
+  options.abort_on_error = abort_on_error;
+  ScriptedConvert result;
+  result.document.mutable_body()->set_self_ref("#/body");
+  result.report = grparse::convert_vlm_pages(server.channel(), options, pages_tiff(pages),
+                                             /*pdf=*/false, &result.document);
+  return result;
+}
+
+std::vector<grparse::Warning> warnings_with(const grparse::VlmConvertReport& report,
+                                            docv1::WarningCode code) {
+  std::vector<grparse::Warning> found;
+  for (const grparse::Warning& warning : report.warnings) {
+    if (warning.code == code) found.push_back(warning);
+  }
+  return found;
+}
+
+// Three pages go out, the peer answers one and closes the stream OK without
+// ConvertComplete. gRPC calls that stream OK; the leg must not.
+void verify_a_stream_without_its_trailer_is_not_a_finished_convert() {
+  const ScriptedConvert convert =
+      convert_against({.documents = {1}, .raws = {}, .trailer = std::nullopt}, 3);
+  const grparse::VlmConvertReport& report = convert.report;
+  require(report.pages_sent == 3 && report.pages_ok == 1,
+          "three pages went out and one came back: " + report.error);
+  require(!report.success && report.code == grpc::StatusCode::INTERNAL &&
+              report.error.contains("ConvertComplete"),
+          "a stream that ends without its trailer fails the leg: success=" +
+              std::to_string(report.success) + " error='" + report.error + "'");
+}
+
+// The peer finishes with its trailer but answered one page of three: the
+// document stands, and each page with no answer is named by a typed warning
+// and in the per-page outcomes. Under abort_on_error the same loss fails.
+void verify_sent_pages_without_an_answer_are_reported_by_page() {
+  const ScriptedVlmConvertService::Script script{
+      .documents = {1}, .raws = {}, .trailer = trailer_of(3, 1, 0)};
+  const ScriptedConvert convert = convert_against(script, 3);
+  const grparse::VlmConvertReport& report = convert.report;
+  require(report.success && report.pages_sent == 3 && report.pages_ok == 1,
+          "the answered page still converts: " + report.error);
+  const auto unanswered = warnings_with(report, docv1::WARNING_CODE_PAGE_UNANSWERED);
+  require(unanswered.size() == 2 && unanswered[0].page_no == 2 && unanswered[1].page_no == 3,
+          "pages 2 and 3 are reported unanswered, by page: " +
+              std::to_string(unanswered.size()) + " of " +
+              std::to_string(report.warnings.size()) + " warnings");
+  require(report.warnings.size() == 2, "the trailer's counts match, so nothing else is raised");
+  require(report.pages.size() == 3 && report.pages[0].page_no == 1 &&
+              report.pages[0].status == grparse::VlmPageStatus::kOk &&
+              report.pages[1].page_no == 2 &&
+              report.pages[1].status == grparse::VlmPageStatus::kUnanswered &&
+              report.pages[2].page_no == 3 &&
+              report.pages[2].status == grparse::VlmPageStatus::kUnanswered,
+          "every sent page has an outcome");
+
+  const ScriptedConvert aborted = convert_against(script, 3, /*abort_on_error=*/true);
+  require(!aborted.report.success && aborted.report.code == grpc::StatusCode::INTERNAL &&
+              aborted.report.error.contains("page 2"),
+          "abort_on_error makes an unanswered page the leg's failure: " + aborted.report.error);
+}
+
+// Both pages arrive, but the trailer claims five page documents.
+void verify_trailer_counts_are_reconciled_with_what_arrived() {
+  const ScriptedConvert convert =
+      convert_against({.documents = {1, 2}, .raws = {}, .trailer = trailer_of(2, 5, 0)}, 2);
+  const grparse::VlmConvertReport& report = convert.report;
+  require(report.success && report.pages_ok == 2, "both pages convert: " + report.error);
+  require(report.warnings.size() == 1 &&
+              report.warnings[0].code == docv1::WARNING_CODE_COLLECTOR_COUNT_MISMATCH &&
+              !report.warnings[0].page_no.has_value(),
+          "a trailer that disagrees with the stream is a typed count mismatch: " +
+              std::to_string(report.warnings.size()) + " warnings");
+
+  const ScriptedConvert started = convert_against(
+      {.documents = {1, 2}, .raws = {}, .trailer = trailer_of(1, 2, 0)}, 2);
+  require(started.report.success &&
+              warnings_with(started.report, docv1::WARNING_CODE_COLLECTOR_COUNT_MISMATCH)
+                      .size() == 1,
+          "a trailer that started fewer pages than were sent is a count mismatch too");
+}
+
+// A page whose model output could not be mapped arrives as PageRaw.text. The
+// text is the model's work for that page: it stays in the page's outcome and
+// on the Document, and the warning says by code that the page was unmapped.
+// A PageRaw with only an error is a failed model call: nothing to keep.
+void verify_raw_page_text_is_kept_and_typed() {
+  const std::string raw_text = "<doctag><text>half a page<loc_1>";
+  const ScriptedConvert convert = convert_against(
+      {.documents = {1},
+       .raws = {raw_of(2, raw_text, "unbalanced doctags"), raw_of(3, "", "endpoint HTTP 503")},
+       .trailer = trailer_of(3, 1, 2)},
+      3);
+  const grparse::VlmConvertReport& report = convert.report;
+  require(report.success && report.pages_ok == 1 && report.pages_failed == 2,
+          "one page converts beside two failures: " + report.error);
+  require(report.pages.size() == 3 &&
+              report.pages[1].status == grparse::VlmPageStatus::kFailed &&
+              report.pages[1].raw_text == raw_text &&
+              report.pages[1].error == "unbalanced doctags" &&
+              report.pages[2].status == grparse::VlmPageStatus::kFailed &&
+              report.pages[2].raw_text.empty() && report.pages[2].error == "endpoint HTTP 503",
+          "the failed pages' outcomes keep the raw text and the peer's reason");
+  const auto unmapped = warnings_with(report, docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED);
+  require(unmapped.size() == 1 && unmapped[0].page_no == 2 &&
+              unmapped[0].message == "vlm convert: page 2 raw: unbalanced doctags",
+          "the unmapped page is reported by code and page");
+  require(report.warnings.size() == 2 && report.warnings[1].page_no == 3 &&
+              report.warnings[1].message == "vlm convert: page 3 raw: endpoint HTTP 503",
+          "the failed call keeps the peer's words and its page");
+  require(report.warnings[1].code == docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED,
+          "the failed call is typed as a failed model call, not left to its words: " +
+              docv1::WarningCode_Name(report.warnings[1].code));
+  require(convert.document.generation_traces_size() == 1 &&
+              convert.document.generation_traces(0).page_no() == 2 &&
+              convert.document.generation_traces(0).text() == raw_text &&
+              convert.document.generation_traces(0).source().collector() == "vlm-convert",
+          "the model's raw output for the unmapped page reaches the Document: " +
+              std::to_string(convert.document.generation_traces_size()) + " traces");
+}
+
+// Each sent page is answered once. A second answer would merge the page
+// twice and an answer for a page that never went out belongs to no page of
+// this document, so either ends the leg.
+void verify_an_answer_for_no_sent_page_is_refused() {
+  const ScriptedConvert twice = convert_against(
+      {.documents = {1, 1}, .raws = {}, .trailer = trailer_of(2, 2, 0)}, 2);
+  require(!twice.report.success && twice.report.code == grpc::StatusCode::INTERNAL &&
+              twice.report.error.contains("page 1 was answered twice"),
+          "a second answer for one page is refused: " + twice.report.error);
+
+  const ScriptedConvert stray = convert_against(
+      {.documents = {1, 7}, .raws = {}, .trailer = trailer_of(2, 2, 0)}, 2);
+  require(!stray.report.success && stray.report.code == grpc::StatusCode::INTERNAL &&
+              stray.report.error.contains("page 7 was not sent"),
+          "an answer for a page that was not sent is refused: " + stray.report.error);
 }
 
 // A render stuck on the PDF backend ends with the request: the page source
@@ -804,6 +1102,158 @@ void verify_endpoints_lazy_channel() {
 
 }  // namespace
 
+// Granite Docling v2 on the wire (#513): the typed preset at field 77
+// reaches grpc-vlm-convert as the model repository with the doclang
+// response format, and a DocLang task list as docling's page prompt.
+void verify_granite_v2_and_doclang_tasks_reach_the_peer() {
+  cv::Mat image(16, 12, CV_8UC3, cv::Scalar(1, 2, 3));
+  std::vector<unsigned char> png;
+  require(cv::imencode(".png", image, png, grparse::kPngEncodeParams), "encode fixture");
+  const auto bytes = std::make_shared<const std::string>(
+      reinterpret_cast<const char*>(png.data()), png.size());
+  const auto seen_for = [&](const parsev1::ConvertDocumentOptions& convert) {
+    require(grparse::validate_options(convert, "ConvertSource").ok(), "the request is valid");
+    FakeVlmConvertService peer;
+    ServerFixture server(&peer);
+    grparse::VlmConvertOptions options;
+    grparse::apply_vlm_convert_options(convert, &options);
+    options.target = server.target();
+    options.timeout = std::chrono::milliseconds(5000);
+    docv1::Document document;
+    document.mutable_body()->set_self_ref("#/body");
+    const auto report =
+        grparse::convert_vlm_pages(server.channel(), options, bytes, /*pdf=*/false, &document);
+    require(report.success, "the page converts: " + report.error);
+    // The options frame as the peer parsed it off the wire.
+    return peer.seen().options;
+  };
+
+  parsev1::ConvertDocumentOptions full_page;
+  full_page.set_vlm_pipeline_preset_enum(parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B);
+  const vlmv1::ConvertOptions full = seen_for(full_page);
+  require(full.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_2B &&
+              full.preset_raw() == "ibm-granite/granite-docling-v2-2b" &&
+              full.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG &&
+              full.response_format_raw() == "doclang" && full.prompt() == "<doclang>" &&
+              !full.has_doclang(),
+          "preset 30 reaches the peer as its preset, repo, doclang, full page: " +
+              full.preset_raw() + " / " + full.prompt());
+
+  parsev1::ConvertDocumentOptions small;
+  small.set_vlm_pipeline_preset_enum(parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M);
+  const vlmv1::ConvertOptions small_seen = seen_for(small);
+  require(small_seen.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_500M &&
+              small_seen.preset_raw() == "ibm-granite/granite-docling-v2-500m" &&
+              small_seen.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG,
+          "preset 29 reaches the peer as its preset and repo");
+
+  parsev1::ConvertDocumentOptions tasks = small;
+  auto* cfg = tasks.mutable_vlm_pipeline_custom_config();
+  cfg->mutable_engine_options()->set_engine_type(parsev1::VLM_ENGINE_TYPE_API_OPENAI);
+  cfg->mutable_model_spec()->set_name("Granite-Docling-v2-500M");
+  cfg->mutable_model_spec()->set_default_repo_id("ibm-granite/granite-docling-v2-500m");
+  cfg->mutable_model_spec()->set_response_format(parsev1::RESPONSE_FORMAT_DOCLANG);
+  auto* selection = cfg->mutable_doclang()->mutable_doclang_tasks();
+  selection->add_values(parsev1::DOCLANG_TASK_TABLE);
+  selection->add_values(parsev1::DOCLANG_TASK_OCR);
+  selection->add_values(parsev1::DOCLANG_TASK_TABLE);
+  const vlmv1::ConvertOptions with_tasks = seen_for(tasks);
+  require(with_tasks.prompt() == "<doclang> [<table>, <ocr>]" &&
+              with_tasks.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_500M &&
+              with_tasks.preset_raw() == "ibm-granite/granite-docling-v2-500m" &&
+              with_tasks.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG &&
+              with_tasks.has_doclang() && with_tasks.doclang().has_doclang_tasks() &&
+              with_tasks.doclang().doclang_tasks().values_size() == 2 &&
+              with_tasks.doclang().doclang_tasks().values(0) == vlmv1::DOC_LANG_TASK_TABLE &&
+              with_tasks.doclang().doclang_tasks().values(1) == vlmv1::DOC_LANG_TASK_OCR,
+          "the typed task list and page prompt reach the peer: " + with_tasks.prompt());
+
+  // Omitted doclang_tasks on a present DocLangOptions reaches the peer as None (full page).
+  parsev1::ConvertDocumentOptions omitted_tasks = tasks;
+  omitted_tasks.mutable_vlm_pipeline_custom_config()->mutable_doclang()->clear_doclang_tasks();
+  const vlmv1::ConvertOptions seen_omitted = seen_for(omitted_tasks);
+  require(seen_omitted.has_doclang() && !seen_omitted.doclang().has_doclang_tasks() &&
+              seen_omitted.prompt() == "<doclang>",
+          "omitted tasks reach the peer as full-page (None), not an empty list");
+
+  // An empty task list never reaches the peer.
+  parsev1::ConvertDocumentOptions empty = tasks;
+  empty.mutable_vlm_pipeline_custom_config()->mutable_doclang()->mutable_doclang_tasks()
+      ->Clear();
+  const auto refused = grparse::validate_options(empty, "ConvertSource");
+  require(refused.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              refused.error_message().contains("doclang_tasks"),
+          "an empty task list is refused before the dial: " + refused.error_message());
+}
+
+// A peer page document whose TableCell has an inverted range (docling-core
+// #887) is not merged: the page fails, typed, and the other page stands.
+class InvalidTableVlmConvertService final : public vlmv1::VlmConvertService::Service {
+ public:
+  grpc::Status ConvertPages(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<vlmv1::ConvertPagesResponse, vlmv1::ConvertPagesRequest>*
+          stream) override {
+    vlmv1::ConvertPagesRequest request;
+    while (stream->Read(&request)) {
+    }
+    for (const uint32_t page_no : {1u, 2u}) {
+      vlmv1::ConvertPagesResponse event;
+      auto* page = event.mutable_page_document();
+      page->set_page_no(page_no);
+      auto* table = page->mutable_document()->add_tables();
+      table->set_self_ref("#/tables/0");
+      auto* cell = table->mutable_data()->add_table_cells();
+      cell->set_text("cell-" + std::to_string(page_no));
+      cell->set_start_row_offset_idx(page_no == 2 ? 3 : 0);
+      cell->set_end_row_offset_idx(1);
+      cell->set_start_col_offset_idx(0);
+      cell->set_end_col_offset_idx(1);
+      (*page->mutable_document()->mutable_pages())[page_no].set_page_no(page_no);
+      stream->Write(event);
+    }
+    vlmv1::ConvertPagesResponse done;
+    // The peer counts both pages ok; this side refuses one.
+    done.mutable_complete()->set_pages_started(2);
+    done.mutable_complete()->set_pages_ok(2);
+    stream->Write(done);
+    return grpc::Status::OK;
+  }
+};
+
+void verify_a_page_with_an_invalid_table_cell_fails_that_page() {
+  for (const bool abort_on_error : {false, true}) {
+    InvalidTableVlmConvertService peer;
+    ServerFixture server(&peer);
+    grparse::VlmConvertOptions options;
+    options.target = server.target();
+    options.timeout = std::chrono::milliseconds(5000);
+    options.abort_on_error = abort_on_error;
+    docv1::Document document;
+    document.mutable_body()->set_self_ref("#/body");
+    const auto report = grparse::convert_vlm_pages(server.channel(), options, pages_tiff(2),
+                                                   /*pdf=*/false, &document);
+    if (abort_on_error) {
+      require(!report.success && report.error.contains("invalid TableCell"),
+              "abort_on_error fails the leg on the refused page: " + report.error);
+      continue;
+    }
+    require(report.success && report.pages_ok == 1 && report.pages_failed == 1,
+            "page 1 converts and page 2 fails: " + report.error);
+    require(document.tables_size() == 1 &&
+                document.tables(0).data().table_cells(0).text() == "cell-1",
+            "only the valid page's table merges");
+    require(report.pages.size() == 2 && report.pages[1].status == grparse::VlmPageStatus::kFailed &&
+                report.pages[1].error.contains("end_row_offset_idx (1) must be >= "
+                                               "start_row_offset_idx (3)"),
+            "page 2's outcome names the rule");
+    const auto unmapped = warnings_with(report, docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED);
+    require(unmapped.size() == 1 && unmapped[0].page_no == 2, "one typed warning on page 2");
+    require(warnings_with(report, docv1::WARNING_CODE_COLLECTOR_COUNT_MISMATCH).empty(),
+            "the refused page is reconciled with the peer's ok count");
+  }
+}
+
 int main() {
   return grparse_test::run_test_main("vlm-convert-test", "all checks passed", {
       verify_apply_maps_granite_docling_and_raw_api_url,
@@ -819,8 +1269,15 @@ int main() {
       verify_cancel_and_deadline_stop_before_rendering,
       verify_cancel_after_upload_ends_the_read,
       verify_answers_are_read_while_pages_go_out,
+      verify_a_stream_without_its_trailer_is_not_a_finished_convert,
+      verify_sent_pages_without_an_answer_are_reported_by_page,
+      verify_trailer_counts_are_reconciled_with_what_arrived,
+      verify_raw_page_text_is_kept_and_typed,
+      verify_an_answer_for_no_sent_page_is_refused,
       verify_cancel_reaches_a_stalled_render,
       verify_cancel_reaches_a_hung_open,
       verify_endpoints_lazy_channel,
+      verify_granite_v2_and_doclang_tasks_reach_the_peer,
+      verify_a_page_with_an_invalid_table_cell_fails_that_page,
   });
 }

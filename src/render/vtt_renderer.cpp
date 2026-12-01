@@ -113,16 +113,25 @@ class VttRenderer : RendererBase {
   }
 
   void walk(const docv1::GroupItem& group) {
-    for (const auto& child : group.children()) {
-      const ArenaRef ref = parse_ref(child.ref());
-      if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
-        if (consume(child.ref())) walk(document_.groups(ref.index));
-        continue;
-      }
-      if (ref.kind != ArenaRef::kText || ref.index >= document_.texts_size()) continue;
-      if (!consume(child.ref())) continue;
-      handle_text(document_.texts(ref.index));
+    for (const auto& child : group.children()) walk_ref(child.ref());
+  }
+
+  void walk_ref(const std::string& raw) {
+    const ArenaRef ref = parse_ref(raw);
+    if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
+      if (consume(raw)) walk(document_.groups(ref.index));
+      return;
     }
+    if (ref.kind == ArenaRef::kTrack && ref.index < document_.tracks_size()) {
+      const auto& track = document_.tracks(ref.index);
+      if (!excluded_layer(track.content_layer()) && consume(raw)) {
+        for (const auto& child : track.children()) walk_ref(child.ref());
+      }
+      return;
+    }
+    if (ref.kind != ArenaRef::kText || ref.index >= document_.texts_size()) return;
+    if (!consume(raw)) return;
+    handle_text(document_.texts(ref.index));
   }
 
   // The item's first track source. Our wire also stamps CollectorSource

@@ -21,9 +21,10 @@
 #include <grpcpp/alarm.h>
 
 #include "chunking/chunker.h"
+#include "conversion_outputs.h"
 #include "grparse/collector_coordinator.h"
-#include "grparse/document_render.h"
 #include "grparse/prometheus_metrics.h"
+#include "grparse/service_health.h"
 #include "grparse/service_version.h"
 #include "parse_support.h"
 #include "source_parse.h"
@@ -76,54 +77,6 @@ void record_rpc_completion(const SourceParse& parsed, const grpc::Status& status
   record_document_completion(parsed.doctype, completion, elapsed_ns);
 }
 
-// The document's plain text export: its text items in arena order, which is
-// each collector's emission order.
-std::string document_plain_text(const pipestream::document::v1::Document& document) {
-  std::string text;
-  for (const auto& item : document.texts()) {
-    const pipestream::document::v1::TextItemBase* base = nullptr;
-    switch (item.item_case()) {
-      case pipestream::document::v1::BaseTextItem::kTitle: base = &item.title().base(); break;
-      case pipestream::document::v1::BaseTextItem::kSectionHeader:
-        base = &item.section_header().base();
-        break;
-      case pipestream::document::v1::BaseTextItem::kListItem:
-        base = &item.list_item().base();
-        break;
-      case pipestream::document::v1::BaseTextItem::kFormula: base = &item.formula().base(); break;
-      case pipestream::document::v1::BaseTextItem::kText: base = &item.text().base(); break;
-      case pipestream::document::v1::BaseTextItem::kCode:
-        // CodeItem carries its fields inline instead of a nested base.
-        if (!text.empty()) text.push_back('\n');
-        text.append(item.code().text());
-        break;
-      case pipestream::document::v1::BaseTextItem::kFieldHeading:
-        base = &item.field_heading().base();
-        break;
-      case pipestream::document::v1::BaseTextItem::kFieldValue:
-        base = &item.field_value().base();
-        break;
-      case pipestream::document::v1::BaseTextItem::ITEM_NOT_SET: break;
-    }
-    if (base == nullptr) continue;
-    if (!text.empty()) text.push_back('\n');
-    text.append(base->text());
-  }
-  return text;
-}
-
-// True when the response must carry this output format. An empty to_formats
-// keeps the historical default of the plain-text export alone; every other
-// format is opt-in by explicit request.
-bool requested(const pipestream::parse::v1::ConvertDocumentOptions& options,
-               pipestream::parse::v1::OutputFormat format) {
-  if (options.to_formats().empty()) {
-    return format == pipestream::parse::v1::OUTPUT_FORMAT_TEXT;
-  }
-  return std::ranges::find(options.to_formats(), format) !=
-         options.to_formats().end();
-}
-
 // The collector failures of a parse, as the error list every conversion
 // surface reports them under.
 void report_failures(const std::vector<CollectorFailureInfo>& failures,
@@ -134,88 +87,6 @@ void report_failures(const std::vector<CollectorFailureInfo>& failures,
     error->set_module_name(std::string("collector:") + collector_name(failure.id));
     error->set_error_message(failure.error);
     error->set_category(failure_category_for(failure.code));
-  }
-}
-
-// Renders every output format the options asked for onto the response.
-void render_exports(const pipestream::parse::v1::ConvertDocumentOptions& options,
-                    const pipestream::document::v1::Document& document,
-                    pipestream::parse::v1::DocumentExports* exports) {
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_TEXT)) {
-    exports->set_text(document_plain_text(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_MARKDOWN)) {
-    MarkdownOptions markdown;
-    if (options.has_md_page_break_placeholder()) {
-      markdown.page_break_placeholder = options.md_page_break_placeholder();
-    }
-    markdown.compact_tables = options.md_compact_tables();
-    if (options.has_caption_placement()) {
-      switch (options.caption_placement()) {
-        case pipestream::parse::v1::CAPTION_PLACEMENT_LAYOUT:
-          markdown.caption_placement = MarkdownOptions::CaptionPlacement::kLayout;
-          break;
-        case pipestream::parse::v1::CAPTION_PLACEMENT_STANDARD:
-          markdown.caption_placement = MarkdownOptions::CaptionPlacement::kStandard;
-          break;
-        default:
-          throw std::invalid_argument("caption_placement is unspecified or unknown");
-      }
-    }
-    if (options.has_image_export_mode()) {
-      switch (options.image_export_mode()) {
-        case pipestream::parse::v1::IMAGE_REF_MODE_EMBEDDED:
-          markdown.image_export_mode = MarkdownOptions::ImageExportMode::kEmbedded;
-          break;
-        case pipestream::parse::v1::IMAGE_REF_MODE_REFERENCED:
-          markdown.image_export_mode = MarkdownOptions::ImageExportMode::kReferenced;
-          break;
-        case pipestream::parse::v1::IMAGE_REF_MODE_PLACEHOLDER:
-        case pipestream::parse::v1::IMAGE_REF_MODE_UNSPECIFIED:
-        default:
-          markdown.image_export_mode = MarkdownOptions::ImageExportMode::kPlaceholder;
-          break;
-      }
-    }
-    if (options.has_formatting_fallback_mode() &&
-        options.formatting_fallback_mode() ==
-            pipestream::parse::v1::FORMATTING_FALLBACK_MODE_HTML) {
-      markdown.html_formatting_fallback = true;
-    }
-    exports->set_md(render_markdown(document, markdown));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_HTML)) {
-    exports->set_html(render_html(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_JSON)) {
-    exports->set_json(render_json(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_CANONICAL_JSON)) {
-    exports->set_canonical_json(render_canonical_json(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_GDOCS_JSON)) {
-    exports->set_gdocs_json(render_gdocs_json(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_DOCTAGS)) {
-    exports->set_doctags(render_doctags(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_DOCLANG)) {
-    exports->set_doclang(render_doclang(document, doclang_options(options)));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_VTT)) {
-    exports->set_vtt(render_vtt(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_HTML_SPLIT_PAGE)) {
-    exports->set_html_split_page(render_html_split_page(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_YAML)) {
-    exports->set_yaml(render_yaml(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_LATEX)) {
-    exports->set_latex(render_latex(document));
-  }
-  if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_DCLX)) {
-    exports->set_dclx(render_dclx(document, doclang_options(options)));
   }
 }
 
@@ -275,7 +146,9 @@ uint64_t chunk_charge(
 }
 
 // Everything a chunk response carries beside the chunks: the converted
-// document or the collector failures, the chunker's options, and the time.
+// document or the collector failures, the notices for convert options that
+// were not applied (taken out of `parsed`), the chunker's options, and the
+// time.
 template <typename ChunkRequest>
 void describe_chunks(const ChunkRequest& chunk_request,
                      std::chrono::steady_clock::time_point started, SourceParse* parsed,
@@ -286,8 +159,9 @@ void describe_chunks(const ChunkRequest& chunk_request,
   } else if (!parsed->result.failures.empty()) {
     attach_failures(parsed->result.failures, response);
   }
-  chunking::fill_chunking_info(chunk_request.chunking_options(),
-                               response->mutable_chunking_info());
+  response->mutable_option_notices()->Swap(&parsed->option_notices);
+  chunking::fill_chunker_settings(chunk_request.chunking_options(),
+                                  response->mutable_chunker_settings());
   response->set_processing_time(
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
 }
@@ -447,7 +321,16 @@ class ParseWriteReactor final : public grpc::ServerWriteReactor<Message> {
     }
     const auto& message = messages_[next_];
     ++next_;
-    this->StartWrite(&message);
+    // StartWrite serializes the message before it queues the write, so the
+    // one thing it can throw (no memory for the buffer) comes before any
+    // write is outstanding. The call is finished with that failure rather
+    // than left open: nothing else would ever finish it.
+    try {
+      this->StartWrite(&message);
+    } catch (...) {
+      messages_.clear();
+      this->Finish(status_from_exception(std::current_exception()));
+    }
   }
 
   Messages messages_;
@@ -486,6 +369,12 @@ int task_rank(pipestream::parse::v1::TaskStatus status) {
 // its own lock, so unwatch in OnDone returning means no listener is
 // running into this reactor or ever will again. Finish runs from the
 // constructor or a reaction only, never from the listener.
+//
+// The watcher's place under GRPARSE_MAX_WATCHERS is returned before Finish
+// on every path, so a client that has seen its watch end can open the next:
+// the registry drops it with the terminal status, and a watch that ends
+// early leaves the registry first. Only a cancel the client itself made is
+// known to the client before the server, and so before the place is back.
 template <typename Response>
 class TaskWatchReactor final : public grpc::ServerWriteReactor<Response> {
  public:
@@ -507,6 +396,7 @@ class TaskWatchReactor final : public grpc::ServerWriteReactor<Response> {
   }
 
   void OnWriteDone(bool ok) override {
+    if (!ok) leave();
     std::lock_guard<std::mutex> lock(mutex_);
     write_in_flight_ = false;
     if (!pending_.empty()) pending_.pop_front();
@@ -518,16 +408,25 @@ class TaskWatchReactor final : public grpc::ServerWriteReactor<Response> {
   }
 
   void OnCancel() override {
+    leave();
     std::lock_guard<std::mutex> lock(mutex_);
     finish_locked(grpc::Status(grpc::StatusCode::CANCELLED, "watch cancelled"));
   }
 
   void OnDone() override {
-    if (tasks_ != nullptr) tasks_->unwatch(token_);
+    // Nearly always a no-op by now. What it still buys is the wait: once it
+    // returns no listener is running into the reactor being deleted.
+    leave();
     delete this;
   }
 
  private:
+  // Ends the subscription, if the task's end has not already. Never called
+  // under mutex_: the listener takes that under the registry's lock.
+  void leave() {
+    if (tasks_ != nullptr) tasks_->unwatch(token_);
+  }
+
   void queue_locked(const TaskRegistry::Status& status) {
     const int rank = task_rank(status.task_status());
     if (rank <= last_rank_ || finished_) return;
@@ -575,6 +474,12 @@ class TaskWatchReactor final : public grpc::ServerWriteReactor<Response> {
 // (a registry listener and a callback alarm). Finish runs once, under the
 // reactor's lock; OnDone first detaches the alarm and unwatches, which
 // waits out a listener or an alarm callback already running.
+//
+// The poll's place under GRPARSE_MAX_WATCHERS is returned before Finish on
+// every path, so a client that has its answer can poll again at once: the
+// registry drops the subscription with the terminal status, a task that had
+// already finished never took one, and a wait that ran out or was cancelled
+// unwatches before it answers.
 class TaskPollReactor final : public grpc::ServerUnaryReactor {
  public:
   TaskPollReactor(TaskRegistry& tasks, const std::string& task_id,
@@ -597,10 +502,13 @@ class TaskPollReactor final : public grpc::ServerUnaryReactor {
     timer_->reactor = this;
     timer_->fallback = subscribed->current;
     alarm_.Set(std::chrono::system_clock::now() + wait,
-               [timer = timer_, tasks = tasks_, task_id](bool fired) {
+               [timer = timer_, tasks = tasks_, token = token_, task_id](bool fired) {
                  if (!fired) return;
-                 // Read before the timer's lock: the registry's lock is
-                 // never taken under it.
+                 // Unwatched and read before the timer's lock: the
+                 // registry's lock is never taken under it. From here the
+                 // listener cannot answer, so the status read next is the
+                 // one this poll answers with unless it already did.
+                 tasks->unwatch(token);
                  const auto status = tasks->status(task_id);
                  std::lock_guard<std::mutex> lock(timer->mutex);
                  if (timer->reactor == nullptr) return;
@@ -609,6 +517,8 @@ class TaskPollReactor final : public grpc::ServerUnaryReactor {
   }
 
   void OnCancel() override {
+    // Before mutex_, which the listener takes under the registry's lock.
+    if (tasks_ != nullptr) tasks_->unwatch(token_);
     std::lock_guard<std::mutex> lock(mutex_);
     if (answered_) return;
     answered_ = true;
@@ -771,8 +681,11 @@ DocumentParserService::submit_task(grpc::CallbackServerContext* context,
   const bool queued = executor_.submit(
       [this, task_id, work = std::move(work), request_charge,
        call = ParseCall(tasks_->stop_flag(), std::move(passwords))] {
-        tasks_->start(task_id);
+        // Inside the try on purpose: start() tells the task's watchers, and
+        // a throw from there must end the task as failed, not leave it
+        // pending for ever with only the executor's escape counter to say so.
         try {
+          tasks_->start(task_id);
           work(call, task_id);
         } catch (...) {
           tasks_->fail(task_id, status_from_exception(std::current_exception()),
@@ -1045,8 +958,9 @@ grpc::Status refuse_oversized_response(const google::protobuf::MessageLite& resp
       surface + ": the response is " + std::to_string(bytes) + " bytes, over the " +
           std::to_string(cap) +
           " byte unary response limit (GRPARSE_MAX_RESPONSE_BYTES); convert this document "
-          "over StreamProcessDocument, which delivers the same conversion as a sequence of "
-          "messages, or request fewer to_formats");
+          "over StreamProcessDocument, which delivers the document page by page and names "
+          "on its complete event the steps it does not run (DocumentComplete.omitted_steps), "
+          "or request fewer to_formats");
 }
 
 grpc::Status DocumentParserService::convert_source(
@@ -1065,51 +979,29 @@ grpc::Status DocumentParserService::convert_source(
   auto* document = document_response->mutable_doc();
   *document = std::move(result.document);
   report_failures(result.failures, converted->mutable_errors());
-  if (parsed->confidence.has_value()) *converted->mutable_confidence() = *parsed->confidence;
-  converted->mutable_structure_findings()->Swap(&parsed->structure_findings);
-  *converted->mutable_text_offsets() = chunking::offset_rows(parsed->offsets);
-  // Every requested output format renders from the same merged document;
-  // TEXT keeps its arena-order line export, the rest fold the body tree.
-  const auto& options = request.options();
-  render_exports(options, *document, document_response->mutable_exports());
-  const bool wants_chunks =
-      std::ranges::find(options.to_formats(),
-                        pipestream::parse::v1::OUTPUT_FORMAT_CHUNKS) !=
-      options.to_formats().end();
-  if (wants_chunks) {
-    std::vector<pipestream::parse::v1::Chunk> chunks;
-    if (options.chunking_options_case() ==
-        pipestream::parse::v1::ConvertDocumentOptions::kHybridChunking) {
-      const grpc::Status chunked = chunking::chunk_hybrid(
-          *document, parsed->offsets, options.hybrid_chunking(), parsed->filename.string(),
-          &chunks);
-      if (!chunked.ok()) return chunked;
-    } else {
-      // hierarchical_chunking, chunking_preset, or CHUNKS with no config:
-      // hierarchical defaults (validate_options admits no other preset).
-      pipestream::parse::v1::HierarchicalChunkerOptions hierarchical;
-      if (options.chunking_options_case() ==
-          pipestream::parse::v1::ConvertDocumentOptions::kHierarchicalChunking) {
-        hierarchical = options.hierarchical_chunking();
-      }
-      const chunking::ChunkOptions chunk_opts = chunking::chunk_options_from(hierarchical);
-      chunks = chunking::chunk_hierarchical(*document, parsed->offsets, chunk_opts,
-                                            parsed->filename.string());
-    }
-    for (auto& chunk : chunks) {
-      *converted->add_chunks() = std::move(chunk);
-    }
+  // The same function fills StreamDocument's source_outputs, so the two
+  // surfaces answer a request with the same conversion.
+  if (grpc::Status outputs =
+          fill_conversion_outputs(request.options(), *document, parsed,
+                                  document_response->mutable_exports(), converted);
+      !outputs.ok()) {
+    return outputs;
   }
+  // The conversion's own status is settled before the target runs: the
+  // bundle a target delivers carries the response's status and errors as
+  // they stand here, so whoever reads the bucket sees a partial conversion
+  // as one.
+  converted->set_status(result.failures.empty()
+                            ? pipestream::parse::v1::CONVERSION_STATUS_SUCCESS
+                            : pipestream::parse::v1::CONVERSION_STATUS_PARTIAL_SUCCESS);
   // The target delivers the same conversion somewhere else; the response
   // body above keeps everything it already carries either way. It runs
   // here on the conversion's own worker because it compresses and uploads,
   // which is not work a gRPC event thread may be handed.
   const auto& target = request.target();
-  bool delivery_failed = false;
   if (targets::needs_delivery(target)) {
     const grpc::Status delivered =
-        targets::deliver(target, *document, document_response->exports(),
-                         converted->mutable_target_result());
+        targets::deliver(target, *converted, converted->mutable_target_result());
     if (!delivered.ok()) {
       // Delivery is additive, never a replacement: the conversion the
       // response already carries survives a store that would not take it.
@@ -1120,7 +1012,7 @@ grpc::Status DocumentParserService::convert_source(
           delivered.error_code() == grpc::StatusCode::UNIMPLEMENTED) {
         return delivered;
       }
-      delivery_failed = true;
+      converted->set_status(pipestream::parse::v1::CONVERSION_STATUS_PARTIAL_SUCCESS);
       *partial_success = true;
       auto* error = converted->add_errors();
       error->set_component_type(pipestream::parse::v1::COMPONENT_TYPE_PIPELINE);
@@ -1129,9 +1021,6 @@ grpc::Status DocumentParserService::convert_source(
       error->set_category(pipestream::parse::v1::FAILURE_CATEGORY_TARGET_UNAVAILABLE);
     }
   }
-  converted->set_status(result.failures.empty() && !delivery_failed
-                            ? pipestream::parse::v1::CONVERSION_STATUS_SUCCESS
-                            : pipestream::parse::v1::CONVERSION_STATUS_PARTIAL_SUCCESS);
   converted->set_processing_time(
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
   (*converted->mutable_timings())["total"] = converted->processing_time();
@@ -1275,7 +1164,13 @@ DocumentParserService::StreamChunks(grpc::CallbackServerContext* context,
         summary->set_chunk_count(static_cast<int32_t>(chunks.size()));
         summary->mutable_documents()->Swap(rest.mutable_documents());
         summary->set_processing_time(rest.processing_time());
-        summary->mutable_chunking_info()->swap(*rest.mutable_chunking_info());
+        if (rest.has_chunker_settings()) {
+          summary->mutable_chunker_settings()->Swap(rest.mutable_chunker_settings());
+        }
+        if (rest.has_chunk_omissions()) {
+          summary->mutable_chunk_omissions()->Swap(rest.mutable_chunk_omissions());
+        }
+        summary->mutable_option_notices()->Swap(rest.mutable_option_notices());
         return grpc::Status::OK;
       });
 }
@@ -1297,12 +1192,14 @@ grpc::Status DocumentParserService::chunk_hierarchical_source(
   if (!parse_status.ok()) return parse_status;
   const chunking::ChunkOptions options =
       chunking::chunk_options_from(chunk_request.chunking_options());
+  pipestream::parse::v1::RenderOmissions omissions;
   *chunks = chunking::chunk_hierarchical(parsed->result.document, parsed->offsets, options,
-                                         parsed->filename.string());
+                                         parsed->filename.string(), &omissions);
   const auto embedded = embedder_.embed(chunk_request.embedding_options(),
                                         [&call] { return call.cancelled(); }, chunks);
   if (!embedded.ok()) return embedded;
   describe_chunks(chunk_request, started, parsed, response);
+  if (left_something_out(omissions)) *response->mutable_chunk_omissions() = std::move(omissions);
   return grpc::Status::OK;
 }
 
@@ -1325,14 +1222,16 @@ grpc::Status DocumentParserService::chunk_hybrid_source(
       parse_chunk_source(call, chunk_request.sources(), chunk_request.convert_options(),
                          surface, parsed);
   if (!parse_status.ok()) return parse_status;
-  const grpc::Status chunk_status =
-      chunking::chunk_hybrid(parsed->result.document, parsed->offsets,
-                             chunk_request.chunking_options(), parsed->filename.string(), chunks);
+  pipestream::parse::v1::RenderOmissions omissions;
+  const grpc::Status chunk_status = chunking::chunk_hybrid(
+      parsed->result.document, parsed->offsets, chunk_request.chunking_options(),
+      parsed->filename.string(), chunks, &omissions);
   if (!chunk_status.ok()) return chunk_status;
   const auto embedded = embedder_.embed(chunk_request.embedding_options(),
                                         [&call] { return call.cancelled(); }, chunks);
   if (!embedded.ok()) return embedded;
   describe_chunks(chunk_request, started, parsed, response);
+  if (left_something_out(omissions)) *response->mutable_chunk_omissions() = std::move(omissions);
   return grpc::Status::OK;
 }
 
@@ -1351,7 +1250,13 @@ grpc::Status DocumentParserService::parse_chunk_source(
 grpc::ServerUnaryReactor* DocumentParserService::Health(
     grpc::CallbackServerContext* context, const pipestream::parse::v1::HealthRequest*,
     pipestream::parse::v1::HealthResponse* response) {
-  response->set_status("ready");
+  if (health_ != nullptr) {
+    health_->describe(response);
+  } else {
+    // Nobody told this service what it was started with (set_health).
+    response->set_state(pipestream::parse::v1::SERVING_STATE_NOT_SERVING);
+    response->set_status(serving_status_text(pipestream::parse::v1::SERVING_STATE_NOT_SERVING));
+  }
   response->set_version(std::string(kServiceVersion));
   return finish_inline(context, grpc::Status::OK);
 }

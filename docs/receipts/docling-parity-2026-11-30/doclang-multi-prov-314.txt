@@ -1,0 +1,23 @@
+Receipt: DocLang export preserves multi-provenance input Document (#314)
+Date: 2026-11-30T20:07:38-05:00
+Host: krick (Linux x86_64)
+Repo: ai-pipestream/gRParse
+Base commit: 7afbae8612ec58bf5232a6ee16fddb61e1fdf119
+Upstream reference: docling-core 4b029a5f2b3ad8778e681bd30d45e33702da0008 (#832)
+
+=== Verification summary ===
+- render_doclang (src/render/doclang_renderer.cpp) takes `const Document&` and does not
+  split items or copy provenance entries across fragments.
+- tests/doclang_renderer_test.cpp (verify_multi_provenance_text_leaves_document_unchanged):
+  builds a protobuf Document whose TextItem carries two ProvenanceItem entries (pages 1 and 2),
+  snapshots serialized protobuf bytes, runs render_doclang with add_page_breaks false and true,
+  verifies the item renders once without splitting and the serialized Document is byte-identical
+  with both ProvenanceItem entries unchanged.
+
+=== Exact build and CTest command ===
+unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+
+=== CTest output ===
+60/142 Test #113: doclang-renderer-test .................   Passed    0.02 sec
+100% tests passed, 0 tests failed out of 142
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]

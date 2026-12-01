@@ -963,6 +963,54 @@ message XbrlNote {
   CollectorSource source = 8;
 }
 
+// MetaDateKind classifies well-known publication and history date roles.
+enum MetaDateKind {
+  // Date kind unspecified or not in the closed set; see `kind` for raw spelling.
+  META_DATE_KIND_UNSPECIFIED = 0;
+  // General publication date (`pub`).
+  META_DATE_KIND_PUB = 1;
+  // Electronic publication date (`epub`).
+  META_DATE_KIND_EPUB = 2;
+  // Print publication date (`ppub`).
+  META_DATE_KIND_PPUB = 3;
+  // Collection date (`collection`).
+  META_DATE_KIND_COLLECTION = 4;
+  // Combined electronic/print publication date (`epub-ppub`).
+  META_DATE_KIND_EPUB_PPUB = 5;
+  // Manuscript received date (`received`).
+  META_DATE_KIND_RECEIVED = 6;
+  // Manuscript accepted date (`accepted`).
+  META_DATE_KIND_ACCEPTED = 7;
+  // Revised manuscript received date (`rev-recd`).
+  META_DATE_KIND_REV_RECD = 8;
+  // Revised date (`revised`).
+  META_DATE_KIND_REVISED = 9;
+  // Corrected date (`corrected`).
+  META_DATE_KIND_CORRECTED = 10;
+  // Updated date (`updated`).
+  META_DATE_KIND_UPDATED = 11;
+}
+
+// MetaIdentifierKind classifies well-known bibliographic identifier schemes.
+enum MetaIdentifierKind {
+  // Identifier scheme unspecified or not in the closed set; see `kind` for raw spelling.
+  META_IDENTIFIER_KIND_UNSPECIFIED = 0;
+  // Digital Object Identifier (`doi`).
+  META_IDENTIFIER_KIND_DOI = 1;
+  // PubMed identifier (`pmid`).
+  META_IDENTIFIER_KIND_PMID = 2;
+  // International Standard Serial Number (`issn`).
+  META_IDENTIFIER_KIND_ISSN = 3;
+  // Publisher-assigned identifier (`publisher-id`).
+  META_IDENTIFIER_KIND_PUBLISHER_ID = 4;
+  // NLM Title Abbreviation (`nlm-ta`).
+  META_IDENTIFIER_KIND_NLM_TA = 5;
+  // PubMed Central identifier (`pmc`).
+  META_IDENTIFIER_KIND_PMC = 6;
+  // International Standard Book Number (`isbn`).
+  META_IDENTIFIER_KIND_ISBN = 7;
+}
+
 // MetaDate is one date the document declares about itself.
 //
 // The parts are kept as the source wrote them, because a JATS `pub-date`
@@ -971,7 +1019,8 @@ message XbrlNote {
 message MetaDate {
   // The source's own name for the date, lower-cased: `epub`, `ppub`,
   // `collection` from a JATS `pub-date/@pub-type`, `received` or
-  // `accepted` from a `history/date/@date-type`.
+  // `accepted` from a `history/date/@date-type`. Raw companion; prefer
+  // `kind_enum` when set.
   string kind = 1;
 
   // Calendar year.
@@ -986,13 +1035,16 @@ message MetaDate {
   // The date as an ISO 8601 calendar date, set only when the source states
   // all three parts or writes the date out itself (`@iso-8601-date`).
   optional string iso_date = 5;
+
+  // Typed date kind when known; unset when unknown (`kind` holds raw).
+  optional MetaDateKind kind_enum = 6;
 }
 
 // MetaIdentifier is one identifier of the document or of the work that
 // contains it.
 message MetaIdentifier {
   // The identifier scheme, as the source names it: `doi`, `pmid`, `issn`,
-  // `publisher-id`, `nlm-ta`.
+  // `publisher-id`, `nlm-ta`. Raw companion; prefer `kind_enum` when set.
   string kind = 1;
 
   // The identifier itself.
@@ -1001,6 +1053,9 @@ message MetaIdentifier {
   // What the identifier identifies, when the source distinguishes: `ppub`
   // or `epub` for an ISSN, `journal` for a journal identifier.
   optional string scope = 3;
+
+  // Typed identifier scheme when known; unset when unknown (`kind` holds raw).
+  optional MetaIdentifierKind kind_enum = 4;
 }
 
 // MetaClassification is one classification code assigned to the document.
@@ -1025,7 +1080,9 @@ message MetaLicense {
   // URI naming the licence, from a JATS `license/@xlink:href`.
   optional string type_uri = 1;
 
-  // The licence text as written.
+  // The licence text as written: every paragraph in `paragraphs`, separated
+  // by a blank line, or a `license-statement` when the source writes no
+  // paragraphs.
   optional string statement = 2;
 
   // The copyright line as written.
@@ -1036,19 +1093,33 @@ message MetaLicense {
 
   // Copyright holder, as written.
   optional string copyright_holder = 5;
+
+  // Every licence paragraph, in document order, each with the text inside
+  // its inline markup.
+  repeated string paragraphs = 6;
 }
 
 // MetaFunding is one funding award or funding statement.
 message MetaFunding {
-  // Name of the funding source.
+  // Name of the first funding source: the first of `funders`, kept for
+  // readers that predate the repeated field.
   optional string funder = 1;
 
-  // Award, grant or contract identifier.
+  // The first award, grant or contract identifier: the first of
+  // `award_ids`, kept for readers that predate the repeated field.
   optional string award_id = 2;
 
   // The funding statement as written, when the source gives prose instead
-  // of, or as well as, the structured parts.
+  // of, or as well as, the structured parts. A statement that names its
+  // funder in markup keeps the whole sentence.
   optional string statement = 3;
+
+  // Every funding source the record names, in document order.
+  repeated string funders = 4;
+
+  // Every award, grant or contract identifier the record names, in
+  // document order.
+  repeated string award_ids = 5;
 }
 
 // MetaCitation is one entry of a cited-reference list that is metadata
@@ -1079,11 +1150,19 @@ message MetaCitation {
 message MetaDescriptive {
   // The statement's field name, lower-cased and unprefixed: `title`,
   // `creator`, `contributor`, `subject`, `publisher`, `description`,
-  // `language`, `rights`.
+  // `language`, `rights`, `date`, and the Dublin Core elements `type`,
+  // `source`, `format`, `coverage` and `relation`.
   string field = 1;
 
   // The statement, flattened and whitespace-collapsed.
   string value = 2;
+
+  // The encoding scheme the element names for its value (a `type` or
+  // `xsi:type` attribute such as `dcterms:DCMIType`), as written.
+  optional string scheme = 3;
+
+  // The element's `xml:lang`, as written.
+  optional string language = 4;
 }
 
 // MetaItem is one piece of the document's declaration about itself,
@@ -1216,6 +1295,18 @@ enum WarningCode {
   // character XML 1.0 forbids was dropped. `count` is the number of repairs.
   // Never reported for a request that did not opt in.
   WARNING_CODE_TEXT_REPAIRED = 8;
+
+  // A value the format defines was present but could not be read, so the
+  // field it would have filled was left unset rather than guessed: an hOCR
+  // `x_wconf` that is not a number from 0 to 100, for one. `count` is how
+  // many times.
+  WARNING_CODE_MALFORMED_VALUE = 9;
+
+  // A structure held more than this server reads of it, and the rest of it
+  // was skipped: an XBRL footnote or label link past its element cap, for
+  // one. `message` names the structure and the cap, and `count` is how many
+  // elements were not read, so what is missing is never silent.
+  WARNING_CODE_LIMIT_REACHED = 10;
 }
 
 // ParseWarning is one non-fatal finding, carried on the trailer.

@@ -97,9 +97,9 @@ gRParse links no PDF engine. Every PDF is read through the PDF backend service `
 
 The rest of the accepted `ConvertDocumentOptions` mirror the reference converter's (docling-serve) semantics. `pipeline` accepts `STANDARD` (the default routing) and `NATIVE`, which takes the pdf collector's model-free text-layer extraction whatever the inspector classified (a warning names the pages the models would have run for), fails with `FAILED_PRECONDITION` when that extraction fails or when the input is raster, and never runs the CV models; `VLM` and `ASR` are rejected by name. `include_page_images` overrides the server's `GRPARSE_PAGE_IMAGES` default per request, attaching a level-6 PNG of each page raster to its `PageItem` (`false` suppresses the previews a server has on). `md_page_break_placeholder` and `md_compact_tables` steer the Markdown export exactly as the reference serializer's parameters do: a placeholder part between items whose first provenance moves to a later page (before a list or inline group whose first provenanced item opens a page), and tables without column padding with a bare `| - |` rule. `image_export_mode` also steers the two DocLang exports, with docling-core's per-format defaults: `DOCLANG` writes no picture source by default (`PLACEHOLDER`), the picture's existing image uri with `REFERENCED`, and that uri or else a PNG data URI cropped from the page image with `EMBEDDED`; the `DCLX` archive defaults to `REFERENCED`, storing each picture's image (its own data-URI bytes, or a crop of its page image) as `assets/image_<NNNNNN>_<sha256>.<ext>` and pointing the picture at it, stores none with `PLACEHOLDER`, and rejects `EMBEDDED` with `INVALID_ARGUMENT`; page images go under `pages/<page_no>.<ext>` in either mode. The archive is built in memory and packs deterministically (fixed timestamps, members in path order). `doclang_include_namespace` (default true, where docling-core defaults to off) declares the DocLang namespace on the root of both; false writes a bare `<doclang>` root for byte parity with docling. `do_pdf_heading_hierarchy` and `pdf_heading_hierarchy_options` tune the section-header level pass: `enabled` (off, every undecided header is level 1 and no title is elected), `use_numbering` (read `1.1`, `A.`, `IV`, `Appendix B`, and all-caps section words as depth), `use_style` (cluster measured sizes for what numbering did not decide, and elect a title by size), `max_level` (1..6), and `style_size_tolerance` (a heading founds the next depth below `1 - tolerance` of the current depth's founding size; 0.15 is the historical 85% rule). Contradictory switches (`do_pdf_heading_hierarchy` against `pdf_heading_hierarchy_options.enabled`) are rejected by name, as is any populated option the service does not implement.
 
-A CV conversion reports its read quality on `ConvertDocumentResponse.confidence` (and `DocumentComplete.confidence` on the live stream) as the reference's `ConfidenceReport`: per axis, `ocr_score` is the mean recognizer line score over recognized lines, `layout_score` the mean layout-region score, `table_score` the mean table-structure score, and `parse_score` the consensus vote's winner score, each absent when nothing measured it; `mean_score` averages the per-page means and `low_score` the per-page minima, and both are bucketed into `QualityGrade` (`POOR < 0.5 <= FAIR < 0.8 <= GOOD < 0.9 <= EXCELLENT`). Collector failures on `errors[]` and `collector_failures[]` carry a `FailureCategory` derived from the leg's gRPC status (`TIMEOUT` for a deadline, `CAPACITY` for `RESOURCE_EXHAUSTED`, `BACKEND_FAILURE` for a collector that was unavailable or refused the input, `INTERNAL` for the rest; target delivery reports `TARGET_UNAVAILABLE`) beside the message. Each `Chunk` carries its metadata typed, in `typed_metadata` (`map<string, ScalarValue>`): `min_confidence` as a double, `text_source`, and the source document's `binary_hash` (uint64) and `mimetype`; `Chunk.text_source` names the same source as the `ChunkTextSource` enum (`DIGITAL`, `OCR`, `MIXED`). The stringified `Chunk.metadata` map is deprecated and no longer written.
+A CV conversion reports its read quality on `ConvertDocumentResponse.confidence` (and `DocumentComplete.confidence` on the live stream) as the reference's `ConfidenceReport`: per axis, `ocr_score` is the mean recognizer line score over recognized lines, `layout_score` the mean layout-region score, `table_score` the mean table-structure score, and `parse_score` the consensus vote's winner score, each absent when nothing measured it; `mean_score` averages the per-page means and `low_score` the per-page minima, and both are bucketed into `QualityGrade` (`POOR < 0.5 <= FAIR < 0.8 <= GOOD < 0.9 <= EXCELLENT`). Collector failures on `errors[]` and `collector_failures[]` carry a `FailureCategory` derived from the leg's gRPC status (`TIMEOUT` for a deadline, `CAPACITY` for `RESOURCE_EXHAUSTED`, `BACKEND_FAILURE` for a collector that was unavailable or refused the input, `INTERNAL` for the rest; target delivery reports `TARGET_UNAVAILABLE`) beside the message. Each `Chunk` carries its metadata typed, in `typed_metadata` (`map<string, ScalarValue>`): `min_confidence` as a double, `text_source`, and the source document's `binary_hash` (uint64) and `mimetype`; `Chunk.text_source` names the same source as the `ChunkTextSource` enum (`DIGITAL`, `OCR`, `MIXED`). The stringified `Chunk.metadata` map was removed; its number and name are reserved.
 
-Options Docling clients populate that no leg here reads pass only at their Docling defaults, and any other value is rejected by name with `INVALID_ARGUMENT` rather than silently ignored: `ocr_lang` may name only the languages the installed PP-OCRv3 models read (`en`, `english`, `ch`, `chinese`, `zh`); `table_cell_matching = false`; `abort_on_error = true` outside the VLM pipeline (the standard path always degrades to a partial result); `table_structure_preset`, `layout_preset`, and `picture_classification_preset` other than `default` (`ocr_preset` resolves through the OCR preset policy below); a `chunking_preset` other than `default` or `hierarchical` (there is no preset catalog, and every chunking preset falls back to the hierarchical defaults); a non-empty `table_structure_custom_config` or `layout_custom_config`; any `ocr_custom_config` key other than a `lang` naming one of those languages; `vlm_pipeline_model_api` `headers` or `params`, which the VLM convert dial does not forward; and a `picture_description_api.params` name the enrich service has no typed field for. The `picture_description_api` `prompt`, `params`, and `headers` travel to grpc-enrich typed: the prompt as `EnrichOptions.picture_description_prompt`; the params `model`, `max_tokens` (or its alias `max_completion_tokens`, not both), `temperature`, `top_p`, and `seed` as `VlmGenerationParams`, each checked for its type and range; and each header as a `VlmHeader`, sent only to the request's own endpoint. A header name HTTP does not allow, one the HTTP client sets itself (`Host`, `Content-Type`, `Content-Length`, `Expect`, the hop-by-hop names), two names differing only in case, or a value holding a control character is `INVALID_ARGUMENT` naming the header; header values are never logged or put in an error. grpc-enrich sends the headers to every per-request endpoint of the job, so headers beside a chart-extraction preset that names a different endpoint, with the chart leg on, are `INVALID_ARGUMENT` naming the preset rather than sent there. `table_mode` and `pdf_backend` are accepted at every value: one table model and the deployment's own PDF backend serve them all. `document_timeout` (seconds) caps every leg of the parse, the in-process CV pipeline included, which cancels its remaining pages and fails with `DEADLINE_EXCEEDED` once it passes. A `FileSource` without a filename is named `document`, with no extension, so its bytes rather than an assumed `.pdf` decide its type and route; likewise a PDF is recognized by a `%PDF-` header in its first kilobyte before its name is consulted.
+Options Docling clients populate that no leg here reads pass only at their Docling defaults, and any other value is rejected by name with `INVALID_ARGUMENT` rather than silently ignored: `ocr_lang` may name only the languages the installed PP-OCRv3 models read (`en`, `english`, `ch`, `chinese`, `zh`); `table_cell_matching = false`; `abort_on_error = true` outside the VLM pipeline (the standard path always degrades to a partial result); `table_structure_preset`, `layout_preset`, and `picture_classification_preset` other than `default` (`ocr_preset` resolves through the OCR preset policy below); a `chunking_preset` other than `default` or `hierarchical` (there is no preset catalog, and every chunking preset falls back to the hierarchical defaults); a non-empty `table_structure_custom_config` or `layout_custom_config`; any `ocr_custom_config` key other than a `lang` naming one of those languages; any `picture_classification_custom_config` key other than `threshold`; `vlm_pipeline_model_api` `headers` or `params`, which the VLM convert dial does not forward; and a `picture_description_api.params` name the enrich service has no typed field for. The `picture_description_api` `prompt`, `params`, and `headers` travel to grpc-enrich typed: the prompt as `EnrichOptions.picture_description_prompt`; the params `model`, `max_tokens` (or its alias `max_completion_tokens`, not both), `temperature`, `top_p`, and `seed` as `VlmGenerationParams`, each checked for its type and range; and each header as a `VlmHeader`, sent only to the request's own endpoint. A header name HTTP does not allow, one the HTTP client sets itself (`Host`, `Content-Type`, `Content-Length`, `Expect`, the hop-by-hop names), two names differing only in case, or a value holding a control character is `INVALID_ARGUMENT` naming the header; header values are never logged or put in an error. grpc-enrich sends the headers to every per-request endpoint of the job, so headers beside a chart-extraction preset that names a different endpoint, with the chart leg on, are `INVALID_ARGUMENT` naming the preset rather than sent there. `table_mode` and `pdf_backend` are accepted at every value: one table model and the deployment's own PDF backend serve them all. An option that is accepted and not applied as named is never silent: the response lists each one as a typed `OptionNotice` (option path, `OptionNoticeReason`, and the same in words) in `option_notices`, on `ConvertDocumentResponse`, on `StreamDocument`'s `source_outputs`, on the chunk responses and on `StreamChunks`' summary. The reasons are `IGNORED_SINGLE_IMPLEMENTATION` (`table_mode`, `pdf_backend`, and an `ocr_preset` whose preset names languages), `IGNORED_NOT_FORWARDED` (`picture_description_local.prompt` and `.generation_config`, which the enrich dial does not carry) and `READ_BY_ANOTHER_STAGE` (`picture_classification_custom_config.threshold`, which is read as the picture-description confidence gate and never by the figure classifier). `document_timeout` (seconds) caps every leg of the parse, the in-process CV pipeline included, which cancels its remaining pages and fails with `DEADLINE_EXCEEDED` once it passes. A `FileSource` without a filename is named `document`, with no extension, so its bytes rather than an assumed `.pdf` decide its type and route; likewise a PDF is recognized by a `%PDF-` header in its first kilobyte before its name is consulted.
 
 A request may not name its own remote model endpoint unless the operator
 allows it, which matches docling-serve's
@@ -155,15 +155,15 @@ its stage, and the counts say whether the page is simply denser.
 
 `ConvertSourceAsync`, `ChunkHierarchicalSourceAsync` and `ChunkHybridSourceAsync` check the request the way their synchronous RPC does before it parses, register a task, queue the same work on the unary executor, and answer at once with the task's `TaskStatusPollResponse` (`TASK_STATUS_PENDING`, its `task_id`, `task_kind`, and `task_position`, the number of pending tasks ahead of it). The work moves the task to `STARTED`, then to `SUCCESS` with the result stored or `FAILURE` with `error_message` and a classified `failure`. `PollTaskStatus` returns the current status; with `wait_time` it answers as soon as the task finishes or when that many seconds pass, without holding a thread. `GetConvertResult` and `GetChunkResult` return the stored result as many times as asked: `FAILED_PRECONDITION` while the task runs, the task's own failure status when it failed, `INVALID_ARGUMENT` for a task of the other kind, and the `GRPARSE_MAX_RESPONSE_BYTES` cap as on the unary RPCs. `WatchConvertSource`, `WatchChunkHierarchicalSource` and `WatchChunkHybridSource` submit the same task and stream every status it takes, from the pending one to the terminal one, each once and in order, then close OK; the result is read with the `task_id` every message carries. `ClearResults` drops the finished tasks older than `older_than` seconds (3600 when unset, every finished task at 0); `ClearConverters` is acknowledged, since this server keeps no per-task converters.
 
-Tasks live in memory only, in keeping with the diskless rule: ids are per process, and a poll after a restart answers `NOT_FOUND`, as does an unknown, expired or cleared id. The registry holds at most `GRPARSE_MAX_TASKS` tasks (default 256, 1 to 65536; finished ones included until they go) and a submission past it is refused with `RESOURCE_EXHAUSTED` naming the variable; a finished task is kept for `GRPARSE_TASK_RESULT_TTL_SECONDS` (default 3600, 1 to 604800), then expires; at most `GRPARSE_MAX_WATCHERS` (default 256, 1 to 65536) watch streams and waiting polls run at once. A stored result is charged to `GRPARSE_MAX_INFLIGHT_BYTES` for its serialized size until it expires or is cleared, and a result the budget has no room for fails its task with `RESOURCE_EXHAUSTED`. The request is charged while its task is queued or running, as on the unary RPCs. A task's document passwords come from the submitting call's metadata, read at submission. No RPC cancels a task; on shutdown, queued and running tasks are cancelled before the executor drains.
+Tasks live in memory only, in keeping with the diskless rule: ids are per process, and a poll after a restart answers `NOT_FOUND`, as does an unknown, expired or cleared id. The registry holds at most `GRPARSE_MAX_TASKS` tasks (default 256, 1 to 65536; finished ones included until they go) and a submission past it is refused with `RESOURCE_EXHAUSTED` naming the variable; a finished task is kept for `GRPARSE_TASK_RESULT_TTL_SECONDS` (default 3600, 1 to 604800), then expires; at most `GRPARSE_MAX_WATCHERS` (default 256, 1 to 65536) watch streams and waiting polls run at once (a watcher's place is returned before its call ends, and a waiting poll of a task that already finished takes none, so a client can poll or watch again the moment it has its answer). A stored result is charged to `GRPARSE_MAX_INFLIGHT_BYTES` for its serialized size until it expires or is cleared, and a result the budget has no room for fails its task with `RESOURCE_EXHAUSTED`. The request is charged while its task is queued or running, as on the unary RPCs. A task's document passwords come from the submitting call's metadata, read at submission. No RPC cancels a task; on shutdown, queued and running tasks are cancelled before the executor drains.
 
-Table exports are bounded per document, because a table's declared size and spans are untrusted. Each table's grid keeps at most 4,194,304 positions (its leading rows and columns), and all tables of one document share 8,388,608; a table built after that keeps no positions and renders empty. A spanned cell repeats at every position it covers only while the document's span budget lasts (8,388,608 extra positions and 64 MiB of repeated text); past it the cell renders once, at its first position (a Markdown cell that references another item renders empty at its later positions instead). The export responses carry no warning channel, so a truncated export is reported only by one line on the server's stderr per document.
+Table exports are bounded per document, because a table's declared size and spans are untrusted. Each table's grid keeps at most 4,194,304 positions (its leading rows and columns), and all tables of one document share 8,388,608; a table built after that keeps no positions and renders empty. A spanned cell repeats at every position it covers only while the document's span budget lasts (8,388,608 extra positions and 64 MiB of repeated text); past it the cell renders once, at its first position (a Markdown cell that references another item renders empty at its later positions instead). A rendering that reaches one of these budgets says so on the response, typed: `DocumentExports.omissions` carries one `ExportOmissions` entry per export format that was cut (the formats read a table differently, so one export can be cut while another is whole), and `chunk_omissions` on `ConvertDocumentResponse`, `ChunkDocumentResponse`, the `StreamChunks` summary and `StreamDocument`'s `StreamSourceOutputs` says the same for the chunk list. Each is a `RenderOmissions`: the tables cut and the rows and columns they lost, the spanned cells that did not repeat, and the first 64 tables by `self_ref` with their declared and kept grid. For chunks it also counts the subtrees nested deeper than the 256 levels the chunker follows and the key-value and form items, which hold graph cells and have no chunk serialization. An absent report means the rendering holds everything its format serializes. The server still writes one stderr line per document for the operator.
 
 ### Chunking
 
 `ChunkHierarchicalSource` and `ChunkHybridSource` parse the source exactly the way `ConvertSource` does and chunk the document that comes out of it. Their asynchronous and watch variants run the same work as tasks (see "Async tasks" above).
 
-`StreamChunks` takes either chunk request (`hierarchical` or `hybrid`) and returns the same chunks as a server stream: one `chunk` message per chunk in `chunk_index` order, then one `summary` with the chunk count, `documents`, `chunking_info` and `processing_time`. The parse and any embedding finish before the first message, so the stream saves the consumer from holding the whole chunk list in one response, not from waiting for the parse. Each chunk message is one chunk; with `include_converted_doc` the summary carries the whole `Document`, which can be as large as a unary response and can still exceed a client's default 4 MiB receive limit. Any failure, including a missing chunker, closes the stream with its status before a single message is sent.
+`StreamChunks` takes either chunk request (`hierarchical` or `hybrid`) and returns the same chunks as a server stream: one `chunk` message per chunk in `chunk_index` order, then one `summary` with the chunk count, `documents`, `chunker_settings` (the chunker and the options it ran with) and `processing_time`. The parse and any embedding finish before the first message, so the stream saves the consumer from holding the whole chunk list in one response, not from waiting for the parse. Each chunk message is one chunk; with `include_converted_doc` the summary carries the whole `Document`, which can be as large as a unary response and can still exceed a client's default 4 MiB receive limit. Any failure, including a missing chunker, closes the stream with its status before a single message is sent.
 
 Determinism is the point: the same input bytes produce the same chunk bytes on every machine and every run. There is no tokenizer download by default, no locale, and no defaulted budget, and every boundary rule is versioned. Each chunk carries the version it was produced under in `rules_digest`:
 
@@ -301,24 +301,69 @@ layer where it is good.
 | `s3` | writes the same bundle to an S3-compatible store and returns one `StoredObject` (key, ETag, size) per member |
 | `azure_blob`, `google_cloud_storage`, `google_drive` | writes the same bundle to that store, one `StoredObject` per member (`store_id` is the Drive file id) |
 | `plugin` | hands the bundle to a registered connector plugin |
+| `repository` | saves the `Document` as a typed parser result, and `response.pb` beside it, in a document repository over gRPC (protomolt's `DocumentService`); an add-on, see [Repository target](#repository-target) |
 | `put`, `presigned_url` | `UNIMPLEMENTED`, named in the status message |
 
 The bundle is one canonical file set, identical whichever target delivers it:
 
 | Member | Contents |
 |---|---|
-| `manifest.json` | every other member with its SHA-256 and byte size, plus the generator and schema version |
+| `manifest.pb` | a `BundleManifest`, deterministically serialized: every member below with its SHA-256 and byte size, plus the generator and schema version. This is the index a program reads |
+| `manifest.json` | the same message in protobuf's JSON mapping, for people; it is rendered from `manifest.pb`'s message and never says anything else |
 | `document.pb` | the `Document`, deterministically serialized |
-| `document.json` | the canonical JSON dialect of the same document |
+| `document.json` | the canonical JSON dialect of the same document, only when the request asked for that output format; it is the same bytes as `exports/canonical_json.json`. A request that asks for no canonical JSON gets `document.pb` alone |
+| `response.pb` | a `ConvertDocumentResponse`, deterministically serialized: the conversion's `status`, `errors`, `chunks`, `structure_findings`, `confidence`, `text_offsets` and `option_notices`, `document.filename`, and `target_result.image_issues` |
 | `exports/<name>.<ext>` | one file per output format the request asked for |
-| `pages/page_NNNN.png` | each page image the document embeds |
-| `pictures/pic_NNNN.png` | each picture image the document embeds |
+| `pages/page_NNNN.<ext>` | each page image the document embeds |
+| `pictures/pic_NNNN.<ext>` | each picture image the document embeds |
 
-Determinism is the point here too: members are sorted by path, archive timestamps are fixed at the MS-DOS epoch, the compressor is held to one setting, and the manifest carries no whitespace, no clock, and sorted keys. The same document and the same requested formats produce a byte-identical archive on every machine and every run.
+`response.pb` is what a reader of the bucket has in place of the RPC response, so a `CONVERSION_STATUS_PARTIAL_SUCCESS` conversion and its error items read as partial there too. It does not repeat the document or the exports (they are the members above), and it carries no `processing_time`, `timings` or `profiling`, which would differ between two runs. A delivery that fails after the bundle is built is reported on the RPC response alone.
+
+An image member's extension is what the bytes' own signature says, else what the document declares for the image (`ImageRef.mimetype`, or for a producer that still spells the bytes as a data URI, that URI's media type first), from a closed table: `png`, `jpg`, `tif`, `webp`, `gif`, `bmp`, `svg`, `jp2`, `emf`, `wmf`. An image neither names is written as `.bin`, never as a guessed `.png`. Every image the document carries that did not become a member of a known type is listed as a typed `BundleImageIssue` in `TargetResult.image_issues` and, identically, in `response.pb`: `BUNDLE_IMAGE_ISSUE_REASON_NOT_EMBEDDED` (the `uri` is a reference, not a `data:` URI; no member), `BUNDLE_IMAGE_ISSUE_REASON_UNDECODABLE` (the payload is not readable base64; no member) or `BUNDLE_IMAGE_ISSUE_REASON_UNKNOWN_TYPE` (the `.bin` member, with its `path`), each naming its `page_no` or `picture_index`. These do not change the conversion's `status`.
+
+Determinism is the point here too: members are sorted by path, archive timestamps are fixed at the MS-DOS epoch, the compressor is held to one setting, and the manifest carries no clock in either form (`manifest.json` also no whitespace, and its keys sorted). The same conversion and the same requested formats produce a byte-identical archive on every machine and every run.
 
 `S3Target` signs each PUT with AWS Signature V4 over libcurl; path style, no SDK, no ambient credential chain by default. The credentials come from the request, are never logged, and never appear in an error message. A request that omits both keys is rejected unless the deployment sets `GRPARSE_S3_AMBIENT_CREDENTIALS=1`; only then do the server's own `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) sign for the caller's bucket, and only on an endpoint listed in `GRPARSE_S3_AMBIENT_ENDPOINTS` (comma-separated `host[:port]`, a scheme is allowed and ignored; unset lists none), so enable it only where every caller may write wherever that identity can on those endpoints. A session token is never sent over `http://` or with `verify_ssl: false`, and ambient credentials are never used over `http://`, with `verify_ssl: false`, or for an unlisted endpoint: such a target is refused as `INVALID_ARGUMENT`. An endpoint carrying userinfo, whitespace or a control character is refused the same way. `endpoint` may name any S3-compatible store (with or without a scheme, defaulting to https), and the region is read from the endpoint host (`s3.<region>`, `s3-<region>`, past a `dualstack` or `fips` qualifier) or defaults to `us-east-1`; `region` on the target overrides both. TLS peer and hostname verification is ON unless the request explicitly sets `verify_ssl: false` for a self-signed internal store; an absent field means verify. Uploads run on their own pool, sized by `GRPARSE_UPLOAD_WORKERS` (default 4) and `GRPARSE_UPLOAD_QUEUE` (default 32). A store that refuses an upload does not cost the caller the conversion: the response keeps its full `DocumentResponse`, the failure lands as an error item, the objects already written before the refusal are still listed in `target_result.objects` so the caller can clean up or retry, and the status reports partial success; only a misconfigured target itself (missing bucket, unusable endpoint) fails the RPC, as `INVALID_ARGUMENT`.
 
 Security posture: the target's endpoint and credentials are caller-supplied, which makes `ConvertSource` an egress writer to wherever the caller points it. That is the intended shape for the trusted-internal deployments this server assumes (the same trust the request's source URLs already get); an internet-facing deployment must put an endpoint policy in front of this RPC or keep the target surface disabled.
+
+### Repository target
+
+`RepositoryTarget` saves a conversion in a document repository: the parts-based store behind protomolt's `ai.protomolt.proto.repo.v2.DocumentService`, over gRPC and in protobuf end to end. It is an add-on, not a dependency. A server with no repository configured builds, starts and parses exactly as before, opens no channel, and refuses the target by name before any fetch or conversion (`INVALID_ARGUMENT`, `OptionRejection` for `target.repository`, `OPTION_REJECTION_REASON_NOT_ALLOWED`); nothing falls back to another target.
+
+| Setting | Meaning |
+|---|---|
+| `GRPARSE_REPOSITORY_TARGET` | `host:port` of the repository's gRPC listener. Unset or blank: no repository |
+| `GRPARSE_REPOSITORY_API_TOKEN` | the credential sent as `api_token` call metadata; never logged, never in an error message. Unset sends none |
+| `GRPARSE_REPOSITORY_TLS` | `1` or `true` dials with TLS against the system roots; unset, `0` or `false` dials plaintext, which is what the repository's stock listener speaks. The token then crosses the network in the clear, so keep a plaintext repository on a trusted network |
+| `GRPARSE_REPOSITORY_TIMEOUT_SECONDS` | the deadline of each repository call, 1 to 86400, default 300 |
+
+A value outside the table stops the server at startup. The startup log says whether a repository is configured and how it is dialled. A deployment that sets `GRPARSE_ALLOWED_TARGET_TYPES` must list `repository` there too.
+
+The deployment says where the repository is and how the server authenticates; the request says which document the result is. `account_id`, `datasource_id` and `doc_id` name the intake address `(doc_id, datasource_id, account_id, "intake:<account_id>")`, and the save is attributed to that datasource as its intake writer. The request also says what it expects to find there, because the repository has no unconditional save and this server does not guess: `create: true` for a document that must not exist yet, or `revision: N` for the exact current revision of one that does.
+
+The save stores two members of the result bundle, each with the bundle's own bytes, so they are identical to the same members in a ZIP or a bucket:
+
+| Member | Where it is stored | Contents |
+|---|---|---|
+| `document.pb` | the document's parser result `grparse`: `parser_results["grparse"].document.shape`, an `Any` of `ai.pipestream.document.v1.Document` | the `Document`, typed. The repository decodes it, validates it and can read into it |
+| `response.pb` | the blob `grparse:response.pb` of the document's blob bag, schema subject `ai/pipestream/parse/v1/parse_types.proto` | the `ConvertDocumentResponse` that says how the conversion went (status, errors, chunks, findings, confidence) |
+
+Beside the `Document`, the parser result names the parser (`grparse`), this server's version, and the outcome: `PARSE_STATUS_OK` for a successful conversion, `PARTIAL` for a partial one and `FAILED` for a failed one, with the conversion's error messages as its error text when it is not OK. It records no parse time, so the same conversion is the same bytes and a repeated save replays. Nothing is copied out of the `Document` into the result's untyped fields.
+
+A typed result needs a repository that has the `Document`'s schema, exactly as this server writes it. gRParse serves that descriptor over gRPC server reflection, and protomolt's repository reads it from there: name this server in its `DOCUMENT_PLATFORM_REFLECTED_SCHEMA_TARGETS` and it asks for the type on each save that carries one, so a `document.proto` change needs nothing copied and no restart on either side. A repository without the schema refuses the save (`REJECTED`, `rejection_raw` `REJECTION_REASON_SCHEMA_MISSING`), and one whose schema source is down answers `UNREACHABLE`; nothing is stored as an untyped file instead. The repository also bounds a typed part (64 MiB and one million values on protomolt's stock settings), and a `Document` beyond the bound is refused the same loud way.
+
+The blob declares its length and SHA-256, which the repository verifies. The bundle's other members are not stored: page and picture images are already inside the `Document`, and exports return in the response body. The parser result is streamed as the document's `PARSED` part (`UploadDocument`), so it is not bound by a message limit; `response.pb` rides the same call, which makes the save one accession. Only a `response.pb` over 4 MiB takes a second accession, recorded under the operation id plus `/response`, that streams it onto the revision the first one committed.
+
+A save onto an existing revision replaces what an earlier repository target wrote there (the parser result `grparse` and every blob whose id starts with `grparse:`, which includes the `grparse:document.pb` blob of servers before this layout) and keeps everything else as it is: every other blob, so another writer's source file is never dropped, and every other parser's result. The repository replaces a part whole, so the save reads the revision's blob list first and, when the revision has parser results, all of them, and sends the ones it keeps back. It writes no CORE content: the document's identity and metadata carry forward untouched.
+
+Saves are idempotent by `operation_id`. A request may name one; otherwise it is derived from the address, the expectation and the SHA-256 of `document.pb` and of `response.pb`, so the same conversion saved twice to the same place replays the recorded outcome (`RepositorySave.replayed`) and sends no bytes.
+
+`TargetResult.repository` carries the committed accession (address, revision, the revision it replaced, operation id, commit time) and `objects` lists the one blob, `response.pb`. A save that did not commit never reads as success: the conversion keeps its `DocumentResponse` and reports partial success with a `TARGET_UNAVAILABLE` error item, and `TargetResult.repository_failure` says why, typed: the reason (`UNREACHABLE`, `DEADLINE_EXCEEDED`, `NOT_AUTHORIZED`, `REVISION_CONFLICT` with the document's current revision, `OPERATION_REUSED`, `REJECTED` with the repository's own rejection reason, `RESOURCE_EXHAUSTED`, `NOT_FOUND`, `PROTOCOL`, `OTHER`), the repository's status code and message verbatim, and the operation id for an outcome lookup. A commit that names another operation or no revision is a `PROTOCOL` failure, not a save.
+
+The contract is vendored byte-identical under `repository/` (the service file and the 17 files it imports) and pinned to its protomolt commit in `collectors/PINS.tsv`, so drift fails the `proto-contract` check.
+
+`repository-target-test` runs the target against an in-process `DocumentService` built from the vendored contract, in every build. `repository-target-e2e-test` runs it against a real repository and reads everything back: the `Document` with a typed `GetDocument`, which must report it decoded with the `Document`'s schema, and `response.pb` with `ReadBlob`. Point `GRPARSE_E2E_REPOSITORY` at the repository's gRPC listener, `GRPARSE_E2E_REPOSITORY_API_TOKEN` at its token and `GRPARSE_E2E_REPOSITORY_ACCOUNT` at an account it knows (protomolt's `DOCUMENT_PLATFORM_SEED_ACCOUNT_ID`). The repository needs a schema source for the `Document` (a running gRParse named in protomolt's `DOCUMENT_PLATFORM_REFLECTED_SCHEMA_TARGETS`). It skips (77) without the first, and CI starts no repository, so it runs by hand.
 
 ### Storage sources and targets
 
@@ -462,7 +507,40 @@ sets `repair_delta_omitted` on the complete event. The page events,
 collector documents and `section_header_levels` are unchanged, so pages
 that streamed before the whole-document passes stay unrepaired; combined
 with `slim_collector_documents`, nothing on the stream carries the
-repaired items. Unset or `true` keeps the repair event.
+repaired items. Unset or `true` keeps the repair event. A stream that
+asks for `structure_validation` keeps the fold either way, since the fold
+is the document the check reads; `repair_delta = false` then only drops
+the repair event.
+
+A PDF the inspector classifies for the CV path has no collector document,
+so the complete event carries what `ConvertSource` puts on that Document
+from the inspector's read: `source_meta` (title, authors, dates, language)
+and, last in `typed_warnings`, the route's `WARNING_CODE_ROUTED_TO_CV`
+statement.
+
+The AcroForm widgets of a PDF reach a stream as they reach `ConvertSource`:
+the same PDF backend (`GRPARSE_PDF_BACKEND`) is asked for them and the same
+field items come back, on the repair event (`DocumentRepairDelta.
+field_regions` and `field_items`, with the key and value texts in `texts`
+and the regions in `body_children`) and, on the inspector's fast path, in
+the PDF collector document as well. A widget read that fails is a typed
+`WARNING_CODE_FORM_FIELDS_UNREADABLE` on the complete event.
+
+The enrichment leg (`GRPARSE_ENRICH_TARGET`) runs on a stream as well, with
+the jobs `ConvertSource` runs under default options (the tables of raster
+charts): on each collector document before its events go out, and on the CV
+path's pages once they are all recognized, where the chart's table reaches
+the client as the changed picture on the repair event. What the leg could
+not add it says on the complete event, in the words the unary Document
+carries. The picture, code and formula annotations are `ConvertSource`
+request options, and a stream has none.
+
+`DocumentComplete.omitted_steps` names a step only when the stream had no
+event to carry what it adds, so neither service was asked for nobody:
+`repair_delta = false` on a document whose pages the CV path produced, or
+`repair_delta = false` together with `slim_collector_documents`. A reader
+can then tell that field items or chart tables are absent because of what
+the request turned off, not because of the document.
 
 Each outbound event and its nested protobuf messages are allocated in a
 short-lived `google::protobuf::Arena`. The arena stays alive until the
@@ -501,9 +579,15 @@ build, see below), `cpu` (explicit CPU inference on ONNX Runtime), or `auto`
 (a CUDA device when one is present, then OpenVINO, then CPU, logging each
 step; with a CUDA device present the models build on it or startup fails,
 exactly as under `cuda`). `GRPARSE_OCR_BATCH` (1 to 256) sets how many line
-crops the angle classifier and recognizer take per call: 16 under CUDA, 1
-under CPU (where padding costs more than batching saves) and OpenVINO (whose
-GPU plugin compiles kernels for every new input shape).
+crops the angle classifier and recognizer take per call: 16 under CUDA and
+where the OCR nets run natively through Level Zero (the Intel image on a GPU
+device), 1 under CPU (where padding costs more than batching saves) and on
+the OpenVINO provider (whose GPU plugin compiles kernels for every new input
+shape). On Level Zero the angle classifier takes 256 crops per call unless
+`GRPARSE_OCR_BATCH` is set: all of them are resized to one size, so batching
+changes no result. A recognizer batch does change a little: on the 96
+acm-table documents 297 of 39,313 text items read differently at 16 than at
+1, on the CPU provider as on a GPU.
 Crops are sorted by width before batching, and each batch is padded to its
 widest crop; 1 reads one crop per call. Requesting a provider the linked ONNX Runtime does not
 offer fails with the list that is actually available. An OCR session that
@@ -572,7 +656,9 @@ both numbers bound concurrent conversions rather than CPU use.
 (default 64, 1 to 4096) caps the streams open at once across the whole
 server, where `GRPARSE_MAX_CONCURRENT_STREAMS` is a per-connection HTTP/2
 setting; one more stream finishes `RESOURCE_EXHAUSTED` naming the variable
-before it reads a chunk. Each admitted stream's plan and every collector leg
+before it reads a chunk. A stream's slot is returned before its final status
+is sent, so a client that has seen its stream end can open the next at once.
+Each admitted stream's plan and every collector leg
 it starts run on a pool sized by `GRPARSE_STREAM_WORKERS` (default 64) with
 `GRPARSE_STREAM_QUEUE` (default 256) waiting tasks, instead of a thread of
 their own; a leg the full queue refuses fails that collector with a capacity
@@ -611,22 +697,43 @@ read row by row. Tables and pictures anchor into that order: before the
 lines they own, else before the first block of their own column that starts
 below them, else (when nothing runs beside them) before the first block
 below their top edge anywhere on the page, else after their column. Control layout with
-`GRPARSE_LAYOUT=auto|on|off` (`auto`, the default, enables layout when the
-selected model's file exists and says so at startup; `on` fails startup if it
-is missing). Full-digital pages are still rasterized when layout is active,
-but continue to skip OCR.
+`GRPARSE_LAYOUT=on|off`. `on`, the default, requires the selected model's
+file: when it is missing, startup stops with a message naming the setting and
+the path it looked at. `off` is the only way to run without layout, and
+`auto` (the default before #410, which ran without the pass when the file was
+missing) is refused at startup. Full-digital pages are still rasterized when
+layout is active, but continue to skip OCR.
+
+A deployment that runs with a pass off says so on every document that pass
+would have worked on, once per document, as a typed `Document.warnings` entry
+under source `grparse-cv` (on the page stream, in
+`DocumentComplete.typed_warnings`): `WARNING_CODE_LAYOUT_PASS_DISABLED` on
+every document the CV path reads, `WARNING_CODE_TABLE_STRUCTURE_PASS_DISABLED`
+when the document holds a table, `WARNING_CODE_FIGURE_CLASSIFICATION_PASS_DISABLED`
+when it holds a picture. A request that sets `do_table_structure` or
+`do_picture_classification` to `true` while that pass is off is turned down
+with `INVALID_ARGUMENT` and an `OptionRejection`
+(`OPTION_REJECTION_REASON_NOT_IMPLEMENTED`); unset takes the document without
+the pass, with the warning, and `false` asks for nothing. The `Health` RPC
+reports each pass as a component (`layout`, `table-structure`,
+`figure-classifier`) in state `LOADED` or `DISABLED`. `GRPARSE_LAYOUT=off`
+takes the regions away from the other two passes, so they are off with it
+when their own setting is unset; setting one of them to `on` beside it stops
+startup.
 
 The layout model loads once into a single ONNX Runtime session that every
 inference worker shares, rather than one session per worker: `Run` is
 thread-safe and the decoders hold no state between calls, so pooling only
 bought another full copy of the weights.
 
-Every `TableItem` additionally carries cell structure in `data`. When
-`models/slanet_plus.onnx` is present (`GRPARSE_TABLE_STRUCTURE=auto|on|off`,
-same contract as layout), SLANet-plus runs on each detected table crop and
+Every `TableItem` additionally carries cell structure in `data`. With table
+structure on (`GRPARSE_TABLE_STRUCTURE=on|off`, same contract as layout:
+`on` is the default and needs `models/slanet_plus.onnx`), SLANet-plus runs on
+each detected table crop and
 supplies the real grid: cell spans, `<thead>` rows as `column_header`, and
-model cell boxes, with text lines bound to cells by box center. Without the
-model, a geometry fallback clusters the table's text lines into row bands by
+model cell boxes, with text lines bound to cells by box center. With it off
+(or for a request that sets `do_table_structure` to `false`), a geometry
+fallback clusters the table's text lines into row bands by
 vertical overlap and columns by merging horizontal spans (a gap wider than
 about half the median line height counts as a column gutter) with unit spans
 and no header flags. Both paths give `num_rows`/`num_cols`, a rectangular
@@ -634,8 +741,9 @@ and no header flags. Both paths give `num_rows`/`num_cols`, a rectangular
 streams as ordinary `TEXT` items too, so UTF offsets stay contiguous for
 clients that ignore tables.
 
-When `models/figure_classifier.onnx` is present (`GRPARSE_FIGURE_CLASSES`,
-same auto/on/off contract), each picture crop also runs the MIT-licensed
+With figure classes on (`GRPARSE_FIGURE_CLASSES=on|off`, same contract: `on`
+is the default and needs `models/figure_classifier.onnx`), each picture crop
+also runs the MIT-licensed
 figure classifier (EfficientNet-B0, 26 classes such as bar_chart, qr_code,
 signature, photograph, engineering_drawing, scatter_plot) and every
 `PictureItem` carries a `classification` annotation with the full sorted
@@ -658,8 +766,8 @@ before the raster is released.
 
 With `GRPARSE_PICTURE_IMAGES=on` (default off) each picture region's pixels
 are cropped from the page raster in the inference stage, PNG-encoded, and
-attached to its `PictureItem` as an `image/png` data URI with the pixel
-size. The crop happens after OCR and before the raster is released, so
+attached to its `PictureItem` as `image/png` bytes (`ImageRef.data`) with
+the pixel size. The crop happens after OCR and before the raster is released, so
 device work is never delayed and no raster outlives its page. Leave it off
 for figure-heavy corpora where embedded images would inflate every page
 event; picture bounding boxes are always present either way.
@@ -685,19 +793,39 @@ in-flight budget, collectors, merge and repair), one source after another
 on a pool sized like the unary one (`GRPARSE_UNARY_WORKERS`,
 `GRPARSE_UNARY_QUEUE`). The stream is `status` `PHASE_QUEUED`, then
 `PHASE_STARTED`; per source in request order a `PHASE_PROCESSING` status,
-then either the merged `final_document` and a successful `source_result`,
-or an `error` (typed `code` and `failure`) and a failed `source_result`,
-after which the next source runs; and last `PHASE_COMPLETED` when any
-source converted, else `PHASE_FAILED`. The call then finishes OK. Every
+then either a `PHASE_EXPORTING` status, the merged `final_document`, its
+`source_outputs` and a successful `source_result`, or an `error` (typed
+`code` and `failure`) and a failed `source_result`, after which the next
+source runs; and last `PHASE_COMPLETED` when any source converted, else
+`PHASE_FAILED`. The call then finishes OK. `source_outputs`
+(`StreamSourceOutputs`) carries the rest of the conversion as
+`ConvertDocumentResponse` does for the same request, filled by the same
+code: the `exports` `to_formats` asked for, the `chunks` and what they
+left out (`chunk_omissions`), the
+`structure_findings`, the `confidence` and the `text_offsets`. It is sent
+for every converted source, so an empty field means the conversion
+produced nothing for it. A source whose outputs fail to render, or whose
+`final_document` or `source_outputs` is past the message limit, fails as a
+whole. Every `source_result` types how its source ended in `status`, with
+the `ConversionStatus` the unary response uses: `SUCCESS`,
+`PARTIAL_SUCCESS` when a collector failed while another produced the
+Document, or `FAILURE`. A partial conversion lists each failed collector in
+`collector_failures` (its `Collector`, error and `FailureCategory`, the
+classification the unary `ErrorItem` carries). `success` says only that a
+Document was produced, so it is true for a partial conversion too, and
+`error_message` repeats the typed fields as one line for older readers.
+Every
 envelope echoes `request_id` and carries `sequence_number`, counting from 1
 with no gaps, and `timestamp_ms`; source-scoped envelopes set
 `source_index`. The `part` arm is not sent: what streams is each source's
 result, not its pages (`StreamProcessDocument` streams pages). A request
-with no source, a `target` to deliver to, invalid options, or no room in
-the budget or the pool is refused with its status and no envelope; a
-client that cancels or stops reading ends the call `CANCELLED`. The server
-writes one source's envelopes before it parses the next, so a slow reader
-holds at most one finished `Document`.
+with no source, a `target` to deliver to (a typed `OptionRejection` on
+`target`: the stream has no envelope for a delivery result), invalid
+options, or no room in the budget or the pool is refused with its status
+and no envelope; a client that cancels or stops reading ends the call
+`CANCELLED`. The server writes one source's envelopes before it parses the
+next, so a slow reader holds at most one finished `Document` and its
+outputs.
 
 ## Collector scatter-gather
 
@@ -711,7 +839,7 @@ unconfigured otherwise:
 | Collector | Target env | Routed by default for |
 |---|---|---|
 | `COLLECTOR_LIBREOFFICE` | `GRPARSE_LIBREOFFICE_TARGET` | office formats (doc/x, xls/x, ppt/x, odf, rtf, csv, ...). The only collector for word processing and presentation formats: when its leg fails, the request fails with that leg's status (unary) or ends the stream with it (streaming), the message naming `libreoffice` and the cause. On workbooks libreoffice gives the document its shape (sheet groups, charts, pictures, metadata) and the calamine leg below gives the sheet tables their cells; with libreoffice down, calamine's reading is the whole body |
-| `COLLECTOR_CALAMINE` | `GRPARSE_CALAMINE_TARGET` | the cell reader for workbooks: a routed workbook plan (xls/xlsx/xlsm/xlsb/ods, never CSV) runs a calamine leg beside libreoffice when configured, and calamine's cells replace libreoffice's in every sheet table (`src/workbook_cells.cpp`). One bidirectional `ParseWorkbook` stream uploads the bytes and streams every sheet back with no handle left on the server; each sheet folds client-side into a sheet group holding one `TableItem` in absolute cell offsets, with the merged areas the range header lists (XLS, XLSX) spanned and the header band marked. A server that answers `UNIMPLEMENTED` gets the older handle path (`OpenWorkbook`/`StreamWorksheetRange`/`CloseWorkbook`, the handle closed on every path), recorded as `CollectorProtocol::kLegacyFallback` on the outcome and as a warning |
+| `COLLECTOR_CALAMINE` | `GRPARSE_CALAMINE_TARGET` | the cell reader for workbooks: a routed workbook plan (xls/xlsx/xlsm/xlsb/ods, never CSV) runs a calamine leg beside libreoffice when configured, and calamine's cells replace libreoffice's in every sheet table (`src/workbook_cells.cpp`). One bidirectional `ParseWorkbook` stream uploads the bytes and streams every sheet back with no handle left on the server; each sheet folds client-side into a sheet group holding one `TableItem` cut to the sheet's used range (`TableData.origin` says where grid cell (0, 0) sits in the sheet, unset at A1), with the merged areas the range header lists (XLS, XLSX) spanned and the header band marked. A server that answers `UNIMPLEMENTED` gets the older handle path (`OpenWorkbook`/`StreamWorksheetRange`/`CloseWorkbook`, the handle closed on every path), recorded as `CollectorProtocol::kLegacyFallback` on the outcome and as a warning |
 | `COLLECTOR_ASR` | `GRPARSE_ASR_TARGET` (+ optional `GRPARSE_ASR_MODEL` fallback) | audio and video; a request-level ASR model or preset takes precedence over the deployment fallback. Unsupported selectors return an explicit error from grpc-asr |
 | `COLLECTOR_EMAIL` | `GRPARSE_EMAIL_TARGET` (+ `GRPARSE_MARKUP_TARGET` for HTML bodies) | `.eml`, `.msg`, `message/rfc822`. The email fold maps `text/plain` bodies only; for a message with no plain body gRParse dials the markup collector with each HTML body part and folds its items into the message body ahead of the attachment list. Without a markup target such a message has no body text and a warning names the variable. Attachments are listed by name; their content is not parsed |
 | `COLLECTOR_XML` | `GRPARSE_XML_TARGET` | `.xml`, `.nxml`, `.xbrl`, `application/xml`, `text/xml` (never the `+xml` suffix family), plus the archive forms `.dclx` and `.tar.gz` (METS/GBS) |
@@ -719,7 +847,7 @@ unconfigured otherwise:
 | `COLLECTOR_EPUB` | `GRPARSE_EPUB_TARGET` (+ `GRPARSE_MARKUP_TARGET` for the chapters) | `.epub`. The epub collector returns the book's skeleton by contract (metadata, outline, one empty chapter group per spine item, pictures by `epub:<href>` reference); gRParse keeps the chapter XHTML and image bytes its stream carries, dials the markup collector once per XHTML chapter, plugs each chapter's items under its group in spine order, and inlines the images as `data:` URIs (manifest media type wins; above 16 MiB an image keeps its reference). Without a markup target the skeleton is the result and a warning names the variable |
 | `COLLECTOR_MARKUP` | `GRPARSE_MARKUP_TARGET` | text markup: `.md`, `.html`/`.htm`/`.xhtml`, `.adoc`, `.tex`, `.vtt`, `.boxnote`, and `.json` (Docling JSON re-ingest); the dial carries a format hint from the filename, and the collector sniffs when none resolves |
 | `COLLECTOR_LOL_HTML` | `GRPARSE_LOL_HTML_TARGET` | never routed; explicit selection with `ConvertDocumentOptions.lol_html_options` (the collector's typed `lolhtml.v1.ExtractOptions`) only. The retired JSON spelling (tag 46, once `lol_html_options_json`) is reserved; a request that still sends it is `INVALID_ARGUMENT` naming `lol_html_options`. Targeted CSS-selector extraction from HTML: identified matches fold into a group per element instance under each rule, with nested groups, visible text, typed source attributes and links over that text. Start/end tag transcripts stay as code in furniture. Raw text chunks coalesce per instance before entity decoding (16 MiB text budget; truncation is warned). Older servers without match ordinals retain the legacy transcript shape. HTML with no selection routes to `COLLECTOR_MARKUP` |
-| `COLLECTOR_FASTWARC` | `GRPARSE_FASTWARC_TARGET` | `.warc`, `.warc.gz`, `.warc.zst`, `.warc.lz4`, `application/warc`. WARC archive parsing via fastwarc-grpc: records fold client-side into a group per record (metadata plus the payload when it reads as text, capped at 64 KiB); recoverable record errors become warnings and a framing error keeps the records already parsed |
+| `COLLECTOR_FASTWARC` | `GRPARSE_FASTWARC_TARGET` | `.warc`, `.warc.gz`, `.warc.zst`, `.warc.lz4`, `application/warc`. WARC archive parsing via fastwarc-grpc: records fold client-side into a group per record (metadata plus the payload when it reads as text, capped at 64 KiB; a cut payload raises a typed `WARNING_CODE_PAYLOAD_TRUNCATED` with the kept and full sizes, and a body still stored under a `Content-Encoding` is left out under `WARNING_CODE_PAYLOAD_NOT_DECODED`); recoverable record errors become warnings and a framing error keeps the records already parsed under a typed `WARNING_CODE_ARCHIVE_TRUNCATED` warning; an archive in which no record could be read fails the leg `INVALID_ARGUMENT` |
 | `COLLECTOR_PDF` | `GRPARSE_PDF_TARGET` | PDF, when configured (the CV path stays the default otherwise). The routing oracle for PDF: its classification decides the parse, see below |
 | `COLLECTOR_CONFLUENCE` | none: in process | `application/vnd.atlassian.confluence.storage+xhtml`, `.confluence`, `.storage.xhtml`. The wiki storage dialect (XHTML plus the `ac:`/`ri:` macro layer), parsed here rather than dialed: headings, inline formatting and links, lists, tables with their spans, code and task macros, panels, and attachment pointers. A bare `.xhtml` stays with `COLLECTOR_MARKUP` |
 
@@ -830,14 +958,18 @@ source) and libreoffice's merged areas where calamine reads none (ODS,
 XLSB), and the header band is marked again over them. The values and text
 are calamine's because it reads what the file stores, where libreoffice's
 import re-parses text cells (a reference such as `1-31-16` becomes a
-date) and shows numbers in their display format. An explicit
+date) and shows numbers in their display format. Only a sheet calamine read
+to its end is adopted: when a sheet's read fails or the calamine stream ends
+early, that sheet and every sheet not yet read keep libreoffice's cells, and
+each one raises a `WARNING_CODE_SHEET_CELLS_NOT_ADOPTED` warning whose
+`item_ref` is the sheet's table. An explicit
 collector selection stays verbatim, readings and all, and a fan-out leg
 whose primary failed keeps its full reading, which is what keeps a workbook
 parsing when libreoffice fails on it (a partial success with the
 libreoffice failure listed under `collector:libreoffice`). fastwarc is
 both: gRParse dials it as a collector (`GRPARSE_FASTWARC_TARGET`) and the
 shell keeps its native tab. Both speak the contract of the fastwarc-grpc
-crate the stack pins (1.1.0 on crates.io).
+crate the stack pins (2.0.1 on crates.io).
 
 The libreoffice leg is a hybrid: office text, tables, and typed content are
 exact from the office core, so gRParse does not OCR office documents — but
@@ -936,7 +1068,15 @@ unset, so existing output does not change; `REPORT` returns one typed
 `ConvertDocumentResponse.structure_findings`, and `ENFORCE` fails the
 request with `FAILED_PRECONDITION` listing them (docling-core's
 `raise_on_error`). `structure_validation_rules` narrows the check to the
-named rules (a list with validation off is rejected). The rules: the
+named rules (a list with validation off is rejected).
+`StreamProcessDocument` takes the same options on `DocumentChunk`: each
+collector `Document` is checked as it lands (`REPORT` on
+`CollectorDocument.structure_findings`), and pages that stream with no
+collector `Document` behind them (the CV path) are checked once the last one
+is out, as the `Document` they fold to with the heading levels and the repair
+event applied (`REPORT` on `DocumentComplete.structure_findings`); `ENFORCE`
+ends the stream with the same `FAILED_PRECONDITION` either way, and
+`repair_delta = false` does not switch the check off. The rules: the
 deprecated furniture tree lists children; a key-value or form item exists
 (docling-core migrates both to field regions); a list group (`LIST` or
 `ORDERED_LIST`) lists a child that is not a list item; a list item's parent
@@ -1077,6 +1217,24 @@ The server registers standard gRPC health checking and reflection in addition
 to the contract's `Health` RPC. SIGINT and SIGTERM initiate a bounded graceful
 shutdown.
 
+Both health surfaces report what the process holds, not that the port is
+bound. `Health` answers a typed `state` (`SERVING_STATE_NOT_SERVING` until
+startup has built everything the settings ask for, then `SERVING`, or
+`SERVING_DEGRADED` when a part is missing) and one `ComponentHealth` per
+in-process engine (loaded, disabled by its setting, or allowed and not
+built), per `GRPARSE_PDF_BACKEND` target, and per collector and peer target
+(not configured, configured, connected or unreachable, with the connectivity
+state of each channel a parse has already opened). Nothing is probed for the
+answer: `Health` never creates a channel or makes one connect, so a target no
+parse has needed yet reads `COMPONENT_STATE_CONFIGURED`. Degraded means an
+engine was allowed and not built, a configured target's last connection
+attempt failed, or no PDF backend is configured; a switched-off engine and an
+unset collector are deployment choices and do not count. The `status` string
+is the text form of `state` (`starting`, `ready`, `degraded`). `grpc.health.v1`
+answers for the server (`""`) and for `ai.pipestream.parse.v1.ParseService`
+and `ai.pipestream.parse.v1.ParseStreamingService` by name: `NOT_SERVING`
+until startup completes and `SERVING` after, degraded included.
+
 Every `GRPARSE_METRICS_INTERVAL_SECONDS` (default 60, `0` disables) the server
 prints one pipeline metrics line to stdout: document and page counters, queue
 depths, per-stage busy percentages since the previous line, OCR session pool
@@ -1096,6 +1254,11 @@ histogram, and per-stage busy time is exported as
 same busy fraction the stdout line prints. The listener is a minimal
 in-process HTTP endpoint (no framework); a configured port that cannot be
 bound fails startup loudly. The compose file wires it to `9464`.
+A failed embedding batch is counted as
+`grparse_embedding_failures_total{backend,stage}` (`stage` is `tokenize`,
+`inference` or `output`) and the runtime's own error text goes to stderr on
+one `gRParse embedding failure:` line; the RPC status stays generic, because
+that text can quote the input or a path on the server.
 
 For live local telemetry and corpus drift tracking, layer the opt-in
 `compose.stack.observability.yaml` overlay with the `observability` profile:
@@ -1260,29 +1423,136 @@ on Ubuntu hosts, so the container user needs the host's render group added
 (`--group-add` with the numeric gid; a named `render` group does not exist
 inside the image). The `compose.stack.openvino.yaml` overlay does this with
 `GRPARSE_RENDER_GID` (default 990; set it in `.env` when
-`stat -c %g /dev/dri/renderD128` differs). Without it OCR startup fails
-loudly with the device error: the session build retries and then throws, and
-the server refuses to boot rather than run OCR on CPU. The image
+`stat -c %g /dev/dri/renderD128` differs). Without it startup fails
+loudly on the first model with the device error (`Level Zero
+initialization ... failed`), and the server refuses to boot rather than run
+anything on CPU. The image
 stages the NEO compute runtime, the OpenCL loader and the graphics compiler
 from the build stage; its runtime base is plain `ubuntu:26.04` behind the
 `GRPARSE_RUNTIME_IMAGE` build arg ("Runtime image" above says why).
 
 Verified on an Arc B70 (Battlemage): detection/recognition/classification,
-layout, and figure classification all compile and run on the GPU plugin.
-One model does not: `slanet_plus.onnx` uses a dynamic-rank `While`/`Loop`
-the OpenVINO plugin rejects on every device. Under OpenVINO the table
-session is therefore pinned to CPU in code (`make_pinned_cpu_session`, with
-its reason), not retried and not counted as a refusal; the pin is visible as
-`pin="..."` on its `grparse_ort_sessions` series and in its startup placement
-line. `GRPARSE_TABLE_STRUCTURE=off` remains available for anyone who would
-rather not pay for it on CPU at all.
+layout, table structure and figure classification all run on the GPU.
+
+**The image models run on no framework.** On a GPU device
+(`GRPARSE_OPENVINO_DEVICE=GPU` or `GPU.<n>`, the n-th Level Zero GPU) the
+three RapidOCR nets, the table structure encoder, the layout detector and
+the figure classifier run on gRParse's own graph runtime (`src/levelzero/`): the ONNX file is read and lowered at
+startup (`graph_ir.cpp`; a convolution with its batch norm, bias and
+activation is one operation, as is a LayerNorm), and its operations are
+OpenCL C kernels (`graph_kernels.cl`, `kernels_*.cl`) compiled to SPIR-V at
+build time by Intel's `ocloc` and launched through Level Zero. No kernel has
+a shape compiled in: shapes are arguments, worked out per call from the
+input, so a text line of a new width runs at once, where the OpenVINO GPU
+plugin compiled a kernel set for it (about 640 ms a width on the B70). The
+launches of an input shape are recorded once and replayed. The detector and
+the line crops go to the GPU as bytes and are normalized there; the
+recognizer's scores are reduced there to each time step's best class, so a
+call reads back four floats a step and not one per class.
+
+Two precisions are built. In float, every net reproduces ONNX Runtime's CPU
+provider: on the 96 acm-table documents (39,313 text items) the output is
+identical item for item, where the OpenVINO provider's differed in 178.
+`GRPARSE_OCR_FP16` (a comma list of `det`, `cls` and `rec`, or `all`; unset
+is float) stores a net's activations as half and runs its convolutions and
+linear layers on the matrix engines (XMX) with float sums: about 1.5 times
+faster end to end with all three, for a few dozen items that read
+differently. `grparse-ocr-check` in the image is the receipt on a host with
+an Intel GPU (models in `GRPARSE_TEST_MODELS_DIR`, `tests/data` in
+`GRPARSE_TEST_DATA_DIR`): the three nets against ONNX Runtime on CPU, with
+the runtime's working memory filled with NaN before every call, so a kernel
+that reads what it was not given fails the check.
+
+Table structure does not fit a graph: `slanet_plus.onnx` decodes inside one
+ONNX `Loop` whose carried tensors grow each step, which OpenVINO's ONNX
+frontend cannot read. The server runs it split, as on TensorRT ("Table
+structure" above): the encoder (`slanet_plus_encoder.onnx`) on the graph
+runtime in float, and the decoder as one kernel of its own
+(`src/levelzero/slanet_decoder.cl`), one cooperative launch per batch of
+tables that runs every decode step on the GPU (a lone table spreads over 16
+Xe cores; tables that arrive together share a launch), with its weights read
+from `slanet_plus_step.onnx`. `grparse-table-decoder-check` compares it with
+the CPU path on real table crops.
+
+The layout detector (`layout_heron.onnx`: a ResNet, a hybrid encoder and
+six decoder layers of deformable attention; `layout_publaynet.onnx` under
+`GRPARSE_LAYOUT_MODEL=picodet` lowers too) and the figure classifier
+(`figure_classifier.onnx`, an EfficientNet) go through the same lowering.
+What their exporter left around the weights and shapes is folded first
+(`graph_fold.cpp`: an attention's projections written as one tensor that is
+Split and Transposed, a batch size multiplied into Reshape targets), a batch
+norm frozen into a Mul and an Add folds into its convolution, and the
+detector's own operators are kernels of their own (`kernels_query.cl`):
+GridSample, TopK as a rank count with no sort, GatherElements. The device
+holds floats only: the indices TopK returns, and the floor division and
+modulus the exporter wrote on them, are whole numbers held as floats (exact
+up to 2^24), which is why such a graph runs in float and is refused in half.
+The detector's second input, the page size its boxes are scaled to, is bound
+to 1 x 1 when the graph is lowered (`src/level_zero_model.cpp`) and the
+boxes are multiplied by the page's size on the host, the multiplication the
+graph ends with. Both models run in float; nothing here has a half option.
+
+Their dense convolutions and linear layers use kernels of their own
+(`kernels_split.cl`). A float convolution kernel that walks a layer's terms
+one after another is bound by that walk, 2048 input channels being 2048
+reads in a row while most of the GPU idles, so a layer's terms are cut into
+segments that are summed side by side and added at the end. On the B70 that
+took the detector from 54 ms to 28 ms a page and the classifier from 8 ms to
+1.8 ms a figure, at the same float results. `grparse-layout-check` and
+`grparse-figure-check` in the image are the receipts, as `grparse-ocr-check`
+is: each model against ONNX Runtime on CPU on real pages, the working memory
+NaN before every call.
+
+Against ONNX Runtime's CPU provider on the 101 acm-text papers (896 pages;
+the 96 acm-table papers are among them), the CPU run reading 16 line crops a
+call as the GPU path does: the same 39,139 text items, 442 tables, 816
+pictures and 485 groups, with every text, cell and box the same. A layout
+region's confidence differs by at most 3.7e-4 and a figure's class
+confidence by at most 6e-6, and no picture's best class changes (on the
+OpenVINO provider the class confidences were off by up to 0.023 and 3 of
+the 816 pictures named another class). One text item takes another label:
+on one page a `key_value_region` scored 0.5786 overlaps a `text` region
+scored 0.5785 on CPU and 0.5788 here, so here `text` comes first, as it did
+on the OpenVINO provider.
+
+The detector is slower a page than the OpenVINO provider was, and the
+classifier faster. Measured on krick-1 (Arc Pro B70) on 2026-11-30 with the
+machine shared, its load average between 29 and 61 during the runs: the
+layout engine alone on `tests/data/report_page.png` (`grparse-layout-tool`,
+60 repeats, three rounds taken in turn with the previous build) takes a
+median of 27.1 to 30.9 ms a page where the provider in single precision
+took 20.5 to 21.2, its slowest page 38.6 to 49.2 ms where the provider's
+took 135.9 to 354.1. Its session is ready in 0.8 to 1.8 s (2.2 to 4.1 s
+with the provider's kernel cache warm, 14.4 s without) and the tool's
+process peaks at 0.59 GB of resident memory (1.01 GB). Through the server
+on the 101 acm-text papers (896 pages, the two builds run in turn, twice
+each), the layout stage's median was 31.2 to 31.6 ms a page (30.8 to
+36.3 ms before) and a figure took 4.9 to 5.0 ms (9.5 to 13.6 ms before).
+`grparse-graph-profile` (built with the tests) prints a model's time per
+call and per operation; of the detector's 26 ms on the GPU, 14 are
+convolutions, which run near what the card's float arithmetic gives, and 7
+its linear layers.
+
+All of these report `actual="LevelZero"` on `grparse_ort_sessions`
+(`model="OCR detection"`, `"OCR direction"`, `"OCR recognition"`,
+`"layout"`, `"table structure encoder"`, `"table structure decoder"`,
+`"figure classes"`), so on a GPU device no image model builds an ONNX
+Runtime session and the OpenVINO provider is not loaded for them. A missing
+Level Zero driver, an operator the lowering does not know or a kernel the
+driver will not build fails startup, counted as a refusal, and nothing runs
+in its place; a device lost mid-run fails the call with `UNAVAILABLE`. On
+any other OpenVINO device (`NPU`, `CPU`) the OCR nets, layout and figure
+classification stay on the OpenVINO provider and table structure refuses to
+start.
 
 The image defaults to `GRPARSE_ORT_EP=openvino` with
 `GRPARSE_OPENVINO_DEVICE=GPU`; set the device to `GPU.<n>`, `NPU`, `NPU.<n>`
 or `CPU`. Device lists (`AUTO:`, `HETERO:`, `MULTI:`, `BATCH:`) are refused at
 startup, because they let OpenVINO move work to its CPU plugin on its own. `GRPARSE_OPENVINO_CACHE_DIR` points the plugin at a
 writable directory to keep compiled blobs in, which skips the recompile on
-every session create (unset by default: the container runs read-only). Give
+every session create (unset by default: the container runs read-only). On a
+GPU device no image model goes through the plugin any more, so nothing is
+compiled into it there; on `NPU` and `CPU` it is used as before. Give
 it room: the GPU plugin compiles a kernel set per input size, so OCR crops
 and turned rasters add blobs continually (2400 files after a handful of
 documents); the compose overlay uses a named volume, because a small tmpfs
@@ -1290,10 +1560,11 @@ fills up, and a truncated blob then makes the OpenCL loader abort. The
 directory has to be writable by uid 65532: the image ships
 `/var/cache/openvino` owned by that user, so a named volume mounted there
 inherits the ownership on first use, while a bind mount needs
-`chown 65532` on the host. The
-layout session asks for single precision explicitly; the GPU plugin's default
-half precision loses that detector real detections and drifts its boxes, while
-the OCR, table, and classifier nets keep the plugin's own choice.
+`chown 65532` on the host. Where
+layout runs on the provider its session asks for single precision
+explicitly; the plugin's default half precision loses that detector real
+detections and drifts its boxes, while the figure classifier and the OCR
+nets keep the plugin's own choice there.
 
 ### Intermittent IGC failures and VRAM headroom
 
@@ -1521,7 +1792,7 @@ against the `default` configure preset's `build/`):
 | `loopback` | an in-process gRPC server, fake backend or loopback HTTP | every image build, every PR | none |
 | `models` | the files under `models/` | every image build; they pass only on `cpu-image`, which provides the models and sets `GRPARSE_TEST_REQUIRE_MODELS=1` (`models` preset) | cuda and openvino builds skip these four |
 | `embeddings` | the embedding model bundle (`GRPARSE_EMBEDDING_TEST_MODELS`) | skip inside every image build; the openvino CI job runs both through the shipped binaries afterwards | all three, in-build |
-| `emulators` | fake-gcs, Azurite, RustFS, grpc-enrich and an emulated VLM | skip inside every image build; `cpu-image` runs them afterwards from the e2e image with the emulators up | all three, in-build |
+| `emulators` | fake-gcs, Azurite, RustFS, grpc-enrich and an emulated VLM; a document repository for `repository-target-e2e-test` | skip inside every image build; `cpu-image` runs the storage, remote source and chart suites afterwards from the e2e image with the emulators up; `repository-target-e2e-test` runs by hand against a repository (`GRPARSE_E2E_REPOSITORY`) | all four, in-build |
 | `stack` | a docker compose stack | nightly (`nightly` preset), only the suites `GRPARSE_STACK_SUITES` names (`scripts/test/stack-suite.sh`); never in an image build | every one not named |
 | `eval` | a running stack and an oracle (`vlm-oracle-eval`, `structural-scorecard`) | nightly and release | without `GRPARSE_TARGET`/`VLM_ENDPOINT` |
 | `bench` | timing on fixed fixtures (`grparse-bench`, below) | nightly, enforced; every image build compiles it but never runs it | without `GRPARSE_BENCH_ENFORCE=1` |
