@@ -9,6 +9,7 @@
 #include <google/protobuf/io/tokenizer.h>
 #include <google/protobuf/text_format.h>
 
+#include "preset_options.h"
 #include "setting_values.h"
 #include "source_parse.h"
 
@@ -142,12 +143,17 @@ std::vector<std::string> OcrPresetPolicy::preset_ids() const {
 
 std::expected<OcrPreset, grpc::Status> OcrPresetPolicy::resolve(
     const parsev1::ConvertDocumentOptions& options, const std::string& surface) const {
-  const std::string requested =
-      options.has_ocr_preset() && !options.ocr_preset().empty() ? options.ocr_preset() : "default";
+  if (const grpc::Status preset_status = validate_ocr_preset(options, surface);
+      !preset_status.ok()) {
+    return std::unexpected(preset_status);
+  }
+  const std::string resolved = resolved_ocr_preset(options);
+  const std::string requested = resolved.empty() ? "default" : resolved;
+  const std::string path = options.has_ocr_preset_enum() ? "ocr_preset_enum" : "ocr_preset";
   const auto found = registry_.find(requested);
   if (found == registry_.end()) {
     return std::unexpected(option_rejected(
-        "ocr_preset", parsev1::OPTION_REJECTION_REASON_NOT_ALLOWED, requested,
+        path, parsev1::OPTION_REJECTION_REASON_NOT_ALLOWED, requested,
         surface + ": ocr_preset '" + requested + "' is not allowed. Allowed values: " +
             joined(preset_ids()) + "."));
   }
@@ -158,13 +164,13 @@ std::expected<OcrPreset, grpc::Status> OcrPresetPolicy::resolve(
     std::vector<std::string> names = {ocr_kind_name(settings_.default_kind)};
     for (const auto allowed : *settings_.allowed_kinds) names.push_back(ocr_kind_name(allowed));
     return std::unexpected(option_rejected(
-        "ocr_preset", parsev1::OPTION_REJECTION_REASON_NOT_ALLOWED, requested,
+        path, parsev1::OPTION_REJECTION_REASON_NOT_ALLOWED, requested,
         surface + ": OCR kind '" + kind + "' (preset " + requested +
             ") is not allowed by administrator. Allowed kinds: " + joined(names) + "."));
   }
   if (!served(preset.kind)) {
     return std::unexpected(option_rejected(
-        "ocr_preset", parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED, requested,
+        path, parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED, requested,
         surface + ": OCR kind '" + kind + "' (preset " + requested +
             ") is not available. Available kinds: ['auto', 'rapidocr']."));
   }

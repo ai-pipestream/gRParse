@@ -53,6 +53,7 @@
 #include "heading_numbering_lexicon.h"
 #include "model_pass_report.h"
 #include "parse_support.h"
+#include "preset_options.h"
 #include "structure_validation.h"
 #include "vlm_custom_options.h"
 #include "targets/sha256.h"
@@ -159,6 +160,7 @@ bool implemented_option(std::string_view name) {
       "do_pdf_heading_hierarchy",
       "pdf_heading_hierarchy_options",
       "chunking_preset",
+      "chunking_preset_enum",
       "hierarchical_chunking",
       "hybrid_chunking",
       "document_timeout",
@@ -178,11 +180,13 @@ bool implemented_option(std::string_view name) {
       "do_picture_description",
       "picture_description_area_threshold",
       "picture_description_preset",
+      "picture_description_preset_enum",
       "picture_description_local",
       "picture_description_api",
       "do_code_enrichment",
       "do_formula_enrichment",
       "code_formula_preset",
+      "code_formula_preset_enum",
       // Accepted for Docling clients that always populate them. PROCESSING_PIPELINE_VLM
       // dials grpc-vlm-convert when GRPARSE_VLM_CONVERT_TARGET is set. The
       // presets and maps no leg reads pass only at their Docling defaults
@@ -193,14 +197,19 @@ bool implemented_option(std::string_view name) {
       "vlm_pipeline_preset",
       "vlm_pipeline_preset_enum",
       "ocr_preset",
+      "ocr_preset_enum",
       "table_structure_preset",
+      "table_structure_preset_enum",
       "layout_preset",
+      "layout_preset_enum",
       "picture_classification_preset",
+      "picture_classification_preset_enum",
       "vlm_pipeline_custom_config",
       "picture_description_custom_config",
       "code_formula_custom_config",
       "caption_placement",
       "chart_extraction_preset",
+      "chart_extraction_preset_enum",
       "chart_extraction_custom_config",
       "table_structure_custom_config",
       "layout_custom_config",
@@ -804,14 +813,16 @@ grpc::Status validate_custom_configs(const pipestream::parse::v1::ConvertDocumen
   (void)options.table_structure_custom_config();
   (void)options.layout_custom_config();
 
-  const bool has_chart_preset = options.has_chart_extraction_preset();
+  const bool has_chart_preset =
+      options.has_chart_extraction_preset() || options.has_chart_extraction_preset_enum();
   const bool has_chart_config = options.has_chart_extraction_custom_config();
   if (has_chart_preset && has_chart_config) {
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         surface + ": chart_extraction_preset and "
                                   "chart_extraction_custom_config are mutually exclusive");
   }
-  if (has_chart_preset && options.chart_extraction_preset().empty()) {
+  if (options.has_chart_extraction_preset() && options.chart_extraction_preset().empty() &&
+      !options.has_chart_extraction_preset_enum()) {
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         surface + ": chart_extraction_preset is empty");
   }
@@ -1009,26 +1020,32 @@ grpc::Status validate_unread_options(const pipestream::parse::v1::ConvertDocumen
   if (options.has_abort_on_error() && options.abort_on_error() && !vlm_pipeline) {
     return rejected("abort_on_error");
   }
-  const auto default_preset = [](bool has, const std::string& value) {
-    return !has || value.empty() || value == "default";
+  const auto default_preset = [](const std::string& value) {
+    return value.empty() || value == "default";
   };
   // ocr_preset resolves through the OCR preset policy (ocr_preset_policy.h)
   // once the server's settings are at hand, in parse_source.
-  if (!default_preset(options.has_table_structure_preset(), options.table_structure_preset())) {
-    return rejected("table_structure_preset");
+  if (const std::string table_preset = resolved_table_structure_preset(options);
+      !default_preset(table_preset)) {
+    return rejected(options.has_table_structure_preset_enum() ? "table_structure_preset_enum"
+                                                              : "table_structure_preset");
   }
-  if (!default_preset(options.has_layout_preset(), options.layout_preset())) {
-    return rejected("layout_preset");
+  if (const std::string layout_preset = resolved_layout_preset(options);
+      !default_preset(layout_preset)) {
+    return rejected(options.has_layout_preset_enum() ? "layout_preset_enum" : "layout_preset");
   }
-  if (!default_preset(options.has_picture_classification_preset(),
-                      options.picture_classification_preset())) {
-    return rejected("picture_classification_preset");
+  if (const std::string picture_preset = resolved_picture_classification_preset(options);
+      !default_preset(picture_preset)) {
+    return rejected(options.has_picture_classification_preset_enum()
+                        ? "picture_classification_preset_enum"
+                        : "picture_classification_preset");
   }
   // There is no chunking preset catalog: the only preset this server can
   // honour is the hierarchical defaults it falls back to.
-  if (!default_preset(options.has_chunking_preset(), options.chunking_preset()) &&
-      options.chunking_preset() != "hierarchical") {
-    return rejected("chunking_preset");
+  if (const std::string chunk_preset = resolved_chunking_preset(options);
+      !default_preset(chunk_preset) && chunk_preset != "hierarchical") {
+    return rejected(options.has_chunking_preset_enum() ? "chunking_preset_enum"
+                                                       : "chunking_preset");
   }
   if (!options.table_structure_custom_config().empty()) {
     return rejected("table_structure_custom_config");
@@ -1133,20 +1150,23 @@ resolve_numbering_schemes(const pipestream::parse::v1::ConvertDocumentOptions& o
 std::expected<pipestream::parse::v1::CodeFormulaPresetId, grpc::Status>
 resolve_code_formula_preset(const pipestream::parse::v1::ConvertDocumentOptions& options,
                             const std::string& surface) {
+  if (const grpc::Status preset_status = validate_code_formula_preset(options, surface);
+      !preset_status.ok()) {
+    return std::unexpected(preset_status);
+  }
   // Docling's default code/formula preset is "codeformulav2"; the unset,
   // empty and "default" spellings all mean it.
-  if (!options.has_code_formula_preset() || options.code_formula_preset().empty() ||
-      options.code_formula_preset() == "default" ||
-      options.code_formula_preset() == "codeformulav2") {
+  const std::string resolved = resolved_code_formula_preset(options);
+  if (resolved.empty() || resolved == "default" || resolved == "codeformulav2") {
     return pipestream::parse::v1::CODE_FORMULA_PRESET_ID_CODEFORMULAV2;
   }
-  if (options.code_formula_preset() == "granite_docling") {
+  if (resolved == "granite_docling") {
     return pipestream::parse::v1::CODE_FORMULA_PRESET_ID_GRANITE_DOCLING;
   }
   return std::unexpected(option_rejected(
       "code_formula_preset", pipestream::parse::v1::OPTION_REJECTION_REASON_UNKNOWN_VALUE,
-      options.code_formula_preset(),
-      surface + ": code_formula_preset '" + options.code_formula_preset() +
+      resolved,
+      surface + ": code_formula_preset '" + resolved +
           "' is not a Docling code/formula preset (codeformulav2, granite_docling)"));
 }
 
@@ -1299,8 +1319,11 @@ google::protobuf::RepeatedPtrField<pipestream::parse::v1::OptionNotice> option_n
              "enrich service that describes pictures is not sent it");
     }
   }
-  if (options.has_ocr_preset() && !options.ocr_preset().empty() && !ocr_preset.lang.empty()) {
-    notice("ocr_preset", parsev1::OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION,
+  if ((options.has_ocr_preset_enum() ||
+       (options.has_ocr_preset() && !options.ocr_preset().empty())) &&
+      !ocr_preset.lang.empty()) {
+    notice(options.has_ocr_preset_enum() ? "ocr_preset_enum" : "ocr_preset",
+           parsev1::OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION,
            "ocr_preset '" + ocr_preset.id +
                "' names languages, which select nothing: the installed OCR models read "
                "Chinese and English whatever a preset lists");
@@ -1341,6 +1364,8 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
   const grpc::Status orientation_status =
       resolve_rapidocr_detect_orientation(options, &detect_orientation);
   if (!orientation_status.ok()) return orientation_status;
+  const grpc::Status preset_enums_status = validate_convert_preset_enums(options, surface);
+  if (!preset_enums_status.ok()) return preset_enums_status;
   const grpc::Status unread_status = validate_unread_options(options, surface);
   if (!unread_status.ok()) return unread_status;
   CollectorRules rules;
@@ -1397,8 +1422,7 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
                         surface + ": COLLECTOR_VLM must be the only collector "
                                   "(it maps to PROCESSING_PIPELINE_VLM)");
   }
-  const bool has_chunking_preset =
-      options.has_chunking_preset() && !options.chunking_preset().empty();
+  const bool has_chunking_preset = has_chunking_preset_selection(options);
   const bool has_chunking_options = options.chunking_options_case() !=
                                     pipestream::parse::v1::ConvertDocumentOptions::CHUNKING_OPTIONS_NOT_SET;
   if (has_chunking_preset && has_chunking_options) {
@@ -1528,14 +1552,18 @@ std::expected<std::optional<ChartExtractionPreset>, grpc::Status> resolve_chart_
     if (!allowed.ok()) return rejected(allowed);
     return std::optional<ChartExtractionPreset>(chart_preset_from_custom_config(config));
   }
+  if (const grpc::Status preset_status = validate_chart_extraction_preset(options, surface);
+      !preset_status.ok()) {
+    return std::unexpected(preset_status);
+  }
   // An unset do_chart_extraction keeps the environment opt-in (the leg runs
   // when GRPARSE_ENRICH_TARGET is set), so it resolves the default preset
   // too; only an explicit false with no preset named turns charts off.
-  if (!options.has_chart_extraction_preset() && options.has_do_chart_extraction() &&
+  if (!has_chart_extraction_preset_selection(options) && options.has_do_chart_extraction() &&
       !options.do_chart_extraction()) {
     return std::optional<ChartExtractionPreset>();
   }
-  auto preset = policy.resolve(options.chart_extraction_preset());
+  auto preset = policy.resolve(resolved_chart_extraction_preset(options));
   if (!preset.has_value()) return rejected(preset.error());
   return std::optional<ChartExtractionPreset>(std::move(*preset));
 }
@@ -1580,8 +1608,8 @@ std::expected<PictureDescriptionCall, grpc::Status> picture_description_call(
 std::string picture_description_repo_id(
     const pipestream::parse::v1::ConvertDocumentOptions& options) {
   if (options.has_picture_description_local()) return options.picture_description_local().repo_id();
-  if (options.has_picture_description_preset() && !options.picture_description_preset().empty()) {
-    return options.picture_description_preset();
+  if (const std::string preset = resolved_picture_description_preset(options); !preset.empty()) {
+    return preset;
   }
   if (options.has_picture_description_custom_config()) {
     return options.picture_description_custom_config().model_spec().default_repo_id();
@@ -2920,6 +2948,7 @@ std::string options_digest(const pipestream::parse::v1::ConvertDocumentOptions& 
   decisive.clear_document_timeout();
   decisive.clear_abort_on_error();
   decisive.clear_chunking_preset();
+  decisive.clear_chunking_preset_enum();
   decisive.clear_chunking_options();
   decisive.clear_structure_validation();
   decisive.clear_structure_validation_rules();
