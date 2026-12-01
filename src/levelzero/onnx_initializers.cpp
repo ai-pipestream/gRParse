@@ -9,7 +9,7 @@
 namespace grparse::levelzero {
 namespace {
 
-constexpr int kFloat = 1, kInt32 = 6, kInt64 = 7;
+constexpr int kFloat = 1, kInt32 = 6, kInt64 = 7, kBool = 9;
 
 class Reader {
  public:
@@ -128,10 +128,14 @@ OnnxTensor read_tensor(std::string_view message, const std::string& what, std::s
       tensor.ints.push_back(value);
     }
   }
+  if (!raw.empty() && tensor.data_type == kBool) {
+    for (const char byte : raw) tensor.ints.push_back(byte != 0);  // a byte an element
+  }
   size_t expected = 1;
   for (const int64_t dim : tensor.dims) expected *= static_cast<size_t>(dim);
   const size_t held = tensor.data_type == kFloat ? tensor.values.size() : tensor.ints.size();
-  const bool typed = tensor.data_type == kFloat || tensor.data_type == kInt64 || tensor.data_type == kInt32;
+  const bool typed = tensor.data_type == kFloat || tensor.data_type == kInt64 || tensor.data_type == kInt32 ||
+                     tensor.data_type == kBool;
   if (typed && held != expected) {
     reader.fail("tensor " + *name + " holds " + std::to_string(held) + " values for " +
                 std::to_string(expected) + " elements");

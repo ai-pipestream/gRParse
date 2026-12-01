@@ -9,9 +9,8 @@
 #endif
 #ifdef GRPARSE_TABLE_LEVEL_ZERO
 #include <cstdlib>
-#include <cstring>
 
-#include "levelzero/graph_runtime.h"
+#include "level_zero_model.h"
 #endif
 
 namespace grparse {
@@ -185,6 +184,21 @@ std::unique_ptr<InferenceModel> make_inference_model(const ModelSpec& spec) {
     return tensorrt_model(spec.path, std::string(spec.what), spec.shapes.profiles);
   }
 #endif
+#ifdef GRPARSE_TABLE_LEVEL_ZERO
+  // Under an OpenVINO GPU selection the image models run on the Level Zero
+  // graph runtime, in float.  A model the runtime does not lower, or a
+  // kernel the driver will not build, is a refusal: nothing runs in its place.
+  if (level_zero_ocr()) {
+    std::unique_ptr<InferenceModel> model;
+    try {
+      model = make_level_zero_model(spec.path, level_zero_gpu(ort_ep_selection().openvino_device), {.split_sums = true});
+    } catch (const std::exception& error) {
+      throw ep_refusal(spec.what, spec.path, error.what());
+    }
+    record_level_zero_placement(spec.what);
+    return model;
+  }
+#endif
   static Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "grparse-models");
   return std::make_unique<OrtModel>(
       make_session(env, spec.path, spec.what, spec.precision, spec.intra_op_threads));
@@ -192,13 +206,6 @@ std::unique_ptr<InferenceModel> make_inference_model(const ModelSpec& spec) {
 
 #ifdef GRPARSE_TABLE_LEVEL_ZERO
 namespace {
-
-// The Level Zero GPU an OpenVINO device names: GPU is 0, GPU.<n> is n; -1 for any other device.
-int level_zero_gpu(const std::string& device) {
-  if (device == "GPU") return 0;
-  if (device.starts_with("GPU.") && device.size() > 4) return std::atoi(device.c_str() + 4);
-  return -1;
-}
 
 // GRPARSE_OCR_FP16 names the nets whose activations are stored as half and
 // whose GEMM-shaped layers run on the matrix engines: a comma list of det,
@@ -211,54 +218,6 @@ bool ocr_net_fp16(OcrNet net) {
   const char* name = net == OcrNet::kDetection ? ",det," : net == OcrNet::kDirection ? ",cls," : ",rec,";
   return list.find(name) != std::string::npos;
 }
-
-// A model on the Level Zero graph runtime (src/levelzero/graph_runtime.h).
-class LevelZeroModel final : public InferenceModel {
- public:
-  LevelZeroModel(const std::filesystem::path& path, int gpu, bool fp16, bool reduce_rows)
-      : graph_(levelzero::Device::shared(gpu), path,
-               levelzero::graph::GraphOptions{.fp16 = fp16, .reduce_rows = reduce_rows}) {
-    const auto& ir = graph_.ir();
-    input_names_.push_back(ir.values[static_cast<size_t>(ir.input)].name);
-    for (const int output : ir.outputs) output_names_.push_back(ir.values[static_cast<size_t>(output)].name);
-  }
-
-  std::vector<Tensor> run(std::span<const TensorView> inputs) override {
-    if (inputs.size() != 1 || inputs[0].element != TensorElement::kFloat32) {
-      throw std::invalid_argument("a Level Zero model takes one float input");
-    }
-    return tensors(graph_.run(static_cast<const float*>(inputs[0].data), inputs[0].shape));
-  }
-
-  // The device normalizes: the bytes are uploaded as they are.
-  std::vector<Tensor> run_image(const uint8_t* pixels, int count, int height, int width, const float mean[3],
-                                const float norm[3], std::span<const int> valid_widths) override {
-    return tensors(graph_.run_image(pixels, count, height, width, mean, norm, valid_widths));
-  }
-
-  void prewarm(std::span<const std::vector<TensorSpec>>) override {}
-  const std::vector<std::string>& input_names() const override { return input_names_; }
-  const std::vector<std::string>& output_names() const override { return output_names_; }
-  std::string_view backend_name() const override { return "LevelZero"; }
-
- private:
-  static std::vector<Tensor> tensors(std::vector<levelzero::graph::HostTensor> outputs) {
-    std::vector<Tensor> result;
-    result.reserve(outputs.size());
-    for (levelzero::graph::HostTensor& output : outputs) {
-      Tensor tensor;
-      tensor.element = TensorElement::kFloat32;
-      tensor.shape = std::move(output.shape);
-      tensor.bytes = std::move(output.bytes);
-      result.push_back(std::move(tensor));
-    }
-    return result;
-  }
-
-  levelzero::graph::GraphModel graph_;
-  std::vector<std::string> input_names_;
-  std::vector<std::string> output_names_;
-};
 
 }  // namespace
 
@@ -279,8 +238,8 @@ std::unique_ptr<InferenceModel> make_rapidocr_model(Ort::Env& env, const std::fi
   if (level_zero_ocr()) {
     std::unique_ptr<InferenceModel> model;
     try {
-      model = std::make_unique<LevelZeroModel>(path, level_zero_gpu(ort_ep_selection().openvino_device),
-                                               ocr_net_fp16(net), net == OcrNet::kRecognition);
+      model = make_level_zero_model(path, level_zero_gpu(ort_ep_selection().openvino_device),
+                                    {.fp16 = ocr_net_fp16(net), .reduce_rows = net == OcrNet::kRecognition});
     } catch (const std::exception& error) {
       throw ep_refusal(what, path, error.what());
     }

@@ -1,5 +1,6 @@
 // The graph lowering on the real models the Level Zero runtime runs (the
-// three OCR nets and the table encoder): what the fusions leave is pinned,
+// three OCR nets, the table encoder, the layout detector and the figure
+// classifier): what the fusions leave is pinned,
 // so a change to graph_ir.cpp or graph_fuse.cpp that still lowers but stops
 // fusing, or fuses something new, fails here on a host with no GPU.  Per
 // model: the operations by kind, the fused activations by kind, the weight
@@ -50,6 +51,10 @@ const char* op_name(IrOp op) {
     case IrOp::kConcat: return "Concat";
     case IrOp::kSoftmax: return "Softmax";
     case IrOp::kReduceMean: return "ReduceMean";
+    case IrOp::kReduce: return "Reduce";
+    case IrOp::kGridSample: return "GridSample";
+    case IrOp::kTopK: return "TopK";
+    case IrOp::kGatherElements: return "GatherElements";
     case IrOp::kView: return "View";
     case IrOp::kHost: return "Host";
   }
@@ -114,6 +119,11 @@ struct Pinned {
   const char* file;
   size_t outputs;
   const char* summary;
+  // The layout detector's second input, the page size its boxes are scaled
+  // to, bound to one page of 1 x 1 as the server binds it (src/level_zero_models.cpp).
+  bool bind_page_size = false;
+  // A model a deployment may leave out (the layout detector GRPARSE_LAYOUT_MODEL does not name): checked when its file is there.
+  bool optional = false;
 };
 
 // One line a model; see the header comment for how to re-pin.
@@ -122,23 +132,39 @@ const Pinned kModels[] = {
      "Binary=10 ConcatScaled=1 Conv=72 ConvTranspose=2 GlobalAveragePool=8 ScaleMerge=4 | "
      "hard-sigmoid=8 hard-swish=20 none=23 relu=22 sigmoid=1 | "
      "depthwise=15 | "
-     "weights=575697"},
+     "weights=574945"},
     {"ch_ppocr_mobile_v2.0_cls_infer.onnx", 1,
-     "Binary=16 Conv=53 GlobalAveragePool=10 Host=7 MatMulConst=1 MaxPool=1 Softmax=1 View=1 | "
+     "Binary=16 Conv=53 GlobalAveragePool=10 Host=6 MatMulConst=1 MaxPool=1 Softmax=1 View=1 | "
      "hard-sigmoid=9 hard-swish=18 none=12 relu=15 | "
      "depthwise=11 | "
-     "weights=128754"},
+     "weights=127602"},
     {"ch_PP-OCRv3_rec_infer.onnx", 1,
      "AveragePool=1 Binary=10 Conv=36 GlobalAveragePool=2 Host=25 LayerNorm=5 MatMul=4 MatMulConst=9 Softmax=3 "
      "Transpose=9 View=9 | "
      "hard-sigmoid=2 hard-swish=27 none=7 relu=2 swish=7 | "
      "depthwise=13 | "
-     "weights=2635809"},
+     "weights=2634849"},
     {"slanet_plus_encoder.onnx", 1,
-     "Binary=2 Conv=77 GlobalAveragePool=2 Host=64 Resize=3 Transpose=1 | "
+     "Binary=2 Conv=77 GlobalAveragePool=2 Host=62 Resize=3 Transpose=1 | "
      "hard-sigmoid=2 hard-swish-op=73 relu=2 | "
      "depthwise=22 | "
      "weights=1341408"},
+    {"layout_heron.onnx", 3,
+     "AveragePool=3 Binary=141 ConcatScaled=2 Conv=85 GatherElements=3 GridSample=18 Host=160 LayerNorm=21 "
+     "MatMul=14 MatMulConst=102 MaxPool=1 Reduce=7 Slice=36 Softmax=13 TopK=3 Transpose=78 Unary=52 | "
+     "none=102 relu=61 swish=24 | "
+     "depthwise=0 | "
+     "weights=42775937", true},
+    {"figure_classifier.onnx", 1,
+     "Binary=25 Conv=81 GlobalAveragePool=17 Host=3 MatMulConst=1 | "
+     "none=17 sigmoid=16 swish=49 | "
+     "depthwise=16 | "
+     "weights=4019978"},
+    {"layout_publaynet.onnx", 8,
+     "Binary=3 ConcatScaled=2 Conv=102 GlobalAveragePool=2 Host=14 Slice=8 Transpose=8 Unary=4 | "
+     "hard-sigmoid=2 hard-swish=94 none=4 relu=2 | "
+     "depthwise=37 | "
+     "weights=1779285", false, true},
 };
 
 }  // namespace
@@ -147,14 +173,19 @@ int main() {
   const char* models_env = std::getenv("GRPARSE_TEST_MODELS_DIR");
   const std::filesystem::path models = models_env == nullptr ? "models" : models_env;
   for (const Pinned& pinned : kModels) {
-    if (!std::filesystem::is_regular_file(models / pinned.file)) {
+    if (!pinned.optional && !std::filesystem::is_regular_file(models / pinned.file)) {
       std::println(stderr, "graph-lowering-model-test: {} is absent from {}", pinned.file, models.string());
       return grparse_test::missing_model_exit_code();
     }
   }
   return grparse_test::run_test_main("graph-lowering-model-test", "lowered models ok", {[&] {
     for (const Pinned& pinned : kModels) {
-      const IrGraph graph = lower_onnx(models / pinned.file);
+      if (pinned.optional && !std::filesystem::is_regular_file(models / pinned.file)) continue;
+      grparse::levelzero::graph::LowerOptions options;
+      if (pinned.bind_page_size) {
+        options.bound["orig_target_sizes"] = {.dims = {1, 2}, .data_type = 7, .values = {}, .ints = {1, 1}};
+      }
+      const IrGraph graph = lower_onnx(models / pinned.file, options);
       require_in_order(graph, pinned.file);
       require_equal(graph.outputs.size(), pinned.outputs, std::format("{}: graph outputs", pinned.file));
       require_equal(summary(graph), pinned.summary, std::format("{}: what the lowering produces", pinned.file));

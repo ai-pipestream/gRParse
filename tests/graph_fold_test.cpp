@@ -1,0 +1,170 @@
+// What the graph lowering (src/levelzero/graph_ir.h) does for a query-based
+// detector and an EfficientNet, on hand-encoded ONNX graphs: constants are
+// folded before anything is lowered (a bound input and the shapes computed
+// from it, weights an exporter Splits and Transposes), a frozen batch norm
+// and a directly written swish fold into their convolution, a Gemm is a
+// MatMul by a constant, and integers computed on the data are tracked, so
+// their Div truncates.  No model file and no device: this runs in every flavor.
+#include <cstdint>
+#include <format>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "levelzero/graph_ir.h"
+#include "levelzero/onnx_initializers.h"
+#include "support/check.h"
+#include "support/onnx_bytes.h"
+
+namespace {
+
+using grparse::levelzero::OnnxTensor;
+using grparse::levelzero::parse_onnx_graph;
+using grparse::levelzero::graph::Activation;
+using grparse::levelzero::graph::BinaryOp;
+using grparse::levelzero::graph::IrGraph;
+using grparse::levelzero::graph::IrNode;
+using grparse::levelzero::graph::IrOp;
+using grparse::levelzero::graph::LowerOptions;
+using grparse::levelzero::graph::UnaryOp;
+using grparse::levelzero::graph::lower_onnx_graph;
+using grparse_test::require;
+using grparse_test::require_equal;
+using grparse_test::onnx::float_tensor;
+using grparse_test::onnx::int64_tensor;
+using grparse_test::onnx::int_attribute;
+using grparse_test::onnx::ints_attribute;
+using grparse_test::onnx::model;
+using grparse_test::onnx::node;
+using grparse_test::onnx::node_of;
+
+using Names = std::vector<std::string>;
+
+IrGraph lower(const Names& nodes, const Names& tensors, const Names& outputs = {"y"}, const Names& inputs = {"x"},
+              const LowerOptions& options = {}) {
+  return lower_onnx_graph(parse_onnx_graph(model(nodes, tensors, inputs, outputs), "test graph"), "test graph", options);
+}
+
+std::vector<float> floats(const IrGraph& graph, size_t at, size_t count) {
+  return {graph.weights.begin() + std::ptrdiff_t(at), graph.weights.begin() + std::ptrdiff_t(at + count)};
+}
+
+const IrNode& producer(const IrGraph& graph, std::string_view name) {
+  for (const IrNode& candidate : graph.nodes) {
+    if (graph.values[size_t(candidate.output)].name == name) return candidate;
+  }
+  throw std::runtime_error("nothing produces " + std::string(name));
+}
+
+// PyTorch writes an attention's projections as one [2K, K] tensor it Splits
+// and Transposes: each half becomes a MatMul by a constant with its bias.
+void folds_split_and_transposed_weights() {
+  const IrGraph graph = lower(
+      {node_of("Split", {"w"}, {"w0", "w1"}, {int_attribute("axis", 0), int_attribute("num_outputs", 2)}),
+       node("Transpose", {"w0"}, "w0t", {ints_attribute("perm", {1, 0})}), node("MatMul", {"x", "w0t"}, "m"),
+       node("Add", {"m", "b"}, "y")},
+      {float_tensor("w", {4, 2}, {1, 2, 3, 4, 5, 6, 7, 8}), float_tensor("b", {2}, {0.5F, -0.5F})});
+  require_equal(graph.nodes.size(), size_t(1), "the Split and the Transpose are gone");
+  const IrNode& matmul = graph.nodes[0];
+  require(matmul.op == IrOp::kMatMulConst && matmul.k == 2 && matmul.n == 2, "a MatMul by a constant [2, 2]");
+  // The first half [[1, 2], [3, 4]] transposed, as [K][N].
+  require(floats(graph, matmul.weights, 4) == std::vector<float>({1, 3, 2, 4}), "the weights are the half, transposed");
+  require(floats(graph, matmul.bias, 2) == std::vector<float>({0.5F, -0.5F}), "the Add is its bias");
+}
+
+// A graph input bound to a constant: the batch size read from its shape and
+// multiplied into a Reshape target is a constant when the graph is lowered.
+void folds_what_a_bound_input_determines() {
+  LowerOptions options;
+  OnnxTensor sizes;
+  sizes.dims = {1, 2};
+  sizes.data_type = 7;
+  sizes.ints = {640, 480};
+  options.bound["sizes"] = sizes;
+  const IrGraph graph = lower(
+      {node("Shape", {"sizes"}, "s", {int_attribute("start", 0), int_attribute("end", 1)}),
+       node("Squeeze", {"s"}, "batch"), node("Mul", {"batch", "eight"}, "heads"),
+       node("Reshape", {"heads", "minus_one"}, "h1"), node("Concat", {"h1", "tail"}, "target", {int_attribute("axis", 0)}),
+       node("Reshape", {"x", "target"}, "y")},
+      {int64_tensor("eight", {}, {8}), int64_tensor("minus_one", {1}, {-1}), int64_tensor("tail", {1}, {32})}, {"y"},
+      {"x", "sizes"}, options);
+  require_equal(graph.nodes.size(), size_t(1), "only the Reshape of the data is left");
+  const auto& target = graph.values[size_t(graph.nodes[0].inputs.at(1))];
+  require(target.host && target.ints == std::vector<int64_t>({8, 32}), "its target is the folded [8, 32]");
+  bool refused = false;
+  try {
+    (void)lower({node("Relu", {"x"}, "y")}, {}, {"y"}, {"x"}, options);
+  } catch (const std::runtime_error& error) {
+    refused = std::string(error.what()).contains("no graph input named sizes");
+  }
+  require(refused, "binding an input the graph does not have is refused by name");
+}
+
+// Conv, Mul by a per-channel constant, Add of one, then x * sigmoid(x): one
+// convolution, the scale in its weights and bias.
+void folds_a_frozen_batch_norm_and_a_direct_swish() {
+  const IrGraph graph = lower(
+      {node("Conv", {"x", "w"}, "c", {ints_attribute("pads", {0, 0, 1, 1}), ints_attribute("strides", {2, 2})}),
+       node("Mul", {"c", "scale"}, "m"), node("Add", {"m", "shift"}, "a"), node("Sigmoid", {"a"}, "s"),
+       node("Mul", {"a", "s"}, "y")},
+      {float_tensor("w", {2, 1, 1, 1}, {2, 3}), float_tensor("scale", {1, 2, 1, 1}, {10, 100}),
+       float_tensor("shift", {1, 2, 1, 1}, {1, -1})});
+  require_equal(graph.nodes.size(), size_t(1), "one operation is left");
+  const IrNode& conv = graph.nodes[0];
+  require(conv.op == IrOp::kConv && conv.activation == Activation::kSwish, "a convolution with a swish");
+  require(floats(graph, conv.weights, 2) == std::vector<float>({20, 300}), "the scale is in the weights");
+  require(floats(graph, conv.bias, 2) == std::vector<float>({1, -1}), "the shift is the bias");
+  require(conv.pad_h == 0 && conv.pad_h_end == 1 && conv.pad_w == 0 && conv.pad_w_end == 1,
+          "padding after the last row and column only is kept as it is");
+}
+
+// Gemm with transB: Y = X W^T + C.
+void lowers_gemm_to_a_matmul_by_a_constant() {
+  const IrGraph graph = lower({node("Gemm", {"x", "w", "c"}, "y", {int_attribute("transB", 1)})},
+                              {float_tensor("w", {3, 2}, {1, 2, 3, 4, 5, 6}), float_tensor("c", {3}, {7, 8, 9})});
+  const IrNode& gemm = graph.nodes.at(0);
+  require(gemm.op == IrOp::kMatMulConst && gemm.k == 2 && gemm.n == 3, "a MatMul of [.., 2] to [.., 3]");
+  require(floats(graph, gemm.weights, 6) == std::vector<float>({1, 3, 5, 2, 4, 6}), "the weights as [K][N]");
+  require(floats(graph, gemm.bias, 3) == std::vector<float>({7, 8, 9}), "C is the bias");
+}
+
+// TopK's indices are integers: the exporter's floor division of them is a
+// truncating Div and a Mod, their constants floats on the device, and the
+// graph is marked as holding integers.  A Cast of them to bool compares.
+void tracks_integers_computed_on_the_data() {
+  const IrGraph graph = lower(
+      {node_of("TopK", {"x", "k"}, {"values", "indices"}, {int_attribute("axis", -1)}),
+       node("Div", {"indices", "seventeen"}, "query"), node("Mod", {"indices", "seventeen"}, "label"),
+       node("Cast", {"label"}, "nonzero", {int_attribute("to", 9)}),
+       node("Div", {"values", "two"}, "halved")},
+      {int64_tensor("k", {1}, {3}), int64_tensor("seventeen", {}, {17}), float_tensor("two", {}, {2})},
+      {"query", "nonzero", "halved"});
+  require(graph.integers, "the graph holds integers as floats");
+  require(producer(graph, "query").binary == BinaryOp::kDivTrunc, "a Div of integers truncates");
+  require(producer(graph, "halved").binary == BinaryOp::kDiv, "a Div of floats does not");
+  const IrNode& cast = producer(graph, "nonzero");
+  require(cast.op == IrOp::kUnary && cast.unary == UnaryOp::kNonZero, "a Cast to bool is a comparison with zero");
+  const auto& divisor = graph.values[size_t(producer(graph, "query").inputs.at(1))];
+  require(!divisor.host && graph.weights.at(divisor.weights) == 17.0F, "the integer constant is a float on the device");
+  const IrNode& indices = producer(graph, "indices");
+  require(indices.op == IrOp::kTopK && indices.k == 3 && indices.n == 1, "the indices of the 3 largest");
+}
+
+// A Split of data with its sizes given is a Slice per part.
+void lowers_a_split_of_data_to_slices() {
+  const IrGraph graph = lower(
+      {node_of("Split", {"x", "sizes"}, {"a", "b"}, {int_attribute("axis", 2)}), node("Add", {"a", "b"}, "y")},
+      {int64_tensor("sizes", {2}, {6, 2})});
+  const IrNode& second = producer(graph, "b");
+  require(second.op == IrOp::kSlice && second.ints == std::vector<int64_t>({2, 6, 2}), "the second part: axis 2, from 6, 2 long");
+}
+
+}  // namespace
+
+int main() {
+  return grparse_test::run_test_main(
+      "graph-fold-test", "constant folding and the detector's operators ok",
+      {folds_split_and_transposed_weights, folds_what_a_bound_input_determines,
+       folds_a_frozen_batch_norm_and_a_direct_swish, lowers_gemm_to_a_matmul_by_a_constant,
+       tracks_integers_computed_on_the_data, lowers_a_split_of_data_to_slices});
+}
