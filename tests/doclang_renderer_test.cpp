@@ -860,6 +860,39 @@ void verify_doclang_namespace_switch() {
                 "include_namespace=false writes a bare root");
 }
 
+// A producer that holds an image's bytes puts them in ImageRef.data. Every
+// image mode and the archive must come out exactly as they do for the same
+// bytes spelled as data: URIs: the picture's own image, the page images the
+// archive stores, and the page image a picture without one is cropped from.
+void verify_images_held_as_bytes_render_the_same() {
+  const Fixture fixture = image_fixture();
+  docv1::Document held = fixture.document;
+  const std::string prefix = "data:image/png;base64,";
+  int moved = 0;
+  const auto move_to_data = [&prefix, &moved](docv1::ImageRef* image) {
+    if (!image->uri().starts_with(prefix)) return;
+    image->set_data(grparse::decode_base64(image->uri().substr(prefix.size())));
+    // The data: URI said what the bytes are; with it gone the ref says so.
+    image->set_mimetype("image/png");
+    image->clear_uri();
+    ++moved;
+  };
+  for (auto& [page_no, page] : *held.mutable_pages()) move_to_data(page.mutable_image());
+  for (auto& picture : *held.mutable_pictures()) {
+    if (picture.has_image()) move_to_data(picture.mutable_image());
+  }
+  require(moved == 3, "two page images and one picture image moved to the data field");
+
+  for (const auto mode :
+       {DoclangOptions::ImageMode::kReferenced, DoclangOptions::ImageMode::kEmbedded}) {
+    require_equal(render_doclang(held, with_mode(mode)),
+                  render_doclang(fixture.document, with_mode(mode)),
+                  "an image held as bytes renders as the same data: URI");
+  }
+  require(render_dclx(held) == render_dclx(fixture.document),
+          "the archive stores the same members from bytes as from data: URIs");
+}
+
 void verify_dclx_is_a_zip_with_document_xml() {
   const docv1::Document document = base_document("archive.pdf");
   const std::string archive = render_dclx(document);
@@ -973,6 +1006,38 @@ void verify_dclx_transcodes_other_formats_to_png() {
   require(png_size(read.members.at(asset)) == cv::Size(4, 3), "the re-encoded pixels survive");
 }
 
+void verify_multi_provenance_text_leaves_document_unchanged() {
+  docv1::Document document = base_document("multi-prov.pdf");
+  add_page(&document, 1, 100, 200);
+  add_page(&document, 2, 100, 200);
+  add_paragraph(&document, "#/body", "First page. Second page.");
+  auto* prov = document.mutable_texts(0)->mutable_text()->mutable_base()->mutable_prov();
+  add_prov(prov, 1, 10, 20, 90, 40);
+  add_prov(prov, 2, 12, 30, 88, 50);
+
+  std::string before;
+  require(document.SerializeToString(&before), "multi-prov document serializes before render");
+
+  const std::string xml = render_doclang(document);
+  require_equal(xml, kRoot + "  <paragraph>First page. Second page.</paragraph>\n</doclang>",
+                "multi-prov text renders once without splitting");
+
+  DoclangOptions with_breaks;
+  with_breaks.add_page_breaks = true;
+  const std::string xml_breaks = render_doclang(document, with_breaks);
+  require(xml_breaks.contains("<paragraph>First page. Second page.</paragraph>") &&
+              xml_breaks.contains("<page_break/>"),
+          "page break tracking works without mutating or splitting multi-prov item");
+
+  std::string after;
+  require(document.SerializeToString(&after), "multi-prov document serializes after render");
+  require_equal(after, before, "DocLang render leaves input Document byte-identical");
+  require_equal(document.texts(0).text().base().prov_size(), 2,
+                "both ProvenanceItem entries remain intact");
+  require_equal(document.texts(0).text().base().prov(0).page_no(), 1, "first prov stays page 1");
+  require_equal(document.texts(0).text().base().prov(1).page_no(), 2, "second prov stays page 2");
+}
+
 }  // namespace
 
 int main() {
@@ -1005,6 +1070,7 @@ int main() {
       verify_an_excluded_float_leaves_its_satellites_to_the_body,
       verify_doclang_image_modes,
       verify_doclang_namespace_switch,
+      verify_images_held_as_bytes_render_the_same,
       verify_dclx_is_a_zip_with_document_xml,
       verify_dclx_referenced_stores_assets_and_pages,
       verify_dclx_placeholder_keeps_pages_only,
@@ -1012,5 +1078,6 @@ int main() {
       verify_dclx_namespace_switch,
       verify_dclx_transcodes_other_formats_to_png,
       verify_embedded_crop_honors_pixel_cap,
+      verify_multi_provenance_text_leaves_document_unchanged,
   });
 }

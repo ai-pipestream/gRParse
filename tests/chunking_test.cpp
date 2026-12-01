@@ -19,6 +19,8 @@
 #include "../src/render/renderer_base.h"
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
+#include "ai/protomolt/parse/pdf/v1/pdf_backend_types.pb.h"
+#include "grparse/pdf_form_widgets.h"
 #include "support/check.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -260,6 +262,8 @@ std::vector<parsev1::Chunk> run_hybrid(const docv1::Document& document,
                                        const OffsetTable& offsets,
                                        const parsev1::HybridChunkerOptions& options,
                                        const std::string& filename);
+
+parsev1::HybridChunkerOptions hybrid_options(int max_tokens);
 
 // -- the fixture ------------------------------------------------------------
 
@@ -611,10 +615,8 @@ void verify_pages_items_and_offsets_propagate() {
               static_cast<std::uint64_t>(sparrows->end_offset()) == entry.end,
           "the span is the item's own entry");
   require_eq(sparrows->page_numbers(0), 1, "the chunk carries the item's page");
-  // The deprecated string map is no longer written; the typed map carries
-  // the keys with their types, plus the source document's identity when the
-  // origin states it.
-  require(sparrows->metadata().empty(), "the stringified metadata map stays empty");
+  // The typed map carries the keys with their types, plus the source
+  // document's identity when the origin states it.
   require(sparrows->typed_metadata().at("min_confidence").kind_case() ==
                   parsev1::ScalarValue::kDoubleValue &&
               std::abs(sparrows->typed_metadata().at("min_confidence").double_value() - 0.94) <
@@ -640,7 +642,6 @@ void verify_pages_items_and_offsets_propagate() {
           "typed min_confidence is the item's confidence as a double");
   require_eq(typed.at("text_source").string_value(), "digital",
              "typed text_source names the source");
-  require(stamped->metadata().empty(), "an origin does not bring the string map back");
   require(typed.at("binary_hash").uint_value() == 0xFFFFFFFFFFFFFFF0ULL,
           "the chunk names its document's origin hash, above int64 range intact");
   require_eq(typed.at("mimetype").string_value(), "application/pdf",
@@ -656,7 +657,6 @@ void verify_pages_items_and_offsets_propagate() {
           "the list span is the union of its items' entries");
   require(std::abs(list->typed_metadata().at("min_confidence").double_value() - 0.62) < 1e-6,
           "the list reports the lowest confidence of its items");
-  require(list->metadata().empty(), "the list writes no string metadata");
 
   // A single missing entry withdraws the whole span rather than reporting a
   // partial one.
@@ -694,7 +694,6 @@ void verify_mixed_text_source_is_reported() {
   const auto source_of = [&chunks](const std::string& text) {
     const auto* chunk = find_chunk(chunks, text);
     require(chunk != nullptr, "the chunk must exist: " + text);
-    require(chunk->metadata().empty(), "no string metadata on: " + text);
     return std::pair{chunk->typed_metadata().at("text_source").string_value(),
                      chunk->text_source()};
   };
@@ -847,9 +846,113 @@ void verify_deep_nesting_is_bounded() {
   const std::string deep = next_text_ref(document);
   fill_base(document.add_texts()->mutable_text()->mutable_base(), deep, "deep", 0);
   document.mutable_groups(document.groups_size() - 1)->add_children()->set_ref(deep);
-  const auto chunks = chunk_hierarchical(document, {}, {}, "deep.html");
+  parsev1::RenderOmissions omissions;
+  const auto chunks = chunk_hierarchical(document, {}, {}, "deep.html", &omissions);
   require(find_chunk(chunks, "shallow") != nullptr, "the shallow paragraph chunks");
   require(find_chunk(chunks, "deep") == nullptr, "the subtree past the cap is left out");
+  // The caller is told, with the group the missing subtree hangs from: the
+  // walk follows 256 levels, and group k sits k + 2 levels down.
+  require_eq(omissions.subtrees_too_deep(), 1, "the subtree left out is counted");
+  require_eq(omissions.too_deep_refs_size(), 1, "and named");
+  require_eq(omissions.too_deep_refs(0), "#/groups/255",
+             "by the group at which the walk stopped");
+
+  parsev1::RenderOmissions hybrid_omissions;
+  std::vector<parsev1::Chunk> hybrid_chunks;
+  require(chunk_hybrid(document, {}, hybrid_options(64), "deep.html", &hybrid_chunks,
+                       &hybrid_omissions)
+              .ok(),
+          "the hybrid chunker runs");
+  require_eq(hybrid_omissions.SerializeAsString(), omissions.SerializeAsString(),
+             "the hybrid chunker reports what its walk left out the same way");
+}
+
+// A table over the grid budget chunks its leading rows and columns only,
+// and the chunk list says so: which table, the grid it declares and the
+// grid its chunk holds. The sheet is the common case, a few hundred rows
+// and one stray cell in the last of 16,384 columns.
+void verify_a_cut_table_is_reported_with_the_chunks() {
+  docv1::Document document = new_document();
+  add_paragraph(&document, "before");
+  auto* table = document.add_tables();
+  table->set_self_ref("#/tables/0");
+  table->set_label(docv1::DOC_ITEM_LABEL_TABLE);
+  table->mutable_parent()->set_ref("#/body");
+  document.mutable_body()->add_children()->set_ref("#/tables/0");
+  auto* data = table->mutable_data();
+  data->set_num_rows(300);
+  data->set_num_cols(16384);
+  const auto place = [data](const std::string& text, int row, int column) {
+    auto* cell = data->add_table_cells();
+    cell->set_text(text);
+    cell->set_start_row_offset_idx(row);
+    cell->set_end_row_offset_idx(row + 1);
+    cell->set_start_col_offset_idx(column);
+    cell->set_end_col_offset_idx(column + 1);
+  };
+  place("first", 0, 0);
+  place("kept", 255, 0);
+  place("lost", 256, 0);
+  place("stray", 299, 16383);
+
+  parsev1::RenderOmissions omissions;
+  const auto chunks = chunk_hierarchical(document, {}, {}, "sheet.xlsx", &omissions);
+  const auto* chunk = find_chunk(chunks, "first");
+  require(chunk != nullptr, "the table chunks");
+  require(chunk->text().contains("kept") && !chunk->text().contains("lost") &&
+              !chunk->text().contains("stray"),
+          "the chunk holds the 256 leading rows: " + chunk->text());
+  require_eq(omissions.tables_cut(), 1, "the cut table is counted");
+  require(omissions.rows_dropped() == 44 && omissions.columns_dropped() == 0,
+          "with the rows it lost: " + omissions.ShortDebugString());
+  require_eq(omissions.tables_size(), 1, "the cut table is listed");
+  require_eq(omissions.tables(0).item_ref(), "#/tables/0", "by its self_ref");
+  require(omissions.tables(0).declared_rows() == 300 &&
+              omissions.tables(0).declared_cols() == 16384 &&
+              omissions.tables(0).kept_rows() == 256 &&
+              omissions.tables(0).kept_cols() == 16384,
+          "with the declared and the kept grid: " + omissions.ShortDebugString());
+  require(omissions.subtrees_too_deep() == 0 && omissions.items_not_serialized() == 0,
+          "nothing else was left out");
+
+  parsev1::RenderOmissions none;
+  chunk_hierarchical(field_guide(), {}, {}, "guide.pdf", &none);
+  require(none.ByteSizeLong() == 0, "chunks that hold the whole document report nothing: " +
+                                        none.ShortDebugString());
+}
+
+// Key-value and form items hold graph cells, which text/1 has no form for:
+// they contribute no chunk, and the chunk list counts and names them so
+// that no chunk is not mistaken for no content. One on a layer the chunker
+// leaves out anyway is not counted, and neither is a reference that names
+// no item.
+void verify_items_without_a_chunk_form_are_counted() {
+  docv1::Document document = new_document();
+  add_paragraph(&document, "before");
+  auto* key_value = document.add_key_value_items();
+  key_value->set_self_ref("#/key_value_items/0");
+  key_value->mutable_graph()->add_cells()->set_text("Name");
+  document.mutable_body()->add_children()->set_ref("#/key_value_items/0");
+  auto* furniture = document.add_key_value_items();
+  furniture->set_self_ref("#/key_value_items/1");
+  furniture->set_content_layer(docv1::CONTENT_LAYER_FURNITURE);
+  document.mutable_body()->add_children()->set_ref("#/key_value_items/1");
+  auto* form = document.add_form_items();
+  form->set_self_ref("#/form_items/0");
+  form->mutable_graph()->add_cells()->set_text("Signature");
+  document.mutable_body()->add_children()->set_ref("#/form_items/0");
+  document.mutable_body()->add_children()->set_ref("#/form_items/7");
+  add_paragraph(&document, "after");
+
+  parsev1::RenderOmissions omissions;
+  const auto chunks = chunk_hierarchical(document, {}, {}, "form.pdf", &omissions);
+  require_eq(static_cast<int>(chunks.size()), 2, "only the two paragraphs chunk");
+  require_eq(omissions.items_not_serialized(), 2, "the key-value and the form item are counted");
+  require_eq(omissions.not_serialized_refs_size(), 2, "and named");
+  require_eq(omissions.not_serialized_refs(0), "#/key_value_items/0", "the key-value item");
+  require_eq(omissions.not_serialized_refs(1), "#/form_items/0", "the form item");
+  require(omissions.tables_cut() == 0 && omissions.subtrees_too_deep() == 0,
+          "nothing else was left out");
 }
 
 // -- hybrid -----------------------------------------------------------------
@@ -1162,7 +1265,6 @@ void set_language(docv1::Document* document, const std::string& ref, const std::
 }
 
 std::string language_key(const parsev1::Chunk& chunk) {
-  require(chunk.metadata().empty(), "the language rides typed only");
   const auto typed = chunk.typed_metadata().find("language");
   if (typed == chunk.typed_metadata().end()) return {};
   require(typed->second.kind_case() == parsev1::ScalarValue::kStringValue,
@@ -1170,9 +1272,9 @@ std::string language_key(const parsev1::Chunk& chunk) {
   return typed->second.string_value();
 }
 
-// Both chunkers write the chunk's metadata typed only: the deprecated string
-// map stays empty, and typed_metadata carries min_confidence as a double,
-// text_source and language as strings, beside the text_source enum field.
+// Both chunkers write the chunk's metadata typed: typed_metadata carries
+// min_confidence as a double, text_source and language as strings, beside
+// the text_source enum field.
 void verify_chunk_metadata_is_typed_only() {
   docv1::Document document = new_document();
   document.mutable_source_meta()->set_language("en");
@@ -1188,7 +1290,6 @@ void verify_chunk_metadata_is_typed_only() {
        std::initializer_list<const std::vector<parsev1::Chunk>*>{&hierarchical, &hybrid}) {
     require(chunks->size() == 1, "one paragraph, one chunk");
     const parsev1::Chunk& chunk = chunks->front();
-    require(chunk.metadata().empty(), "the stringified metadata map is never written");
     const auto& typed = chunk.typed_metadata();
     require(typed.contains("min_confidence") &&
                 typed.at("min_confidence").kind_case() == parsev1::ScalarValue::kDoubleValue &&
@@ -1293,6 +1394,81 @@ std::string slice_code_points(const std::string& text, std::uint64_t start, std:
   const auto points = grparse::chunking::decode_utf8(text);
   require(end <= points.size() && start <= end, "a row stays inside the stream");
   return grparse::chunking::encode_utf8(points.data() + start, points.data() + end);
+}
+
+// -- form fields --------------------------------------------------------------
+
+// One AcroForm page as the PDF backend reports it: a filled text field and a
+// ticked check box, folded by the same code the parse path runs
+// (fold_pdf_form_widgets), so the tree is the one a real form produces:
+// body -> field region -> field item -> key text, value text.
+docv1::Document form_document() {
+  namespace pdfv1 = ai::protomolt::parse::pdf::v1;
+  docv1::Document document = new_document();
+  auto& page = (*document.mutable_pages())[1];
+  page.set_page_no(1);
+  page.mutable_size()->set_width(612);
+  page.mutable_size()->set_height(792);
+  add_paragraph(&document, "Please complete the form.", 1);
+
+  grparse::PdfPageWidgets widgets;
+  widgets.page_number = 1;
+  widgets.page_info.set_width_pts(612);
+  widgets.page_info.set_height_pts(792);
+  pdfv1::FormField name;
+  name.set_kind(pdfv1::FORM_FIELD_KIND_TEXT);
+  name.set_name("customer_name");
+  name.set_alternate_name("Customer name");
+  name.set_value("Jordan Example");
+  name.mutable_rect()->set_x0(300);
+  name.mutable_rect()->set_y0(300);
+  name.mutable_rect()->set_x1(450);
+  name.mutable_rect()->set_y1(320);
+  pdfv1::FormField agree;
+  agree.set_kind(pdfv1::FORM_FIELD_KIND_CHECK_BOX);
+  agree.set_name("agree");
+  agree.set_alternate_name("I agree to the terms");
+  agree.set_value("Yes");
+  agree.set_appearance_state("/Yes");
+  agree.mutable_rect()->set_x0(300);
+  agree.mutable_rect()->set_y0(250);
+  agree.mutable_rect()->set_x1(315);
+  agree.mutable_rect()->set_y1(265);
+  widgets.fields = {name, agree};
+  grparse::fold_pdf_form_widgets({widgets}, "grpc-pdfium", &document);
+  return document;
+}
+
+// A filled-in form's field names and values are body text: every one of
+// them must land in a chunk, or the form's content is never embedded.
+void verify_form_fields_chunk_their_keys_and_values() {
+  const docv1::Document document = form_document();
+  require(document.field_regions_size() == 1 && document.field_items_size() == 2,
+          "the fold must produce one region with two field items");
+  const auto chunks = chunk_hierarchical(document, {}, {}, "form.pdf");
+  for (const std::string expected :
+       {"Please complete the form.", "Customer name", "Jordan Example", "I agree to the terms",
+        "Yes"}) {
+    require(find_chunk(chunks, expected) != nullptr,
+            "no chunk carries the form text \"" + expected + "\"");
+  }
+  // Each field text is its own item, so the chunk points back at it.
+  const auto* value = find_chunk(chunks, "Jordan Example");
+  require(value->doc_items_size() == 1 && value->doc_items(0).starts_with("#/texts/"),
+          "a field value's chunk references the value's text item");
+}
+
+// A field region the producer put on another layer stays out, like any
+// other subtree: descending into fields must not bypass the layer rule.
+void verify_form_fields_outside_the_body_layer_do_not_chunk() {
+  docv1::Document document = form_document();
+  document.mutable_field_regions(0)->set_content_layer(docv1::CONTENT_LAYER_FURNITURE);
+  const auto chunks = chunk_hierarchical(document, {}, {}, "form.pdf");
+  require(find_chunk(chunks, "Jordan Example") == nullptr &&
+              find_chunk(chunks, "Customer name") == nullptr,
+          "a field region outside the body layer contributes no chunk");
+  require(find_chunk(chunks, "Please complete the form.") != nullptr,
+          "the body text beside it still chunks");
 }
 
 void verify_derived_offsets_index_the_text_export() {
@@ -1413,6 +1589,8 @@ const Case kCases[] = {
     {"list group consumption", verify_list_group_consumes_its_items},
     {"list item children", verify_list_items_carry_their_children},
     {"nesting depth cap", verify_deep_nesting_is_bounded},
+    {"cut table reported with the chunks", verify_a_cut_table_is_reported_with_the_chunks},
+    {"items without a chunk form", verify_items_without_a_chunk_form_are_counted},
     {"table serialization", verify_table_serialization_and_its_degradations},
     {"picture captions", verify_picture_chunks_carry_captions_only},
     {"footnotes chunk with their item", verify_footnotes_chunk_with_their_item},
@@ -1438,6 +1616,9 @@ const Case kCases[] = {
     {"hybrid digest", verify_hybrid_digest_reports_the_budget},
     {"chunk key", verify_chunk_key_names_bytes_options_build_rules_and_position},
     {"declared chunk language", verify_chunk_language_is_the_declared_one},
+    {"form fields chunk their keys and values", verify_form_fields_chunk_their_keys_and_values},
+    {"form fields outside the body layer do not chunk",
+     verify_form_fields_outside_the_body_layer_do_not_chunk},
     {"derived offsets index the text export", verify_derived_offsets_index_the_text_export},
     {"overlay labels only matching rows", verify_overlay_labels_only_matching_rows},
     {"derived offsets key by arena position", verify_derived_offsets_key_by_arena_position},

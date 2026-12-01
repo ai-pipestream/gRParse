@@ -1,0 +1,32 @@
+Receipt: ResponseFormat.LIGHTONOCR_MARKDOWN = 15 (#316)
+Date: 2026-11-30T20:22:32-05:00
+Host: krick (Linux x86_64)
+Upstream reference: docling 4b382ee0ea8cb60abcd05bbf6ab2a92dd92502c7 (#4789, v2.146.0)
+grpc-vlm-convert commit: 1eb6d6e08bd4ccbe1fceabd72547d66a4a41bdca (origin/main and github/main)
+gRParse base commit: 36a6061855dde59c8b7039f6668e7a5794028e4e
+
+=== Changes ===
+- grpc-vlm-convert: added `RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN = 15` to `vlm_convert.proto`,
+  excluded it in `response_format_served`, returned typed unsupported error in `mapper.cpp`, and
+  verified UNIMPLEMENTED + docling name round-trip in `vlm_convert_service_test.cpp` and
+  `docling_formats_test.cpp`.
+- gRParse: re-vendored `collectors/vlm_convert.proto` and pinned `collectors/PINS.tsv` row 20
+  to `1eb6d6e08bd4ccbe1fceabd72547d66a4a41bdca`; added wire round-trip coverage for
+  `RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN` (tag 15) in `tests/vlm_convert_test.cpp`.
+
+=== Verification ===
+1. grpc-vlm-convert:
+   docker build --progress=plain -t grpc-vlm-convert-test-316 ... (-DGRPC_VLM_WERROR=ON)
+   3/14 Test  #3: docling-formats-test .............   Passed    0.01 sec
+   12/14 Test #12: vlm-convert-service-test .........   Passed    3.20 sec
+   100% tests passed, 0 tests failed out of 14 (1 skip: vlm-golden-test without live VLM)
+
+2. gRParse vendored protos:
+   sh scripts/test/vendored-protos-test.sh
+   -> vendored-protos: 57 pinned copies match
+
+3. gRParse CPU build & CTest:
+   unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+   2/142 Test  #97: vlm-convert-test ......................   Passed    2.00 sec
+   100% tests passed, 0 tests failed out of 142
+   check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]

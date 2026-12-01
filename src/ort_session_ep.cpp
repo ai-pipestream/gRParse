@@ -1,5 +1,7 @@
 #include "grparse_session_ep.h"
 
+#include "grparse_inference_model.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -39,7 +41,8 @@ std::string device_label(OrtEp ep, const OrtEpSelection& selection) {
   switch (ep) {
     case OrtEp::kCuda:
     case OrtEp::kTensorRt: return std::to_string(selection.cuda_device);
-    case OrtEp::kOpenVino: return selection.openvino_device;
+    case OrtEp::kOpenVino:
+    case OrtEp::kLevelZero: return selection.openvino_device;
     case OrtEp::kCpu: break;
   }
   return {};
@@ -197,6 +200,7 @@ std::string_view ort_ep_name(OrtEp ep) {
     case OrtEp::kCuda: return "CUDA";
     case OrtEp::kTensorRt: return "TensorRT";
     case OrtEp::kOpenVino: return "OpenVINO";
+    case OrtEp::kLevelZero: return "LevelZero";
     case OrtEp::kCpu: break;
   }
   return "CPU";
@@ -206,6 +210,9 @@ void set_ort_ep_selection(OrtEpSelection selection) {
   if (selection.ep == OrtEp::kTensorRt) {
     throw std::invalid_argument(
         "TensorRT is not a selection: select CUDA in a build that carries native TensorRT");
+  }
+  if (selection.ep == OrtEp::kLevelZero) {
+    throw std::invalid_argument("Level Zero is not a selection: select OpenVINO on a GPU device");
   }
   std::lock_guard<std::mutex> lock(selection_mutex);
   current_selection = std::move(selection);
@@ -233,7 +240,10 @@ OvCompileGate::OvCompileGate() {
 
 OvCompileGate::~OvCompileGate() = default;
 
-size_t ocr_batch_size() {
+namespace {
+
+// GRPARSE_OCR_BATCH when set, 1 to 256; 0 when it is not.
+size_t configured_ocr_batch() {
   static const size_t configured = [] {
     const char* value = std::getenv("GRPARSE_OCR_BATCH");
     if (value == nullptr || *value == '\0') return size_t{0};
@@ -244,8 +254,21 @@ size_t ocr_batch_size() {
     }
     return static_cast<size_t>(parsed);
   }();
+  return configured;
+}
+
+}  // namespace
+
+size_t ocr_batch_size() {
+  const size_t configured = configured_ocr_batch();
   if (configured != 0) return configured;
-  return ort_ep_selection().ep == OrtEp::kCuda ? 16 : 1;
+  return ort_ep_selection().ep == OrtEp::kCuda || level_zero_ocr() ? 16 : 1;
+}
+
+size_t ocr_direction_batch_size() {
+  const size_t configured = configured_ocr_batch();
+  if (configured != 0) return configured;
+  return level_zero_ocr() ? 256 : ocr_batch_size();
 }
 
 void set_ort_intra_op_threads(int threads) { intra_op_threads.store(threads > 0 ? threads : 0); }
@@ -256,8 +279,11 @@ void append_execution_provider(Ort::SessionOptions& options, int legacy_gpu_inde
   // Only the patched RapidOCR nets' setGpuIndex calls this overload, on
   // session options they no longer build from: under native TensorRT the
   // nets run through src/inference_model.cpp, so the hook counts and appends
-  // nothing, and ONNX Runtime's CUDA provider is never loaded.
-  if (native_tensorrt_build() && ort_ep_selection().ep == OrtEp::kCuda) {
+  // nothing, and ONNX Runtime's CUDA provider is never loaded.  The same
+  // where they run on the Level Zero graph runtime: appending the OpenVINO
+  // provider there would load it and its GPU plugin for a session nobody
+  // builds.
+  if ((native_tensorrt_build() && ort_ep_selection().ep == OrtEp::kCuda) || level_zero_ocr()) {
     hook_invocations.fetch_add(1);
     return;
   }
@@ -308,7 +334,8 @@ void append_execution_provider(Ort::SessionOptions& options, int legacy_gpu_inde
       options.AppendExecutionProvider_OpenVINO_V2(openvino_options);
       return;
     }
-    case OrtEp::kTensorRt:  // never a selection (set_ort_ep_selection refuses it)
+    case OrtEp::kTensorRt:  // never selections (set_ort_ep_selection refuses them)
+    case OrtEp::kLevelZero:
     case OrtEp::kCpu:
       return;
   }
@@ -360,6 +387,10 @@ void apply_strict_placement(Ort::SessionOptions& options, OrtEp ep) {
 void record_native_placement(std::string_view what) {
   const OrtEp selected = selection_copy().ep;
   record_placement(what, selected == OrtEp::kCuda ? OrtEp::kTensorRt : selected, {});
+}
+
+void record_level_zero_placement(std::string_view what) {
+  record_placement(what, OrtEp::kLevelZero, {});
 }
 
 std::vector<OrtPlacement> ort_placements() {

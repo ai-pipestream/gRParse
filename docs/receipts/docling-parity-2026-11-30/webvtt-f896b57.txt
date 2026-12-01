@@ -1,0 +1,675 @@
+# WebVTT parity receipt (#515)
+host: krick
+date_utc: 2026-11-30T22:23:17Z
+grparse_commit: f896b57b231319a27d94db717af80edfc4c21b03
+grpc_markup_commit: 019713db4ec0e4d0c6b3cde8fb83922cad695fd4 (merged dbe97cbe1e0e8ea4df4d966982508bcce1f2b59a)
+deps_image: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+
+== 1. grpc-markup cargo test --locked (019713db4ec0e4d0c6b3cde8fb83922cad695fd4) ==
+   Compiling smallvec v1.15.2
+   Compiling scopeguard v1.2.0
+   Compiling bytes v1.12.1
+   Compiling pin-project-lite v0.2.17
+   Compiling itoa v1.0.18
+   Compiling futures-core v0.3.34
+   Compiling errno v0.3.14
+   Compiling foldhash v0.2.0
+   Compiling signal-hook-registry v1.4.8
+   Compiling lock_api v0.4.14
+   Compiling socket2 v0.6.5
+   Compiling parking_lot_core v0.9.12
+   Compiling mio v1.2.2
+   Compiling http v1.5.0
+   Compiling hashbrown v0.17.1
+   Compiling once_cell v1.21.4
+   Compiling futures-sink v0.3.34
+   Compiling tracing-core v0.1.36
+   Compiling slab v0.4.12
+   Compiling parking_lot v0.12.5
+   Compiling tower-service v0.3.3
+   Compiling futures-task v0.3.34
+   Compiling try-lock v0.2.5
+   Compiling fnv v1.0.7
+   Compiling atomic-waker v1.1.2
+   Compiling want v0.3.1
+   Compiling httparse v1.10.1
+   Compiling serde_core v1.0.229
+   Compiling indexmap v2.14.0
+   Compiling new_debug_unreachable v1.0.6
+   Compiling tracing v0.1.44
+   Compiling httpdate v1.0.3
+   Compiling sync_wrapper v1.0.2
+   Compiling tower-layer v0.3.3
+   Compiling http-body v1.1.0
+   Compiling tokio v1.54.1
+   Compiling phf v0.14.0
+   Compiling zstd-sys v2.0.16+zstd.1.5.7
+   Compiling precomputed-hash v0.1.1
+   Compiling adler2 v2.0.1
+   Compiling simd-adler32 v0.3.10
+   Compiling mime v0.3.17
+   Compiling zstd-safe v7.2.4
+   Compiling miniz_oxide v0.8.9
+   Compiling crc32fast v1.5.1
+   Compiling percent-encoding v2.3.2
+   Compiling matchit v0.8.4
+   Compiling pin-project v1.1.13
+   Compiling zstd v0.13.3
+   Compiling flate2 v1.1.9
+   Compiling string_cache v0.11.0
+   Compiling prost v0.14.6
+   Compiling dtoa v1.0.11
+   Compiling base64 v0.22.1
+   Compiling web_atoms v0.3.0
+   Compiling tendril v0.5.1
+   Compiling bitflags v2.13.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling tokio-util v0.7.19
+   Compiling futures-util v0.3.34
+   Compiling futures-channel v0.3.34
+   Compiling http-body-util v0.1.5
+   Compiling h2 v0.4.18
+   Compiling axum-core v0.5.6
+   Compiling tokio-stream v0.1.19
+   Compiling dtoa-short v0.3.5
+   Compiling markup5ever v0.40.0
+   Compiling derive_more v2.1.1
+   Compiling servo_arc v0.5.0
+   Compiling tower v0.5.3
+   Compiling rustc-hash v2.1.3
+   Compiling grpc-markup v0.1.0 (/work/worktrees/docling-grpc-updates/grpc-markup-515)
+   Compiling hyper v1.11.0
+   Compiling html5ever v0.40.1
+   Compiling zmij v1.0.23
+   Compiling prost-types v0.14.6
+   Compiling hashlink v0.12.1
+   Compiling encoding_rs v0.8.35
+   Compiling tinyvec v1.13.3
+   Compiling cssparser v0.38.0
+   Compiling arraydeque v0.5.1
+   Compiling ego-tree v0.11.0
+   Compiling selectors v0.41.0
+   Compiling unicode-normalization v0.1.26
+   Compiling hyper-util v0.1.20
+   Compiling axum v0.8.9
+   Compiling serde v1.0.229
+   Compiling scraper v0.29.0
+   Compiling serde_json v1.0.154
+   Compiling hyper-timeout v0.5.2
+   Compiling pulldown-cmark v0.13.6
+   Compiling yaml-rust2 v0.13.0
+   Compiling base64 v0.23.1
+   Compiling tonic v0.14.6
+   Compiling tonic-prost v0.14.6
+   Compiling tonic-reflection v0.14.6
+   Compiling tonic-health v0.14.6
+warning: unused dependency `serde`
+  --> Cargo.toml:35:1
+   |
+35 | serde = { version = "1", features = ["derive"] }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `grpc-markup` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 45.34s
+     Running unittests src/lib.rs (target/debug/build/grpc-markup/9f249672193b3c8c/out/grpc_markup-9f249672193b3c8c)
+
+running 174 tests
+test asciidoc::tests::inline_anchors_come_out_of_the_text_at_the_position_they_stood ... ok
+test asciidoc::tests::brackets_that_are_not_an_anchor_stay_in_the_text ... ok
+test asciidoc::tests::source_attributes_declare_the_language ... ok
+test asciidoc::tests::a_multi_byte_whitespace_before_the_last_word_is_a_boundary_not_a_crash ... ok
+test boxnote::tests::every_mark_the_note_carries_leaves_a_run ... ok
+test document_fold::tests::a_cross_reference_resolves_to_the_item_that_declares_its_anchor ... ok
+test document_fold::tests::a_contiguous_list_becomes_one_group_and_nesting_nests ... ok
+test document_fold::tests::a_colspan_repeats_its_cell_across_the_columns_it_covers ... ok
+test asciidoc::tests::cell_specs_are_parsed_where_they_used_to_be_deleted ... ok
+test asciidoc::tests::an_anchor_line_is_recognized_and_prose_brackets_are_not ... ok
+test document_fold::tests::a_declared_date_lands_in_the_shape_the_source_actually_stated ... ok
+test document_fold::tests::a_metadata_tree_lands_as_the_same_front_matter_tree ... ok
+test document_fold::tests::a_cue_folds_as_text_with_track_provenance ... ok
+test document_fold::tests::a_heading_parents_the_content_that_follows_it ... ok
+test document_fold::tests::a_reference_nothing_declares_keeps_no_invented_target ... ok
+test document_fold::tests::a_reference_in_a_densified_row_resolves_in_every_copy_of_its_cell ... ok
+test boxnote::tests::hard_breaks_become_spaces_in_runs_and_newlines_in_code ... ok
+test asciidoc::tests::list_markers_carry_kind_and_marker_depth ... ok
+test document_fold::tests::a_block_role_is_the_raw_label ... ok
+test boxnote::tests::a_whole_block_link_still_lands_on_the_block_and_never_only_there ... ok
+test asciidoc::tests::image_macros_split_path_and_alt_from_geometry ... ok
+test asciidoc::tests::prose_is_not_mistaken_for_a_specifier ... ok
+test asciidoc::tests::a_row_may_open_with_a_specifier_instead_of_a_pipe ... ok
+test document_fold::tests::a_data_uri_that_does_not_decode_stays_verbatim ... ok
+test document_fold::tests::a_bare_cross_reference_that_lands_on_a_formula_is_an_equation_reference ... ok
+test document_fold::tests::a_rowspan_past_the_last_row_is_clamped_in_both_shapes ... ok
+test document_fold::tests::quote_folds_as_a_quote_labelled_text_item ... ok
+test document_fold::tests::a_data_uri_image_carries_its_bytes_not_a_uri ... ok
+test document_fold::tests::styles_fold_onto_the_formatting_the_schema_already_has ... ok
+test document_fold::tests::a_table_streams_into_grid_and_flat_cells_with_its_caption_referenced ... ok
+test document_fold::tests::the_two_alignment_axes_never_cross_over ... ok
+test asciidoc::tests::attribute_entries_parse_and_prose_colons_do_not ... ok
+test document_fold::tests::switching_list_kind_at_the_same_depth_opens_a_new_group ... ok
+test document_fold::tests::taking_twice_does_not_repeat_the_first_fragment ... ok
+test html::tests::collapse_flattens_all_whitespace_runs ... ok
+test html::tests::language_classes_are_recognized_with_both_prefixes ... ok
+test html::tests::inline_names_map_to_the_runs_they_declare ... ok
+test document_fold::tests::a_rowspan_fills_the_rows_beneath_it ... ok
+test document_fold::tests::headings_build_the_outline_and_admonitions_keep_their_kind ... ok
+test document_fold::tests::a_rich_cell_in_a_spanned_position_links_its_group_once ... ok
+test document_fold::tests::info_names_the_document_and_lands_metadata_in_the_front_matter ... ok
+test document_fold::tests::code_maps_a_known_language_to_the_enum_and_an_unknown_to_raw ... ok
+test html::tests::the_whole_block_link_rule_matches_the_markdown_fold ... ok
+test document_fold::tests::a_rich_cells_blocks_fold_into_a_group_the_cell_references ... ok
+test html_pictures::tests::a_plain_href_wins_over_xlink_and_xlink_stands_alone ... ok
+test html_pictures::tests::an_image_borrows_the_svg_anchor_only_when_it_has_none ... ok
+test html_pictures::tests::the_first_srcset_candidate_wins_with_or_without_a_descriptor ... ok
+test html_ref::tests::references_match_cpython_html_unescape ... ok
+test latex::tests::a_column_specification_is_geometry_rather_than_something_to_skip ... ok
+test html_pictures::tests::image_extensions_ignore_query_fragment_and_case ... ok
+test html_pictures::tests::objects_and_embeds_are_pictures_only_when_they_embed_an_image ... ok
+test html_pictures::tests::drawn_content_serializes_to_a_standalone_data_uri ... ok
+test html_pictures::tests::svg_text_names_the_picture_in_accessibility_order ... ok
+test html_pictures::tests::decorative_svgs_are_recognized_by_aria_role_and_icon_size ... ok
+test latex::tests::a_redefined_accent_letter_is_the_authors_macro_not_an_accent ... ok
+test html_ref::tests::the_table_is_the_html5_named_set ... ok
+test document_fold::tests::an_overlapping_span_is_cut_where_the_next_cell_begins ... ok
+test latex::tests::a_definition_that_uses_itself_under_an_accent_expands_once ... ok
+test html_pictures::tests::xlink_use_inside_drawn_content_declares_its_namespace ... ok
+test latex::tests::a_symbol_macro_does_not_swallow_a_paragraph_break ... ok
+test document_fold::tests::an_image_becomes_a_picture_whose_uri_is_the_src_verbatim ... ok
+test latex::tests::comments_strip_but_escaped_percent_survives ... ok
+test latex::tests::a_user_definition_wins_over_a_built_in_symbol ... ok
+test latex::tests::preamble_metadata_is_scanned_before_the_body ... ok
+test latex::tests::href_and_url_leave_a_link_run_not_punctuation ... ok
+test latex::tests::symbol_macros_map_to_their_characters ... ok
+test latex::tests::accent_macros_compose_the_accented_letter ... ok
+test latex::tests::tab_stops_in_a_tabbing_environment_are_not_accents ... ok
+test latex::tests::accents_take_the_dotless_letters_as_their_base ... ok
+test document_fold::tests::a_caption_beside_a_picture_binds_to_it_and_a_separated_one_does_not ... ok
+test latex::tests::text_wrappers_name_the_run_they_cover ... ok
+test latex::tests::citations_and_refs_keep_their_keys_and_their_kind ... ok
+test latex::tests::an_accent_over_nothing_is_the_accent_character ... ok
+test latex::tests::spacing_macros_take_their_arguments_with_them ... ok
+test document_fold::tests::a_short_row_is_padded_with_empty_cells_to_the_table_width ... ok
+test latex::tests::unmapped_macros_are_counted_by_name ... ok
+test latex::tests::inline_commands_flatten_to_their_text ... ok
+test latex::tests::math_cleaning_lifts_the_label_out_instead_of_deleting_it ... ok
+test latex::tests::unmapped_macro_names_are_bounded ... ok
+test latex::tests::the_document_environment_is_found_wherever_it_sits ... ok
+test latex::tests::zero_argument_newcommands_expand ... ok
+test metrics::tests::every_format_has_a_distinct_slot ... ok
+test html_pictures::tests::an_svg_with_nothing_drawn_or_too_much_drawn_is_no_picture ... ok
+test parse::tests::invalid_utf8_is_replaced_and_warned_not_refused ... ok
+test latex::tests::an_overlong_unmapped_name_is_counted_but_not_printed ... ok
+test parse::tests::trailer_warnings_reach_the_document_with_a_fleet_code_and_their_count ... ok
+test parse::tests::the_registry_maps_every_contract_format ... ok
+test metrics::tests::the_line_reports_every_counter ... ok
+test document_fold::tests::integrity_errors_catch_a_broken_fragment ... ok
+test latex::tests::verbatim_bodies_are_captured_raw ... ok
+test service::tests::a_default_above_the_ceiling_is_clamped_to_it ... ok
+test service::tests::zero_selects_the_default_and_large_requests_clamp ... ok
+test parse::tests::the_unmapped_refusal_still_names_a_format_the_registry_would_lose ... ok
+test parse::tests::every_wire_warning_code_has_a_fleet_code ... ok
+test sniff::tests::a_docling_schema_name_is_a_signature ... ok
+test service::tests::every_parse_error_maps_to_its_documented_code ... ok
+test parse::tests::a_bom_is_valid_utf8_and_warns_about_nothing ... ok
+test service::tests::grpc_timeout_headers_parse_per_the_spec ... ok
+test parse::tests::a_bom_is_stripped_before_sniffing ... ok
+test parse::tests::a_gone_consumer_stops_the_parse ... ok
+test sniff::tests::a_boxnote_doc_tree_and_a_legacy_atext_are_both_signatures ... ok
+test sniff::tests::every_wire_format_round_trips ... ok
+test spans::tests::a_pending_space_stays_outside_the_run_that_follows_it ... ok
+test sniff::tests::request_short_circuits_every_signal ... ok
+test sniff::tests::the_rst_tests_do_not_steal_the_other_two_textures ... ok
+test sniff::tests::a_json_object_that_names_nothing_is_unrecognized ... ok
+test sniff::tests::html_and_latex_are_recognized_so_they_can_be_named ... ok
+test parse::tests::warnings_aggregate_per_code_and_message ... ok
+test sniff::tests::plain_prose_and_broken_json_are_unrecognized ... ok
+test document_fold::tests::a_linked_image_and_a_linked_caption_carry_their_targets ... ok
+test sniff::tests::markdown_texture_is_a_heuristic_not_a_signature ... ok
+test sniff::tests::the_webvtt_header_is_a_signature ... ok
+test spans::tests::every_link_becomes_a_span_and_the_whole_block_rule_still_holds ... ok
+test parse::tests::only_the_leading_bom_is_stripped ... ok
+test sniff::tests::a_signature_beats_the_markdown_texture_inside_the_same_bytes ... ok
+test toml::tests::nesting_up_to_the_limit_reads_and_one_past_it_refuses ... ok
+test toml::tests::scalars_stay_the_text_the_author_wrote ... ok
+test sniff::tests::restructuredtext_resolves_to_itself_rather_than_to_markdown ... ok
+test spans::tests::nested_runs_both_survive_and_come_back_in_start_order ... ok
+test table_spans::tests::a_span_past_the_carried_limit_is_dropped_to_one_row ... ok
+test toml::tests::strings_decode_the_escapes_their_own_spelling_admits ... ok
+test toml::tests::text_this_reader_cannot_complete_is_refused_rather_than_guessed ... ok
+test table_spans::tests::a_cell_spanning_down_pushes_the_next_row_past_its_columns ... ok
+test toml::tests::tables_dotted_keys_and_inline_tables_all_nest ... ok
+test vtt::tests::a_class_on_a_styling_tag_rides_beside_its_style ... ok
+test sniff::tests::asciidoc_texture_resolves_but_only_alone ... ok
+test vtt::tests::a_cue_without_timestamp_tags_states_no_segments ... ok
+test spans::tests::a_reference_run_carries_its_key_and_kind ... ok
+test toml::tests::an_array_of_tables_is_a_list_of_maps ... ok
+test vtt::tests::a_class_becomes_a_named_style_and_a_lang_tag_becomes_a_language ... ok
+test vtt::tests::an_end_tag_with_no_partner_is_ignored_and_an_open_tag_closes_at_the_end ... ok
+test table_spans::tests::lanes_that_stop_above_a_row_no_longer_cover_it ... ok
+test toml::tests::comments_and_blank_lines_are_not_content ... ok
+test document_fold::tests::image_mimetype_derives_from_the_source ... ok
+test sniff::tests::bytes_matching_two_textures_still_fail_closed_with_rst_in_the_running ... ok
+test vtt::tests::a_ruby_reading_rides_over_the_base_text_instead_of_inside_it ... ok
+test spans::tests::offsets_count_code_points_not_bytes ... ok
+test toml::tests::an_array_stays_a_list_across_lines_and_trailing_commas ... ok
+test vtt::tests::entities_decode_in_cue_text_and_the_offsets_count_the_decoded_text ... ok
+test vtt::tests::a_ruby_with_no_reading_leaves_no_run_at_all ... ok
+test vtt::tests::a_timestamp_past_u64_milliseconds_is_refused_not_wrapped ... ok
+test vtt::tests::a_voice_span_with_classes_still_names_the_speaker ... ok
+test vtt::tests::export_escapes_only_what_would_change_meaning_and_round_trips ... ok
+test table_spans::tests::spans_are_clamped_to_the_model_and_to_the_rows_left ... ok
+test toml::tests::a_multiline_string_swallows_only_the_newline_after_its_fence ... ok
+test spans::tests::a_run_covers_exactly_its_own_text ... ok
+test spans::tests::an_empty_run_leaves_no_span ... ok
+test vtt::tests::ruby_bases_each_keep_their_reading_and_a_stray_rt_stays_text ... ok
+test vtt::tests::spacing_and_line_breaks_survive_and_the_ranges_count_them ... ok
+test vtt::tests::styling_tags_leave_the_run_they_cover ... ok
+test vtt::tests::malformed_timestamps_are_refused ... ok
+test vtt::tests::timestamps_parse_with_and_without_hours ... ok
+test vtt::tests::unknown_tags_strip_and_their_text_stays ... ok
+test vtt::tests::voice_and_styling_tags_flatten_and_the_first_speaker_wins ... ok
+test vtt_blocks::tests::whitespace_only_line_stays_in_cue_and_splits_when_next_cue_follows ... ok
+test vtt::tests::an_unclosed_rt_still_states_its_reading ... ok
+test vtt::tests::cue_whitespace_lines_stay_as_written ... ok
+test vtt::tests::offsets_over_a_multi_byte_cue_count_code_points ... ok
+test vtt::tests::every_html_character_reference_decodes_and_a_line_terminator_drops_the_cue ... ok
+test vtt::tests::karaoke_timestamps_cut_the_text_into_timed_segments ... ok
+test vtt_blocks::tests::keyword_blocks_are_recognized_at_word_boundaries ... ok
+test parse::tests::the_warning_table_is_bounded_against_hostile_variety_and_says_so ... ok
+test document_fold::tests::code_language_lookup_matches_enum_names_only ... ok
+test document_fold::tests::declared_metadata_lands_in_the_first_class_slots ... ok
+test document_fold::tests::metadata_without_a_front_matter_fence_names_no_syntax ... ok
+test document_fold::tests::declared_table_geometry_reaches_the_column_schemas_and_the_cells ... ok
+test asciidoc::tests::headings_use_doclings_level_rule ... ok
+test document_fold::tests::an_empty_fold_is_a_sound_empty_fragment ... ok
+test boxnote::tests::a_link_keeps_its_target_verbatim_whatever_the_scheme ... ok
+test document_fold::tests::every_group_names_its_collector_in_source ... ok
+test document_fold::tests::overlapping_spans_are_settled_in_favour_of_the_earlier_cell ... ok
+test document_fold::tests::a_wide_header_over_a_small_table_still_gets_its_grid ... ok
+test document_fold::tests::a_big_cell_spanning_many_positions_keeps_its_cells_and_no_grid ... ok
+test document_fold::tests::a_sparse_table_too_wide_to_materialise_keeps_its_cells_and_no_grid ... ok
+
+test result: ok. 174 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src/main.rs (target/debug/build/grpc-markup/8864124ce17bd07f/out/grpc_markup-8864124ce17bd07f)
+
+running 3 tests
+test tests::a_mistyped_variable_stops_startup ... ok
+test tests::a_set_variable_is_read ... ok
+test tests::an_unset_variable_takes_the_default ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/asciidoc.rs (target/debug/build/grpc-markup/393f08b4968b03ed/out/asciidoc-393f08b4968b03ed)
+
+running 19 tests
+test an_anchor_line_names_the_block_below_it ... ok
+test source_listings_keep_their_text_verbatim_with_the_declared_language ... ok
+test an_inline_anchor_leaves_a_run_where_it_stood ... ok
+test every_part_of_a_cell_specifier_lands_on_the_cell ... ok
+test text_in_a_table_before_any_cell_is_reported ... ok
+test asciidoc_anchors_reach_the_document_anchor_list ... ok
+test a_no_break_space_inside_a_cell_is_text_and_not_a_specifier_boundary ... ok
+test attribute_entries_become_metadata ... ok
+test lists_nest_by_marker_depth_with_markers_as_written ... ok
+test cell_text_that_continues_on_the_next_line_stays_in_its_cell ... ok
+test sniffed_asciidoc_dispatches_with_heuristic_evidence ... ok
+test admonitions_keep_which_of_the_five_they_are ... ok
+test an_unclosed_listing_block_warns_and_keeps_its_content ... ok
+test empty_asciidoc_is_a_valid_empty_parse ... ok
+test tables_take_their_caption_flag_the_first_row_and_honour_cell_specs ... ok
+test image_macros_yield_the_reference_verbatim_and_their_caption ... ok
+test a_leading_bom_does_not_hide_the_document_title ... ok
+test paragraphs_join_wrapped_lines_and_admonitions_carry_the_role ... ok
+test the_title_and_section_ladder_follow_doclings_levels ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/document.rs (target/debug/build/grpc-markup/20a1e0905cb9aa95/out/document-20a1e0905cb9aa95)
+
+running 33 tests
+test the_latex_fold_is_a_merge_safe_fragment ... ok
+test the_epub_cover_svg_folds_to_a_picture_shaped_like_an_img ... ok
+test html_meta_tags_land_in_the_typed_list_not_in_a_free_form_map ... ok
+test front_matter_lands_in_the_document_metadata_slots ... ok
+test keys_titles_and_raw_payloads_reach_the_document_spans ... ok
+test the_vtt_fold_carries_cue_timings_as_track_provenance ... ok
+test the_markdown_fold_is_a_merge_safe_fragment_with_docling_structure ... ok
+test document_items_carry_the_runs_the_wire_carries ... ok
+test the_boxnote_fold_is_a_merge_safe_fragment ... ok
+test a_source_line_is_provenance_now_and_not_a_custom_field ... ok
+test toml_front_matter_names_its_syntax ... ok
+test html_spans_and_short_rows_fold_to_a_dense_grid ... ok
+test info_metadata_lands_in_the_typed_front_matter ... ok
+test a_figcaption_binds_to_the_picture_beside_it_on_either_side ... ok
+test a_lone_declared_dimension_names_which_one_it_is ... ok
+test a_table_cell_reference_resolves_the_same_way_a_paragraph_one_does ... ok
+test a_task_list_item_folds_as_the_checkbox_it_is ... ok
+test a_quotation_is_a_group_per_level_of_nesting ... ok
+test anchors_and_the_heading_outline_reach_the_document ... ok
+test an_asciidoc_caption_binds_to_the_image_it_titles ... ok
+test tables_nested_three_deep_each_keep_their_own_arena_slot ... ok
+test the_html_fold_is_a_merge_safe_fragment_with_docling_structure ... ok
+test an_unresolved_reference_keeps_its_key_on_the_document_plane ... ok
+test the_document_event_arrives_exactly_once_immediately_before_status ... ok
+test info_metadata_trees_land_as_the_same_front_matter_tree ... ok
+test the_asciidoc_fold_is_a_merge_safe_fragment ... ok
+test the_docling_document_is_carried_over_losslessly_and_stamped ... ok
+test declared_image_dimensions_reach_the_picture_only_when_they_are_numbers ... ok
+test a_code_block_keeps_its_line_even_though_it_inlines_its_base ... ok
+test the_raw_markup_behind_a_projected_block_reaches_the_document ... ok
+test without_the_option_no_document_event_is_sent ... ok
+test the_origin_says_what_its_mimetype_claim_rests_on ... ok
+test every_dialect_that_declares_column_alignment_lands_it_on_the_schema ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/hostile.rs (target/debug/build/grpc-markup/d393b78cd8724595/out/hostile-d393b78cd8724595)
+
+running 22 tests
+test boxnote_spans_still_place_later_cells_after_clamping ... ok
+test a_client_that_hangs_up_stops_the_latex_reader_before_its_first_event ... ok
+test a_self_referencing_newcommand_expands_once_not_exponentially ... ok
+test spans_still_place_later_cells_after_clamping ... ok
+test a_newcommand_that_uses_itself_inside_a_link_or_citation_expands_once ... ok
+test a_yaml_alias_bomb_in_front_matter_is_skipped_with_a_warning ... ok
+test a_huge_colspan_and_rowspan_are_clamped_to_the_table_model ... ok
+test a_passed_deadline_stops_the_parse_with_deadline_exceeded ... ok
+test a_few_honest_aliases_still_load ... ok
+test five_thousand_open_braces_read_as_text_instead_of_overflowing ... ok
+test boxnote_cell_spans_are_clamped_to_the_table_model ... ok
+test deeply_nested_toml_front_matter_is_skipped_instead_of_overflowing ... ok
+test fifty_thousand_nested_environments_survive_a_small_stack ... ok
+test a_big_cell_spanning_many_positions_is_not_copied_into_the_grid ... ok
+test many_spanning_cells_stay_linear ... ok
+test a_parse_past_its_deadline_stops_inside_the_html_tree_builder ... ok
+test newcommand_expansion_stops_at_its_budget ... ok
+test end_tags_that_match_nothing_open_stay_linear ... ok
+test unclosed_end_and_begin_runs_are_linear ... ok
+test a_hundred_thousand_chained_groups_project_without_recursing ... ok
+test ten_thousand_nested_divs_flatten_instead_of_overflowing ... ok
+test deep_inline_list_and_table_nesting_all_survive_a_small_stack ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.05s
+
+     Running tests/html.rs (target/debug/build/grpc-markup/c6566ae3a64fa7b0/out/html-c6566ae3a64fa7b0)
+
+running 50 tests
+test a_heading_in_a_cell_stays_a_section_header_block ... ok
+test a_body_only_fragment_parses_without_a_wrapper ... ok
+test an_image_carries_the_dimensions_the_document_asks_for ... ok
+test a_link_wrapping_only_an_image_lends_the_picture_its_href ... ok
+test a_block_inside_a_heading_stays_part_of_the_heading ... ok
+test a_list_in_a_cell_keeps_its_items_as_blocks ... ok
+test a_paragraph_that_is_entirely_one_link_carries_the_hyperlink ... ok
+test a_block_container_inside_a_heading_is_part_of_its_text ... ok
+test a_definition_list_grouped_in_divs_keeps_its_terms ... ok
+test empty_html_is_a_valid_empty_parse ... ok
+test a_flat_stream_request_strips_the_cell_block_runs_too ... ok
+test an_svg_yields_one_image_per_image_element_named_by_its_text ... ok
+test a_rowspan_shifts_the_next_rows_columns ... ok
+test an_svg_drawing_rides_as_a_data_uri_under_the_cap ... ok
+test a_figcaption_names_the_first_link_it_holds ... ok
+test colgroup_geometry_and_cell_alignment_reach_the_wire ... ok
+test a_paragraph_of_line_breaks_alone_is_not_a_block ... ok
+test a_br_is_a_line_break_and_not_a_swallowed_word_boundary ... ok
+test a_pre_with_inline_structure_keeps_code_styled_runs ... ok
+test a_figure_wrapping_an_svg_image_yields_the_image_then_its_caption ... ok
+test a_leading_bom_parses_the_same_as_none ... ok
+test decorative_svgs_yield_nothing_and_no_warning ... ok
+test an_img_with_only_a_srcset_takes_the_first_candidate ... ok
+test a_spanning_rich_cell_keeps_its_blocks_on_the_anchor_cell_only ... ok
+test a_picture_element_yields_exactly_its_img_fallback ... ok
+test blockquote_paragraphs_carry_the_quote_label ... ok
+test definition_lists_use_the_proto_role_vocabulary ... ok
+test a_rich_cell_points_at_a_group_holding_its_structure ... ok
+test an_unmapped_element_flattens_with_one_aggregated_warning ... ok
+test a_nested_table_rides_on_its_cell_as_blocks ... ok
+test a_plain_table_carries_no_blocks ... ok
+test loose_text_between_blocks_flushes_as_paragraphs ... ok
+test open_graph_meta_tags_are_no_longer_skipped ... ok
+test in_prose_links_and_ids_survive_with_fragments_typed ... ok
+test lists_nest_and_only_a_numbered_start_writes_markers ... ok
+test paragraphs_flatten_inline_markup_and_script_style_never_become_text ... ok
+test figures_yield_the_image_then_its_caption ... ok
+test pre_keeps_text_verbatim_with_the_language_class ... ok
+test objects_and_embeds_of_image_type_yield_pictures ... ok
+test skipped_elements_that_held_text_are_reported ... ok
+test tables_stream_with_caption_header_flags_and_spans ... ok
+test a_list_child_that_is_not_an_item_keeps_its_text ... ok
+test the_head_yields_title_and_prefixed_meta_keys ... ok
+test the_picture_and_caption_items_carry_the_links_into_the_document ... ok
+test tree_builder_repairs_surface_as_malformed_structure ... ok
+test the_nested_xhtml_cover_yields_one_image_from_the_xlink_href ... ok
+test the_inline_element_set_leaves_runs_instead_of_bare_text ... ok
+test underline_formatting_makes_a_cell_rich_and_plain_cells_stay_flat ... ok
+test the_first_h1_is_the_title_and_other_headings_carry_levels ... ok
+test sniffed_html_dispatches_with_signature_evidence ... ok
+
+test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/json_formats.rs (target/debug/build/grpc-markup/a0e6052405e1e5c4/out/json_formats-a0e6052405e1e5c4)
+
+running 15 tests
+test the_runs_a_document_declares_survive_the_round_trip ... ok
+test an_unknown_boxnote_node_warns_and_the_parse_continues ... ok
+test keys_the_mapping_does_not_consume_warn_once_per_key_path ... ok
+test docling_json_projects_typed_events_in_reading_order ... ok
+test a_leading_bom_does_not_break_the_docling_json ... ok
+test a_boxnote_link_keeps_its_target_whatever_the_scheme_and_unknown_marks_warn ... ok
+test a_dense_grid_states_each_spanning_cell_once_on_the_wire ... ok
+test a_boxnote_maps_headings_lists_and_paragraphs ... ok
+test a_boxnote_maps_code_quotes_tables_images_and_links ... ok
+test the_runs_and_the_callout_are_no_longer_unmapped_keys ... ok
+test the_ingested_runs_reach_the_typed_wire_too ... ok
+test boxnote_marks_beyond_link_reach_the_wire ... ok
+test a_leading_bom_does_not_break_the_boxnote_json ... ok
+test docling_refusals_are_invalid_argument ... ok
+test boxnote_refusals_are_invalid_argument ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/latex.rs (target/debug/build/grpc-markup/7c4a864d4f8e1a6d/out/latex-7c4a864d4f8e1a6d)
+
+running 25 tests
+test a_fragment_without_begin_document_parses_whole ... ok
+test a_float_label_names_the_float_and_not_its_caption ... ok
+test description_terms_lead_their_items ... ok
+test a_footnote_leaves_a_marker_where_it_interrupted_the_paragraph ... ok
+test a_reference_reads_its_kind_off_what_it_resolved_to ... ok
+test quotes_carry_the_quote_label ... ok
+test a_leading_bom_parses_the_same_as_none ... ok
+test a_footnote_inside_flattened_text_becomes_a_footnote_block ... ok
+test inline_commands_flatten_and_custom_macros_expand ... ok
+test accents_and_symbols_reach_the_text_and_unknown_macros_are_named ... ok
+test includegraphics_options_carry_the_declared_size ... ok
+test includegraphics_is_an_image_and_its_caption_follows ... ok
+test the_section_ladder_uses_doclings_levels ... ok
+test tabular_splits_cells_drops_rules_and_carries_spans ... ok
+test preamble_metadata_surfaces_and_machinery_does_not ... ok
+test the_tabular_column_specification_is_kept_as_geometry ... ok
+test lists_nest_and_enumerate_is_enumerated ... ok
+test labels_become_anchors_and_references_point_at_them ... ok
+test comments_never_reach_the_stream ... ok
+test unknown_environments_descend_with_one_aggregated_warning ... ok
+test theorems_and_bibliographies_map_as_docling_maps_them ... ok
+test display_math_is_a_formula_with_its_label_removed ... ok
+test empty_latex_is_invalid_argument ... ok
+test sniffed_latex_dispatches_with_signature_evidence ... ok
+test verbatim_keeps_its_body_and_lstlisting_declares_its_language ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/markdown.rs (target/debug/build/grpc-markup/2a41d203145b5508/out/markdown-2a41d203145b5508)
+
+running 35 tests
+test a_definition_list_lands_on_the_shared_role_vocabulary ... ok
+test a_nested_quotation_states_how_deep_each_paragraph_sat ... ok
+test a_second_h1_is_a_section_header_not_a_second_title ... ok
+test embedded_html_is_flattened_to_text_with_a_warning ... ok
+test a_flattened_html_block_hands_back_the_markup_it_flattened ... ok
+test a_leading_bom_does_not_demote_the_opening_heading ... ok
+test broken_front_matter_warns_and_is_not_emitted_as_content ... ok
+test a_paragraph_that_is_entirely_one_link_carries_the_hyperlink ... ok
+test code_math_and_script_runs_carry_their_kind ... ok
+test empty_markdown_is_a_valid_empty_parse ... ok
+test a_hard_break_survives_the_collapsing_as_the_break_it_is ... ok
+test a_heading_attribute_becomes_the_block_anchor ... ok
+test every_link_in_a_paragraph_survives_not_only_a_whole_block_one ... ok
+test display_math_is_a_formula_block_kept_verbatim ... ok
+test footnote_definitions_become_footnote_blocks_named_by_label ... ok
+test a_gfm_alert_keeps_which_admonition_it_is ... ok
+test emphasis_survives_as_runs_over_the_text_it_covers ... ok
+test paragraphs_flatten_inline_markup_and_collapse_whitespace ... ok
+test images_carry_src_alt_and_title_as_written ... ok
+test an_indented_code_block_has_no_language ... ok
+test quote_paragraphs_carry_the_quote_label ... ok
+test front_matter_becomes_metadata_and_title ... ok
+test front_matter_arrives_as_the_tree_the_source_declared ... ok
+test stream_indexes_are_dense_and_ascending_across_event_kinds ... ok
+test lists_carry_markers_depth_and_enumeration ... ok
+test task_list_items_record_their_checkbox_in_role ... ok
+test the_first_h1_is_the_title_and_deeper_headings_carry_levels ... ok
+test text_after_a_nested_block_in_a_tight_list_item_is_kept ... ok
+test table_alignment_and_cell_runs_reach_the_wire ... ok
+test fenced_code_keeps_its_text_verbatim_with_the_declared_language ... ok
+test pipe_tables_stream_with_the_header_row_flagged ... ok
+test the_trailer_accounts_for_bytes_and_blocks ... ok
+test toml_front_matter_lands_on_the_same_tree_yaml_does ... ok
+test thematic_breaks_aggregate_into_one_warning_with_a_count ... ok
+test a_toml_preamble_sniffs_as_markdown_and_a_broken_one_warns ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/server.rs (target/debug/build/grpc-markup/e969c8dba073cd71/out/server-e969c8dba073cd71)
+
+running 23 tests
+test past_the_concurrency_limit_requests_are_refused_not_queued ... ok
+test get_service_info_reports_identity_limits_and_formats ... ok
+test an_unknown_format_number_is_invalid_argument ... ok
+test options_sent_twice_is_invalid_argument ... ok
+test an_empty_request_stream_is_invalid_argument ... ok
+test a_chunk_first_stream_is_invalid_argument ... ok
+test a_frame_with_neither_field_is_invalid_argument ... ok
+test the_byte_cap_trips_mid_upload_with_resource_exhausted ... ok
+test a_request_may_lower_but_not_raise_past_the_ceiling ... ok
+test markdown_texture_resolves_with_heuristic_evidence ... ok
+test an_explicit_request_wins_outright_with_requested_evidence ... ok
+test a_parse_past_the_server_budget_is_deadline_exceeded ... ok
+test an_empty_chunk_is_legal_and_ignored ... ok
+test a_failed_sniff_is_unimplemented_and_says_to_state_the_format ... ok
+test restructuredtext_is_refused_by_name_rather_than_parsed_as_markdown ... ok
+test inline_spans_are_on_by_default_and_the_option_turns_them_off ... ok
+test many_small_blocks_reach_a_client_that_reads_late ... ok
+test signatures_resolve_the_format_with_signature_evidence ... ok
+test asking_for_a_format_outside_the_advertised_list_matches_the_contract ... ok
+test a_stalled_upload_is_abandoned_and_frees_its_slot ... ok
+test the_memory_budget_is_shared_across_parses_and_released_after ... ok
+test a_slow_trickle_hits_the_total_upload_timeout ... ok
+test a_client_that_stops_reading_gets_deadline_exceeded_not_ok ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.34s
+
+     Running tests/vtt.rs (target/debug/build/grpc-markup/b488e8ecf221d225/out/vtt-b488e8ecf221d225)
+
+running 21 tests
+test a_karaoke_cue_folds_its_segments_as_timed_provenance ... ok
+test a_ruby_reading_reaches_both_planes_as_the_annotation_it_is ... ok
+test a_leading_bom_still_satisfies_the_signature ... ok
+test unknown_tags_strip_and_keep_their_text_and_the_cue ... ok
+test karaoke_timestamps_become_timed_segments_over_the_cue_text ... ok
+test crlf_line_terminators_parse_the_same ... ok
+test line_breaks_after_span_start_and_end_tags_survive ... ok
+test cue_spans_name_the_runs_the_tags_covered ... ok
+test ruby_pairs_keep_each_base_and_its_reading ... ok
+test note_style_and_region_blocks_are_skipped ... ok
+test the_header_yields_title_and_metadata ... ok
+test clearing_the_span_option_keeps_the_timings_and_drops_the_runs ... ok
+test a_bare_webvtt_header_with_no_cues_is_a_valid_empty_track ... ok
+test malformed_cues_are_skipped_with_aggregated_warnings ... ok
+test html_character_references_decode_in_cue_text_and_voice_names ... ok
+test a_cue_shorter_than_one_millisecond_is_extended ... ok
+test cues_carry_timings_in_milliseconds_ids_and_speakers ... ok
+test out_of_order_cues_sort_by_start_time_and_warn ... ok
+test whitespace_only_lines_stay_inside_a_cue ... ok
+test a_file_without_the_header_is_invalid_argument ... ok
+test metadata_header_and_empty_line_rules_match_docling_core_1031 ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+   Doc-tests grpc_markup
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+== 2. gRParse CPU build + CTest (identical source tree of f896b57b231319a27d94db717af80edfc4c21b03) ==
+[build-image] cpu from /work/worktrees/docling-grpc-updates/gRParse-515 at f896b57b231319a27d94db717af80edfc4c21b03
+#15 41.08   1/138 Test #147: ctest-tiers ...........................   Passed    1.60 sec
+#15 42.31   7/138 Test #137: repository-target-test ................   Passed    0.89 sec
+#15 42.96  14/138 Test #119: pdf-form-widgets-test .................   Passed    0.21 sec
+#15 43.27  20/138 Test #123: server-config-test ....................   Passed    0.14 sec
+#15 43.34  24/138 Test #106: collector-channel-limits-test .........   Passed    1.09 sec
+#15 43.35  26/138 Test #122: renderer-base-test ....................   Passed    0.07 sec
+#15 43.50  47/138 Test #100: workbook-cells-test ...................   Passed    0.02 sec
+#15 43.51  50/138 Test #136: golden-corpus-test ....................   Passed    0.02 sec
+#15 43.53  55/138 Test #120: render-determinism-test ...............   Passed    0.03 sec
+#15 43.56  66/138 Test #109: doclang-renderer-test .................   Passed    0.03 sec
+#15 43.57  69/138 Test #121: render-map-order-test .................   Passed    0.01 sec
+#15 43.57  70/138 Test #125: target-step-test ......................   Passed    0.03 sec
+#15 43.57  74/138 Test #103: collector-route-by-bytes-test .........   Passed    0.01 sec
+#15 43.57  78/138 Test #114: json-key-order-test ...................   Passed    0.00 sec
+#15 43.59  85/138 Test #131: embedding-test ........................   Passed    0.01 sec
+#15 43.59  86/138 Test #102: docling-map-office-layout-test ........   Passed    0.01 sec
+#15 43.59  88/138 Test #118: load-normalization-test ...............   Passed    0.01 sec
+#15 43.60  92/138 Test #110: doctags-renderer-test .................   Passed    0.01 sec
+#15 43.60  93/138 Test #127: warning-test ..........................   Passed    0.01 sec
+#15 43.60  96/138 Test #129: bench-baseline-test ...................   Passed    0.01 sec
+#15 43.60  97/138 Test #117: markdown-renderer-test ................   Passed    0.01 sec
+#15 43.61 100/138 Test #116: latex-renderer-test ...................   Passed    0.00 sec
+#15 43.61 102/138 Test #124: structured-data-test ..................   Passed    0.01 sec
+#15 43.61 104/138 Test #126: vtt-renderer-test .....................   Passed    0.01 sec
+#15 43.61 105/138 Test #112: html-renderer-test ....................   Passed    0.01 sec
+#15 43.62 106/138 Test #101: docling-map-trailing-pictures-test ....   Passed    0.02 sec
+#15 43.62 107/138 Test #105: document-collectors-status-test .......   Passed    0.01 sec
+#15 43.64 112/138 Test #133: onnx-initializers-test ................   Passed    0.02 sec
+#15 43.64 114/138 Test #108: display-width-test ....................   Passed    0.01 sec
+#15 43.65 117/138 Test #115: json-reader-test ......................   Passed    0.01 sec
+#15 43.65 118/138 Test #134: graph-ir-test .........................   Passed    0.00 sec
+#15 43.65 119/138 Test #113: image-ref-test ........................   Passed    0.01 sec
+#15 43.65 122/138 Test #104: content-sniff-precedence-test .........   Passed    0.00 sec
+#15 43.66 124/138 Test #111: document-geometry-test ................   Passed    0.01 sec
+#15 43.66 125/138 Test #107: content-sniff-ladder-test .............   Passed    0.00 sec
+#15 43.66 126/138 Test   #7: chunk-hf-model-test ...................***Skipped   0.01 sec
+#15 43.67 127/138 Test  #87: chart-outputs-e2e-test ................***Skipped   0.01 sec
+#15 43.67 128/138 Test #130: embedding-reference-test ..............***Skipped   0.00 sec
+#15 43.67 129/138 Test  #90: storage-connectors-e2e-test ...........***Skipped   0.01 sec
+#15 43.67 130/138 Test  #92: remote-sources-e2e-test ...............***Skipped   0.01 sec
+#15 43.68 131/138 Test #135: graph-lowering-model-test .............***Skipped   0.00 sec
+#15 43.68 132/138 Test #132: embedding-model-test ..................***Skipped   0.01 sec
+#15 43.68 133/138 Test #138: repository-target-e2e-test ............***Skipped   0.00 sec
+#15 43.69 134/138 Test  #59: table-structure-engine-test ...........***Skipped   0.03 sec
+#15 43.70 135/138 Test  #31: layout-engine-test ....................***Skipped   0.04 sec
+#15 43.73 136/138 Test  #28: figure-classifier-test ................***Skipped   0.08 sec
+#15 64.47 100% tests passed, 0 tests failed out of 138
+#15 64.47 Total Test time (real) =  25.02 sec
+#15 64.47 	  7 - chunk-hf-model-test (Skipped)
+#15 64.47 	 28 - figure-classifier-test (Skipped)
+#15 64.47 	 31 - layout-engine-test (Skipped)
+#15 64.47 	 59 - table-structure-engine-test (Skipped)
+#15 64.47 	 87 - chart-outputs-e2e-test (Skipped)
+#15 64.47 	 90 - storage-connectors-e2e-test (Skipped)
+#15 64.47 	 92 - remote-sources-e2e-test (Skipped)
+#15 64.47 	130 - embedding-reference-test (Skipped)
+#15 64.47 	132 - embedding-model-test (Skipped)
+#15 64.47 	135 - graph-lowering-model-test (Skipped)
+#15 64.47 	138 - repository-target-e2e-test (Skipped)
+#15 64.47 check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]
+#16 0.555 stage-runtime-closure: staged 36 libraries into /out/runtime-libs
+
+== 3. Live gRParse -> grpc-markup WebVTT protobuf round-trip (f896b57b231319a27d94db717af80edfc4c21b03 -> 019713db) ==
+webvtt-parity-test: running live e2e against grpc-markup at 127.0.0.1:59065
+webvtt-parity-test: all WebVTT parity checks passed

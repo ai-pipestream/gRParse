@@ -173,6 +173,7 @@ std::map<int, double> document_page_heights(const docv1::Document& document) {
   }
   for (const auto& table : document.tables()) note_extent(table.prov(), &extents);
   for (const auto& picture : document.pictures()) note_extent(picture.prov(), &extents);
+  for (const auto& track : document.tracks()) note_extent(track.prov(), &extents);
   for (const auto& [page_no, extent] : extents) {
     if (!heights.contains(page_no) && extent > 0) heights[page_no] = extent;
   }
@@ -213,6 +214,9 @@ std::optional<ItemPlacement> item_placement(const docv1::Document& document, std
   if (slot->arena == "pictures" && slot->index < document.pictures_size()) {
     return placement_of(document.pictures(slot->index).prov(), page_heights);
   }
+  if (slot->arena == "tracks" && slot->index < document.tracks_size()) {
+    return placement_of(document.tracks(slot->index).prov(), page_heights);
+  }
   if (slot->arena == "groups" && slot->index < document.groups_size()) {
     return group_placement(document, document.groups(slot->index), page_heights, 0);
   }
@@ -234,6 +238,9 @@ docv1::DocItemLabel item_label(const docv1::Document& document, std::string_view
   if (slot->arena == "pictures" && slot->index < document.pictures_size()) {
     return docv1::DOC_ITEM_LABEL_PICTURE;
   }
+  if (slot->arena == "tracks" && slot->index < document.tracks_size()) {
+    return docv1::DOC_ITEM_LABEL_TRACK;
+  }
   return docv1::DOC_ITEM_LABEL_UNSPECIFIED;
 }
 
@@ -248,6 +255,7 @@ bool produced_only_by(const docv1::Document& document, const std::vector<std::st
   }
   for (const auto& table : document.tables()) note_collectors(table, &names);
   for (const auto& picture : document.pictures()) note_collectors(picture, &names);
+  for (const auto& track : document.tracks()) note_collectors(track, &names);
   if (names.empty()) return false;
   return std::ranges::all_of(names, [&collectors](const std::string& name) {
     return std::ranges::find(collectors, name) != collectors.end();

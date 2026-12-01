@@ -1,7 +1,9 @@
 #include "grparse/office_fold/value_convert.h"
 
+#include <charconv>
 #include <cstdio>
 #include <map>
+#include <system_error>
 
 namespace grparse::office_fold {
 
@@ -14,42 +16,6 @@ int32_t clamp32(long long value) {
   if (value < 0) return 0;
   if (value > INT32_MAX) return INT32_MAX;
   return static_cast<int32_t>(value);
-}
-
-std::string base64(const std::string& data) {
-  static const char alphabet[] =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  std::string out;
-  out.reserve((data.size() + 2) / 3 * 4);
-  size_t i = 0;
-  while (i + 2 < data.size()) {
-    uint32_t chunk = (static_cast<unsigned char>(data[i]) << 16)
-        | (static_cast<unsigned char>(data[i + 1]) << 8)
-        | static_cast<unsigned char>(data[i + 2]);
-    out.push_back(alphabet[(chunk >> 18) & 63]);
-    out.push_back(alphabet[(chunk >> 12) & 63]);
-    out.push_back(alphabet[(chunk >> 6) & 63]);
-    out.push_back(alphabet[chunk & 63]);
-    i += 3;
-  }
-  if (i + 1 == data.size()) {
-    uint32_t chunk = static_cast<unsigned char>(data[i]) << 16;
-    out.push_back(alphabet[(chunk >> 18) & 63]);
-    out.push_back(alphabet[(chunk >> 12) & 63]);
-    out.append("==");
-  } else if (i + 2 == data.size()) {
-    uint32_t chunk = (static_cast<unsigned char>(data[i]) << 16)
-        | (static_cast<unsigned char>(data[i + 1]) << 8);
-    out.push_back(alphabet[(chunk >> 18) & 63]);
-    out.push_back(alphabet[(chunk >> 12) & 63]);
-    out.push_back(alphabet[(chunk >> 6) & 63]);
-    out.push_back('=');
-  }
-  return out;
-}
-
-std::string data_uri(const std::string& mime, const std::string& bytes) {
-  return "data:" + mime + ";base64," + base64(bytes);
 }
 
 std::string page_image_mime(officev1::PageImageFormat format) {
@@ -119,22 +85,15 @@ std::string mime_for_extension(const std::string& extension) {
   return found != kMimes.end() ? found->second : "application/octet-stream";
 }
 
-google::protobuf::Value str_value(const std::string& text) {
-  google::protobuf::Value value;
-  value.set_string_value(text);
-  return value;
-}
-
-google::protobuf::Value num_value(double number) {
-  google::protobuf::Value value;
-  value.set_number_value(number);
-  return value;
-}
-
 std::string double_text(double value) {
+  // The plain form of to_chars is the shortest spelling that reads back as
+  // the same double, in fixed notation unless the exponent form is shorter.
+  // "%g" kept six significant digits, so 1234567.89 was spelled
+  // "1.23457e+06" in the text every export and chunk reads.
   char buffer[32];
-  std::snprintf(buffer, sizeof buffer, "%g", value);
-  return buffer;
+  const auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), value);
+  if (error != std::errc()) return std::to_string(value);
+  return std::string(buffer, end);
 }
 
 }  // namespace grparse::office_fold
