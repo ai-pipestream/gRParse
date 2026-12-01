@@ -1088,6 +1088,7 @@ if(BUILD_TESTING)
     document-reading-order-test
     heading-hierarchy-test
     heading-numbering-keywords-test
+    asr-keep-media-test
     list-marker-test
     input-format-test
     paragraph-split-test

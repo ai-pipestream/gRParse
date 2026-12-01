@@ -1,0 +1,29 @@
+Ticket: ai-pipestream/gRParse#392 (Add AsrPipelineOptions.keep_media and related media options)
+Host: krick
+Date: 2026-11-30
+Base commit: ac3b2a7a08ad6e2bb7c9bced4723de3b0c63eb17 (plus #392 changes)
+Sister commit: grpc-asr 139137b7d8c801048b0891970fe04821fa2095b1
+Deps pin: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+
+Changes:
+- grpc-asr (139137b7d8c801048b0891970fe04821fa2095b1): added optional bool keep_media = 21 to TranscribeOptions in proto/ai/pipestream/asr/v1/asr_service.proto and wire round-trip/validation tests in tests/docling_asr_options_test.cpp.
+- gRParse: added optional bool keep_media = 19 to AsrPipelineOptions in parse_types.proto, re-vendored collectors/asr_service.proto byte-identical and updated collectors/PINS.tsv, forwarded keep_media in src/collectors/asr_collector.cpp (apply_asr_pipeline_options), added loopback forwarding and typed-skip tests in tests/asr_keep_media_test.cpp, and documented AsrPipelineOptions.keep_media plus typed skips for slide media conversion (#4752) and EmailBackendOptions.parse_calendar_invitations (#5357) in docs/DOCLING-PARITY.md.
+
+grpc-asr verification:
+Command: unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= docker build --target build -f Dockerfile.cpu --progress=plain .
+Relevant output:
+  7/27 Test  #7: docling-asr-options-test .........   Passed    0.01 sec
+ 100% tests passed, 0 tests failed out of 27 (4 model-absent skips)
+
+vendored-protos check:
+Command: sh scripts/test/vendored-protos-test.sh
+Relevant output:
+ vendored-protos: 57 pinned copies match
+
+gRParse verification:
+Command: unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+Relevant output:
+140/145 Test  #72: asr-keep-media-test ...................   Passed    0.05 sec
+100% tests passed, 0 tests failed out of 145
+Total Test time (real) =  27.49 sec
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]
