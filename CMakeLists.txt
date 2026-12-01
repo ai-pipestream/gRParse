@@ -1089,6 +1089,7 @@ if(BUILD_TESTING)
     heading-hierarchy-test
     heading-numbering-keywords-test
     asr-keep-media-test
+    asr-mlx-audio-test
     list-marker-test
     input-format-test
     paragraph-split-test
