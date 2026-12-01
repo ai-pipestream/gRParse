@@ -1,5 +1,5 @@
 # file	repo	path	commit
-collectors/asr_service.proto	grpc-asr	proto/ai/pipestream/asr/v1/asr_service.proto	390851c65bc4915c6ae960ad4eafbf5e96e04de9
+collectors/asr_service.proto	grpc-asr	proto/ai/pipestream/asr/v1/asr_service.proto	7bbcfa890109a669194af47aa895142ef2f290b4
 collectors/calamine_service.proto	grpc-calamine	proto/calamine/v1/calamine_service.proto	8313b3181cb406e636b23c741dc8ae4ee655d8bb
 collectors/calamine_types.proto	grpc-calamine	proto/calamine/v1/types.proto	8313b3181cb406e636b23c741dc8ae4ee655d8bb
 collectors/ebcdic.proto	grpc-ebcdic	proto/ai/pipestream/ebcdic/v1/ebcdic.proto	0e4e2cfa3b6ec2fed6cc8a2e23414ccb2b0ac7f2
@@ -17,7 +17,7 @@ collectors/opennlp_annotations.proto	grpc-asr	proto/org/apache/opennlp/grpc/v1/o
 collectors/opennlp_document.proto	grpc-asr	proto/org/apache/opennlp/grpc/v1/opennlp_document.proto	9f99c57579d9df92924cab875402b9bdbbe64da4
 collectors/pdf_service.proto	grpc-pdf-inspector	proto/ai/pipestream/pdf/v1/pdf_service.proto	772c6eeaaf2dcddbcf9b50755c0a170f5a4facdd
 collectors/pdf_types.proto	grpc-pdf-inspector	proto/ai/pipestream/pdf/v1/types.proto	772c6eeaaf2dcddbcf9b50755c0a170f5a4facdd
-collectors/vlm_convert.proto	grpc-vlm-convert	proto/ai/pipestream/vlm/v1/vlm_convert.proto	eaeaafe52d351eff5debc134250aa1d843700f0d
+collectors/vlm_convert.proto	grpc-vlm-convert	proto/ai/pipestream/vlm/v1/vlm_convert.proto	ddf107ee4cd2a262ed7262a819ec8f16ec06eba8
 collectors/xml.proto	grpc-xml	proto/ai/pipestream/xml/v1/xml.proto	50ada0b3822cbf7135e49ae387db5b8c51ba540e
 collectors/xml_service.proto	grpc-xml	proto/ai/pipestream/xml/v1/xml_service.proto	50ada0b3822cbf7135e49ae387db5b8c51ba540e
 collectors/warc.proto	fastwarc-grpc	proto/fastwarc/v1/warc.proto	6c3a6398d4d86f5ee65e635a58078e043a4028b1

@@ -1204,12 +1204,12 @@ enum NemotronParseTripleRegions {
 }
 
 // Multi-pass options for the nemotron_parse_v3_5 response format.
-// Tags match docling-serve 16713d5. An unknown value stays in *_raw.
+// Tags match docling-serve 16713d5. Both fields are closed enums.
 message NemotronParseOptions {
+  reserved 2, 4;
+  reserved "passes_raw", "triple_regions_raw";
   optional NemotronParsePasses passes = 1;
-  optional string passes_raw = 2;
   optional NemotronParseTripleRegions triple_regions = 3;
-  optional string triple_regions_raw = 4;
   optional int32 crop_batch_size = 5;
 }
 
@@ -1397,6 +1397,8 @@ message ChartExtractionPresetSpec {
   // Natural-language prompts instead of the Granite Vision tokens. Unset
   // means false.
   optional bool use_natural_language_prompts = 7;
+  // Render scale for chart crops (1.0 = 72 dpi); gt 0, unset means 2.0.
+  optional double scale = 8;
 }
 
 // The admin chart-extraction presets by id.
@@ -1453,6 +1455,8 @@ message ChartExtractionVlmEngineOptions {
   optional ChartExtractionOutputFormat output_format = 6;
   optional string output_format_raw = 7;
   optional bool use_natural_language_prompts = 8;
+  // Render scale for chart crops (1.0 = 72 dpi); gt 0, unset means 2.0.
+  optional double scale = 9;
 }
 
 // One rule a converted Document breaks, at one item.
@@ -1542,6 +1546,25 @@ enum AsrModelType {
   ASR_MODEL_TYPE_WHISPER_MEDIUM_TRANSFORMERS = 27;
   ASR_MODEL_TYPE_WHISPER_LARGE_TRANSFORMERS = 28;
   ASR_MODEL_TYPE_WHISPER_TURBO_TRANSFORMERS = 29;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX_WHISPER = 30;
+  ASR_MODEL_TYPE_WHISPER_SMALL_MLX_WHISPER = 31;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_MLX_WHISPER = 32;
+  ASR_MODEL_TYPE_WHISPER_BASE_MLX_WHISPER = 33;
+  ASR_MODEL_TYPE_WHISPER_LARGE_MLX_WHISPER = 34;
+  ASR_MODEL_TYPE_WHISPER_TURBO_MLX_WHISPER = 35;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX_AUDIO = 36;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS_MLX_AUDIO = 37;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B_MLX_AUDIO = 38;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_MLX_AUDIO = 39;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_MLX_AUDIO = 40;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_MLX_AUDIO = 41;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_MLX_AUDIO = 42;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS_TRANSFORMERS = 43;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B_TRANSFORMERS = 44;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_TRANSFORMERS = 45;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_TRANSFORMERS = 46;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_TRANSFORMERS = 47;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_TRANSFORMERS = 48;
 }
 
 // Engine arm for ASR (docling AsrEngineConfig / inline vs API).
@@ -1552,6 +1575,7 @@ enum AsrEngineKind {
   ASR_ENGINE_KIND_MLX_WHISPER = 3;      // not served: UNIMPLEMENTED
   ASR_ENGINE_KIND_NATIVE_WHISPER = 4;   // not served: UNIMPLEMENTED
   ASR_ENGINE_KIND_REMOTE = 5;           // OpenAI-compatible remote (typed on grpc-asr)
+  ASR_ENGINE_KIND_MLX_AUDIO = 6;        // not served: UNIMPLEMENTED
 }
 
 message InlineAsrTransformersOptions {
@@ -1573,6 +1597,18 @@ message InlineAsrMlxWhisperOptions {
 
 message InlineAsrNativeWhisperOptions {
   optional bool condition_on_previous_text = 1;
+}
+
+message InlineAsrMlxAudioOptions {
+  optional string language = 1;
+  optional int32 max_new_tokens = 2;  // default 1024
+  optional string prompt = 3;
+  optional string revision = 4;       // default "main"
+  repeated string supported_devices = 5;  // device names, open
+  optional AsrTask task = 6;
+  optional string task_raw = 7;
+  optional bool transformers_fallback = 8;
+  optional bool trust_remote_code = 9;
 }
 
 // Options gRParse forwards to grpc-asr for audio/video. Fields the peer
@@ -1605,6 +1641,13 @@ message AsrPipelineOptions {
   // Multi-channel handling (downmix to mono vs independent per-channel
   // transcription with C1, C2, ... speaker attribution).
   optional ai.pipestream.asr.v1.ChannelMode channel_mode = 18;
+  // Keep a reference to the input media on the transcript track (Docling
+  // AsrPipelineOptions.keep_media). Unset or false keeps Docling's default
+  // of not keeping media; forwarded to grpc-asr.
+  optional bool keep_media = 19;
+  // MLX Audio inline options (docling InlineAsrMlxAudioOptions), forwarded
+  // to grpc-asr TranscribeOptions.mlx_audio = 22.
+  optional InlineAsrMlxAudioOptions mlx_audio = 20;
 }
 
 // OcrMode mirrors docling slim OcrOptions.mode / serve OcrMode.
@@ -1997,6 +2040,17 @@ message ConvertDocumentOptions {
   optional VlmPipelinePreset vlm_pipeline_preset_enum = 77;
 }
 
+// Extra keyword markers for one heading-numbering family (Docling
+// HeadingHierarchyOptions.numbering_keywords).
+message HeadingNumberingKeywords {
+  // Built-in keyword family ("part", "chapter", "division", "subdivision",
+  // "article") or a custom family listed in numbering_schemes_raw.
+  string family = 1;
+  // Case-insensitive keyword spellings for that family (include abbreviation
+  // dots as part of the word, e.g. "art.").
+  repeated string words = 2;
+}
+
 // HeadingHierarchyOptions mirrors the upstream PdfHeadingHierarchyOptions.
 // Every field is honoured by heading_hierarchy.cpp: bookmarks come from
 // Document.outline (a document without an outline has no bookmark to match),
@@ -2037,6 +2091,14 @@ message HeadingHierarchyOptions {
   // built-in vocabulary (dotted decimals, letters, roman, Appendix).
   // Unspecified or unknown values are rejected.
   repeated HeadingNumberingScheme numbering_schemes = 10;
+  // Extra keyword markers per family for non-English headings (Docling
+  // HeadingHierarchyOptions.numbering_keywords). Each family must be one of
+  // the five built-in keyword families or a custom family also listed in
+  // numbering_schemes_raw.
+  repeated HeadingNumberingKeywords numbering_keywords = 11;
+  // Extra number words accepted as the enumerator after a keyword marker
+  // (Docling HeadingHierarchyOptions.numbering_number_words, case-insensitive).
+  repeated string numbering_number_words = 12;
 }
 
 // ============================================================================

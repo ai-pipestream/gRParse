@@ -50,6 +50,7 @@
 #include "grparse/schema_version.h"
 #include "grparse/service_version.h"
 #include "grparse/vlm_convert.h"
+#include "heading_numbering_lexicon.h"
 #include "model_pass_report.h"
 #include "parse_support.h"
 #include "structure_validation.h"
@@ -830,6 +831,12 @@ grpc::Status validate_custom_configs(const pipestream::parse::v1::ConvertDocumen
         !s.ok()) {
       return s;
     }
+    if (cfg.has_scale() && !(std::isfinite(cfg.scale()) && cfg.scale() > 0.0)) {
+      return option_rejected("chart_extraction_custom_config.scale",
+                             pipestream::parse::v1::OPTION_REJECTION_REASON_OUT_OF_RANGE,
+                             std::format("{}", cfg.scale()),
+                             surface + ": chart_extraction_custom_config.scale must be > 0");
+    }
     // Docling's ChartExtractionVlmEngineOptions validator: the three
     // outputs are independent, but at least one must be on. All three, and
     // the natural-language prompt switch, travel to grpc-enrich.
@@ -936,6 +943,17 @@ grpc::Status validate_heading_options(
                            std::format("{}", heading.bookmark_match_threshold()),
                            surface + ": pdf_heading_hierarchy_options.bookmark_match_threshold "
                                      "must be in [0, 1]");
+  }
+  if (auto kw_status = validate_heading_numbering_keywords(heading, surface); !kw_status.ok()) {
+    return kw_status;
+  }
+  const bool has_custom_families = std::ranges::any_of(
+      heading.numbering_keywords(),
+      [&heading](const auto& entry) {
+        return is_declared_custom_heading_family(heading, entry.family());
+      });
+  if (has_custom_families && !heading.numbering_schemes_raw().empty()) {
+    return resolve_custom_heading_scheme_names(heading, surface, nullptr);
   }
   const auto schemes = resolve_numbering_schemes(options, surface);
   if (!schemes.has_value()) return schemes.error();
@@ -1143,6 +1161,51 @@ ai::pipestream::enrich::v1::CodeFormulaPreset enrich_code_formula_preset(
   }
 }
 
+HeadingOptions heading_options_from(const pipestream::parse::v1::ConvertDocumentOptions& options) {
+  HeadingOptions heading;
+  if (options.has_do_pdf_heading_hierarchy()) heading.enabled = options.do_pdf_heading_hierarchy();
+  if (!options.has_pdf_heading_hierarchy_options()) return heading;
+  const auto& requested = options.pdf_heading_hierarchy_options();
+  if (requested.has_enabled()) heading.enabled = requested.enabled();
+  if (requested.has_use_numbering()) heading.use_numbering = requested.use_numbering();
+  if (requested.has_use_style()) heading.use_style = requested.use_style();
+  if (requested.has_max_level()) heading.max_level = requested.max_level();
+  if (requested.has_style_size_tolerance()) {
+    heading.style_size_tolerance = requested.style_size_tolerance();
+  }
+  if (requested.has_use_bookmarks()) heading.use_bookmarks = requested.use_bookmarks();
+  if (requested.has_bookmark_match_threshold()) {
+    heading.bookmark_match_threshold = requested.bookmark_match_threshold();
+  }
+  if (requested.has_use_font_style()) heading.use_font_style = requested.use_font_style();
+  for (const auto& entry : requested.numbering_keywords()) {
+    std::string_view fam = entry.family();
+    while (!fam.empty() && std::isspace(static_cast<unsigned char>(fam.front()))) {
+      fam.remove_prefix(1);
+    }
+    while (!fam.empty() && std::isspace(static_cast<unsigned char>(fam.back()))) {
+      fam.remove_suffix(1);
+    }
+    auto& words = heading.numbering_keywords[std::string(fam)];
+    for (const std::string& w : entry.words()) words.push_back(w);
+  }
+  for (const std::string& w : requested.numbering_number_words()) {
+    heading.numbering_number_words.push_back(w);
+  }
+  const bool has_custom_families = std::ranges::any_of(
+      requested.numbering_keywords(),
+      [&requested](const auto& entry) {
+        return is_declared_custom_heading_family(requested, entry.family());
+      });
+  std::vector<std::string> custom_names;
+  if (has_custom_families &&
+      resolve_custom_heading_scheme_names(requested, "heading", &custom_names).ok()) {
+    heading.numbering_scheme_names = std::move(custom_names);
+  } else if (auto schemes = resolve_numbering_schemes(options, "heading"); schemes.has_value()) {
+    heading.numbering_schemes = std::move(*schemes);
+  }
+  return heading;
+}
 
 namespace {
 
@@ -1925,32 +1988,6 @@ std::vector<std::string> classification_class_names(
     if (!name.empty()) names.push_back(std::move(name));
   }
   return names;
-}
-
-// The heading pass's tuning as the request states it; every unset field
-// keeps the pass's own default (HeadingOptions).
-HeadingOptions heading_options_from(const pipestream::parse::v1::ConvertDocumentOptions& options) {
-  HeadingOptions heading;
-  if (options.has_do_pdf_heading_hierarchy()) heading.enabled = options.do_pdf_heading_hierarchy();
-  if (!options.has_pdf_heading_hierarchy_options()) return heading;
-  const auto& requested = options.pdf_heading_hierarchy_options();
-  if (requested.has_enabled()) heading.enabled = requested.enabled();
-  if (requested.has_use_numbering()) heading.use_numbering = requested.use_numbering();
-  if (requested.has_use_style()) heading.use_style = requested.use_style();
-  if (requested.has_max_level()) heading.max_level = requested.max_level();
-  if (requested.has_style_size_tolerance()) {
-    heading.style_size_tolerance = requested.style_size_tolerance();
-  }
-  if (requested.has_use_bookmarks()) heading.use_bookmarks = requested.use_bookmarks();
-  if (requested.has_bookmark_match_threshold()) {
-    heading.bookmark_match_threshold = requested.bookmark_match_threshold();
-  }
-  if (requested.has_use_font_style()) heading.use_font_style = requested.use_font_style();
-  // Validated before the parse runs (validate_heading_options).
-  if (auto schemes = resolve_numbering_schemes(options, "heading"); schemes.has_value()) {
-    heading.numbering_schemes = std::move(*schemes);
-  }
-  return heading;
 }
 
 // One parse's inputs, read off the request once. The mimetype is the
