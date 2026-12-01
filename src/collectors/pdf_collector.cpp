@@ -13,6 +13,7 @@
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
 #include "collector_support.h"
 #include "grparse/document_geometry.h"
+#include "grparse/table_cell_offsets.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 namespace pdfv1 = ai::pipestream::pdf::v1;
@@ -84,6 +85,45 @@ bool pdf_info_forces_ocr(const PdfClassification& info) {
   // info, while the page set can still grow. So only a recommendation that
   // could never be the named-scans exception is settled here.
   return info.ocr_recommended && !recommends_only_named_scans(info);
+}
+
+const char* pdf_class_name(PdfClass pdf_class) {
+  switch (pdf_class) {
+    case PdfClass::kTextBased: return "text-based";
+    case PdfClass::kScanned: return "scanned";
+    case PdfClass::kImageBased: return "image-based";
+    case PdfClass::kMixed: return "mixed";
+    default: return "unknown";
+  }
+}
+
+Warning cv_route_warning(const PdfClassification& classification,
+                         const PdfRouteDecision& route, bool forced) {
+  return Warning(
+      docv1::WARNING_CODE_ROUTED_TO_CV,
+      "pdf inspector classified the document as " +
+          std::string(pdf_class_name(classification.pdf_class)) +
+          (classification.encoding_issues
+               ? " with encoding issues in the text layer, so its extraction was not taken"
+               : "") +
+          (classification.empty_body
+               ? "; its extraction carried no body text, so it was not taken"
+               : "") +
+          (!classification.ocr_recommended ? ""
+           : route.force_ocr
+               ? "; it recommended OCR over the text layer, so its extraction was not taken"
+               : "; it recommended OCR for the scanned pages it named, and the other pages "
+                 "keep their text layers") +
+          (forced ? "; recognition was forced on every page in place of the embedded layer"
+           : route.ocr_pages.empty()
+               ? "; the CV path's own per-page heuristic decided recognition"
+               : "; recognition restricted to the " + std::to_string(route.ocr_pages.size()) +
+                     " page(s) needing OCR"));
+}
+
+Warning pdf_fallback_warning(const std::string& error) {
+  return Warning(docv1::WARNING_CODE_COLLECTOR_FALLBACK,
+                 "pdf collector failed (" + error + "); fell back to the in-process CV path");
 }
 
 bool pdf_page_is_clean(bool needs_ocr, bool encoding_issues, const std::string& markdown) {
@@ -206,6 +246,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   bool fast_path_open = false;
   bool run_open = false;
   std::optional<std::pair<uint32_t, bool>> pending_page;
+  std::optional<std::string> invalid_slice_error;
   pdfv1::ParsePdfResponse event;
   while (stream->Read(&event)) {
     if (event.has_info()) {
@@ -265,8 +306,16 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
       const bool clean = pending_page.has_value() && pending_page->first == page_no &&
                          pending_page->second;
       pending_page.reset();
-      if (fast_path_open && page_no >= 1 &&
-          page_no <= static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+      if (auto error = table_cell_offset_error(event.page_document().document())) {
+        if (!invalid_slice_error.has_value()) {
+          invalid_slice_error = "page_document[" + std::to_string(page_no) + "]." +
+                                std::move(*error);
+        }
+        fast_path_open = false;
+        run_open = false;
+        result.held_pages.clear();
+      } else if (fast_path_open && page_no >= 1 &&
+                 page_no <= static_cast<uint32_t>(std::numeric_limits<int>::max())) {
         PdfPageSlice slice{static_cast<int>(page_no),
                            static_cast<int>(std::min<uint32_t>(
                                page_count, static_cast<uint32_t>(std::numeric_limits<int>::max()))),
@@ -335,6 +384,12 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   }
   result.outcome = finish_outcome("pdf", stream->Finish(), trailer_seen, document_seen,
                                   std::move(result.outcome));
+  if (result.outcome.success && invalid_slice_error.has_value()) {
+    result.outcome.success = false;
+    result.outcome.code = grpc::StatusCode::INVALID_ARGUMENT;
+    result.outcome.error =
+        "collector returned an invalid TableCell: " + std::move(*invalid_slice_error);
+  }
   return result;
 }
 
@@ -342,7 +397,9 @@ CollectorOutcome collect_pdf_document(const std::shared_ptr<grpc::Channel>& chan
                                       const std::string& bytes,
                                       CollectorDeadline inbound_deadline,
                                       CollectorCancelled cancelled) {
-  return collect_pdf(channel, bytes, inbound_deadline, std::nullopt, std::move(cancelled))
-      .outcome;
+  PdfParseResult parsed =
+      collect_pdf(channel, bytes, inbound_deadline, std::nullopt, std::move(cancelled));
+  reject_invalid_table_cells(&parsed.outcome);
+  return std::move(parsed.outcome);
 }
 }  // namespace grparse

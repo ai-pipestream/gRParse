@@ -10,7 +10,23 @@
 
 #include "ai/pipestream/document/v1/document.pb.h"
 
+namespace ai::pipestream::parse::v1 {
+class RenderOmissions;
+}
+
 namespace grparse {
+
+// Every renderer that lays a table out as a grid (Markdown, HTML and its
+// split-page layout, the canonical JSON dialect, the Docs API body, DocTags,
+// DocLang and its archive, LaTeX) bounds what a document's tables may cost:
+// a table over the budget renders its leading rows and columns only, and a
+// spanned cell whose repeats no longer fit renders once. The output is then
+// not the whole document, so each of those renderers has an overload taking
+// a RenderOmissions (parse_types.proto) that it fills with what it left
+// out: the counts, and the tables by self_ref. It is left untouched when
+// the rendering is complete, and the overload without it renders the same
+// bytes and reports the cut on stderr alone. render_json, render_yaml and
+// render_vtt build no grid and have nothing to report.
 
 // Renders the document as Markdown, byte for byte as the reference Markdown
 // serializer does with its export defaults: "#" headings by level, paragraph
@@ -47,10 +63,17 @@ struct MarkdownOptions {
   // the standard order when the position cannot be determined.
   enum class CaptionPlacement { kStandard, kLayout };
   CaptionPlacement caption_placement = CaptionPlacement::kStandard;
+  // Underline, subscript, and superscript. False keeps the text and drops
+  // the marker. True wraps it in <u>, <sub>, or <sup> after HTML escaping.
+  bool html_formatting_fallback = false;
 };
 
 std::string render_markdown(const ai::pipestream::document::v1::Document& document,
                             const MarkdownOptions& options);
+
+std::string render_markdown(const ai::pipestream::document::v1::Document& document,
+                            const MarkdownOptions& options,
+                            ai::pipestream::parse::v1::RenderOmissions* omissions);
 
 // Renders the document as structural HTML mirroring docling-core's HTML
 // serializer: a "<!DOCTYPE html>" skeleton with a charset meta and the
@@ -60,6 +83,9 @@ std::string render_markdown(const ai::pipestream::document::v1::Document& docume
 // MathML conversion). Text content is HTML-escaped; code and formula text
 // too, since nothing downstream re-escapes it.
 std::string render_html(const ai::pipestream::document::v1::Document& document);
+
+std::string render_html(const ai::pipestream::document::v1::Document& document,
+                        ai::pipestream::parse::v1::RenderOmissions* omissions);
 
 // Renders the canonical protobuf JSON of the document via
 // google::protobuf::util::MessageToJsonString with proto field names
@@ -83,6 +109,9 @@ std::string render_json(const ai::pipestream::document::v1::Document& document);
 // would corrupt arena references).
 std::string render_canonical_json(const ai::pipestream::document::v1::Document& document);
 
+std::string render_canonical_json(const ai::pipestream::document::v1::Document& document,
+                                  ai::pipestream::parse::v1::RenderOmissions* omissions);
+
 // Renders the document into the body shape of the Docs API "document"
 // resource: a {"title", "body": {"content": [...]}, "lists",
 // "inlineImagePlaceholders"} object whose structural elements are the
@@ -94,17 +123,24 @@ std::string render_canonical_json(const ai::pipestream::document::v1::Document& 
 // deterministic: the same document always renders byte for byte the same.
 std::string render_gdocs_json(const ai::pipestream::document::v1::Document& document);
 
+std::string render_gdocs_json(const ai::pipestream::document::v1::Document& document,
+                              ai::pipestream::parse::v1::RenderOmissions* omissions);
+
 // Renders docling's DocTags serialization: a "<doctag>" wrapper holding one
 // line per body item, label-named tags ("<title>", "<section_header_level_N>",
 // "<text>"...), "<unordered_list>"/"<ordered_list>" with "<list_item>"
 // children, tables as "<otsl>" OTSL cell token streams
-// (fcel/ecel/ched/rhed/srow/lcel/ucel/xcel/nl) with the caption nested inside,
+// (fcel/ecel/ched/rhed/srow/lcel/ucel/xcel/nl) with the caption and each
+// "<footnote>" nested inside,
 // code with a "<_Language_>" token, and pictures carrying classification,
 // SMILES, chart-table, and caption payloads. "<loc_N>" location tokens are
 // emitted only for items whose provenance names a page with a known size;
 // documents without provenance carry none, matching docling. Text is emitted
 // raw (DocTags does not escape).
 std::string render_doctags(const ai::pipestream::document::v1::Document& document);
+
+std::string render_doctags(const ai::pipestream::document::v1::Document& document,
+                           ai::pipestream::parse::v1::RenderOmissions* omissions);
 
 // Renders the DocLang XML export: a `<doclang>` root in grpc-xml's
 // NS_DOCLANG namespace whose element vocabulary is the one that service's
@@ -136,13 +172,14 @@ struct DoclangOptions {
   // How a picture's image is carried.
   //   kPlaceholder: no uri on the picture element (and, in the archive, no
   //     assets/ member).
-  //   kReferenced: render_doclang writes the picture's existing image uri;
-  //     render_dclx stores the picture's image bytes (its own data-URI image,
-  //     else a crop of its first provenance box from its page image) as an
-  //     assets/ member and points the uri at it. A picture whose image uri is
-  //     not a data URI keeps that uri, as docling does when it cannot load
-  //     the image.
-  //   kEmbedded: render_doclang writes the existing uri, else a PNG data URI
+  //   kReferenced: render_doclang writes the picture's image as a uri (its
+  //     reference, else the bytes it holds as a data URI); render_dclx
+  //     stores the picture's image bytes (the bytes it holds, else a crop
+  //     of its first provenance box from its page image) as an assets/
+  //     member and points the uri at it. A picture whose image is only a
+  //     reference keeps that uri, as docling does when it cannot load the
+  //     image.
+  //   kEmbedded: render_doclang writes the same uri, else a PNG data URI
   //     cropped from the page image. render_dclx rejects it.
   enum class ImageMode { kPlaceholder, kEmbedded, kReferenced };
   // Unset takes the format's docling default: kPlaceholder for
@@ -153,17 +190,28 @@ struct DoclangOptions {
   // DocLang readers sniff. False writes a bare `<doclang>` root for byte
   // parity with docling's default output.
   bool include_namespace = true;
+  // Emit `<page_break/>` elements aligned with declared pages in
+  // Document.pages (docling-core #993). Unset defaults to false for
+  // render_doclang and true for render_dclx.
+  std::optional<bool> add_page_breaks;
 };
 
 std::string render_doclang(const ai::pipestream::document::v1::Document& document,
                            const DoclangOptions& options);
 
+std::string render_doclang(const ai::pipestream::document::v1::Document& document,
+                           const DoclangOptions& options,
+                           ai::pipestream::parse::v1::RenderOmissions* omissions);
+
 // Renders the WebVTT export of track-timed text: a "WEBVTT" header (with the
 // document title item's text when present), then one cue per body text item
 // whose source list carries a TrackSource, in document order, as
 // "HH:MM:SS.mmm --> HH:MM:SS.mmm" timings with the cue's identifier line and
-// a "<v Voice>" span when the track names them. Consecutive items with the
-// same identifier and timing merge into one multi-line cue. Cue text escapes
+// a "<v Voice>" span when the track names them. A cue whose end is not
+// strictly after its start (zero-length, negative-length, or both ends
+// rounding to the same millisecond) is lengthened by 1 ms, matching
+// docling-core's WebVTT floor. Consecutive items with the same identifier
+// and timing merge into one multi-line cue. Cue text escapes
 // & < > and collapses blank lines, so it cannot end its cue early. A document
 // with no timed items renders the bare "WEBVTT" header, matching docling.
 std::string render_vtt(const ai::pipestream::document::v1::Document& document);
@@ -177,6 +225,9 @@ std::string render_vtt(const ai::pipestream::document::v1::Document& document);
 // document with no page provenance at all renders as one page.
 std::string render_html_split_page(const ai::pipestream::document::v1::Document& document);
 
+std::string render_html_split_page(const ai::pipestream::document::v1::Document& document,
+                                   ai::pipestream::parse::v1::RenderOmissions* omissions);
+
 // Renders the document as block-style YAML with exactly the structure of
 // render_json (proto field names preserved), by re-emitting that JSON
 // through yaml-cpp. Every JSON string is written double-quoted, so text such
@@ -186,14 +237,18 @@ std::string render_yaml(const ai::pipestream::document::v1::Document& document);
 
 // Renders docling-core's LaTeXDocSerializer output with its defaults: the
 // article document class and the reference's package list as the preamble,
-// the first title item hoisted into a "\title{...}" there with "\maketitle"
-// opening the body, section headers as \section/\subsection/\subsubsection
+// the first "\title{...}" hoisted into the preamble (brace depth, so a
+// nested group stays inside the title; a later title is removed) with
+// "\maketitle" opening the body, section headers as
+// \section/\subsection/\subsubsection
 // (levels outside [1, 3] clamp, where the reference raises), list groups as
 // itemize/enumerate with a two-space indent per nesting level, code blocks as
 // verbatim and inline code as \texttt, formulas as "$...$"/"$$...$$", tables
 // as a "|l|...|l|" tabular with per-row \hline inside a table[h] float that
 // carries the caption, and pictures as figure[h] floats holding the "% image"
-// placeholder. A rich table cell (its ref naming a group) renders its blocks
+// placeholder. A float's footnotes render inside it as footnotesize
+// paragraphs, one per note, and are not repeated in the body. Inline code
+// escapes "#" as "\#". A rich table cell (its ref naming a group) renders its blocks
 // folded onto the cell line: a list keeps its itemize/enumerate environment,
 // a nested table renders as the bare tabular, and a heading degrades to its
 // text. Item text is LaTeX-escaped; code, formula, and URL arguments
@@ -202,11 +257,17 @@ std::string render_yaml(const ai::pipestream::document::v1::Document& document);
 // failing the export.
 std::string render_latex(const ai::pipestream::document::v1::Document& document);
 
+std::string render_latex(const ai::pipestream::document::v1::Document& document,
+                         ai::pipestream::parse::v1::RenderOmissions* omissions);
+
 // Packs a DocLang OPC archive (`.dclx`) in the layout docling-core's
 // save_as_doclang_archive writes: `[Content_Types].xml` and `_rels/.rels`
 // (the OPC parts the doclang packager writes), root `document.xml` holding
-// the DocLang export plus a final newline, every page image as
-// `pages/<page_no>.<ext>`, and in kReferenced mode (the archive's default)
+// the DocLang export (with `<page_break/>` elements aligned to declared
+// pages) plus a final newline, every page image as
+// `pages/<archive_page_no>.<ext>` numbered consecutively from 1 in ascending
+// declared-page order (docling-core #993), and in kReferenced mode (the
+// archive's default)
 // every picture image as `assets/image_<NNNNNN>_<sha256>.<ext>`, numbered
 // in body order, which the picture's uri names. Image bytes are kept as
 // they are when they are PNG, JPEG or WebP (the types the content-types part
@@ -217,6 +278,10 @@ std::string render_dclx(const ai::pipestream::document::v1::Document& document);
 
 std::string render_dclx(const ai::pipestream::document::v1::Document& document,
                         const DoclangOptions& options);
+
+std::string render_dclx(const ai::pipestream::document::v1::Document& document,
+                        const DoclangOptions& options,
+                        ai::pipestream::parse::v1::RenderOmissions* omissions);
 
 }  // namespace grparse
 

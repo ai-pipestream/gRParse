@@ -415,7 +415,8 @@ std::string MarkdownWalk::serialize_group_content(const std::string& ref,
   if (group.label() == docv1::GROUP_LABEL_INLINE) {
     const auto parts = get_parts(ref, list_level, true);
     if (first_span != nullptr) *first_span = first_part_span(parts);
-    return join(part_texts(parts), " ");
+    // Inline runs carry their own boundary whitespace.
+    return join(part_texts(parts), "");
   }
   // Every other group label is a transparent block container; its parts
   // start a fresh list scope.
@@ -424,36 +425,77 @@ std::string MarkdownWalk::serialize_group_content(const std::string& ref,
   return join(part_texts(parts), "\n\n");
 }
 
-bool MarkdownWalk::span_sits_in_inline_group(const std::string& span) const {
-  return !span.empty() && is_inline_group(parent_of(span));
+std::string MarkdownWalk::sublist_child_of_part(const std::string& span,
+                                                const std::string& list_ref) const {
+  if (span.empty()) return std::string();
+  std::set<std::string> seen;
+  std::string node = span;
+  while (seen.insert(node).second) {
+    const std::string parent = parent_of(node);
+    if (parent.empty()) break;
+    if (parent == list_ref) return is_list_group(node) ? node : std::string();
+    node = parent;
+  }
+  return std::string();
+}
+
+std::string MarkdownWalk::orphan_sublist_marker(const std::string& sublist_ref,
+                                                const std::string& list_ref) const {
+  if (first_item_is_enumerated(list_ref)) {
+    const auto siblings = children_of(list_ref);
+    for (std::size_t pos = 0; pos < siblings.size(); ++pos) {
+      if (siblings[pos] == sublist_ref) return std::to_string(pos + 1) + ".";
+    }
+  }
+  return "-";
+}
+
+std::string MarkdownWalk::fold_orphan_sublist(const std::string& text,
+                                              const std::string& marker,
+                                              const std::string& indent_str) {
+  const std::size_t nl = text.find('\n');
+  std::string first = nl == std::string::npos ? text : text.substr(0, nl);
+  const std::string rest = nl == std::string::npos ? std::string() : text.substr(nl);
+  const std::size_t non_space = first.find_first_not_of(' ');
+  first = non_space == std::string::npos ? std::string() : first.substr(non_space);
+  const int spaces = std::min(
+      std::max(static_cast<int>(kListIndent) - static_cast<int>(marker.size()), 1), 4);
+  return indent_str + marker + std::string(static_cast<std::size_t>(spaces), ' ') + first +
+         rest;
 }
 
 std::string MarkdownWalk::serialize_list(const std::string& ref, int list_level,
                                          bool inline_scope,
                                          std::string* first_span) {
-  std::vector<Part> parts = get_parts(ref, list_level + 1, inline_scope);
+  const std::vector<Part> parts = get_parts(ref, list_level + 1, inline_scope);
   if (first_span != nullptr) *first_span = first_part_span(parts);
-  std::vector<Part> merged;
-  for (auto& part : parts) {
-    if (!merged.empty() && span_sits_in_inline_group(part.first_span)) {
-      merged.back().text.append(part.text);
-    } else {
-      merged.push_back(std::move(part));
-    }
-  }
   const std::string indent(static_cast<std::size_t>(list_level) * kListIndent, ' ');
-  std::string out;
-  for (std::size_t i = 0; i < merged.size(); ++i) {
-    if (i != 0) out.push_back('\n');
-    // A part that already starts with a space is an evaluated sublist and
-    // carries its own indent.
-    if (!merged[i].text.empty() && merged[i].text.front() == ' ') {
-      out.append(merged[i].text);
+  std::vector<std::string> texts;
+  texts.reserve(parts.size());
+  bool item_seen = false;
+  for (const auto& part : parts) {
+    const std::string sublist = sublist_child_of_part(part.first_span, ref);
+    if (!sublist.empty() && !item_seen) {
+      texts.push_back(
+          fold_orphan_sublist(part.text, orphan_sublist_marker(sublist, ref), indent));
+    } else if (!part.text.empty() && part.text.front() == ' ') {
+      texts.push_back(part.text);
     } else {
-      out.append(indent);
-      out.append(merged[i].text);
+      texts.push_back(indent_lines(part.text, indent));
     }
+    if (!part.first_span.empty()) item_seen = true;
   }
+  std::string out;
+  for (std::size_t i = 0; i < texts.size(); ++i) {
+    if (i > 0) {
+      const bool page_break_adjacent =
+          page_break_placeholder_.has_value() &&
+          (parts[i].first_span.empty() || parts[i - 1].first_span.empty());
+      out.append(page_break_adjacent && (out.empty() || out.back() != '\n') ? "\n\n" : "\n");
+    }
+    out.append(texts[i]);
+  }
+  while (!out.empty() && out.back() == '\n') out.pop_back();
   return out;
 }
 

@@ -129,10 +129,15 @@ class MarkdownWalk : protected RendererBase {
 
   std::string serialize_list(const std::string& ref, int list_level,
                              bool inline_scope, std::string* first_span);
-  // Whether a part's first document item declares an inline group as its
-  // parent, which is what makes the list append the part to the line before
-  // it instead of opening a new one.
-  bool span_sits_in_inline_group(const std::string& span) const;
+  // Returns the direct ListGroup child of `list_ref` from which a part's
+  // `first_span` descends, or empty if none (e.g. page breaks or items).
+  std::string sublist_child_of_part(const std::string& span,
+                                    const std::string& list_ref) const;
+  std::string orphan_sublist_marker(const std::string& sublist_ref,
+                                    const std::string& list_ref) const;
+  static std::string fold_orphan_sublist(const std::string& text,
+                                         const std::string& marker,
+                                         const std::string& indent_str);
   bool first_item_is_enumerated(const std::string& group_ref) const;
 
   // The page of the first provenance-bearing document item under `ref`, in

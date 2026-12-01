@@ -5,14 +5,16 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
 
 #include "grparse/barcode_decoder.h"
-#include "grparse/base64.h"
+#include "grparse/image_ref.h"
 #include "grparse/document_geometry.h"
 #include "grparse/document_reading_order.h"
 #include "grparse/in_memory_document.h"
@@ -23,30 +25,44 @@ namespace docv1 = ai::pipestream::document::v1;
 namespace grparse {
 namespace {
 
-constexpr const char kPngDataUriPrefix[] = "data:image/png;base64,";
 constexpr size_t kMaxDecodeWorkers = 8;
 
-// The mapped page image back as pixels.  Empty when the page carries no
-// data-URI image or the bytes do not decode.
-cv::Mat decode_page_image(const docv1::PageItem& page) {
-  const std::string& uri = page.image().uri();
-  const size_t prefix = sizeof(kPngDataUriPrefix) - 1;
-  if (!uri.starts_with(kPngDataUriPrefix)) return {};
-  std::string bytes;
-  try {
-    bytes = decode_base64(uri.substr(prefix));
-  } catch (const std::invalid_argument&) {
-    return {};
+// What became of one page's render on its way back to pixels. `unreadable`
+// is empty when the page had no render (nothing to read) or the render
+// decoded; otherwise it says why the render that was there could not be
+// read, and `raster` is empty.
+struct PageRender {
+  cv::Mat raster;
+  std::string unreadable;
+};
+
+// The mapped page image back as pixels.
+PageRender decode_page_image(const docv1::PageItem& page) {
+  // A render is the page image's own bytes (ImageRef.data, or a data: URI
+  // from a producer that still spells them that way) or there is none.
+  HeldImage held = held_image(page.image());
+  switch (held.hold) {
+    case ImageHold::kNothing:
+      return {};
+    case ImageHold::kReference:
+      return {{}, "is a reference, not an image held in the document"};
+    case ImageHold::kUndecodable:
+      return {{}, "is not valid base64"};
+    case ImageHold::kBytes:
+      break;
   }
+  const std::string& bytes = held.bytes;
   // The collector's PNG is held to the raster input's pixel cap before
   // any decoder allocates for it.
   if (bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
       !encoded_image_within_pixel_cap(bytes)) {
-    return {};
+    return {{}, "states no readable size or is over the pixel cap (GRPARSE_MAX_IMAGE_PIXELS)"};
   }
   const cv::Mat buffer(1, static_cast<int>(bytes.size()), CV_8UC1,
                        const_cast<char*>(bytes.data()));
-  return cv::imdecode(buffer, cv::IMREAD_COLOR);
+  cv::Mat raster = cv::imdecode(buffer, cv::IMREAD_COLOR);
+  if (raster.empty()) return {{}, "does not decode as an image"};
+  return {std::move(raster), {}};
 }
 
 bool barcode_class(const LayoutRegion& region) {
@@ -179,16 +195,16 @@ OfficeCvReport enrich_office_document(const OfficeCvEnrichment& enrichment,
   for (const auto& [page_number, _] : document->pages()) page_numbers.push_back(page_number);
   std::ranges::sort(page_numbers);
 
-  std::vector<cv::Mat> rasters(page_numbers.size());
+  std::vector<PageRender> renders(page_numbers.size());
   if (page_numbers.size() == 1) {
-    rasters[0] = decode_page_image(document->pages().at(page_numbers[0]));
+    renders[0] = decode_page_image(document->pages().at(page_numbers[0]));
   } else if (page_numbers.size() > 1) {
     std::atomic<size_t> next_slot{0};
     const auto decode_worker = [&] {
       for (;;) {
         const size_t slot = next_slot.fetch_add(1, std::memory_order_relaxed);
         if (slot >= page_numbers.size()) break;
-        rasters[slot] = decode_page_image(document->pages().at(page_numbers[slot]));
+        renders[slot] = decode_page_image(document->pages().at(page_numbers[slot]));
       }
     };
     const size_t worker_count = std::min(page_numbers.size(), kMaxDecodeWorkers);
@@ -221,12 +237,37 @@ OfficeCvReport enrich_office_document(const OfficeCvEnrichment& enrichment,
     const int page_number = page_numbers[page_slot];
     const std::string parent = deck ? slide_groups[page_slot] : "#/body";
     const docv1::PageItem& page = document->pages().at(page_number);
-    const cv::Mat& raster = rasters[page_slot];
+    const cv::Mat& raster = renders[page_slot].raster;
+    if (!renders[page_slot].unreadable.empty()) {
+      // The page has a render and the engines never saw it: its figures,
+      // their classes and their barcodes are missing, which is a loss the
+      // caller has to be able to tell from a page that has none.
+      ++report.pages_unreadable;
+      report.warnings.push_back(
+          Warning(docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE,
+                  "office CV enrichment: the render of page " + std::to_string(page_number) +
+                      " " + renders[page_slot].unreadable +
+                      "; the page was not searched for figures")
+              .on_page(page_number));
+      continue;
+    }
     if (raster.empty()) continue;
     // The page's coordinate space (twips for office documents) and the
     // render's pixel space share only their aspect ratio; every typed item's
     // provenance is in the former, so detected boxes convert on the way in.
-    if (page.size().width() <= 0 || raster.cols <= 0) continue;
+    if (page.size().width() <= 0) {
+      // The render is readable and still cannot be used: without the
+      // page's size a box found on it converts to nothing. The same loss
+      // as an unreadable render, told the same way.
+      ++report.pages_unreadable;
+      report.warnings.push_back(
+          Warning(docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE,
+                  "office CV enrichment: page " + std::to_string(page_number) +
+                      " states no size, so nothing found on its render could be placed; "
+                      "the page was not searched for figures")
+              .on_page(page_number));
+      continue;
+    }
     const double scale = page.size().width() / static_cast<double>(raster.cols);
 
     std::vector<LayoutRegion> regions = enrichment.detector->detect_regions(raster);

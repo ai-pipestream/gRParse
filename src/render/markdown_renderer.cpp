@@ -40,6 +40,7 @@
 #include <google/protobuf/struct.pb.h>
 
 #include "grparse/document_render.h"
+#include "grparse/image_ref.h"
 #include "load_normalization.h"
 #include "markdown_text.h"
 #include "markdown_walk.h"
@@ -50,6 +51,7 @@
 #include "value_repr.h"
 
 namespace docv1 = ai::pipestream::document::v1;
+namespace parsev1 = ai::pipestream::parse::v1;
 
 namespace grparse {
 namespace {
@@ -68,11 +70,14 @@ class MarkdownRenderer : public MarkdownWalk {
       : MarkdownWalk(document),
         compact_tables_(options.compact_tables),
         image_export_mode_(options.image_export_mode),
-        caption_placement_(options.caption_placement) {
+        caption_placement_(options.caption_placement),
+        html_formatting_fallback_(options.html_formatting_fallback) {
     if (options.page_break_placeholder.has_value()) {
       set_page_break_placeholder(*options.page_break_placeholder);
     }
   }
+
+  using RendererBase::report_omissions;
 
   std::string render() {
     std::vector<std::string> parts;
@@ -88,6 +93,7 @@ class MarkdownRenderer : public MarkdownWalk {
   const bool compact_tables_;
   const MarkdownOptions::ImageExportMode image_export_mode_;
   const MarkdownOptions::CaptionPlacement caption_placement_;
+  const bool html_formatting_fallback_;
 
   // How the table formatter resolves a cell that points at another item.
   CellTextResolver cell_resolver() {
@@ -237,8 +243,14 @@ class MarkdownRenderer : public MarkdownWalk {
     if (formatting != nullptr) {
       if (formatting->bold()) out = "**" + out + "**";
       if (formatting->italic()) out = "*" + out + "*";
-      // Underline, subscript, and superscript have no Markdown rendering.
       if (formatting->strikethrough()) out = "~~" + out + "~~";
+      const auto fallback = [this](const std::string& body, std::string_view tag) {
+        if (!html_formatting_fallback_) return body;
+        return "<" + std::string(tag) + ">" + body + "</" + std::string(tag) + ">";
+      };
+      if (formatting->underline()) out = fallback(out, "u");
+      if (formatting->script() == docv1::SCRIPT_SUB) out = fallback(out, "sub");
+      if (formatting->script() == docv1::SCRIPT_SUPER) out = fallback(out, "sup");
     }
     // An unsafe scheme keeps only the text; a kept destination is encoded so
     // it cannot end the link early (docling-core #920).
@@ -249,20 +261,46 @@ class MarkdownRenderer : public MarkdownWalk {
     return out;
   }
 
-  // The item's own text, or the rendering of the single inline group that is
-  // its whole content, with a checkbox label spelled out in front. `pending`
-  // reports whether the post-processing still has to run over the result.
+  // Returns the leading inline group that holds `base`'s text when `base`'s
+  // own text is empty: any item whose sole child is an inline group, or a
+  // title, section header, or list item whose first child is an inline group.
+  std::string inline_content_group(const std::string& ref, const docv1::TextItemBase& base,
+                                   TextClass kind) const {
+    if (!base.text().empty()) return std::string();
+    const auto children = children_of(ref);
+    if (children.empty()) return std::string();
+    if (children.size() > 1 && kind != TextClass::kTitle &&
+        kind != TextClass::kSectionHeader && kind != TextClass::kListItem) {
+      return std::string();
+    }
+    return is_inline_group(children.front()) ? children.front() : std::string();
+  }
+
+  static std::string collapse_hard_breaks(std::string text) {
+    std::size_t pos = 0;
+    while ((pos = text.find("  \n", pos)) != std::string::npos) {
+      text.replace(pos, 3, "\n");
+      ++pos;
+    }
+    return heading_line_breaks(std::move(text));
+  }
+
+  // The item's own text, or the rendering of its leading inline group, with a
+  // checkbox label spelled out in front. `pending` reports whether
+  // post-processing still has to run over the result.
   std::string text_content(const std::string& ref, const docv1::TextItemBase& base,
-                           bool* pending) {
+                           TextClass kind, bool* pending, bool* used_inline_group) {
     std::string text = base.text();
     *pending = true;
-    // A text item whose only content is one inline group renders that group
-    // and skips its own processing: the children carry the formatting.
-    const auto children = children_of(ref);
-    if (text.empty() && children.size() == 1 && is_inline_group(children.front())) {
-      text = consume(children.front()) ? serialize(children.front(), 0, false, nullptr)
-                                       : std::string();
+    *used_inline_group = false;
+    const std::string child_group = inline_content_group(ref, base, kind);
+    if (!child_group.empty()) {
+      text = consume(child_group) ? serialize(child_group, 0, false, nullptr) : std::string();
+      if (kind == TextClass::kTitle || kind == TextClass::kSectionHeader) {
+        text = collapse_hard_breaks(std::move(text));
+      }
       *pending = false;
+      *used_inline_group = true;
     }
     if (base.label() == docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED) {
       text = "- [x] " + text;
@@ -277,7 +315,7 @@ class MarkdownRenderer : public MarkdownWalk {
   std::string headed_part(const std::string& ref, const docv1::BaseTextItem& item,
                           TextClass kind, std::string text, bool* pending,
                           const docv1::Formatting* formatting,
-                          const std::string* hyperlink) {
+                          const std::string* hyperlink, std::string* content_indent) {
     if (*pending) {
       text = kind == TextClass::kListItem ? md_line_breaks(text)
                                           : heading_line_breaks(text);
@@ -286,11 +324,26 @@ class MarkdownRenderer : public MarkdownWalk {
     }
     if (kind == TextClass::kListItem) {
       const std::string prefix = list_item_prefix(ref, item);
+      if (content_indent != nullptr && !prefix.empty()) {
+        content_indent->assign(prefix.size() + 1, ' ');
+      }
       return prefix.empty() ? text : prefix + " " + text;
     }
     if (kind == TextClass::kTitle) return "# " + text;
     const int level = std::max(item.section_header().level(), 1);
     return std::string(static_cast<std::size_t>(level) + 1, '#') + " " + text;
+  }
+
+  void append_list_continuations(const std::string& ref, const std::string& content_indent,
+                                 std::vector<std::string>* res_parts) {
+    const auto children = children_of(ref);
+    const bool sublists_only = std::ranges::all_of(children, [this](const std::string& c) {
+      return consumed_.contains(c) || is_list_group(c);
+    });
+    if (sublists_only) return;
+    for (const auto& part : get_parts(ref, 0, false)) {
+      res_parts->push_back(indent_lines(part.text, content_indent));
+    }
   }
 
   std::string serialize_text(const std::string& ref,
@@ -309,15 +362,18 @@ class MarkdownRenderer : public MarkdownWalk {
         base->has_hyperlink() ? &base->hyperlink() : nullptr;
 
     bool processing_pending = true;
-    const std::string text = text_content(ref, *base, &processing_pending);
+    bool used_inline_group = false;
+    const std::string text =
+        text_content(ref, *base, kind, &processing_pending, &used_inline_group);
 
     std::string text_part;
+    std::string content_indent;
     bool escape_html_chars = true;
     bool escape_underscore_chars = true;
     if (kind == TextClass::kListItem || kind == TextClass::kTitle ||
         kind == TextClass::kSectionHeader) {
       text_part = headed_part(ref, item, kind, text, &processing_pending, formatting,
-                              hyperlink);
+                              hyperlink, &content_indent);
     } else if (kind == TextClass::kFormula) {
       escape_html_chars = false;
       escape_underscore_chars = false;
@@ -335,12 +391,31 @@ class MarkdownRenderer : public MarkdownWalk {
       res_parts.push_back(text_part);
       *first_span = ref;
     }
-    std::string out = join(res_parts, inline_scope ? " " : "\n\n");
+    if (kind == TextClass::kListItem) {
+      append_list_continuations(ref, content_indent, &res_parts);
+    }
+    const std::string_view sep = inline_scope ? " " : "\n\n";
+    std::string out;
+    if (kind == TextClass::kListItem && res_parts.size() > 1) {
+      const std::string_view first_sep =
+          (!text_part.empty() && !used_inline_group && base->text().empty()) ? "\n" : sep;
+      std::vector<std::string> tail(res_parts.begin() + 1, res_parts.end());
+      out = res_parts.front() + std::string(first_sep) + join(tail, sep) + "\n";
+    } else {
+      out = join(res_parts, sep);
+    }
     if (processing_pending) {
       out = post_process(out, escape_html_chars, escape_underscore_chars, formatting,
                          hyperlink);
     }
     return out;
+  }
+
+  // A fence longer than any backtick run inside, and at least three.
+  static std::string code_fence(const std::string& text, std::string_view lang) {
+    const int length = std::max(3, longest_backtick_run(text) + 1);
+    const std::string fence(static_cast<std::size_t>(length), '`');
+    return fence + std::string(lang) + "\n" + text + "\n" + fence;
   }
 
   // A code item reaches the renderer two ways: through its own variant, or
@@ -364,11 +439,13 @@ class MarkdownRenderer : public MarkdownWalk {
         !has_hyperlink ? nullptr
         : own_variant  ? &item.code().hyperlink()
                        : &base->hyperlink();
-    // Inline code, and any code carrying a hyperlink, uses single backticks;
-    // everything else uses a plain fence with no info string.
+    // Inline code, and any code carrying a hyperlink, uses a code span whose
+    // delimiter no backtick run inside can close. A block uses a fence.
     const bool backticks = inline_scope || hyperlink != nullptr;
+    const std::string lang =
+        own_variant ? code_export_language(item.code()) : std::string();
     std::vector<std::string> res_parts;
-    res_parts.push_back(backticks ? "`" + text + "`" : "```\n" + text + "\n```");
+    res_parts.push_back(backticks ? inline_code_span(text) : code_fence(text, lang));
     *first_span = ref;
     if (own_variant) {
       const std::string footnotes = serialize_footnotes(item.code().footnotes());
@@ -563,7 +640,12 @@ class MarkdownRenderer : public MarkdownWalk {
     std::vector<std::string> parts;
     if (const auto* table = table_at(ref)) {
       for (const auto& cell : table->data().table_cells()) {
-        if (!cell.text().empty()) parts.push_back(cell.text());
+        if (cell.has_ref() && !cell.ref().ref().empty()) {
+          const std::string cell_text = collect_subtree_text(cell.ref().ref());
+          if (!cell_text.empty()) parts.push_back(cell_text);
+        } else if (!cell.text().empty()) {
+          parts.push_back(cell.text());
+        }
       }
       return join(parts, " ");
     }
@@ -579,7 +661,9 @@ class MarkdownRenderer : public MarkdownWalk {
       const std::string child_text = collect_subtree_text(child);
       if (!child_text.empty()) parts.push_back(child_text);
     }
-    return join(parts, " ");
+    // Inline runs carry their own boundary whitespace. Every other node
+    // joins its pieces with a single space.
+    return join(parts, is_inline_group(ref) ? "" : " ");
   }
 
   // -- pictures -------------------------------------------------------------
@@ -606,13 +690,16 @@ class MarkdownRenderer : public MarkdownWalk {
 
   std::string picture_image_markdown(const docv1::PictureItem& picture) const {
     if (image_export_mode_ == MarkdownOptions::ImageExportMode::kPlaceholder ||
-        !picture.has_image() || picture.image().uri().empty()) {
+        !picture.has_image()) {
       return std::string(kImagePlaceholder);
     }
     // Both EMBEDDED and REFERENCED use the ImageRef uri: ConvertSource has
     // no sidecar file tree for referenced paths, so a data URI is the
-    // honest embedded form and a path uri is the referenced form.
-    return "![](" + markdown_link_destination(picture.image().uri()) + ")";
+    // honest embedded form and a path uri is the referenced form. Bytes the
+    // ref holds in its data field are spelled as that data URI.
+    const std::string uri = image_uri(picture.image());
+    if (uri.empty()) return std::string(kImagePlaceholder);
+    return "![](" + markdown_link_destination(uri) + ")";
   }
 
   // -- meta -----------------------------------------------------------------
@@ -729,19 +816,33 @@ std::string render_markdown(const docv1::Document& document) {
 }
 
 std::string render_markdown(const docv1::Document& document, const MarkdownOptions& options) {
+  return render_markdown(document, options, nullptr);
+}
+
+std::string render_markdown(const docv1::Document& document, const MarkdownOptions& options,
+                            parsev1::RenderOmissions* omissions) {
+  // Renders `walked`, the document or its normalized copy, and reports what
+  // the render left out while that document is still alive: the report
+  // names tables by where their data lives in it.
+  const auto render_walked = [&options, omissions](const docv1::Document& walked) {
+    MarkdownRenderer renderer(walked, options);
+    std::string markdown = renderer.render();
+    renderer.report_omissions(omissions);
+    return markdown;
+  };
   // Only the list-item migration can change the Markdown; the box clamping
   // the model also applies on load is invisible here, so the defensive copy
   // is taken only when a list item actually needs re-homing.
   if (!render::has_misplaced_list_items(document) &&
       !render::has_ordered_list_groups(document)) {
-    return MarkdownRenderer(document, options).render();
+    return render_walked(document);
   }
   docv1::Document normalized = document;
   // Ordered-list groups relabel to plain list groups first, exactly like the
   // reference load; only then can the migration see them as list parents.
   render::relabel_ordered_list_groups(&normalized);
   render::migrate_misplaced_list_items(&normalized);
-  return MarkdownRenderer(normalized, options).render();
+  return render_walked(normalized);
 }
 
 }  // namespace grparse

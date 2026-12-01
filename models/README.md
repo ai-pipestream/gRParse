@@ -8,8 +8,9 @@ Only `README.md` and `MANIFEST` are tracked; the model files are fetched.
 
 `MANIFEST` lists every file the server can load: sha256, byte size, group,
 license and upstream URL. `scripts/fetch-models.sh` reads it, downloads
-what is selected, derives the figure classifier from its published export,
-and keeps a file only when its sha256 matches. Files already in place with
+what is selected, derives the figure classifier from its published export
+and the table model's split graphs from `slanet_plus.onnx`, and keeps a file
+only when its sha256 matches. Files already in place with
 the right hash are skipped, so re-running is cheap and a stopped download
 resumes.
 
@@ -23,8 +24,13 @@ scripts/fetch-models-test.sh                   # offline self-test of the script
 ```
 
 `--verify` touches nothing: it exits 0 when every present file matches the
-manifest and the four OCR files (the only ones the server refuses to start
-without) are present; an optional file that is absent is listed as such.
+manifest and the four OCR files are present; any other file that is absent
+is listed as such. The server needs more than the script insists on: with
+its default settings it also refuses to start without the selected layout
+model, `slanet_plus.onnx` and `figure_classifier.onnx`, and each of those
+three is only optional to a deployment that switches its pass off
+(`GRPARSE_LAYOUT=off`, `GRPARSE_TABLE_STRUCTURE=off`,
+`GRPARSE_FIGURE_CLASSES=off`).
 The figure classifier patch step needs python with the `onnx` module; the
 script uses `uv run --with onnx --with onnxruntime --with numpy python`
 when `uv` is installed and plain `python3` otherwise (failing with the
@@ -62,12 +68,15 @@ the four matched: the recognizer's output indexes this dictionary.
 - `ch_PP-OCRv3_rec_infer.onnx` (recognition)
 - `ppocr_keys_v1.txt` (dictionary)
 
-## Layout (optional; enables region labels)
+## Layout (required unless `GRPARSE_LAYOUT=off`; region labels)
 
 `GRPARSE_LAYOUT_MODEL` selects which detector runs: `heron` (the default) or
 `picodet`. Only the selected model's file has to be present; when it is absent
-the server disables layout under `GRPARSE_LAYOUT=auto` and fails startup under
-`GRPARSE_LAYOUT=on`, naming the selection and the path it looked at.
+the server fails startup under `GRPARSE_LAYOUT=on` (the default), naming the
+setting, the selection and the path it looked at. `GRPARSE_LAYOUT=off` is the
+only way to run without layout; every document the CV path then reads carries
+a typed `WARNING_CODE_LAYOUT_PASS_DISABLED` warning. `auto` is no longer
+accepted.
 
 - `layout_heron.onnx` — 17-label document layout detector, RT-DETR-v2
   architecture, published as ONNX at
@@ -130,13 +139,16 @@ the server disables layout under `GRPARSE_LAYOUT=auto` and fails startup under
   NMS at IoU 0.5. Constants mirror RapidLayout's `pp` handler, which is the
   reference `layout-engine-test` goldens were generated with.
 
-  When neither layout file is present the server runs without layout labels.
   The selected model loads into a single session on the configured execution
   provider (CUDA, OpenVINO, or CPU) and every inference worker shares it;
   unlike the OCR sessions it is not pooled per worker, because the weights are
   large and `Ort::Session::Run` is thread-safe.
 
-## Table structure (optional; enables cell spans and header rows)
+## Table structure (required unless `GRPARSE_TABLE_STRUCTURE=off`; cell spans and header rows)
+
+With the pass off, table cells come from line geometry alone, and a document
+that holds a table says so in a typed
+`WARNING_CODE_TABLE_STRUCTURE_PASS_DISABLED` warning.
 
 - `slanet_plus.onnx` — SLANet-plus table structure recognition from
   PaddleOCR's PP-StructureV3 line, ONNX export published by
@@ -162,7 +174,28 @@ the server disables layout under `GRPARSE_LAYOUT=auto` and fails startup under
   crops, never full pages. When absent, tables fall back to the geometry
   word-to-cell grid.
 
-## Figure classifier (optional; enables picture class annotations)
+- `slanet_plus_encoder.onnx`, `slanet_plus_step.onnx`, `slanet_plus.vocab`:
+  the same network as two static graphs and its token vocabulary, derived
+  from `slanet_plus.onnx` by `scripts/split_slanet.py` (manifest group
+  `table`, url `split:slanet_plus.onnx`; never downloaded). The released
+  model decodes in one ONNX `Loop` whose carried tensors grow each step,
+  which native TensorRT cannot import, so the CUDA image runs the encoder
+  once per crop (`x` f32 `[1,3,488,488]` to `features` `[1,256,96]`) and the
+  decoder one step per token (`features`, `hidden` `[1,256]`, `previous`
+  `[1,50]` one-hot to `next_hidden`, `structure` logits `[1,50]`, `location`
+  `[1,8]`), driven by the server with the released loop's own rules (start
+  at `sos`, feed back the argmax, stop at `eos` or 501 steps). The step is
+  PaddleOCR's SLAHead rebuilt over the released weights; the script checks
+  the split against the released model on ONNX Runtime CPU and fails the
+  fetch when they differ (same token at every step, values within 1e-4;
+  3.8e-6 measured). The CPU and OpenVINO images load
+  `slanet_plus.onnx` itself and ignore these files.
+
+## Figure classifier (required unless `GRPARSE_FIGURE_CLASSES=off`; picture class annotations)
+
+With the pass off, pictures carry no class, and a document that holds a
+picture says so in a typed
+`WARNING_CODE_FIGURE_CLASSIFICATION_PASS_DISABLED` warning.
 
 - `figure_classifier.onnx` — document figure classifier v2.5 (EfficientNet-B0,
   MIT license), published as ONNX at
