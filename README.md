@@ -580,10 +580,11 @@ one of it. Select the NVIDIA device with
 `cuda` (default, fails startup if CUDA cannot initialize; in the CUDA image
 this is native TensorRT, not an ONNX Runtime provider, see "NVIDIA GPUs
 (TensorRT)" below), `openvino` (Intel GPU/CPU/NPU through the OpenVINO
-build, see below), `cpu` (explicit CPU inference on ONNX Runtime), or `auto`
-(a CUDA device when one is present, then OpenVINO, then CPU, logging each
-step; with a CUDA device present the models build on it or startup fails,
-exactly as under `cuda`). `GRPARSE_OCR_BATCH` (1 to 256) sets how many line
+build, see below) or `cpu` (explicit CPU inference on ONNX Runtime). `auto`
+fails startup by name: it used to start on the CPU when a GPU failed to
+initialize. The `gRParse listening on` line names the runtimes the models
+were built on (for example `TensorRT`, or `LevelZero, OpenVINO`), read from
+the same placement list as the `gRParse model placement` lines. `GRPARSE_OCR_BATCH` (1 to 256) sets how many line
 crops the angle classifier and recognizer take per call: 16 under CUDA and
 where the OCR nets run natively through Level Zero (the Intel image on a GPU
 device), 1 under CPU (where padding costs more than batching saves) and on

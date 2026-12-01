@@ -120,6 +120,11 @@ void report_retired_settings();
 // pinned to CPU under a GPU selection says so with its reason.
 void report_model_placements();
 
+// The runtimes the recorded models actually run on, read from the placement
+// list in first-built order, e.g. "LevelZero, OpenVINO" or "TensorRT": what
+// the "gRParse listening on" line names, instead of a fixed string.
+std::string placement_runtimes();
+
 // The optional engines startup built, as main holds them once the build_*
 // functions below have returned.
 struct BuiltEngines {
@@ -172,12 +177,12 @@ EmbeddingConfig read_embedding_config(const std::filesystem::path& models_dir);
 // off skips it; debug runs it and prints one line per document it changed.
 std::optional<RepairOptions> configure_repair();
 
-// GRPARSE_ORT_EP selects the ONNX Runtime execution provider.  cuda is
-// the default and keeps the fail-loud behaviour; cpu is a deliberate choice,
-// never a silent fallback; openvino targets Intel GPUs/NPUs through the
-// OpenVINO build of ONNX Runtime; auto prefers CUDA, then OpenVINO, then CPU,
-// logging each fallback.  Requesting a provider this binary was not built
-// with fails with the list that is actually available.
+// GRPARSE_ORT_EP selects where the image models run.  cuda is the default
+// and keeps the fail-loud behaviour; cpu is a deliberate choice, never a
+// silent fallback; openvino targets Intel GPUs/NPUs.  auto, which fell back
+// to the CPU when a GPU failed to initialize, is refused by name (#409).
+// Requesting a provider this binary was not built with fails with the list
+// that is actually available.
 std::unique_ptr<OcrEnginePool> build_engine_pool(const std::filesystem::path& models,
                                                  size_t worker_count, int gpu_index);
 

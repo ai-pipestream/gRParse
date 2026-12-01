@@ -107,8 +107,7 @@ void verify_shape_policy_follows_backend() {
   grparse::set_ort_ep_selection(selection);
 }
 
-// Without TensorRT in the build no CUDA device is ever reported present, so
-// GRPARSE_ORT_EP=auto cannot pick a backend the binary lacks.
+// Without TensorRT in the build no CUDA device is ever reported present.
 void verify_device_probe_without_tensorrt() {
   if (grparse::native_tensorrt_build()) return;
   std::string detail;
