@@ -979,6 +979,7 @@ add_library(grparse_core STATIC
   src/document_geometry.cpp
   src/document_reading_order.cpp
   src/heading_hierarchy.cpp
+  src/heading_numbering_lexicon.cpp
   src/paragraph_split.cpp)
 target_include_directories(grparse_core PUBLIC include)
 # The served version string is "grparse-<version>-<flavor>": the version is
@@ -1086,6 +1087,7 @@ if(BUILD_TESTING)
     warc-stub-wire-test
     document-reading-order-test
     heading-hierarchy-test
+    heading-numbering-keywords-test
     list-marker-test
     input-format-test
     paragraph-split-test
