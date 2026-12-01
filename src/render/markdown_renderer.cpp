@@ -121,6 +121,9 @@ class MarkdownRenderer : public MarkdownWalk {
     if (const auto* picture = picture_at(ref)) {
       return serialize_picture_node(ref, *picture, first_span);
     }
+    if (const auto* track = track_at(ref)) {
+      return serialize_track_node(ref, *track, list_level, inline_scope, first_span);
+    }
     return serialize_graph_node(ref, first_span);
   }
 
@@ -183,6 +186,41 @@ class MarkdownRenderer : public MarkdownWalk {
     claim_span(first_span, body_span);
     if (picture.has_meta() && !excluded(ref)) {
       parts.push_back(serialize_picture_meta(picture.meta()));
+      if (!parts.back().empty()) claim_span(first_span, ref);
+    }
+    return join(parts, "\n\n");
+  }
+
+  std::string serialize_track_node(const std::string& ref,
+                                   const docv1::TrackItem& track, int list_level,
+                                   bool inline_scope, std::string* first_span) {
+    std::vector<std::string> parts;
+    std::string caption_span;
+    const std::string captions = serialize_captions(track.captions(), &caption_span);
+    const bool after = caption_goes_after(track.prov(), track.captions(), false);
+    if (!after && !captions.empty()) {
+      parts.push_back(captions);
+      claim_span(first_span, caption_span);
+    }
+    if (!excluded(ref)) {
+      if (track.has_image()) {
+        parts.push_back(item_image_markdown(track.image()));
+        claim_span(first_span, ref);
+      }
+      const auto child_parts = get_parts(ref, list_level, inline_scope);
+      for (const auto& part : child_parts) {
+        if (!part.text.empty()) parts.push_back(part.text);
+      }
+      if (const std::string span = first_part_span(child_parts); !span.empty()) {
+        claim_span(first_span, span);
+      } else {
+        claim_span(first_span, ref);
+      }
+    }
+    parts.push_back(serialize_footnotes(track.footnotes()));
+    if (after && !captions.empty()) parts.push_back(captions);
+    if (track.has_meta() && !excluded(ref)) {
+      parts.push_back(serialize_meta_floating(track.meta()));
       if (!parts.back().empty()) claim_span(first_span, ref);
     }
     return join(parts, "\n\n");
@@ -688,18 +726,18 @@ class MarkdownRenderer : public MarkdownWalk {
     return join(parts, "\n\n");
   }
 
-  std::string picture_image_markdown(const docv1::PictureItem& picture) const {
-    if (image_export_mode_ == MarkdownOptions::ImageExportMode::kPlaceholder ||
-        !picture.has_image()) {
+  std::string item_image_markdown(const docv1::ImageRef& image) const {
+    if (image_export_mode_ == MarkdownOptions::ImageExportMode::kPlaceholder) {
       return std::string(kImagePlaceholder);
     }
-    // Both EMBEDDED and REFERENCED use the ImageRef uri: ConvertSource has
-    // no sidecar file tree for referenced paths, so a data URI is the
-    // honest embedded form and a path uri is the referenced form. Bytes the
-    // ref holds in its data field are spelled as that data URI.
-    const std::string uri = image_uri(picture.image());
+    const std::string uri = image_uri(image);
     if (uri.empty()) return std::string(kImagePlaceholder);
     return "![](" + markdown_link_destination(uri) + ")";
+  }
+
+  std::string picture_image_markdown(const docv1::PictureItem& picture) const {
+    if (!picture.has_image()) return std::string(kImagePlaceholder);
+    return item_image_markdown(picture.image());
   }
 
   // -- meta -----------------------------------------------------------------

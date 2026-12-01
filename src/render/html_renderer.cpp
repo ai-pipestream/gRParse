@@ -227,6 +227,9 @@ class HtmlRenderer : RendererBase {
           }
         }
         break;
+      case ArenaRef::kTrack:
+        if (ref.index < document_.tracks_size()) render_track(document_.tracks(ref.index));
+        break;
       case ArenaRef::kUnknown: break;
     }
   }
@@ -522,6 +525,31 @@ class HtmlRenderer : RendererBase {
     out.append(footnote_divs(picture.footnotes()));
     out.append("</figure>");
     add_element(std::move(out));
+  }
+
+  void render_track(const docv1::TrackItem& track) {
+    if (excluded_layer(track.content_layer())) return;
+    note_page(track.prov());
+    const std::vector<std::string> captions = caption_texts(track.captions());
+    const std::string footnotes = footnote_divs(track.footnotes());
+    if (track.has_image() || !captions.empty() || !footnotes.empty()) {
+      const std::string uri = track.has_image() ? image_uri(track.image()) : std::string();
+      std::string out = "<figure>";
+      if (!uri.empty()) {
+        const std::string alt = captions.empty() ? std::string("Image") : captions.front();
+        out.append("<img src=\"" + escape_html_attribute(uri) + "\" alt=\"" +
+                   escape_html_attribute(alt) + "\"/>");
+      } else if (track.has_image()) {
+        out.append("<!-- image -->");
+      }
+      for (const std::string& caption : captions) {
+        out.append("<figcaption>" + paragraph_text(caption) + "</figcaption>");
+      }
+      out.append(footnotes);
+      out.append("</figure>");
+      add_element(std::move(out));
+    }
+    for (const auto& child : track.children()) render_ref(child.ref());
   }
 };
 

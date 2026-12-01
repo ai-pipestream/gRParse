@@ -28,6 +28,7 @@
 #include "grparse/page_previews.h"
 #include "grparse/page_source_watch.h"
 #include "grparse/table_cell_offsets.h"
+#include "grparse/track_validation.h"
 
 namespace grparse {
 namespace {
@@ -277,9 +278,14 @@ VlmConvertReport convert_lighton_pages(const std::shared_ptr<grpc::Channel>& cha
       if (auto reason = finish_reason_text(page_no, page->finish_reason())) {
         report.warnings.push_back(std::move(*reason));
       }
-      // docling-core rejects negative and inverted TableCell offsets (#887).
+      // docling-core rejects negative and inverted TableCell offsets (#887)
+      // and invalid schema 1.12 TrackItem/MediaRef/TrackSource (#389).
       if (auto invalid = table_cell_offset_error(page->document())) {
         refuse("page " + std::to_string(page_no) + ": invalid TableCell: " + *invalid);
+        break;
+      }
+      if (auto invalid = track_validation_error(page->document())) {
+        refuse("page " + std::to_string(page_no) + ": invalid track: " + *invalid);
         break;
       }
       fragments.emplace(page->page_no(), std::move(*page->mutable_document()));

@@ -58,6 +58,15 @@ const docv1::PictureItem* MarkdownWalk::picture_at(const std::string& ref) const
   return nullptr;
 }
 
+const docv1::TrackItem* MarkdownWalk::track_at(const std::string& ref) const {
+  const ArenaRef parsed = parse_ref(ref);
+  if (parsed.kind == ArenaRef::kTrack &&
+      parsed.index < document_.tracks_size()) {
+    return &document_.tracks(parsed.index);
+  }
+  return nullptr;
+}
+
 std::vector<std::string> MarkdownWalk::children_of(const std::string& ref) const {
   std::vector<std::string> refs;
   const auto collect = [&refs](const auto& children) {
@@ -81,6 +90,10 @@ std::vector<std::string> MarkdownWalk::children_of(const std::string& ref) const
   }
   if (const auto* picture = picture_at(ref)) {
     collect(picture->children());
+    return refs;
+  }
+  if (const auto* track = track_at(ref)) {
+    collect(track->children());
     return refs;
   }
   const ArenaRef parsed = parse_ref(ref);
@@ -121,6 +134,7 @@ docv1::ContentLayer MarkdownWalk::layer_of(const std::string& ref) const {
   }
   if (const auto* table = table_at(ref)) return table->content_layer();
   if (const auto* picture = picture_at(ref)) return picture->content_layer();
+  if (const auto* track = track_at(ref)) return track->content_layer();
   const ArenaRef parsed = parse_ref(ref);
   switch (parsed.kind) {
     case ArenaRef::kKeyValue:
@@ -171,6 +185,9 @@ docv1::DocItemLabel MarkdownWalk::label_of(const std::string& ref) const {
   if (const auto* picture = picture_at(ref)) {
     return effective_label(picture->label(), docv1::DOC_ITEM_LABEL_PICTURE);
   }
+  if (const auto* track = track_at(ref)) {
+    return effective_label(track->label(), docv1::DOC_ITEM_LABEL_TRACK);
+  }
   const ArenaRef parsed = parse_ref(ref);
   switch (parsed.kind) {
     case ArenaRef::kKeyValue:
@@ -200,6 +217,7 @@ void MarkdownWalk::collect_reference_sets() {
   };
   for (const auto& item : document_.tables()) claim(item);
   for (const auto& item : document_.pictures()) claim(item);
+  for (const auto& item : document_.tracks()) claim(item);
   for (const auto& item : document_.key_value_items()) claim(item);
   for (const auto& item : document_.form_items()) claim(item);
   for (const auto& item : document_.texts()) {
@@ -299,6 +317,7 @@ std::optional<int> MarkdownWalk::first_prov_page(const std::string& ref) const {
   }
   if (const auto* table = table_at(ref)) return page_of(*table);
   if (const auto* picture = picture_at(ref)) return page_of(*picture);
+  if (const auto* track = track_at(ref)) return page_of(*track);
   const ArenaRef parsed = parse_ref(ref);
   switch (parsed.kind) {
     case ArenaRef::kKeyValue:
@@ -351,6 +370,7 @@ std::string MarkdownWalk::parent_of(const std::string& ref) const {
   }
   if (const auto* table = table_at(ref)) return parent(*table);
   if (const auto* picture = picture_at(ref)) return parent(*picture);
+  if (const auto* track = track_at(ref)) return parent(*track);
   const ArenaRef parsed = parse_ref(ref);
   switch (parsed.kind) {
     case ArenaRef::kKeyValue:

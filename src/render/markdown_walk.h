@@ -52,6 +52,8 @@ class MarkdownWalk : protected RendererBase {
       const std::string& ref) const;
   const ai::pipestream::document::v1::PictureItem* picture_at(
       const std::string& ref) const;
+  const ai::pipestream::document::v1::TrackItem* track_at(
+      const std::string& ref) const;
 
   // The child references of any node, in document order.
   std::vector<std::string> children_of(const std::string& ref) const;
@@ -86,6 +88,7 @@ class MarkdownWalk : protected RendererBase {
                               bool inline_scope);
 
   static std::vector<std::string> part_texts(const std::vector<Part>& parts);
+  static std::string first_part_span(const std::vector<Part>& parts);
 
   // The content of a group by its label: a list, an inline run, or a
   // transparent block container.
@@ -124,8 +127,6 @@ class MarkdownWalk : protected RendererBase {
   // are that picture's own captions.
   void collect_walk(const std::string& ref, std::set<std::string>* seen,
                     std::vector<std::string>* out) const;
-
-  static std::string first_part_span(const std::vector<Part>& parts);
 
   std::string serialize_list(const std::string& ref, int list_level,
                              bool inline_scope, std::string* first_span);

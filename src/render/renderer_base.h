@@ -39,6 +39,7 @@ struct ArenaRef {
     kForm,
     kFieldRegion,
     kFieldItem,
+    kTrack,
     kUnknown,
   };
   Kind kind = kUnknown;

@@ -14,6 +14,7 @@
 #include "collector_support.h"
 #include "grparse/document_geometry.h"
 #include "grparse/table_cell_offsets.h"
+#include "grparse/track_validation.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 namespace pdfv1 = ai::pipestream::pdf::v1;
@@ -306,7 +307,11 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
       const bool clean = pending_page.has_value() && pending_page->first == page_no &&
                          pending_page->second;
       pending_page.reset();
-      if (auto error = table_cell_offset_error(event.page_document().document())) {
+      std::optional<std::string> error = table_cell_offset_error(event.page_document().document());
+      if (!error.has_value()) {
+        error = track_validation_error(event.page_document().document());
+      }
+      if (error.has_value()) {
         if (!invalid_slice_error.has_value()) {
           invalid_slice_error = "page_document[" + std::to_string(page_no) + "]." +
                                 std::move(*error);
@@ -400,6 +405,7 @@ CollectorOutcome collect_pdf_document(const std::shared_ptr<grpc::Channel>& chan
   PdfParseResult parsed =
       collect_pdf(channel, bytes, inbound_deadline, std::nullopt, std::move(cancelled));
   reject_invalid_table_cells(&parsed.outcome);
+  reject_invalid_tracks(&parsed.outcome);
   return std::move(parsed.outcome);
 }
 }  // namespace grparse

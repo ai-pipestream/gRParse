@@ -25,6 +25,7 @@
 #include "grparse/page_previews.h"
 #include "grparse/page_source_watch.h"
 #include "grparse/table_cell_offsets.h"
+#include "grparse/track_validation.h"
 #include "vlm_custom_options.h"
 
 namespace grparse {
@@ -510,6 +511,25 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
             answers.outcomes[page_no] = {.page_no = page_no,
                                          .status = VlmPageStatus::kFailed,
                                          .error = "invalid TableCell: " + *invalid,
+                                         .raw_text = {}};
+            if (options.abort_on_error && !answers.abort_error.has_value()) {
+              answers.abort_error = answers.warnings.back().message;
+              reader_aborted.store(true);
+              context.TryCancel();
+            }
+            return;
+          }
+          if (auto invalid = track_validation_error(page.document())) {
+            ++answers.pages_failed;
+            ++answers.pages_rejected;
+            answers.warnings.push_back(
+                Warning(docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED,
+                        "vlm convert: page " + std::to_string(page_no) +
+                            ": invalid track: " + *invalid)
+                    .on_page(page_no));
+            answers.outcomes[page_no] = {.page_no = page_no,
+                                         .status = VlmPageStatus::kFailed,
+                                         .error = "invalid track: " + *invalid,
                                          .raw_text = {}};
             if (options.abort_on_error && !answers.abort_error.has_value()) {
               answers.abort_error = answers.warnings.back().message;

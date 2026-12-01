@@ -388,6 +388,7 @@ std::vector<NodeView> node_views(const docv1::Document& document) {
     views.push_back(view_of(item, "FieldRegionItem"));
   }
   for (const auto& item : document.field_items()) views.push_back(view_of(item, "FieldItem"));
+  for (const auto& item : document.tracks()) views.push_back(view_of(item, "TrackItem"));
   std::erase_if(views, [](const NodeView& view) { return view.ref.empty(); });
   return views;
 }
