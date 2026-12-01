@@ -293,6 +293,27 @@ void verify_response_formats_cover_docling_and_reach_the_collector() {
                     parsev1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN,
             "RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN round-trips on ConvertDocumentOptions wire");
   }
+  {
+    require(static_cast<int>(vlmv1::RESPONSE_FORMAT_UNLIMITED_OCR2) == 16 &&
+                static_cast<int>(parsev1::RESPONSE_FORMAT_UNLIMITED_OCR2) == 16,
+            "collector and parse ResponseFormat agree on UNLIMITED_OCR2 = 16");
+    parsev1::ConvertDocumentOptions req;
+    req.mutable_vlm_pipeline_model_api()->set_response_format(
+        parsev1::RESPONSE_FORMAT_UNLIMITED_OCR2);
+    std::string bytes;
+    require(req.SerializeToString(&bytes), "UNLIMITED_OCR2 ConvertDocumentOptions serializes");
+    parsev1::ConvertDocumentOptions back;
+    require(back.ParseFromString(bytes) && back.vlm_pipeline_model_api().has_response_format() &&
+                back.vlm_pipeline_model_api().response_format() ==
+                    parsev1::RESPONSE_FORMAT_UNLIMITED_OCR2,
+            "RESPONSE_FORMAT_UNLIMITED_OCR2 round-trips on ConvertDocumentOptions wire");
+
+    parsev1::ConvertDocumentOptions preset_req;
+    preset_req.set_pipeline(parsev1::PROCESSING_PIPELINE_VLM);
+    preset_req.set_vlm_pipeline_preset("unlimited_ocr2");
+    require(grparse::validate_options(preset_req, "parse").ok(),
+            "vlm_pipeline_preset string 'unlimited_ocr2' is accepted");
+  }
 
   parsev1::ConvertDocumentOptions local;
   local.mutable_vlm_pipeline_model_local()->set_repo_id("ibm-granite/granite-docling-258M");
