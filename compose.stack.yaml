@@ -360,11 +360,14 @@ services:
 
   asr:
     profiles: ["heavy"]
-    image: pipestreamai/grpc-asr:${STACK_TAG:-latest}-cpu
+    # The CUDA image (GRPC_ASR_BACKEND=cuda), on the GPU like gRParse:
+    # compose.stack.cpu.yaml swaps it to the CPU image and
+    # compose.stack.openvino.yaml to the Intel one.
+    image: pipestreamai/grpc-asr:${STACK_TAG:-latest}
     restart: unless-stopped
     build:
       context: ../grpc-asr
-      dockerfile: Dockerfile.cpu
+      dockerfile: Dockerfile
     expose:
       - "50055"
     environment:
@@ -374,11 +377,10 @@ services:
       GRPC_ASR_REMOTE_ALLOWED_HOSTS: "${GRPC_ASR_REMOTE_ALLOWED_HOSTS:-}"
       GRPC_ASR_METRICS_ADDRESS: "${GRPC_ASR_METRICS_ADDRESS:-}"
     # ggml weights; drop whisper models into grpc-asr/models (see that
-    # repo's README for download pointers). compose.stack.openvino.yaml
-    # swaps this to the OpenVINO encoder image; the CUDA image is a manual
-    # swap: image pipestreamai/grpc-asr:latest plus a gpus: all stanza.
+    # repo's README for download pointers).
     volumes:
       - ../grpc-asr/models:/models:ro
+    gpus: all
     read_only: true
     tmpfs:
       - /tmp:size=256m   # ffmpeg memfd spill for large media

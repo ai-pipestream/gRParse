@@ -1167,6 +1167,11 @@ if(BUILD_TESTING)
   add_test(NAME stack-embeddings-backend
     COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/stack-embeddings-backend-test.sh)
   set_tests_properties(stack-embeddings-backend PROPERTIES TIMEOUT 60 LABELS grparse)
+  # grpc-asr asks for the same device as gRParse in the CUDA, cpu and
+  # openvino variants of the stack (scripts/test/stack-asr-device-test.sh).
+  add_test(NAME stack-asr-device
+    COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/stack-asr-device-test.sh)
+  set_tests_properties(stack-asr-device PROPERTIES TIMEOUT 60 LABELS grparse)
   # The checker every image build runs after ctest, over synthetic JUnit
   # files: a skip outside the allowed tiers fails it (scripts/check-skips.sh).
   add_test(NAME check-skips-script
