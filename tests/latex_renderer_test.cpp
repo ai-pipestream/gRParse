@@ -110,6 +110,19 @@ void verify_a_nested_title_keeps_its_groups() {
                             "\n\\end{document}",
                 "a nested title group is hoisted whole and leaves the body");
 
+  docv1::Document escaped_brace = base_document("escaped-brace-title.tex");
+  add_text(&escaped_brace, "#/body", docv1::BaseTextItem::kFormula,
+           docv1::DOC_ITEM_LABEL_FORMULA, "\\title{A \\{ B}");
+  add_paragraph(&escaped_brace, "#/body", "Kept.");
+  require_equal(grparse::render_latex(escaped_brace),
+                kPreamble + "\\title{A \\{ B}\n"
+                            "\n\\begin{document}\n"
+                            "\n\\maketitle\n"
+                            "\n$$$$\n"
+                            "\nKept.\n"
+                            "\n\\end{document}",
+                "an escaped opening brace does not truncate the hoisted title");
+
   docv1::Document second = base_document("two-titles.tex");
   add_text(&second, "#/body", docv1::BaseTextItem::kTitle, docv1::DOC_ITEM_LABEL_TITLE, "First");
   add_text(&second, "#/body", docv1::BaseTextItem::kTitle, docv1::DOC_ITEM_LABEL_TITLE, "Second");
