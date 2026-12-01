@@ -13,6 +13,7 @@
 #include "grparse/document_merge.h"
 #include "grparse/prometheus_metrics.h"
 #include "grparse/table_cell_offsets.h"
+#include "grparse/track_validation.h"
 #include "grparse/workbook_cells.h"
 
 namespace pipestream = ai::pipestream;
@@ -122,8 +123,9 @@ CoordinatorResult run_collectors(std::vector<PlannedCollector> collectors,
       result.warnings.emplace_back(collectors[index].id, std::move(warning));
     }
     // docling-core rejects a TableCell with a negative or inverted offset
-    // (#887); a collector's document that carries one is not accepted.
+    // (#887) and invalid schema 1.12 TrackItem/MediaRef/TrackSource (#389).
     reject_invalid_table_cells(&outcome);
+    reject_invalid_tracks(&outcome);
     if (!outcome.success) {
       record_collector_call(collectors[index].id,
                             collector_call_status_for(false, outcome.code),

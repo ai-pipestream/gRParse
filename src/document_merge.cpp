@@ -385,6 +385,8 @@ void merge_arenas(docv1::Document&& source, docv1::Document* target) {
             self_ref_field, &mapping);
   map_arena(source.field_items(), target->field_items_size(), "#/field_items/",
             self_ref_field, &mapping);
+  map_arena(source.tracks(), target->tracks_size(), "#/tracks/", self_ref_field,
+            &mapping);
 
   rewrite_refs(mapping, &source);
 
@@ -406,6 +408,9 @@ void merge_arenas(docv1::Document&& source, docv1::Document* target) {
   for (auto& item : *source.mutable_field_items()) {
     *target->add_field_items() = std::move(item);
   }
+  for (auto& item : *source.mutable_tracks()) {
+    *target->add_tracks() = std::move(item);
+  }
   source.clear_groups();
   source.clear_texts();
   source.clear_pictures();
@@ -414,6 +419,7 @@ void merge_arenas(docv1::Document&& source, docv1::Document* target) {
   source.clear_form_items();
   source.clear_field_regions();
   source.clear_field_items();
+  source.clear_tracks();
 
   // Everything else: the root groups (children append, meta merges), pages
   // by number with the target winning a collision, the origin and the

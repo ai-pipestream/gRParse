@@ -19,6 +19,7 @@
 
 #include "grparse/document_render.h"
 #include "grparse/schema_version.h"
+#include "grparse/track_validation.h"
 #include "canonical_json_labels.h"
 #include "canonical_json_parts.h"
 #include "canonical_json_writer.h"
@@ -490,6 +491,39 @@ class CanonicalJsonRenderer : public render::CanonicalJsonParts {
     writer_.end_object();
   }
 
+  void emit_media_ref(const docv1::MediaRef& ref) {
+    writer_.begin_object();
+    if (const auto mime = media_mimetype_string(ref.mimetype()); mime.has_value()) {
+      writer_.member_string("mimetype", *mime);
+    }
+    if (ref.has_url()) {
+      writer_.member_string("uri", ref.url());
+    } else if (ref.has_file_path()) {
+      writer_.member_string("uri", ref.file_path());
+    }
+    writer_.end_object();
+  }
+
+  void emit_track(const docv1::TrackItem& track) {
+    writer_.begin_object();
+    emit_node_prefix(track);
+    if (track.has_meta()) emit_floating_meta(track.meta());
+    emit_label(track.label(), {"track"}, "track");
+    emit_prov_list(track.prov());
+    emit_source_list(track.source());
+    emit_comments(track.comments());
+    emit_floating_suffix(track);
+    if (track.has_audio()) {
+      writer_.key("audio");
+      emit_media_ref(track.audio());
+    }
+    if (track.has_video()) {
+      writer_.key("video");
+      emit_media_ref(track.video());
+    }
+    writer_.end_object();
+  }
+
   void emit_table(const docv1::TableItem& table) {
     writer_.begin_object();
     emit_node_prefix(table);
@@ -663,6 +697,11 @@ class CanonicalJsonRenderer : public render::CanonicalJsonParts {
     if (!document.field_items().empty()) {
       emit_arena("field_items", document.field_items(), [this](const auto& item) {
         emit_field_container_item(item, "field_item");
+      });
+    }
+    if (!document.tracks().empty()) {
+      emit_arena("tracks", document.tracks(), [this](const docv1::TrackItem& item) {
+        emit_track(item);
       });
     }
 

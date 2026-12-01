@@ -32,6 +32,7 @@ ArenaRef parse_ref(const std::string& ref) {
       {"#/form_items/", ArenaRef::kForm},
       {"#/field_regions/", ArenaRef::kFieldRegion},
       {"#/field_items/", ArenaRef::kFieldItem},
+      {"#/tracks/", ArenaRef::kTrack},
   };
   for (const auto& [prefix, kind] : kArenas) {
     if (!ref.starts_with(prefix)) continue;

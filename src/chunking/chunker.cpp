@@ -399,6 +399,7 @@ class Chunker {
     };
     for (const auto& item : document_.tables()) claim(item);
     for (const auto& item : document_.pictures()) claim(item);
+    for (const auto& item : document_.tracks()) claim(item);
     for (const auto& item : document_.texts()) {
       if (item.item_case() == docv1::BaseTextItem::kCode) claim(item.code());
     }
@@ -434,6 +435,14 @@ class Chunker {
     const ArenaRef parsed = parse_ref(ref);
     if (parsed.kind == ArenaRef::kPicture && parsed.index < document_.pictures_size()) {
       return &document_.pictures(parsed.index);
+    }
+    return nullptr;
+  }
+
+  const docv1::TrackItem* track_at(const std::string& ref) const {
+    const ArenaRef parsed = parse_ref(ref);
+    if (parsed.kind == ArenaRef::kTrack && parsed.index < document_.tracks_size()) {
+      return &document_.tracks(parsed.index);
     }
     return nullptr;
   }
@@ -479,6 +488,7 @@ class Chunker {
     }
     if (const auto* table = table_at(ref)) return table->content_layer();
     if (const auto* picture = picture_at(ref)) return picture->content_layer();
+    if (const auto* track = track_at(ref)) return track->content_layer();
     if (const auto field = field_container_at(ref)) return field->layer;
     return docv1::CONTENT_LAYER_UNSPECIFIED;
   }
@@ -497,6 +507,9 @@ class Chunker {
     }
     if (const auto* picture = picture_at(ref)) {
       return ItemView{&picture->prov(), &picture->source(), false};
+    }
+    if (const auto* track = track_at(ref)) {
+      return ItemView{&track->prov(), &track->source(), false};
     }
     return std::nullopt;
   }
@@ -660,6 +673,10 @@ class Chunker {
     }
     if (const auto* picture = picture_at(ref)) {
       emit_picture(ref, *picture);
+      return;
+    }
+    if (const auto* track = track_at(ref)) {
+      for (const auto& child : track->children()) walk(child.ref(), depth + 1);
       return;
     }
     if (const auto field = field_container_at(ref)) {
