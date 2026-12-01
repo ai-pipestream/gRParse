@@ -191,9 +191,9 @@ void record_level_zero_placement(std::string_view what);
 // device), in first-built order.  Deterministic for a fixed build sequence.
 std::vector<OrtPlacement> ort_placements();
 
-// Forgets every recorded placement.  The server calls it before each
-// GRPARSE_ORT_EP=auto attempt, so a provider that built some OCR nets and
-// then refused one leaves no entries behind; tests call it between cases.
+// Forgets every recorded placement.  The server calls it before it builds
+// the OCR pool, so the list holds only this start's models; tests call it
+// between cases.
 void reset_ort_placements();
 
 // The session config key that makes ONNX Runtime refuse to place any node

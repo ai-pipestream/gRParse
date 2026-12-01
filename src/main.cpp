@@ -375,7 +375,8 @@ int main() {
       std::println(stderr, "Unable to listen on {}", process.listen_address);
       return 1;
     }
-    std::println("gRParse listening on {} (RapidOCR / ONNX Runtime)", process.listen_address);
+    std::println("gRParse listening on {} ({})", process.listen_address,
+                 grparse::placement_runtimes());
     const grparse::MetricsConfig metrics_config = grparse::read_metrics_config();
     const auto metrics_exporter =
         start_metrics_exporter(metrics_config.port, scheduler, *engines, options);
