@@ -161,7 +161,9 @@ Deviations kept: HTML footnotes carry no `dir="rtl"` (this HTML export marks dir
 
 ## docling-slim 2.153.0 to 2.155.0 / docling-core 3638cd7 / docling-serve 1.40.0 (2026-11-30)
 
-Epic #326. Kristian approved the newest slim (2.155.0) on 2026-11-30.
+Epic #326. Kristian approved the newest slim (2.155.0) on 2026-11-30 (#510).
+Review starting fork tips: docling-serve `8f97917` (behind upstream `0917fbe`, v1.40.0 + 9), docling-core `be06464` (behind `3638cd7`, 22 unreleased), docling-jobkit `d4eb548` (ahead 2 for chunker-failure fix, current with upstream), docling-java behind 3 (docs and setup-java), gRParse `eb5c2bd`.
+Serve/sister tickets: #501 (serve sync + slim 2.155.0 + callback admission), #502 (`PdfBackendOptions` field 71 on serve; follow-up #521), #503 (`embed_render_dpi` on serve), #504 (`DocLang` + presets on serve), #505 (`EngineModelConfig.min_engine_version = 6`, `ApiModelConfig.timeout = 2`, `.concurrency = 3`), #506 (`GetCapabilities` design), #507 (core sync), #508 (java sync), #509 (Forgejo CI + `grPOIc`), #510 (backlog + parity docs).
 
 ### New typed fields
 
