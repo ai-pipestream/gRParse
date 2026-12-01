@@ -54,7 +54,18 @@ class IntelBackend final : public TensorBackend {
     ov_infer_request_t* request = nullptr;
     check(ov_compiled_model_create_infer_request(compiled_.get(), &request));
     request_.reset(request);
+    // The device OpenVINO compiled for, from the compiled model itself.
+    char* devices = nullptr;
+    check(ov_compiled_model_get_property(compiled_.get(), "EXECUTION_DEVICES", &devices));
+    device_ = devices == nullptr ? std::string() : std::string(devices);
+    ov_free(devices);
+    if (!device_.starts_with("GPU")) {
+      throw std::runtime_error("Intel embedding model compiled for '" + device_ +
+                               "', not for the GPU");
+    }
   }
+
+  std::string device() const override { return device_; }
 
   std::vector<float> infer(const TokenBatch& tokens) override {
     std::array<int64_t, 2> dims{static_cast<int64_t>(tokens.rows), static_cast<int64_t>(tokens.columns)};
@@ -87,6 +98,7 @@ class IntelBackend final : public TensorBackend {
   }
 
  private:
+  std::string device_;
   // The C interface isolates the SDK wheel's old C++ library ABI from the
   // parser's ABI without routing inference through another runtime.
   Handle<ov_core_t, ov_core_free> core_{nullptr, ov_core_free};

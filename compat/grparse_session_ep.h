@@ -187,6 +187,12 @@ void record_native_placement(std::string_view what);
 // OpenVINO GPU device: actual kLevelZero, device the OpenVINO device name.
 void record_level_zero_placement(std::string_view what);
 
+// Records the embedding model ("embeddings") in the same placements, with
+// its own selection (GRPARSE_EMBEDDING_BACKEND, independent of
+// GRPARSE_ORT_EP): `backend` is kCpu, kOpenVino or kTensorRt, and `device` is
+// what the runtime reports after the build (src/embeddings/tensor_backend.h).
+void record_embedding_placement(OrtEp backend, std::string device);
+
 // Every placement recorded so far, one entry per (model, requested, actual,
 // device), in first-built order.  Deterministic for a fixed build sequence.
 std::vector<OrtPlacement> ort_placements();

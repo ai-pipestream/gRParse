@@ -23,6 +23,8 @@ class CpuBackend final : public TensorBackend {
       throw std::runtime_error("embedding model must have three token inputs and one hidden-state output");
   }
 
+  std::string device() const override { return {}; }
+
   std::vector<float> infer(const TokenBatch& tokens) override {
     const std::array<int64_t, 2> shape{static_cast<int64_t>(tokens.rows),
                                        static_cast<int64_t>(tokens.columns)};

@@ -212,7 +212,12 @@ GRPARSE_EMBEDDING_RESPONSE_BYTES=67108864 # sum of serialized embedding messages
 ```
 
 Explicit backend selection fails startup if the backend or verified model files
-are unavailable; there is no backend fallback. `GetServiceInfo.embeddings`
+are unavailable; there is no backend fallback. The startup placement lines and
+`grparse_ort_sessions` list the model as `embeddings`, with the device the
+runtime reports after the build: OpenVINO's execution device for the compiled
+model, the CUDA device the TensorRT engine was built on, none on the CPU.
+`compose.stack.embeddings.yaml` has no default backend; compose stops until
+`GRPARSE_EMBEDDING_BACKEND` names one. `GetServiceInfo.embeddings`
 reports the loaded model and effective bounds, and is absent when disabled.
 Requests may assert `embedding_options.model_id` and choose a smaller positive
 `batch_size`. `text_mode=EMBEDDING_TEXT_MODE_TEXT` (also the default) embeds

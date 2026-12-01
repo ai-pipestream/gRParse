@@ -4,13 +4,18 @@
 #   scripts/fetch-embedding-model.sh --backend onnx
 #
 # Layer this file after compose.stack.yaml and the execution-provider overlay,
-# if any. CPU is the default; select openvino or tensorrt explicitly with
-# GRPARSE_EMBEDDING_BACKEND. The server fails startup when the selected backend
-# or hash-verified artifacts are unavailable and never falls back.
+# if any, and name the backend: GRPARSE_EMBEDDING_BACKEND=tensorrt on the CUDA
+# stack, openvino with compose.stack.openvino.yaml, cpu with
+# compose.stack.cpu.yaml. There is no default: a GPU stack must not run the
+# embedding model on the CPU because a variable was left unset, so compose
+# stops when it is. The server fails startup when the selected backend or
+# hash-verified artifacts are unavailable and never falls back, and its
+# startup placement lines and grparse_ort_sessions list the model as
+# "embeddings" with the device the runtime reports.
 services:
   grparse:
     environment:
-      GRPARSE_EMBEDDING_BACKEND: "${GRPARSE_EMBEDDING_BACKEND:-cpu}"
+      GRPARSE_EMBEDDING_BACKEND: "${GRPARSE_EMBEDDING_BACKEND:?name the embedding backend: tensorrt on the CUDA stack, openvino on Intel, cpu without a GPU}"
       GRPARSE_EMBEDDING_MODEL_DIR: /embedding-models
     volumes:
       - ./models/embeddings/all-MiniLM-L6-v2:/embedding-models:ro
