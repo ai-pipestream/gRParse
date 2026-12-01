@@ -949,6 +949,7 @@ add_library(grparse_core STATIC
   src/in_memory_document.cpp
   src/consensus_page_source.cpp
   src/remote_page_source.cpp
+  src/raster_adopt.cpp
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
   src/pdf_backend_trailer.cpp
@@ -1071,6 +1072,7 @@ if(BUILD_TESTING)
     page-scheduler-test
     pdf-source-test
     remote-pdf-source-test
+    raster-adopt-test
     consensus-page-source-test
     prometheus-metrics-test
     raster-source-test
