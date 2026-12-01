@@ -13,6 +13,8 @@
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
 #include "collector_support.h"
 #include "grparse/document_geometry.h"
+#include "grparse/table_cell_offsets.h"
+#include "grparse/track_validation.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 namespace pdfv1 = ai::pipestream::pdf::v1;
@@ -245,6 +247,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   bool fast_path_open = false;
   bool run_open = false;
   std::optional<std::pair<uint32_t, bool>> pending_page;
+  std::optional<std::string> invalid_slice_error;
   pdfv1::ParsePdfResponse event;
   while (stream->Read(&event)) {
     if (event.has_info()) {
@@ -304,8 +307,20 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
       const bool clean = pending_page.has_value() && pending_page->first == page_no &&
                          pending_page->second;
       pending_page.reset();
-      if (fast_path_open && page_no >= 1 &&
-          page_no <= static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+      std::optional<std::string> error = table_cell_offset_error(event.page_document().document());
+      if (!error.has_value()) {
+        error = track_validation_error(event.page_document().document());
+      }
+      if (error.has_value()) {
+        if (!invalid_slice_error.has_value()) {
+          invalid_slice_error = "page_document[" + std::to_string(page_no) + "]." +
+                                std::move(*error);
+        }
+        fast_path_open = false;
+        run_open = false;
+        result.held_pages.clear();
+      } else if (fast_path_open && page_no >= 1 &&
+                 page_no <= static_cast<uint32_t>(std::numeric_limits<int>::max())) {
         PdfPageSlice slice{static_cast<int>(page_no),
                            static_cast<int>(std::min<uint32_t>(
                                page_count, static_cast<uint32_t>(std::numeric_limits<int>::max()))),
@@ -374,6 +389,12 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   }
   result.outcome = finish_outcome("pdf", stream->Finish(), trailer_seen, document_seen,
                                   std::move(result.outcome));
+  if (result.outcome.success && invalid_slice_error.has_value()) {
+    result.outcome.success = false;
+    result.outcome.code = grpc::StatusCode::INVALID_ARGUMENT;
+    result.outcome.error =
+        "collector returned an invalid TableCell: " + std::move(*invalid_slice_error);
+  }
   return result;
 }
 
@@ -381,7 +402,10 @@ CollectorOutcome collect_pdf_document(const std::shared_ptr<grpc::Channel>& chan
                                       const std::string& bytes,
                                       CollectorDeadline inbound_deadline,
                                       CollectorCancelled cancelled) {
-  return collect_pdf(channel, bytes, inbound_deadline, std::nullopt, std::move(cancelled))
-      .outcome;
+  PdfParseResult parsed =
+      collect_pdf(channel, bytes, inbound_deadline, std::nullopt, std::move(cancelled));
+  reject_invalid_table_cells(&parsed.outcome);
+  reject_invalid_tracks(&parsed.outcome);
+  return std::move(parsed.outcome);
 }
 }  // namespace grparse

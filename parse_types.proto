@@ -6,6 +6,7 @@ import "ai/pipestream/document/v1/document.proto";
 import "ai/pipestream/asr/v1/asr_service.proto";
 import "ai/pipestream/ebcdic/v1/ebcdic.proto";
 import "google/protobuf/any.proto";
+import "google/protobuf/timestamp.proto";
 import "lolhtml/v1/lolhtml_service.proto";
 
 option java_multiple_files = true;
@@ -333,8 +334,8 @@ enum ResponseFormat {
   RESPONSE_FORMAT_NEMOTRON_PARSE_V3_5 = 12;
   // "mineru2"
   RESPONSE_FORMAT_MINERU2 = 13;
-  // "surya_html" (docling-core schema 1.11 / slim 2.150). The VLM convert
-  // collector does not carry this member yet, so a VLM leg that names it is
+  // "surya_html" (docling-core schema 1.11 / slim 2.150, #5141). Not yet
+  // served by the VLM convert collector, so a VLM leg that names it is
   // refused NOT_IMPLEMENTED rather than sent.
   RESPONSE_FORMAT_SURYA_HTML = 14;
   // "lightonocr_markdown"
@@ -720,6 +721,7 @@ message Target {
     GoogleCloudStorageTarget google_cloud_storage = 7;
     GoogleDriveTarget google_drive = 8;
     PluginTarget plugin = 9;
+    RepositoryTarget repository = 10;
   }
 }
 
@@ -769,6 +771,95 @@ message GoogleDriveTarget {
 message PluginTarget {
   string kind = 1;
   google.protobuf.Any config = 2;
+}
+
+// RepositoryTarget saves the result in a document repository over gRPC: the
+// parts-based store that serves ai.protomolt.proto.repo.v2.DocumentService.
+//
+// It is an add-on. The server dials the repository only when a request
+// names this target, at the address its deployment set in
+// GRPARSE_REPOSITORY_TARGET. The request names neither an address nor a
+// credential. A server with no address configured refuses the target before
+// any fetch or conversion, as INVALID_ARGUMENT with an OptionRejection for
+// "target.repository"; nothing falls back to another target.
+//
+// The save stores two members of the result bundle (see TargetResult), each
+// with the bundle's own bytes:
+//   the Document     typed, as the document's parser result "grparse":
+//                    parser_results["grparse"].document.shape is an Any of
+//                    ai.pipestream.document.v1.Document whose value is
+//                    document.pb. Beside it the result carries the parser
+//                    name, this server's version, and how the conversion
+//                    went: OK for SUCCESS, PARTIAL for PARTIAL_SUCCESS and
+//                    FAILED for FAILURE, with the conversion's error
+//                    messages as its error text when it is not OK. It
+//                    carries no parse time, so the same conversion is the
+//                    same bytes.
+//   response.pb      the ConvertDocumentResponse that says how the
+//                    conversion went, as the raw file "grparse:response.pb"
+//                    of the document's blob bag: filename response.pb, media
+//                    type application/x-protobuf, schema subject
+//                    "ai/pipestream/parse/v1/parse_types.proto", with its
+//                    length and SHA-256 declared, which the repository
+//                    verifies.
+// The bundle's other members are not stored: page and picture images are
+// already inside the Document, and exports return in the response body.
+//
+// The repository decodes a typed parser result and stores it only when it
+// has the schema of the Document as this server serves it; one that does
+// not refuses the save (RepositoryFailure, rejection_raw
+// "REJECTION_REASON_SCHEMA_MISSING"), and nothing is stored as an untyped
+// file instead. The repository also bounds a typed part's size and its
+// number of values; a Document beyond its bound is refused the same loud
+// way. This server serves the Document's descriptor over gRPC server
+// reflection, which is where a repository can read it.
+//
+// The parser result is streamed as the document's PARSED part.
+// response.pb rides the same call, so the save is one accession, unless it
+// is larger than 4 MiB: then a second accession, recorded under the
+// operation id followed by "/response", streams it onto the revision the
+// first one committed.
+//
+// The document is stored at the intake address the repository derives from
+// the fields below: (doc_id, datasource_id, account_id, "intake:" followed
+// by account_id). The repository's own rules decide whether the server's
+// credential may write there.
+message RepositoryTarget {
+  // The account (tenant root) that owns the document.
+  string account_id = 1;
+  // The intake datasource the document is stored under, and the writer the
+  // save is attributed to.
+  string datasource_id = 2;
+  // The document's id in the repository.
+  string doc_id = 3;
+  // The connector the datasource binds, when the caller knows it. Recorded
+  // on a document this save creates; left as stored on an existing one.
+  optional string connector_id = 4;
+  // What the caller believes the document's current revision is. Required:
+  // the repository has no unconditional save, and this server does not look
+  // the revision up on the caller's behalf.
+  oneof expected {
+    // The document must not exist yet. The save creates it. Only true is
+    // accepted.
+    bool create = 5;
+    // The document's current revision must be exactly this one. The save
+    // replaces what an earlier RepositoryTarget save wrote (the parser
+    // result "grparse" and every blob whose id starts with "grparse:") and
+    // keeps every other parser's result and every other blob of that
+    // revision as it is. To keep them it reads them first: the revision's
+    // blob list and, when the revision has parser results, all of them.
+    int64 revision = 6;
+  }
+  // The repository drive new objects are written to. Unset uses the
+  // repository's default for the account.
+  optional string drive = 7;
+  // The save's idempotency key, unique per account and at most 180
+  // characters: a retry with the same id and the same content replays the
+  // recorded outcome instead of writing again. Unset derives one from the
+  // address, the expectation and the SHA-256 of document.pb and of
+  // response.pb, so the same conversion saved twice to the same place
+  // replays.
+  optional string operation_id = 8;
 }
 
 // ZipTarget returns results as a ZIP archive.
@@ -882,6 +973,102 @@ message TargetResult {
   // pictures in arena order. Empty when every image the Document carries
   // was written under its own type.
   repeated BundleImageIssue image_issues = 3;
+  // The accession a RepositoryTarget committed. Set only by
+  // RepositoryTarget, and only when the repository answered with a
+  // committed save for the parser result and for response.pb; `objects`
+  // then lists the one blob, response.pb (key: the blob id, size_bytes: the
+  // blob's length; the repository returns no entity tag). The Document is
+  // not an object: it is the parser result "grparse" of that revision.
+  optional RepositorySave repository = 4;
+  // Why a RepositoryTarget save did not commit. Set only by
+  // RepositoryTarget, and never together with `repository`.
+  optional RepositoryFailure repository_failure = 5;
+}
+
+// RepositorySave is the accession a RepositoryTarget committed.
+message RepositorySave {
+  // The address the document is stored at, as the repository reported it.
+  string doc_id = 1;
+  string graph_address_id = 2;
+  string account_id = 3;
+  string graph_id = 4;
+  // The revision that holds the parser result and response.pb: the last
+  // one this save committed.
+  int64 revision = 5;
+  // The revision it replaced. Unset when the save created the document.
+  optional int64 previous_revision = 6;
+  // The operation id the save was recorded under.
+  string operation_id = 7;
+  // The repository returned an outcome it had already recorded for this
+  // operation id: an earlier attempt committed, and nothing was written
+  // again.
+  bool replayed = 8;
+  // When the repository committed the revision.
+  google.protobuf.Timestamp committed_at = 9;
+}
+
+// RepositoryFailureReason classifies a RepositoryTarget save that did not
+// commit.
+enum RepositoryFailureReason {
+  REPOSITORY_FAILURE_REASON_UNSPECIFIED = 0;
+  // The repository could not be reached, or the call broke before it
+  // answered. Whether the save committed is unknown; the repository's
+  // GetOperationOutcome for operation_id says.
+  REPOSITORY_FAILURE_REASON_UNREACHABLE = 1;
+  // The call's deadline ran out. Whether the save committed is unknown, as
+  // for UNREACHABLE.
+  REPOSITORY_FAILURE_REASON_DEADLINE_EXCEEDED = 2;
+  // The repository refused the server's credential, or the credential may
+  // not write the document.
+  REPOSITORY_FAILURE_REASON_NOT_AUTHORIZED = 3;
+  // The document's current revision is not the one the request expected;
+  // current_revision carries the one the repository reported.
+  REPOSITORY_FAILURE_REASON_REVISION_CONFLICT = 4;
+  // The operation id is already recorded for a different save.
+  REPOSITORY_FAILURE_REASON_OPERATION_REUSED = 5;
+  // The repository refused the save's content or shape; rejection_raw names
+  // its own reason.
+  REPOSITORY_FAILURE_REASON_REJECTED = 6;
+  // The repository had no room for the save.
+  REPOSITORY_FAILURE_REASON_RESOURCE_EXHAUSTED = 7;
+  // The repository answered something the contract does not allow: no
+  // answer, an answer out of order, or a committed save that names another
+  // operation.
+  REPOSITORY_FAILURE_REASON_PROTOCOL = 8;
+  // The document or the expected revision does not exist, or the server's
+  // credential may not read it (the repository answers both the same way).
+  REPOSITORY_FAILURE_REASON_NOT_FOUND = 9;
+  // Any other status the repository answered with.
+  REPOSITORY_FAILURE_REASON_OTHER = 10;
+}
+
+// RepositoryFailure is the typed account of a RepositoryTarget save that
+// did not commit. The conversion's own response is unaffected: it keeps its
+// DocumentResponse, reports partial success, and carries an error item of
+// category TARGET_UNAVAILABLE beside this.
+message RepositoryFailure {
+  RepositoryFailureReason reason = 1;
+  // The gRPC status code the repository call ended with (google.rpc.Code,
+  // 1 to 16). 0 only for REPOSITORY_FAILURE_REASON_PROTOCOL on a call that
+  // ended OK.
+  int32 grpc_status_code = 2;
+  // The repository's status message, verbatim.
+  string message = 3;
+  // The operation id the save was sent under, for an outcome lookup.
+  string operation_id = 4;
+  // REVISION_CONFLICT: the document's current revision as the repository
+  // reported it (0 when the document does not exist), and whether that
+  // revision is a tombstone.
+  optional int64 current_revision = 5;
+  optional bool current_is_tombstone = 6;
+  // REJECTED: the repository's own rejection reason by its enum value name
+  // (for example "REJECTION_REASON_UPLOAD_MISMATCH"), kept as text so a
+  // reason this contract does not list is not lost.
+  optional string rejection_raw = 7;
+  // Set when the save needed a second accession for response.pb and only
+  // the first committed: the revision that holds the Document as its parser
+  // result. TargetResult.objects is then empty, because no blob is stored.
+  optional int64 committed_revision = 8;
 }
 
 // ============================================================================
@@ -1071,6 +1258,90 @@ message VlmConvertOptions {
   // collector, which runs docling's page, detection and crop calls. Omitted
   // fields keep the model defaults (single pass).
   optional NemotronParseOptions nemotron_parse = 7;
+  // docling VlmConvertOptions.doclang (slim 2.155.0, serve tag 8): the page
+  // tasks for a model with the doclang response format (Granite Docling
+  // v2). Unset, or set without doclang_tasks, converts the full page.
+  optional DocLangOptions doclang = 8;
+}
+
+// docling DocLangTask (slim 2.155.0): a task Granite Docling v2 does on a
+// page, prompted as "<doclang> [<task>, ...]". Value numbers match serve.
+enum DocLangTask {
+  DOCLANG_TASK_UNSPECIFIED = 0;
+  DOCLANG_TASK_OCR = 1;
+  DOCLANG_TASK_LAYOUT = 2;
+  DOCLANG_TASK_TABLE = 3;
+  DOCLANG_TASK_PICTURE = 4;
+  DOCLANG_TASK_DETAILED = 5;
+  DOCLANG_TASK_FORMULA = 6;
+  DOCLANG_TASK_CODE = 7;
+  DOCLANG_TASK_CAPTION = 8;
+  DOCLANG_TASK_SECTION_HEADER = 9;
+  DOCLANG_TASK_LIST = 10;
+  DOCLANG_TASK_FOOTNOTE = 11;
+  DOCLANG_TASK_PAGE_HEADER = 12;
+  DOCLANG_TASK_PAGE_FOOTER = 13;
+  DOCLANG_TASK_SMILES = 14;
+  DOCLANG_TASK_CLASSIFICATION = 15;
+  DOCLANG_TASK_DESCRIPTION = 16;
+}
+
+// docling DocLangOptions.tasks (list[DocLangTask] | None). The message is
+// the list: present means a list, absent means None. values and values_raw
+// are mutually exclusive, and a present selection with neither is the
+// empty list docling rejects. values_raw holds docling's task names
+// ("section_header") for a client that forwards them verbatim; a name this
+// enum does not have is kept here and rejected, never dropped. Order has no
+// effect and duplicates collapse.
+message DocLangTaskSelection {
+  repeated DocLangTask values = 1;
+  repeated string values_raw = 2;
+}
+
+// docling DocLangOptions (slim 2.155.0).
+message DocLangOptions {
+  // Unset is docling's None: the full page.
+  DocLangTaskSelection doclang_tasks = 1;
+}
+
+// VlmPipelinePreset is docling VlmConvertOptions.list_preset_ids() on slim
+// 2.155.0. Value numbers match serve's VlmPipelinePreset. A preset id this
+// enum does not have travels in ConvertDocumentOptions.vlm_pipeline_preset
+// (field 30), the raw id.
+enum VlmPipelinePreset {
+  VLM_PIPELINE_PRESET_UNSPECIFIED = 0;
+  VLM_PIPELINE_PRESET_SMOLDOCLING = 1;
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING = 2;
+  VLM_PIPELINE_PRESET_DEEPSEEK_OCR = 3;
+  VLM_PIPELINE_PRESET_GRANITE_VISION = 4;
+  VLM_PIPELINE_PRESET_PIXTRAL = 5;
+  VLM_PIPELINE_PRESET_GOT_OCR = 6;
+  VLM_PIPELINE_PRESET_PHI4 = 7;
+  VLM_PIPELINE_PRESET_QWEN = 8;
+  VLM_PIPELINE_PRESET_NANONETS_OCR2 = 9;
+  VLM_PIPELINE_PRESET_NEMOTRON_PARSE_V2 = 10;
+  VLM_PIPELINE_PRESET_NEMOTRON_PARSE_V3_5 = 11;
+  VLM_PIPELINE_PRESET_MINERU2_PRO = 12;
+  VLM_PIPELINE_PRESET_GEMMA_12B = 13;
+  VLM_PIPELINE_PRESET_GEMMA_27B = 14;
+  VLM_PIPELINE_PRESET_DOLPHIN = 15;
+  VLM_PIPELINE_PRESET_GLM_OCR = 16;
+  VLM_PIPELINE_PRESET_MINICPM_OCR = 17;
+  VLM_PIPELINE_PRESET_LIGHTONOCR = 18;
+  VLM_PIPELINE_PRESET_LIGHTONOCR3_08B = 19;
+  VLM_PIPELINE_PRESET_LIGHTONOCR3_4B = 20;
+  VLM_PIPELINE_PRESET_FALCON_OCR = 21;
+  VLM_PIPELINE_PRESET_CHANDRA_OCR2 = 22;
+  VLM_PIPELINE_PRESET_SURYA_OCR2_5 = 23;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR = 24;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR2 = 25;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR2_MLX = 26;
+  VLM_PIPELINE_PRESET_DOTS_OCR = 27;
+  VLM_PIPELINE_PRESET_DOTS_MOCR = 28;
+  // ibm-granite/granite-docling-v2-500m, doclang output (slim 2.155.0).
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M = 29;
+  // ibm-granite/granite-docling-v2-2b, doclang output (slim 2.155.0).
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B = 30;
 }
 
 message PictureDescriptionVlmEngineOptions {
@@ -1424,6 +1695,12 @@ message TesseractCliOcrOptions {
   optional string tesseract_cmd = 2;
   optional string path = 3;
   optional int32 psm = 4;
+  // docling TesseractCliOcrOptions.embed_render_dpi (slim 2.154.0, serve tag
+  // 5). Unset keeps docling's default of true (the rendered 72 * scale DPI
+  // is written into the image sent to the CLI); false writes none. This
+  // server does not run the tesseract CLI, so a request that names the arm
+  // is UNIMPLEMENTED and the rejection names this field when it is set.
+  optional bool embed_render_dpi = 5;
 }
 
 message RapidOcrOptions {
@@ -1563,7 +1840,10 @@ message ConvertDocumentOptions {
   optional VlmModelApi vlm_pipeline_model_api = 28;
   // Enable chart extraction
   optional bool do_chart_extraction = 29;
-  // Preset for VLM pipeline configuration
+  // Preset for VLM pipeline configuration: docling's preset id, the raw
+  // value (serve's vlm_pipeline_preset_raw, same tag). An id that
+  // VlmPipelinePreset names must agree with vlm_pipeline_preset_enum when
+  // both are set; any other id is forwarded as the model name.
   optional string vlm_pipeline_preset = 30;
   // Preset for picture description configuration
   optional string picture_description_preset = 31;
@@ -1712,6 +1992,9 @@ message ConvertDocumentOptions {
   // gRParse field 76 is reserved for it (serve's 62-70 are preset enums
   // that this message cannot use).
   optional FormattingFallbackMode formatting_fallback_mode = 76;
+  // Serve's typed vlm_pipeline_preset (serve tag 62, which is
+  // structure_repairs here). Field 30 stays the raw id.
+  optional VlmPipelinePreset vlm_pipeline_preset_enum = 77;
 }
 
 // HeadingHierarchyOptions mirrors the upstream PdfHeadingHierarchyOptions.

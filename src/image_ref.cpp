@@ -93,6 +93,7 @@ int hold_image_bytes(docv1::Document* document) {
   for (auto& table : *document->mutable_tables()) hold(&table);
   for (auto& key_value : *document->mutable_key_value_items()) hold(&key_value);
   for (auto& form : *document->mutable_form_items()) hold(&form);
+  for (auto& track : *document->mutable_tracks()) hold(&track);
   for (auto& text : *document->mutable_texts()) {
     if (text.has_code()) hold(text.mutable_code());
   }

@@ -94,6 +94,9 @@ class DocTagsRenderer : RendererBase {
     for (const auto& picture : document_.pictures()) {
       for (const auto& ref : picture.footnotes()) footnote_refs_.insert(ref.ref());
     }
+    for (const auto& track : document_.tracks()) {
+      for (const auto& ref : track.footnotes()) footnote_refs_.insert(ref.ref());
+    }
   }
 
   using RendererBase::report_omissions;
@@ -184,6 +187,23 @@ class DocTagsRenderer : RendererBase {
         if (ref.index < document_.field_items_size()) {
           const auto& item = document_.field_items(ref.index);
           return render_field_container(item.content_layer(), item.children());
+        }
+        break;
+      case ArenaRef::kTrack:
+        if (ref.index < document_.tracks_size()) {
+          const auto& track = document_.tracks(ref.index);
+          if (!excluded_layer(track.content_layer())) {
+            std::string body;
+            for (const auto& child : track.children()) {
+              if (footnote_refs_.contains(child.ref()) || !consume(child.ref())) continue;
+              std::string part = render_ref(child.ref());
+              if (!part.empty()) {
+                if (!body.empty()) body.push_back('\n');
+                body.append(part);
+              }
+            }
+            return body + caption_block(track.captions()) + footnote_block(track.footnotes());
+          }
         }
         break;
       // A form item holds graph cells and has no DocTags serialization

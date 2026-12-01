@@ -279,8 +279,11 @@ void append_execution_provider(Ort::SessionOptions& options, int legacy_gpu_inde
   // Only the patched RapidOCR nets' setGpuIndex calls this overload, on
   // session options they no longer build from: under native TensorRT the
   // nets run through src/inference_model.cpp, so the hook counts and appends
-  // nothing, and ONNX Runtime's CUDA provider is never loaded.
-  if (native_tensorrt_build() && ort_ep_selection().ep == OrtEp::kCuda) {
+  // nothing, and ONNX Runtime's CUDA provider is never loaded.  The same
+  // where they run on the Level Zero graph runtime: appending the OpenVINO
+  // provider there would load it and its GPU plugin for a session nobody
+  // builds.
+  if ((native_tensorrt_build() && ort_ep_selection().ep == OrtEp::kCuda) || level_zero_ocr()) {
     hook_invocations.fetch_add(1);
     return;
   }

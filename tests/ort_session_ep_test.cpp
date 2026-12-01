@@ -96,6 +96,28 @@ void verify_latest_selection_wins() {
           "the replaced selection still routes through the counting hook");
 }
 
+// Where the image models run on Level Zero (the Intel image under an
+// OpenVINO GPU selection), the patched nets' hook must not load the OpenVINO
+// provider: it counts and appends nothing.  Appending would throw here, on a
+// host with no GPU, and on a host with one it would load the plugin for a
+// session nobody builds.
+void verify_level_zero_hook_loads_no_provider() {
+  const grparse::OrtEpSelection kept = grparse::ort_ep_selection();
+  grparse::OrtEpSelection selection;
+  selection.ep = grparse::OrtEp::kOpenVino;
+  selection.openvino_device = "GPU";
+  grparse::set_ort_ep_selection(selection);
+  if (grparse::level_zero_ocr()) {
+    const uint64_t before = grparse::ep_hook_invocations();
+    const uint64_t refused = grparse::ep_fallback_count();
+    Ort::SessionOptions options;
+    grparse::append_execution_provider(options, -1);
+    require_equal(grparse::ep_hook_invocations(), before + 1, "the hook still counts under Level Zero");
+    require_equal(grparse::ep_fallback_count(), refused, "and refuses nothing");
+  }
+  grparse::set_ort_ep_selection(kept);
+}
+
 // With GRPARSE_OCR_BATCH unset, line crops go 16 to a call under CUDA and
 // one at a time under CPU and OpenVINO.
 void verify_ocr_batch_size_follows_provider() {
@@ -446,6 +468,7 @@ int main() {
       verify_selection_round_trips_and_copies,
       verify_explicit_cpu_overrides_legacy_gpu_index,
       verify_latest_selection_wins,
+      verify_level_zero_hook_loads_no_provider,
       verify_ocr_batch_size_follows_provider,
       verify_direction_batch_follows_line_batch,
       verify_make_session_refuses_and_counts,

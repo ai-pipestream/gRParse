@@ -23,7 +23,8 @@ using PictureUri = std::function<std::string(const ai::pipestream::document::v1:
 // `omissions`, when not null, receives what the walk's table grids left out
 // (document_render.h).
 std::string render_doclang_markup(const ai::pipestream::document::v1::Document& document,
-                                  bool include_namespace, const PictureUri& picture_uri,
+                                  bool include_namespace, bool add_page_breaks,
+                                  const PictureUri& picture_uri,
                                   ai::pipestream::parse::v1::RenderOmissions* omissions);
 
 }  // namespace grparse::render

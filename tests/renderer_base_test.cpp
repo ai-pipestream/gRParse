@@ -37,6 +37,7 @@ std::string kind_name(render::ArenaRef::Kind kind) {
     case render::ArenaRef::kForm: return "form";
     case render::ArenaRef::kFieldRegion: return "field_region";
     case render::ArenaRef::kFieldItem: return "field_item";
+    case render::ArenaRef::kTrack: return "track";
     case render::ArenaRef::kUnknown: break;
   }
   return "unknown";
@@ -66,6 +67,7 @@ void verify_every_arena_prefix_parses() {
       {"#/key_value_items/1", "key_value", 1},
       {"#/form_items/2", "form", 2},    {"#/field_regions/4", "field_region", 4},
       {"#/field_items/5", "field_item", 5},
+      {"#/tracks/5", "track", 5},
   };
   for (const auto& one : cases) {
     const render::ArenaRef ref = render::parse_ref(one.ref);

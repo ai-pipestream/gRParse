@@ -88,7 +88,7 @@ void verify_code_footnotes_follow_the_code() {
                    ->mutable_code();
   code->add_footnotes()->set_ref(
       add_owned_text(&document, ref, docv1::DOC_ITEM_LABEL_FOOTNOTE, "n1"));
-  require_equal(render_markdown(document), "```\nx = 1\n```\n\nn1",
+  require_equal(render_markdown(document), "```python\nx = 1\n```\n\nn1",
                 "code footnotes follow the fenced block");
 }
 
@@ -175,7 +175,7 @@ void verify_code_spans_outlast_internal_backticks() {
 
   docv1::Document fenced = base_document("fence.md");
   add_code(&fenced, "#/body", "```", docv1::CODE_LANGUAGE_LABEL_PYTHON);
-  require_equal(render_markdown(fenced), std::string("````\n```\n````"),
+  require_equal(render_markdown(fenced), std::string("````python\n```\n````"),
                 "a fence is longer than any backtick run inside and at least three");
 }
 

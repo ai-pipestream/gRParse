@@ -223,8 +223,8 @@ void verify_an_undecoded_formula_says_so() {
 void verify_code_rides_a_preformatted_block() {
   docv1::Document document = base_document("code.md");
   add_code(&document, "#/body", "if (a < b) {}", docv1::CODE_LANGUAGE_LABEL_C_PLUS_PLUS);
-  require_body(document, "<pre><code>if (a &lt; b) {}</code></pre>\n",
-               "code is escaped and carries no language attribute");
+  require_body(document, "<pre><code class=\"language-c++\">if (a &lt; b) {}</code></pre>\n",
+               "code is escaped and carries its language class");
 }
 
 // docling-core #675: a table's footnotes follow its closing tag, a
@@ -286,7 +286,8 @@ void verify_code_with_captions_or_footnotes_is_a_figure() {
   code->add_footnotes()->set_ref(
       add_owned_text(&document, ref, docv1::DOC_ITEM_LABEL_FOOTNOTE, "n1"));
   require_body(document,
-               "<figure><pre><code>x &lt; y</code></pre><figcaption>Listing 1</figcaption>"
+               "<figure><pre><code class=\"language-c++\">x &lt; y</code></pre>"
+               "<figcaption>Listing 1</figcaption>"
                "<div class=\"footnote\">n1</div></figure>\n",
                "code with a caption and a footnote is wrapped in a figure");
 }

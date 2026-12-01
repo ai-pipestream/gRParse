@@ -52,6 +52,8 @@ class MarkdownWalk : protected RendererBase {
       const std::string& ref) const;
   const ai::pipestream::document::v1::PictureItem* picture_at(
       const std::string& ref) const;
+  const ai::pipestream::document::v1::TrackItem* track_at(
+      const std::string& ref) const;
 
   // The child references of any node, in document order.
   std::vector<std::string> children_of(const std::string& ref) const;
@@ -86,6 +88,7 @@ class MarkdownWalk : protected RendererBase {
                               bool inline_scope);
 
   static std::vector<std::string> part_texts(const std::vector<Part>& parts);
+  static std::string first_part_span(const std::vector<Part>& parts);
 
   // The content of a group by its label: a list, an inline run, or a
   // transparent block container.
@@ -125,14 +128,17 @@ class MarkdownWalk : protected RendererBase {
   void collect_walk(const std::string& ref, std::set<std::string>* seen,
                     std::vector<std::string>* out) const;
 
-  static std::string first_part_span(const std::vector<Part>& parts);
-
   std::string serialize_list(const std::string& ref, int list_level,
                              bool inline_scope, std::string* first_span);
-  // Whether a part's first document item declares an inline group as its
-  // parent, which is what makes the list append the part to the line before
-  // it instead of opening a new one.
-  bool span_sits_in_inline_group(const std::string& span) const;
+  // Returns the direct ListGroup child of `list_ref` from which a part's
+  // `first_span` descends, or empty if none (e.g. page breaks or items).
+  std::string sublist_child_of_part(const std::string& span,
+                                    const std::string& list_ref) const;
+  std::string orphan_sublist_marker(const std::string& sublist_ref,
+                                    const std::string& list_ref) const;
+  static std::string fold_orphan_sublist(const std::string& text,
+                                         const std::string& marker,
+                                         const std::string& indent_str);
   bool first_item_is_enumerated(const std::string& group_ref) const;
 
   // The page of the first provenance-bearing document item under `ref`, in

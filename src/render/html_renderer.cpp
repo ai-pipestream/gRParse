@@ -9,6 +9,7 @@
 #include "grparse/document_render.h"
 #include "grparse/image_ref.h"
 #include "renderer_base.h"
+#include "text_class.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 namespace parsev1 = ai::pipestream::parse::v1;
@@ -226,67 +227,159 @@ class HtmlRenderer : RendererBase {
           }
         }
         break;
+      case ArenaRef::kTrack:
+        if (ref.index < document_.tracks_size()) render_track(document_.tracks(ref.index));
+        break;
       case ArenaRef::kUnknown: break;
     }
   }
 
+  const docv1::GroupItem* inline_content_group(const docv1::BaseTextItem& item,
+                                               const docv1::TextItemBase& base,
+                                               std::string* ref_out) const {
+    if (!base.text().empty() || base.children().empty()) return nullptr;
+    const bool allow_body_children =
+        item.item_case() == docv1::BaseTextItem::kTitle ||
+        item.item_case() == docv1::BaseTextItem::kSectionHeader ||
+        item.item_case() == docv1::BaseTextItem::kFieldHeading;
+    if (base.children_size() > 1 && !allow_body_children) return nullptr;
+    const std::string& ref = base.children(0).ref();
+    const ArenaRef parsed = parse_ref(ref);
+    if (parsed.kind != ArenaRef::kGroup || parsed.index >= document_.groups_size()) {
+      return nullptr;
+    }
+    const auto& group = document_.groups(parsed.index);
+    if (group.label() != docv1::GROUP_LABEL_INLINE || excluded_layer(group.content_layer())) {
+      return nullptr;
+    }
+    *ref_out = ref;
+    return &group;
+  }
+
+  std::string render_inline_runs(const docv1::GroupItem& group) {
+    std::string out;
+    for (const auto& child : group.children()) {
+      const ArenaRef ref = parse_ref(child.ref());
+      if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
+        const auto& nested = document_.groups(ref.index);
+        if (nested.label() == docv1::GROUP_LABEL_INLINE &&
+            !excluded_layer(nested.content_layer()) && consume(child.ref())) {
+          out.append(render_inline_runs(nested));
+        }
+        continue;
+      }
+      if (ref.kind != ArenaRef::kText || ref.index >= document_.texts_size()) continue;
+      if (!consume(child.ref())) continue;
+      const auto& item = document_.texts(ref.index);
+      const TextClass kind = classify_text(item);
+      if (kind == TextClass::kCode) {
+        const auto& code = item.code();
+        const docv1::TextItemBase* code_base =
+            item.item_case() == docv1::BaseTextItem::kCode ? nullptr : text_base(item);
+        const docv1::ContentLayer layer =
+            item.item_case() == docv1::BaseTextItem::kCode
+                ? code.content_layer()
+                : (code_base != nullptr ? code_base->content_layer()
+                                        : docv1::CONTENT_LAYER_UNSPECIFIED);
+        if (excluded_layer(layer)) continue;
+        const std::string& raw = item.item_case() == docv1::BaseTextItem::kCode
+                                     ? code.text()
+                                     : (code_base != nullptr ? code_base->text() : std::string());
+        out.append("<code>" + escape_html_text(raw) + "</code>");
+        continue;
+      }
+      const auto* base = text_base(item);
+      if (base == nullptr || excluded_layer(base->content_layer())) continue;
+      if (kind == TextClass::kFormula) {
+        out.append(base->text().empty()
+                       ? std::string("<span class=\"formula-not-decoded\">Formula not decoded</span>")
+                       : "<code>" + escape_html_text(base->text()) + "</code>");
+        continue;
+      }
+      if (base->text().empty()) continue;
+      out.append(paragraph_text(base->text()));
+    }
+    return out;
+  }
+
+  std::string item_inline_or_escaped_text(const docv1::BaseTextItem& item,
+                                          const docv1::TextItemBase& base,
+                                          bool* text_is_html = nullptr) {
+    std::string inline_ref;
+    if (const auto* group = inline_content_group(item, base, &inline_ref)) {
+      if (text_is_html != nullptr) *text_is_html = true;
+      return consume(inline_ref) ? render_inline_runs(*group) : std::string();
+    }
+    if (text_is_html != nullptr) *text_is_html = false;
+    return paragraph_text(base.text());
+  }
+
+  void render_code_item(const docv1::CodeItem& code) {
+    if (excluded_layer(code.content_layer())) return;
+    note_page(code.prov());
+    const std::string lang = code_export_language(code);
+    const std::string code_class =
+        lang.empty() ? std::string() : " class=\"language-" + escape_html_attribute(lang) + "\"";
+    std::string out = "<pre><code" + code_class + ">" + escape_html_text(code.text()) + "</code></pre>";
+    // A code block with captions or footnotes is a <figure>, where
+    // <figcaption> is valid (docling-core #675).
+    const std::vector<std::string> captions = caption_texts(code.captions());
+    const std::string footnotes = footnote_divs(code.footnotes());
+    if (!captions.empty() || !footnotes.empty()) {
+      std::string caption;
+      for (const auto& text : captions) {
+        if (!caption.empty()) caption.push_back(' ');
+        caption.append(paragraph_text(text));
+      }
+      out = "<figure>" + out +
+            (captions.empty() ? std::string() : "<figcaption>" + caption + "</figcaption>") +
+            footnotes + "</figure>";
+    }
+    add_element(std::move(out));
+  }
+
   void render_text(const docv1::BaseTextItem& item) {
     if (item.item_case() == docv1::BaseTextItem::kCode) {
-      const auto& code = item.code();
-      if (excluded_layer(code.content_layer())) return;
-      note_page(code.prov());
-      std::string out = "<pre><code>" + escape_html_text(code.text()) + "</code></pre>";
-      // A code block with captions or footnotes is a <figure>, where
-      // <figcaption> is valid (docling-core #675).
-      const std::vector<std::string> captions = caption_texts(code.captions());
-      const std::string footnotes = footnote_divs(code.footnotes());
-      if (!captions.empty() || !footnotes.empty()) {
-        std::string caption;
-        for (const auto& text : captions) {
-          if (!caption.empty()) caption.push_back(' ');
-          caption.append(paragraph_text(text));
-        }
-        out = "<figure>" + out + (captions.empty() ? std::string() : "<figcaption>" + caption +
-                                                                        "</figcaption>") +
-              footnotes + "</figure>";
-      }
-      add_element(std::move(out));
+      render_code_item(item.code());
       return;
     }
     const auto* base = text_base(item);
     if (base == nullptr || excluded_layer(base->content_layer())) return;
     note_page(base->prov());
+    bool text_is_html = false;
+    const std::string content = item_inline_or_escaped_text(item, *base, &text_is_html);
     switch (item.item_case()) {
       case docv1::BaseTextItem::kTitle:
-        add_element("<h1>" + paragraph_text(base->text()) + "</h1>");
-        return;
+        add_element("<h1>" + content + "</h1>");
+        break;
       case docv1::BaseTextItem::kSectionHeader:
       case docv1::BaseTextItem::kFieldHeading: {
         const int level = item.item_case() == docv1::BaseTextItem::kSectionHeader
                               ? item.section_header().level()
                               : item.field_heading().level();
         const std::string tag = "h" + std::to_string(heading_rank(level));
-        add_element("<" + tag + ">" + paragraph_text(base->text()) + "</" + tag + ">");
-        return;
+        add_element("<" + tag + ">" + content + "</" + tag + ">");
+        break;
       }
       case docv1::BaseTextItem::kFormula:
         // No MathML conversion here: the formula source rides an escaped
         // block, with docling's placeholder when nothing was decoded.
-        add_element(base->text().empty()
+        add_element(content.empty()
                         ? std::string("<div class=\"formula-not-decoded\">Formula "
                                       "not decoded</div>")
-                        : "<div class=\"formula\">" + escape_html_text(base->text()) +
+                        : "<div class=\"formula\">" +
+                              (text_is_html ? content : escape_html_text(base->text())) +
                               "</div>");
-        return;
+        break;
       case docv1::BaseTextItem::kListItem:
         // A list item outside a list group still reads as a one-item list.
-        add_element("<ul><li>" + paragraph_text(base->text()) + "</li></ul>");
+        add_element("<ul><li>" + content + "</li></ul>");
         return;
-      default: break;
+      default:
+        if (!content.empty()) add_element("<p>" + content + "</p>");
+        break;
     }
-    if (!base->text().empty()) {
-      add_element("<p>" + paragraph_text(base->text()) + "</p>");
-    }
+    for (const auto& child : base->children()) render_ref(child.ref());
   }
 
   void render_group(const docv1::GroupItem& group) {
@@ -299,16 +392,7 @@ class HtmlRenderer : RendererBase {
     }
     if (group.label() == docv1::GROUP_LABEL_INLINE) {
       note_group_page(group);
-      std::string paragraph;
-      for (const auto& child : group.children()) {
-        const ArenaRef ref = parse_ref(child.ref());
-        if (ref.kind != ArenaRef::kText || ref.index >= document_.texts_size()) continue;
-        if (!consume(child.ref())) continue;
-        const auto* base = text_base(document_.texts(ref.index));
-        if (base == nullptr || base->text().empty()) continue;
-        // Inline runs carry their own boundary whitespace.
-        paragraph.append(paragraph_text(base->text()));
-      }
+      const std::string paragraph = render_inline_runs(group);
       if (!paragraph.empty()) add_element("<p>" + paragraph + "</p>");
       return;
     }
@@ -342,9 +426,10 @@ class HtmlRenderer : RendererBase {
       }
       if (ref.kind != ArenaRef::kText || ref.index >= document_.texts_size()) continue;
       if (!consume(child.ref())) continue;
-      const auto* base = text_base(document_.texts(ref.index));
+      const auto& item = document_.texts(ref.index);
+      const auto* base = text_base(item);
       if (base == nullptr || excluded_layer(base->content_layer())) continue;
-      out.append("<li>" + paragraph_text(base->text()) + "</li>");
+      out.append("<li>" + item_inline_or_escaped_text(item, *base) + "</li>");
     }
     out.append("</" + tag + ">");
     return out;
@@ -399,7 +484,7 @@ class HtmlRenderer : RendererBase {
         std::string attributes;
         if (row_span > 1) attributes += " rowspan=\"" + std::to_string(row_span) + "\"";
         if (col_span > 1) attributes += " colspan=\"" + std::to_string(col_span) + "\"";
-        out.append("<" + tag + attributes + ">" + paragraph_text(cell->text()) +
+        out.append("<" + tag + attributes + ">" + paragraph_text(trimmed(cell->text())) +
                    "</" + tag + ">");
       }
       out.append("</tr>");
@@ -440,6 +525,31 @@ class HtmlRenderer : RendererBase {
     out.append(footnote_divs(picture.footnotes()));
     out.append("</figure>");
     add_element(std::move(out));
+  }
+
+  void render_track(const docv1::TrackItem& track) {
+    if (excluded_layer(track.content_layer())) return;
+    note_page(track.prov());
+    const std::vector<std::string> captions = caption_texts(track.captions());
+    const std::string footnotes = footnote_divs(track.footnotes());
+    if (track.has_image() || !captions.empty() || !footnotes.empty()) {
+      const std::string uri = track.has_image() ? image_uri(track.image()) : std::string();
+      std::string out = "<figure>";
+      if (!uri.empty()) {
+        const std::string alt = captions.empty() ? std::string("Image") : captions.front();
+        out.append("<img src=\"" + escape_html_attribute(uri) + "\" alt=\"" +
+                   escape_html_attribute(alt) + "\"/>");
+      } else if (track.has_image()) {
+        out.append("<!-- image -->");
+      }
+      for (const std::string& caption : captions) {
+        out.append("<figcaption>" + paragraph_text(caption) + "</figcaption>");
+      }
+      out.append(footnotes);
+      out.append("</figure>");
+      add_element(std::move(out));
+    }
+    for (const auto& child : track.children()) render_ref(child.ref());
   }
 };
 

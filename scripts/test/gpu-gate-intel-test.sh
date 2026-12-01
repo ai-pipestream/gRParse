@@ -24,7 +24,11 @@
 #      depthwise, strides, odd planes, batches.  A tolerance cannot hide a
 #      kernel that reads the wrong element here;
 #   3. grparse-table-decoder-check: the table decoder against the CPU path
-#      on real table crops.
+#      on real table crops;
+#   4. grparse-layout-check: the layout detectors on real pages, every query
+#      the reference scores 0.2 or more with its label, score and box;
+#   5. grparse-figure-check: the figure classifier on real images, the same
+#      best class and every logit.
 #
 # A kernel that faults or hangs resets the GPU for every process on the
 # host, so the gate is built to do that at most once:
@@ -87,8 +91,9 @@ esac
 render_group=$(stat -c %g "$render")
 docker image inspect "$image" >/dev/null 2>&1 || fail "no image $image"
 docker run --rm --entrypoint sh "$image" \
-  -c 'command -v grparse-ocr-check && command -v grparse-exact-conv-check && command -v grparse-table-decoder-check' >/dev/null ||
-  fail "$image carries no grparse-ocr-check, grparse-exact-conv-check and grparse-table-decoder-check (not an Intel image?)"
+  -c 'command -v grparse-ocr-check && command -v grparse-exact-conv-check && command -v grparse-table-decoder-check &&
+      command -v grparse-layout-check && command -v grparse-figure-check' >/dev/null ||
+  fail "$image lacks one of grparse-ocr-check, grparse-exact-conv-check, grparse-table-decoder-check, grparse-layout-check and grparse-figure-check (not an Intel image?)"
 
 # Opened for reading: a lock file another user made in a sticky /tmp cannot
 # be opened for writing, and flock needs no more.
@@ -118,7 +123,7 @@ cleanup() {
 }
 trap cleanup EXIT
 docker volume create "$data" >/dev/null
-tar -C "$root/tests/data" -cf - span_table.png |
+tar -C "$root/tests/data" -cf - span_table.png report_page.png bar_chart.png qr_code.png |
   docker run --rm -i --user 0 -v "$data:/data" --entrypoint tar "$image" -xf - -C /data
 
 step() {
@@ -148,4 +153,6 @@ step() {
 step grparse-ocr-check
 step grparse-exact-conv-check
 step grparse-table-decoder-check
+step grparse-layout-check
+step grparse-figure-check
 echo "gpu-gate-intel: PASS ($image): the kernels match ONNX Runtime on CPU and the GPU was not reset"
