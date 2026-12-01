@@ -652,5 +652,9 @@ jobs:
         run: /tmp/eval-venv/bin/ruff check eval/
       - name: eval-corpus.sh dry run
         run: scripts/test/eval-corpus-test.sh
+      - name: eval-suite.sh dry run
+        run: scripts/test/eval-suite-test.sh
+      - name: eval-scheduled.sh, eval-workflow.sh and eval-pin-images.sh dry runs
+        run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh

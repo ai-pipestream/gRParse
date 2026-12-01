@@ -40,8 +40,9 @@ python3 eval/suites/frozen.py manifest <dir> --suite <name> --version <N> --sour
 | `acm-table` | 193 | `ec6728fdf2d97617b089638a96e77b44be63b3af081d9b089ad2a10fb976c095` | the 96 acm-text papers with tables; truth = the reference cells (443 tables, 30,460 cells) |
 | `acm-formula` | 388 | `0da2be487954bb95fbdcd31dab3c9d503ee4a872a83926ed3d291ca5bfa5e813` | 19 papers, 168 display formulas matched to their arXiv LaTeX, the arXiv sources, docling-serve 1.36.0 JSON with formula enrichment |
 | `realdata` | 1,810 | `7236c0d14bd6bd262152ee052767ed14830b0876eefb7a1a7a43ea869ad1d8b0` | the RustFS `realdata` bucket (court, doclaynet, dpbench, napierone, napierone-password, ...), object keys as relpaths under `docs/`; no truth or reference yet |
+| `vlm` | 410 | `1d61c7b84f682a057988f939e457ec18c2785b763c76c372135f4f415d50aa32` | 50 DP-Bench pages (200 DPI PNG, 63 tables) and their DP-Bench truth; reference/e8a4a2c holds grpc-vlm-convert's Nemotron Parse responses per mode with that eval's scores and harness |
 
-`vlm` has no v1 yet.
+
 
 ## Scorers
 
@@ -84,9 +85,65 @@ characters, soft hyphens, line-break hyphenation, case) is folded by
   The summary gives coverage, exact count and median distance per side and
   the candidate's per-formula wins, losses and ties against the reference.
 
+- `vlm`: drives grpc-vlm-convert's HTTP front end over the pages, one
+  page per request, for each Nemotron Parse mode (single, double, triple),
+  and scores each response against the DP-Bench truth: TEDS and TEDS-struct
+  per table (`vlm/teds.py`, exact tree edit distance, stdlib only), tables
+  paired by order or vertical position, and the edit similarity of the page
+  text outside tables. `vlm/run.py --score-only` scores saved responses;
+  it gives the reference/e8a4a2c scores exactly.
+
 `acm_table/truth.py` and `acm_formula/truth.py` are the builders that wrote
 the frozen truth files; they stay here so a later version is built the same
 way.
+
+## Running a suite and keeping history
+
+`scripts/eval-suite.sh` is the one entry point: it verifies the frozen
+corpus, parses its `docs/` through `scripts/eval-corpus.sh` (services pinned
+by digest with `--image SERVICE=REF@sha256:...`), reads
+`grparse_ort_ep_fallbacks_total` from gRParse's /metrics, runs the suite's
+scorer, records the run and compares it with the baseline.
+
+```sh
+scripts/eval-suite.sh --suite acm-text --host krick --flavor cuda --image grparse=pipestreamai/grparse@sha256:...
+scripts/eval-suite.sh --suite smoke --host krick --existing parse-stack --flavor cuda
+scripts/eval-suite.sh --suite acm-formula --host krick-1 --flavor openvino --target-metric formula_exact_share
+python3 eval/suites/history.py baseline --results DIR --suite acm-text --host krick --run RUN_ID --note "first v1 run"
+```
+
+The history root (`--results`, or `EVAL_RESULTS_DIR`; default `/mnt/nas-eval-rw/history`, which every
+other host reads at `/mnt/nas-eval/history`) holds:
+
+- `runs/<suite>/<host>/<run id>/`: `run.json` (corpus identity, gRParse
+  commit, every service image with its digests, flavor, CPU fallbacks,
+  harness commit, metrics, clean counts per class), `report.md`,
+  `files.tsv` (one row per document: class, status, clean, failed checks,
+  then the suite's score columns), `parse/` and `score/`, and
+  `compare.md`/`compare.json` once compared
+- `baselines.tsv`: suite, host, corpus_sha256, run_id, set_at, note
+- `noise.tsv`: suite, host, metric, noise, runs, note
+
+`compare.py` applies the regression rules against the baseline on the same
+corpus hash: no file from clean to failing (battery rule), no class with a
+lower clean rate, every score within twice its measured noise (0.2 points
+for a 0-1 score, exact for a count, until noise is measured), no more
+wrong-column table cells than the baseline, and 0 measured CPU fallbacks on a cuda or
+openvino run. `--target-metric` adds the rule for judging a change: that
+metric must improve beyond its tolerance.
+
+## Scheduled runs
+
+`scripts/eval-scheduled.sh --host H` runs every suite in
+`eval/suites/hosts/H.conf` on images pinned at the start
+(`scripts/eval-pin-images.sh`), pauses that host's listed systemd units for
+the window and starts them again on every exit path, and prints a per-suite
+summary. `.github/workflows/eval.yml` calls it through
+`scripts/eval-workflow.sh` on three events: Tuesday 07:00 UTC every other
+ISO week, a `v*` tag (that release's images), and a manual dispatch with a
+tag or a pinned image list. Its jobs run only where the variables
+`EVAL_KRICK_RUNS_ON` and `EVAL_KRICK1_RUNS_ON` name a runner, and only on
+Forgejo.
 
 ## Tests
 

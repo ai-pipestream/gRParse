@@ -231,3 +231,23 @@ def test_ebcdic_companion_and_error_exit_codes() -> None:
             client_factory=lambda target: FakeClient(target, {}, fail=True),
         )
         assert code_down == SKIP
+
+
+def test_formula_enrichment_reaches_every_conversion() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        _write_files(base / "corpus", {"a.docx": b"PK-a", "b.docx": b"PK-b"})
+        clients: list[FakeClient] = []
+
+        def client_factory(target: str) -> FakeClient:
+            clients.append(FakeClient(target, {"docx": result(word_document())}))
+            return clients[-1]
+
+        for flag, expected in ((["--formula-enrichment"], True), ([], False)):
+            clients.clear()
+            main(["--corpus-dir", str(base / "corpus"), "--out", str(base / f"out{expected}"), "--label", "f",
+                  "--metrics-port", "-1", *flag], env={}, client_factory=client_factory)
+            sent = [value for client in clients for value in getattr(client, "formula_enrichment", [])]
+            assert sent and all(value is expected for value in sent), sent
+            manifest = json.loads((base / f"out{expected}" / "corpus" / "f" / "run.json").read_text())
+            assert manifest["config"]["formula_enrichment"] is expected
