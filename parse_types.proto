@@ -1204,12 +1204,12 @@ enum NemotronParseTripleRegions {
 }
 
 // Multi-pass options for the nemotron_parse_v3_5 response format.
-// Tags match docling-serve 16713d5. An unknown value stays in *_raw.
+// Tags match docling-serve 16713d5. Both fields are closed enums.
 message NemotronParseOptions {
+  reserved 2, 4;
+  reserved "passes_raw", "triple_regions_raw";
   optional NemotronParsePasses passes = 1;
-  optional string passes_raw = 2;
   optional NemotronParseTripleRegions triple_regions = 3;
-  optional string triple_regions_raw = 4;
   optional int32 crop_batch_size = 5;
 }
 

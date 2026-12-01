@@ -25,17 +25,6 @@ constexpr NamedMember kTorchDtypes[] = {
     {"bfloat16", parsev1::TORCH_DTYPE_BFLOAT16},
 };
 
-constexpr NamedMember kNemotronPasses[] = {
-    {"single", parsev1::NEMOTRON_PARSE_PASSES_SINGLE},
-    {"double", parsev1::NEMOTRON_PARSE_PASSES_DOUBLE},
-    {"triple", parsev1::NEMOTRON_PARSE_PASSES_TRIPLE},
-};
-
-constexpr NamedMember kNemotronTripleRegions[] = {
-    {"detector", parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_DETECTOR},
-    {"union", parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION},
-};
-
 constexpr NamedMember kVlmPipelinePresets[] = {
     {"smoldocling", parsev1::VLM_PIPELINE_PRESET_SMOLDOCLING},
     {"granite_docling", parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING},
@@ -182,33 +171,29 @@ grpc::Status validate_engine_overrides(const parsev1::VlmModelSpec& spec, const 
   return grpc::Status::OK;
 }
 
+template <typename Enum>
+grpc::Status validate_closed_enum(bool has, Enum value, bool (*is_valid)(int), Enum unspecified,
+                                  const std::string& path, const std::string& surface) {
+  if (!has) return grpc::Status::OK;
+  if (is_valid(static_cast<int>(value)) && value != unspecified) return grpc::Status::OK;
+  return option_rejected(path, parsev1::OPTION_REJECTION_REASON_UNKNOWN_VALUE,
+                         std::to_string(static_cast<int>(value)),
+                         surface + ": " + path + " is not a known value");
+}
+
 grpc::Status validate_nemotron_parse(const parsev1::NemotronParseOptions& options,
                                      const std::string& path, const std::string& surface) {
-  const auto passes = options.passes();
-  if (auto status = check_typed_and_raw(
-          {.path = path + ".passes",
-           .typed = present(options.has_passes(), passes),
-           .typed_known = parsev1::NemotronParsePasses_IsValid(passes) &&
-                          passes != parsev1::NEMOTRON_PARSE_PASSES_UNSPECIFIED,
-           .raw_path = path + ".passes_raw",
-           .raw = present(options.has_passes_raw(), options.passes_raw()),
-           .members = kNemotronPasses,
-           .closed = true},
-          surface);
+  if (auto status = validate_closed_enum(options.has_passes(), options.passes(),
+                                         &parsev1::NemotronParsePasses_IsValid,
+                                         parsev1::NEMOTRON_PARSE_PASSES_UNSPECIFIED,
+                                         path + ".passes", surface);
       !status.ok()) {
     return status;
   }
-  const auto regions = options.triple_regions();
-  if (auto status = check_typed_and_raw(
-          {.path = path + ".triple_regions",
-           .typed = present(options.has_triple_regions(), regions),
-           .typed_known = parsev1::NemotronParseTripleRegions_IsValid(regions) &&
-                          regions != parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNSPECIFIED,
-           .raw_path = path + ".triple_regions_raw",
-           .raw = present(options.has_triple_regions_raw(), options.triple_regions_raw()),
-           .members = kNemotronTripleRegions,
-           .closed = true},
-          surface);
+  if (auto status = validate_closed_enum(options.has_triple_regions(), options.triple_regions(),
+                                         &parsev1::NemotronParseTripleRegions_IsValid,
+                                         parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNSPECIFIED,
+                                         path + ".triple_regions", surface);
       !status.ok()) {
     return status;
   }
@@ -376,36 +361,32 @@ vlmv1::DocLangOptions collector_doclang(const parsev1::DocLangOptions& options) 
 vlmv1::NemotronParseOptions collector_nemotron_parse(
     const parsev1::NemotronParseOptions& options) {
   vlmv1::NemotronParseOptions out;
-  std::optional<int> passes = present(options.has_passes(), options.passes());
-  if (!passes && options.has_passes_raw()) {
-    passes = member_named(options.passes_raw(), kNemotronPasses);
+  if (options.has_passes()) {
+    switch (options.passes()) {
+      case parsev1::NEMOTRON_PARSE_PASSES_SINGLE:
+        out.set_passes(vlmv1::NEMOTRON_PARSE_PASSES_SINGLE);
+        break;
+      case parsev1::NEMOTRON_PARSE_PASSES_DOUBLE:
+        out.set_passes(vlmv1::NEMOTRON_PARSE_PASSES_DOUBLE);
+        break;
+      case parsev1::NEMOTRON_PARSE_PASSES_TRIPLE:
+        out.set_passes(vlmv1::NEMOTRON_PARSE_PASSES_TRIPLE);
+        break;
+      default:
+        break;
+    }
   }
-  switch (passes.value_or(parsev1::NEMOTRON_PARSE_PASSES_UNSPECIFIED)) {
-    case parsev1::NEMOTRON_PARSE_PASSES_SINGLE:
-      out.set_passes(vlmv1::NEMOTRON_PARSE_PASSES_SINGLE);
-      break;
-    case parsev1::NEMOTRON_PARSE_PASSES_DOUBLE:
-      out.set_passes(vlmv1::NEMOTRON_PARSE_PASSES_DOUBLE);
-      break;
-    case parsev1::NEMOTRON_PARSE_PASSES_TRIPLE:
-      out.set_passes(vlmv1::NEMOTRON_PARSE_PASSES_TRIPLE);
-      break;
-    default:
-      break;
-  }
-  std::optional<int> regions = present(options.has_triple_regions(), options.triple_regions());
-  if (!regions && options.has_triple_regions_raw()) {
-    regions = member_named(options.triple_regions_raw(), kNemotronTripleRegions);
-  }
-  switch (regions.value_or(parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNSPECIFIED)) {
-    case parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_DETECTOR:
-      out.set_triple_regions(vlmv1::NEMOTRON_PARSE_TRIPLE_REGIONS_DETECTOR);
-      break;
-    case parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION:
-      out.set_triple_regions(vlmv1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION);
-      break;
-    default:
-      break;
+  if (options.has_triple_regions()) {
+    switch (options.triple_regions()) {
+      case parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_DETECTOR:
+        out.set_triple_regions(vlmv1::NEMOTRON_PARSE_TRIPLE_REGIONS_DETECTOR);
+        break;
+      case parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION:
+        out.set_triple_regions(vlmv1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION);
+        break;
+      default:
+        break;
+    }
   }
   if (options.has_crop_batch_size()) {
     out.set_crop_batch_size(static_cast<uint32_t>(options.crop_batch_size()));
