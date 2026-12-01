@@ -1,0 +1,21 @@
+Ticket: ai-pipestream/gRParse#391 (Add ChartExtractionVlmEngineOptions.scale)
+Host: krick
+Date: 2026-11-30
+Base commit: b81554f80c34b08fe1bdf3b8d38e722c4c9864f2 (plus #391 changes)
+Deps pin: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+
+Changes:
+- parse_types.proto: added ChartExtractionPresetSpec.scale = 8 and ChartExtractionVlmEngineOptions.scale = 9 (optional double, gt 0, unset means 2.0). Left ConvertDocumentOptions.table_structure_custom_config at tag 36 unchanged.
+- include/grparse/chart_extraction_policy.h, src/chart_extraction_policy.cpp: added ChartExtractionPreset.scale (default 2.0), moved granite_vision_v4 built-in preset default from 2.0 to 4.0, validated and copied spec.scale() for custom presets, and copied config.scale() in chart_preset_from_custom_config().
+- src/source_parse.cpp: added validation rejecting non-finite or <= 0 chart_extraction_custom_config.scale with OPTION_REJECTION_REASON_OUT_OF_RANGE.
+- tests/chart_extraction_policy_test.cpp, docs/DOCLING-PARITY.md: added wire round-trip (tag 9), preset default 4.0 vs non-granite custom config default 2.0, explicit override, admin preset scale validation, out-of-range rejection, and table_structure_custom_config ScalarValue independence checks.
+
+Command:
+unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+
+Relevant output:
+  1/144 Test  #91: chart-extraction-policy-test ..........   Passed    0.03 sec
+ 43/144 Test  #14: convert-options-test ..................   Passed    0.01 sec
+100% tests passed, 0 tests failed out of 144
+Total Test time (real) =  24.39 sec
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]
