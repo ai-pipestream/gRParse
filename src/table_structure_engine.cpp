@@ -5,6 +5,7 @@
 #include <fstream>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -18,6 +19,9 @@
 #include "grparse_inference_model.h"
 #include "grparse_session_ep.h"
 #include "levelzero/table_gpu.h"
+#ifdef GRPARSE_TABLE_LEVEL_ZERO
+#include "level_zero_model.h"
+#endif
 
 namespace grparse {
 namespace {
@@ -182,7 +186,9 @@ class TableStructureEngine::Impl {
                                " (scripts/fetch-models.sh derives it from slanet_plus.onnx)");
     }
     if (ort_ep_selection().ep == OrtEp::kOpenVino) {
-      level_zero_ = level_zero_model(directory);
+      level_zero_ = level_zero_model(directory, &level_zero_placements_);
+      encoder_runs_ = &model_run_counter("table structure encoder");
+      decoder_runs_ = &model_run_counter("table structure decoder");
     } else {
       encoder_ = make_inference_model(ModelSpec{encoder_path, "table structure encoder",
                                                 OrtPrecision::kFloat32, kIntraOpProcessDefault, {}});
@@ -195,8 +201,10 @@ class TableStructureEngine::Impl {
 
   // The process's Level Zero table structure on the selection's OpenVINO
   // GPU: GPU is Level Zero GPU 0, GPU.<n> GPU n.  Any other device, or a
-  // build without it, refuses the model.
-  static levelzero::TableStructureGpu* level_zero_model(const std::filesystem::path& directory) {
+  // build without it, refuses the model.  The encoder's and the decoder's
+  // placements go to `placements`, held for as long as this engine is.
+  static levelzero::TableStructureGpu* level_zero_model(const std::filesystem::path& directory,
+                                                        std::vector<PlacementHandle>* placements) {
     const std::string device = ort_ep_selection().openvino_device;
     int index = -1;
     if (device == "GPU") index = 0;
@@ -207,15 +215,18 @@ class TableStructureEngine::Impl {
     }
 #ifdef GRPARSE_TABLE_LEVEL_ZERO
     levelzero::TableStructureGpu* model = nullptr;
+    DeviceIdentity identity;
     try {
       model = &levelzero::TableStructureGpu::shared(directory, index);
+      identity = level_zero_identity(index);
     } catch (const std::exception& error) {
       throw ep_refusal("table structure", directory, error.what());
     }
-    record_level_zero_placement("table structure encoder");
-    record_level_zero_placement("table structure decoder");
+    placements->push_back(record_level_zero_placement("table structure encoder", identity));
+    placements->push_back(record_level_zero_placement("table structure decoder", identity));
     return model;
 #else
+    (void)placements;
     throw ep_refusal("table structure", directory,
                      "this build carries no Level Zero table structure (GRPARSE_TABLE_LEVEL_ZERO)");
 #endif
@@ -225,7 +236,9 @@ class TableStructureEngine::Impl {
   // Returns the token vocabulary, which rides in the model metadata, one
   // token per line, exactly as the reference reads it.
   std::string load_released_model(const std::filesystem::path& model_path) {
-    session_ = make_session(env_, model_path, "table structure");
+    session_ = make_session(env_, model_path, "table structure", OrtPrecision::kProviderDefault,
+                            kIntraOpProcessDefault, &session_placement_);
+    session_runs_ = &model_run_counter("table structure");
     Ort::AllocatorWithDefaultOptions allocator;
     input_name_ = session_.GetInputNameAllocated(0, allocator).get();
     if (session_.GetOutputCount() != 2) {
@@ -361,6 +374,7 @@ class TableStructureEngine::Impl {
     const char* input_names[] = {input_name_.c_str()};
     auto outputs = session_.Run(Ort::RunOptions{nullptr}, input_names, &input, 1,
                                 output_name_pointers_.data(), output_name_pointers_.size());
+    session_runs_->fetch_add(1, std::memory_order_relaxed);
     const auto shape_of = [&](size_t index) {
       return outputs[index].GetTensorTypeAndShapeInfo().GetShape();
     };
@@ -386,6 +400,9 @@ class TableStructureEngine::Impl {
                          std::vector<float>* probs) {
 #ifdef GRPARSE_TABLE_LEVEL_ZERO
     const levelzero::DecodedTable decoded = level_zero_->decode(tensor);
+    // One decode runs the encoder once and the decoder over every step.
+    encoder_runs_->fetch_add(1, std::memory_order_relaxed);
+    decoder_runs_->fetch_add(1, std::memory_order_relaxed);
     for (int step = 0; step < decoded.steps; ++step) {
       append_probabilities(decoded.logits.data() + size_t(step) * levelzero::kVocab, probs);
     }
@@ -457,6 +474,15 @@ class TableStructureEngine::Impl {
   std::unique_ptr<InferenceModel> encoder_;
   std::unique_ptr<InferenceModel> step_;
   levelzero::TableStructureGpu* level_zero_ = nullptr;  // process-wide, see TableStructureGpu::shared
+  // This engine's entries in the placement list (#413): the session's on
+  // the released-model path, the encoder's and decoder's on Level Zero.
+  PlacementHandle session_placement_;
+  std::vector<PlacementHandle> level_zero_placements_;
+  // Their run counters, set by the path that builds them; the split path's
+  // models count their own (make_inference_model).
+  std::atomic<uint64_t>* session_runs_ = nullptr;
+  std::atomic<uint64_t>* encoder_runs_ = nullptr;
+  std::atomic<uint64_t>* decoder_runs_ = nullptr;
   std::string input_name_;
   std::vector<std::string> output_names_;
   std::vector<const char*> output_name_pointers_;

@@ -41,6 +41,11 @@ class Device {
   ze_context_handle_t context() const { return context_; }
   // "Level Zero GPU <n> (<device name>)".
   const std::string& description() const { return description_; }
+  // The device's name as the driver reports it.
+  const std::string& name() const { return name_; }
+  // The device's PCI address as the driver reports it ("0000:03:00.0",
+  // the sysfs form), empty when the driver does not answer the PCI query.
+  const std::string& pci_address() const { return pci_address_; }
 
   // A module from SPIR-V, built for this device; throws with the build log.
   ze_module_handle_t module(const unsigned char* spirv, size_t size, std::string_view what);
@@ -58,6 +63,8 @@ class Device {
   ze_device_handle_t device_ = nullptr;
   ze_context_handle_t context_ = nullptr;
   std::string description_;
+  std::string name_;
+  std::string pci_address_;
 };
 
 }  // namespace grparse::levelzero

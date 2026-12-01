@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "levelzero/device.h"
 #include "levelzero/graph_runtime.h"
 
 namespace grparse {
@@ -131,6 +132,11 @@ class LevelZeroQueryDetector final : public InferenceModel {
 };
 
 }  // namespace
+
+DeviceIdentity level_zero_identity(int gpu) {
+  const levelzero::Device& device = levelzero::Device::shared(gpu);
+  return DeviceIdentity{device.name(), device.pci_address()};
+}
 
 int level_zero_gpu(const std::string& device) {
   if (device == "GPU") return 0;

@@ -254,6 +254,30 @@ void verify_model_placements_are_reported() {
   grparse::set_ort_ep_selection(selection);
 }
 
+// A model a native runtime placed names the card the runtime reports, next
+// to the device the configuration named (#413).
+void verify_placement_line_names_the_card() {
+  grparse::reset_ort_placements();
+  grparse::OrtEpSelection selection;
+  selection.ep = grparse::OrtEp::kOpenVino;
+  selection.openvino_device = "GPU";
+  grparse::set_ort_ep_selection(selection);
+  grparse::PlacementHandle detector = grparse::record_level_zero_placement(
+      "OCR detection", {"Intel(R) Graphics [0xe223]", "0000:03:00.0"});
+  grparse::PlacementHandle unknown =
+      grparse::record_level_zero_placement("layout", {"Intel(R) Graphics [0xe223]", ""});
+  const std::string out = captured_stdout([] { grparse::report_model_placements(); });
+  require(out ==
+              "gRParse model placement: OCR detection on LevelZero (GPU: Intel(R) Graphics "
+              "[0xe223] at PCI 0000:03:00.0), 1 session\n"
+              "gRParse model placement: layout on LevelZero (GPU: Intel(R) Graphics [0xe223] at "
+              "PCI unknown), 1 session\n",
+          "the line names the configured device, the card and its PCI address: " + out);
+  grparse::reset_ort_placements();
+  selection.ep = grparse::OrtEp::kCpu;
+  grparse::set_ort_ep_selection(selection);
+}
+
 // GRPARSE_ORT_EP=auto fails startup by name (#409): it built the image
 // models on the CPU when a GPU failed to initialize. The refusal comes before
 // any model file is opened.
@@ -280,9 +304,9 @@ void verify_listening_line_names_the_runtimes() {
   selection.ep = grparse::OrtEp::kOpenVino;
   selection.openvino_device = "GPU";
   grparse::set_ort_ep_selection(selection);
-  grparse::record_level_zero_placement("OCR detection");
-  grparse::record_native_placement("layout");
-  grparse::record_level_zero_placement("OCR recognition");
+  grparse::record_level_zero_placement("OCR detection", {}).keep();
+  grparse::record_native_placement("layout", {}).keep();
+  grparse::record_level_zero_placement("OCR recognition", {}).keep();
   require(grparse::placement_runtimes() == "LevelZero, OpenVINO",
           "each runtime once, in first-built order: " + grparse::placement_runtimes());
   grparse::reset_ort_placements();
@@ -480,6 +504,7 @@ int main() {
       verify_collector_keepalive_settings,
       verify_openvino_device_setting,
       verify_model_placements_are_reported,
+      verify_placement_line_names_the_card,
       verify_auto_provider_is_refused,
       verify_listening_line_names_the_runtimes,
       verify_engine_inventory_tells_switched_off_from_not_built,

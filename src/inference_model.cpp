@@ -1,6 +1,7 @@
 #include "grparse_inference_model.h"
 
 #include <algorithm>
+#include <atomic>
 #include <numeric>
 #include <utility>
 
@@ -109,6 +110,39 @@ class OrtModel final : public InferenceModel {
   std::vector<const char*> output_pointers_;
 };
 
+// What make_inference_model and make_rapidocr_model hand out, whatever runs
+// the model (#413): the model's entry in the placement list, given back when
+// the model is destroyed (a pool discarding an engine after a device error
+// rebuilds it, and the list must not count both), and a count of the calls
+// it ran, so a receipt can require every placed model to have run.
+class PlacedModel final : public InferenceModel {
+ public:
+  PlacedModel(std::unique_ptr<InferenceModel> model, PlacementHandle placement, std::string_view what)
+      : model_(std::move(model)), placement_(std::move(placement)), runs_(model_run_counter(what)) {}
+
+  std::vector<Tensor> run(std::span<const TensorView> inputs) override {
+    std::vector<Tensor> outputs = model_->run(inputs);
+    runs_.fetch_add(1, std::memory_order_relaxed);
+    return outputs;
+  }
+  std::vector<Tensor> run_image(const uint8_t* pixels, int count, int height, int width,
+                                const float mean[3], const float norm[3],
+                                std::span<const int> valid_widths) override {
+    std::vector<Tensor> outputs = model_->run_image(pixels, count, height, width, mean, norm, valid_widths);
+    runs_.fetch_add(1, std::memory_order_relaxed);
+    return outputs;
+  }
+  void prewarm(std::span<const std::vector<TensorSpec>> input_sets) override { model_->prewarm(input_sets); }
+  const std::vector<std::string>& input_names() const override { return model_->input_names(); }
+  const std::vector<std::string>& output_names() const override { return model_->output_names(); }
+  std::string_view backend_name() const override { return model_->backend_name(); }
+
+ private:
+  std::unique_ptr<InferenceModel> model_;
+  PlacementHandle placement_;
+  std::atomic<uint64_t>& runs_;
+};
+
 }  // namespace
 
 size_t tensor_element_size(TensorElement element) {
@@ -166,14 +200,16 @@ std::unique_ptr<InferenceModel> tensorrt_model(const std::filesystem::path& onnx
                                                std::vector<ShapeProfile> profiles) {
   const OrtEpSelection selection = ort_ep_selection();
   std::unique_ptr<InferenceModel> model;
+  DeviceIdentity identity;
   try {
     model = trt::make_tensorrt_model(trt::TensorRtModelSpec{
         onnx, what, std::move(profiles), selection.cuda_device, cuda_tf32_enabled()});
+    identity = trt::device_identity(selection.cuda_device);
   } catch (const std::exception& error) {
     throw tensorrt_refusal(what, onnx, error.what());
   }
-  record_native_placement(what);  // reached only when the engine exists
-  return model;
+  // Reached only when the engine exists.
+  return std::make_unique<PlacedModel>(std::move(model), record_native_placement(what, identity), what);
 }
 }  // namespace
 #endif
@@ -189,19 +225,25 @@ std::unique_ptr<InferenceModel> make_inference_model(const ModelSpec& spec) {
   // graph runtime, in float.  A model the runtime does not lower, or a
   // kernel the driver will not build, is a refusal: nothing runs in its place.
   if (level_zero_ocr()) {
+    const int gpu = level_zero_gpu(ort_ep_selection().openvino_device);
     std::unique_ptr<InferenceModel> model;
+    DeviceIdentity identity;
     try {
-      model = make_level_zero_model(spec.path, level_zero_gpu(ort_ep_selection().openvino_device), {.split_sums = true});
+      model = make_level_zero_model(spec.path, gpu, {.split_sums = true});
+      identity = level_zero_identity(gpu);
     } catch (const std::exception& error) {
       throw ep_refusal(spec.what, spec.path, error.what());
     }
-    record_level_zero_placement(spec.what);
-    return model;
+    return std::make_unique<PlacedModel>(std::move(model),
+                                         record_level_zero_placement(spec.what, identity), spec.what);
   }
 #endif
   static Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "grparse-models");
-  return std::make_unique<OrtModel>(
-      make_session(env, spec.path, spec.what, spec.precision, spec.intra_op_threads));
+  PlacementHandle placement;
+  Ort::Session session =
+      make_session(env, spec.path, spec.what, spec.precision, spec.intra_op_threads, &placement);
+  return std::make_unique<PlacedModel>(std::make_unique<OrtModel>(std::move(session)),
+                                       std::move(placement), spec.what);
 }
 
 #ifdef GRPARSE_TABLE_LEVEL_ZERO
@@ -236,15 +278,18 @@ std::unique_ptr<InferenceModel> make_rapidocr_model(Ort::Env& env, const std::fi
   const std::string what(ocr_net_name(net));
 #ifdef GRPARSE_TABLE_LEVEL_ZERO
   if (level_zero_ocr()) {
+    const int gpu = level_zero_gpu(ort_ep_selection().openvino_device);
     std::unique_ptr<InferenceModel> model;
+    DeviceIdentity identity;
     try {
-      model = make_level_zero_model(path, level_zero_gpu(ort_ep_selection().openvino_device),
+      model = make_level_zero_model(path, gpu,
                                     {.fp16 = ocr_net_fp16(net), .reduce_rows = net == OcrNet::kRecognition});
+      identity = level_zero_identity(gpu);
     } catch (const std::exception& error) {
       throw ep_refusal(what, path, error.what());
     }
-    record_level_zero_placement(what);
-    return model;
+    return std::make_unique<PlacedModel>(std::move(model), record_level_zero_placement(what, identity),
+                                         what);
   }
 #endif
 #ifdef GRPARSE_NATIVE_TENSORRT
@@ -252,7 +297,9 @@ std::unique_ptr<InferenceModel> make_rapidocr_model(Ort::Env& env, const std::fi
     return tensorrt_model(path, what, ocr_net_shapes(net).profiles);
   }
 #endif
-  return std::make_unique<OrtModel>(make_rapidocr_session(env, path, what, num_thread));
+  PlacementHandle placement;
+  Ort::Session* session = make_rapidocr_session(env, path, what, num_thread, &placement);
+  return std::make_unique<PlacedModel>(std::make_unique<OrtModel>(session), std::move(placement), what);
 }
 
 bool tensorrt_device_present(int cuda_device, std::string* detail) {

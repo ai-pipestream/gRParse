@@ -46,7 +46,6 @@ class OcrEngine final {
   OcrEngine(const std::filesystem::path& model_directory, int gpu_index);
 
   Page extract_page(const cv::Mat& image);
-  static constexpr const char* execution_provider() { return "CUDA"; }
 
  private:
   std::unique_ptr<OcrLite> engine_;
