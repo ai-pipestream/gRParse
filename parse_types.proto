@@ -2643,15 +2643,33 @@ message EmbeddingOptions {
   // With enabled=false, all other options must be absent/default.
 }
 
+// Local embedding runtime backend.
+enum EmbeddingBackend {
+  EMBEDDING_BACKEND_UNSPECIFIED = 0;
+  EMBEDDING_BACKEND_CPU = 1;
+  EMBEDDING_BACKEND_OPENVINO = 2;
+  EMBEDDING_BACKEND_TENSORRT = 3;
+}
+
+// Local embedding pooling strategy. Only attention-mask-mean is supported.
+enum EmbeddingPooling {
+  EMBEDDING_POOLING_UNSPECIFIED = 0;
+  EMBEDDING_POOLING_ATTENTION_MASK_MEAN = 1;
+}
+
 message EmbeddingModel {
+  reserved 5;
+  reserved "pooling";
   string model_id = 1;
   // Immutable artifact revision covering weights and tokenizer.
   string revision = 2;
+  // Raw backend spelling (cpu, openvino, tensorrt); prefer `backend_enum` when set.
   string backend = 3; // cpu (ORT), openvino (native), tensorrt (native).
   uint32 dimensions = 4; // 384 for all-MiniLM-L6-v2.
-  string pooling = 5; // attention-mask-mean
   bool normalized = 6; // L2 normalization, always true for the supported model.
   uint32 max_input_tokens = 7; // 256, including CLS/SEP.
+  optional EmbeddingBackend backend_enum = 8;
+  optional EmbeddingPooling pooling_mode = 9;
 }
 
 message ChunkEmbedding {

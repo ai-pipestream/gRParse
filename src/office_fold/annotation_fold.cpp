@@ -5,6 +5,7 @@
 
 #include "grparse/office_fold/run_text.h"
 #include "grparse/office_fold/value_convert.h"
+#include "selector_types.h"
 
 namespace grparse::office_fold {
 
@@ -76,7 +77,7 @@ void AnnotationFold::on_tracked_change(const officev1::TrackedChange& change) {
   std::string kind = change.kind_name();
   std::ranges::transform(kind, kind.begin(),
                          [](unsigned char c) { return std::tolower(c); });
-  record->set_kind(kind);
+  set_change_kind(kind, record);
   record->set_author(change.author());
   if (change.has_epoch_ms()) {
     set_instant(change.epoch_ms(), record->mutable_timestamp());
@@ -94,7 +95,7 @@ void AnnotationFold::on_tracked_change(const officev1::TrackedChange& change) {
     std::string successor_kind = successor.kind_name();
     std::ranges::transform(successor_kind, successor_kind.begin(),
                            [](unsigned char c) { return std::tolower(c); });
-    out->set_kind(successor_kind);
+    set_change_kind(successor_kind, out);
     out->set_author(successor.author());
     if (successor.has_epoch_ms()) {
       set_instant(successor.epoch_ms(), out->mutable_timestamp());

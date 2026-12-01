@@ -438,7 +438,8 @@ void verify_panel_macro_is_a_group() {
     require(base.label() == docv1::DOC_ITEM_LABEL_TEXT, "a paragraph stays a paragraph");
     require(base.parent().ref() == panel.self_ref(),
             "every item of the body hangs under the panel's group");
-    require(base.admonition_kind() == "info",
+    require(base.admonition_kind() == "info" &&
+                base.admonition_kind_enum() == docv1::ADMONITION_KIND_INFO,
             "a callout's text names its kind: " + base.admonition_kind());
     require_no_custom_fields(base, "a paragraph inside a panel");
   }

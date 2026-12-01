@@ -921,6 +921,7 @@ add_library(grparse_core STATIC
   src/task_registry.cpp
   src/vlm_custom_options.cpp
   src/preset_options.cpp
+  src/selector_types.cpp
   src/table_cell_offsets.cpp
   src/track_validation.cpp
   src/iwork/cell_format.cpp
@@ -1034,6 +1035,7 @@ if(BUILD_TESTING)
     convert-options-test
     vlm-custom-options-test
     preset-enums-test
+    selector-enums-test
     slim-2155-options-test
     table-cell-offsets-test
     track-schema-112-test
