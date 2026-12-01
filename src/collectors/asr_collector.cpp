@@ -92,6 +92,7 @@ void apply_asr_pipeline_options(const parsev1::AsrPipelineOptions& in,
   if (in.has_window_seconds()) out->set_window_seconds(in.window_seconds());
   if (in.has_decoding()) *out->mutable_decoding() = in.decoding();
   if (in.has_channel_mode()) out->set_channel_mode(in.channel_mode());
+  if (in.has_keep_media()) out->set_keep_media(in.keep_media());
 }
 
 // One finding of grpc-asr's decoder, from the transcript's trailer, as a
