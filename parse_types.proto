@@ -1397,6 +1397,8 @@ message ChartExtractionPresetSpec {
   // Natural-language prompts instead of the Granite Vision tokens. Unset
   // means false.
   optional bool use_natural_language_prompts = 7;
+  // Render scale for chart crops (1.0 = 72 dpi); gt 0, unset means 2.0.
+  optional double scale = 8;
 }
 
 // The admin chart-extraction presets by id.
@@ -1453,6 +1455,8 @@ message ChartExtractionVlmEngineOptions {
   optional ChartExtractionOutputFormat output_format = 6;
   optional string output_format_raw = 7;
   optional bool use_natural_language_prompts = 8;
+  // Render scale for chart crops (1.0 = 72 dpi); gt 0, unset means 2.0.
+  optional double scale = 9;
 }
 
 // One rule a converted Document breaks, at one item.

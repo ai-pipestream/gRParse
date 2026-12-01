@@ -831,6 +831,12 @@ grpc::Status validate_custom_configs(const pipestream::parse::v1::ConvertDocumen
         !s.ok()) {
       return s;
     }
+    if (cfg.has_scale() && !(std::isfinite(cfg.scale()) && cfg.scale() > 0.0)) {
+      return option_rejected("chart_extraction_custom_config.scale",
+                             pipestream::parse::v1::OPTION_REJECTION_REASON_OUT_OF_RANGE,
+                             std::format("{}", cfg.scale()),
+                             surface + ": chart_extraction_custom_config.scale must be > 0");
+    }
     // Docling's ChartExtractionVlmEngineOptions validator: the three
     // outputs are independent, but at least one must be on. All three, and
     // the natural-language prompt switch, travel to grpc-enrich.
