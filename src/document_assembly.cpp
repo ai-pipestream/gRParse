@@ -410,7 +410,6 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
       auto* meta_classification =
           picture->mutable_meta()->mutable_classification();
       auto* classification = picture->add_annotations()->mutable_classification();
-      classification->set_kind("classification");
       classification->set_provenance("figure-classifier");
       for (const auto& figure_class : region.figure_classes) {
         auto* predicted = classification->add_predicted_classes();

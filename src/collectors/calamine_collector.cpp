@@ -28,6 +28,7 @@
 #include "collector_support.h"
 #include "grparse/office_fold/grid_cells.h"
 #include "grparse/workbook_cells.h"
+#include "selector_types.h"
 #include "google/protobuf/util/time_util.h"
 
 namespace calaminev1 = calamine::v1;
@@ -298,7 +299,7 @@ class CalamineFold {
     for (const calaminev1::DefinedName& name : metadata.defined_names()) {
       docv1::NamedRange* range = document_.add_named_ranges();
       range->set_name(name.name());
-      range->set_kind("named");
+      set_named_range_kind("named", range);
       // The definition arrives as calamine spells it (a reference string or
       // a formula); it is an expression, not a resolved rectangle.
       range->set_expression(name.definition());

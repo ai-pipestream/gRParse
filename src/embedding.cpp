@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "embeddings/failure.h"
+#include "selector_types.h"
 
 namespace grparse {
 namespace {
@@ -25,8 +26,15 @@ parsev1::EmbeddingModel model_proto(const EmbeddingModelIdentity& identity) {
   model.set_model_id(identity.model_id);
   model.set_revision(identity.revision);
   model.set_backend(identity.backend);
+  if (const auto backend_enum = parse_embedding_backend(identity.backend)) {
+    model.set_backend_enum(*backend_enum);
+  }
   model.set_dimensions(static_cast<std::uint32_t>(identity.dimensions));
-  model.set_pooling(identity.pooling);
+  if (const auto pooling = parse_embedding_pooling(identity.pooling)) {
+    model.set_pooling_mode(*pooling);
+  } else {
+    throw std::invalid_argument("unsupported embedding pooling: " + identity.pooling);
+  }
   model.set_normalized(identity.normalized);
   model.set_max_input_tokens(static_cast<std::uint32_t>(identity.max_input_tokens));
   return model;
@@ -78,10 +86,10 @@ ChunkEmbedder::ChunkEmbedder(std::shared_ptr<EmbeddingEngine> engine, EmbeddingC
   identity_ = engine_->identity();
   if (identity_.model_id != "sentence-transformers/all-MiniLM-L6-v2" ||
       identity_.revision.empty() || identity_.dimensions != 384 ||
-      identity_.max_input_tokens != 256 || identity_.pooling != "attention-mask-mean" ||
-      !identity_.normalized ||
-      (identity_.backend != "cpu" && identity_.backend != "openvino" &&
-       identity_.backend != "tensorrt")) {
+      identity_.max_input_tokens != 256 ||
+      parse_embedding_pooling(identity_.pooling) !=
+          parsev1::EMBEDDING_POOLING_ATTENTION_MASK_MEAN ||
+      !identity_.normalized || !parse_embedding_backend(identity_.backend).has_value()) {
     throw std::invalid_argument("embedding engine does not implement the supported MiniLM contract");
   }
   if ((config_.backend == EmbeddingBackend::cpu && identity_.backend != "cpu") ||

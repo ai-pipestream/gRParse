@@ -208,7 +208,9 @@ void verify_identity_and_contextualized_provenance() {
           "the response records text provenance mode");
   const auto& model = embedding.model();
   require(model.model_id() == kModelId && model.revision() == "weights-and-tokenizer-sha256" &&
-              model.backend() == "cpu" && model.pooling() == "attention-mask-mean" &&
+              model.backend() == "cpu" &&
+              model.backend_enum() == parsev1::EMBEDDING_BACKEND_CPU &&
+              model.pooling_mode() == parsev1::EMBEDDING_POOLING_ATTENTION_MASK_MEAN &&
               model.dimensions() == 384 && model.max_input_tokens() == 256 && model.normalized(),
           "the response carries immutable model provenance from the engine identity");
   require(embedding.values_size() == 384 && embedding.values(0) == 1.0F,

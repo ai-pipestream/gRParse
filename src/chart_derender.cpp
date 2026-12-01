@@ -287,7 +287,6 @@ bool fold_chart_table(const enrichv1::ItemAnnotation& annotation, const std::str
 
   docv1::PictureTabularChartData* tabular =
       target->add_annotations()->mutable_tabular_chart();
-  tabular->set_kind("tabular_chart_data");
   tabular->set_title(chart.title());
   *tabular->mutable_chart_data() = data;
 
@@ -318,7 +317,6 @@ bool fold_chart_summary(const enrichv1::ItemAnnotation& annotation, const std::s
   meta->set_text(annotation.chart_summary().text());
   if (!annotation.model().empty()) meta->set_created_by(annotation.model());
   auto* note = target->add_annotations()->mutable_description();
-  note->set_kind("description");
   note->set_text(annotation.chart_summary().text());
   if (!annotation.model().empty()) note->set_provenance(annotation.model());
   add_generation_source(annotation.model(), endpoint, target);
@@ -357,7 +355,6 @@ bool fold_picture_description(const enrichv1::ItemAnnotation& annotation,
   meta->set_text(annotation.description().text());
   if (!annotation.model().empty()) meta->set_created_by(annotation.model());
   auto* note = target->add_annotations()->mutable_description();
-  note->set_kind("description");
   note->set_text(annotation.description().text());
   add_generation_source(annotation.model(), endpoint, target);
   return true;
