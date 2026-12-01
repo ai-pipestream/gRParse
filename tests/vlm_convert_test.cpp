@@ -278,6 +278,21 @@ void verify_response_formats_cover_docling_and_reach_the_collector() {
                     "custom_unknown_format",
             "unknown response format stays in response_format_raw without coercing enum");
   }
+  {
+    require(static_cast<int>(vlmv1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN) == 15 &&
+                static_cast<int>(parsev1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN) == 15,
+            "collector and parse ResponseFormat agree on LIGHTONOCR_MARKDOWN = 15");
+    parsev1::ConvertDocumentOptions req;
+    req.mutable_vlm_pipeline_model_api()->set_response_format(
+        parsev1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN);
+    std::string bytes;
+    require(req.SerializeToString(&bytes), "LIGHTONOCR_MARKDOWN ConvertDocumentOptions serializes");
+    parsev1::ConvertDocumentOptions back;
+    require(back.ParseFromString(bytes) && back.vlm_pipeline_model_api().has_response_format() &&
+                back.vlm_pipeline_model_api().response_format() ==
+                    parsev1::RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN,
+            "RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN round-trips on ConvertDocumentOptions wire");
+  }
 
   parsev1::ConvertDocumentOptions local;
   local.mutable_vlm_pipeline_model_local()->set_repo_id("ibm-granite/granite-docling-258M");
