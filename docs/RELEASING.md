@@ -116,16 +116,18 @@ and `github` in each, and `gh` logged in.
    failures and VRAM headroom"), and `grparse_ort_ep_fallbacks_total` must
    be 0 (placement is strict: a refusal fails startup, so a non-zero count on
    a live server means a pooled session was rebuilt and refused), and every
-   `grparse_ort_sessions` series must have `actual="LevelZero"` (on a GPU
-   device every image model runs on the native graph runtime, README "Intel
-   GPUs"; `scripts/test/gpu-placement-test.sh` checks the series against
-   `tests/data/gpu_placement/openvino.prom`). Confirm the host has real VRAM headroom: a co-tenant
+   `grparse_ort_sessions` series must have `actual="LevelZero"` and the
+   card's PCI address in `pci` (on a GPU device every image model runs on
+   the native graph runtime, README "Intel GPUs";
+   `scripts/test/gpu-placement-test.sh` checks the series against
+   `tests/data/gpu_placement/openvino.prom` and that every model ran). Confirm the host has real VRAM headroom: a co-tenant
    holding the card near-full turns kernel compiles into crashes (exit 139).
    The CUDA image has the same kind of receipt on a host with an NVIDIA GPU
    (krick's RTX 4080 is the fleet's): `scripts/test/gpu-placement-cuda-test.sh
    <image> <models-dir>` must pass before a CUDA-image release is called
-   good. It proves every image model runs on native TensorRT
-   (`actual="TensorRT"` on every `grparse_ort_sessions` series), that no
+   good. It proves every image model runs on native TensorRT on GPU 0
+   (`actual="TensorRT"` and GPU 0's PCI address on every
+   `grparse_ort_sessions` series, and a run of every model on a page), that no
    ONNX Runtime CUDA session exists, that the engine cache works and is off
    by default, and that a missing GPU or an engine that does not build stops
    startup. Then run the structural scorecard against it twice.

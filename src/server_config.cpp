@@ -20,6 +20,7 @@
 #include "grparse/vlm_convert.h"
 #include "grparse_inference_model.h"
 #include "grparse_session_ep.h"
+#include "model_placement.h"
 
 namespace grparse {
 namespace {
@@ -651,15 +652,8 @@ std::string placement_runtimes() {
 
 void report_model_placements() {
   for (const grparse::OrtPlacement& placement : grparse::ort_placements()) {
-    const std::string device = placement.device.empty() ? "" : " (" + placement.device + ")";
-    const std::string pin = placement.pin_reason.empty()
-                                ? ""
-                                : std::format(", pinned to CPU under {}: {}",
-                                              grparse::ort_ep_name(placement.requested),
-                                              placement.pin_reason);
-    std::println("gRParse model placement: {} on {}{}, {} session{}{}", placement.model,
-                 grparse::ort_ep_name(placement.actual), device, placement.sessions,
-                 placement.sessions == 1 ? "" : "s", pin);
+    std::println("gRParse model placement: {} on {}", placement.model,
+                 grparse::describe_placement(placement));
   }
 }
 

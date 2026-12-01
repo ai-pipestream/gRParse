@@ -472,6 +472,7 @@ target_link_options(grparse_curl INTERFACE "LINKER:--exclude-libs,ALL")
 # engine cache's naming, the OCR profiles) and build in every flavor, and
 # cmake/TensorRt.cmake adds the ones that do under GRPARSE_NATIVE_TENSORRT.
 add_library(grparse_ort_ep STATIC src/ort_session_ep.cpp src/ocr_shape_buckets.cpp
+  src/model_placement.cpp
   src/inference_model.cpp
   src/tensorrt/engine_cache.cpp
   src/tensorrt/ocr_profiles.cpp
@@ -964,6 +965,7 @@ add_library(grparse_core STATIC
   src/stream_delta.cpp
   src/page_scheduler.cpp
   src/prometheus_metrics.cpp
+  src/placement_metrics.cpp
   src/reading_order.cpp
   src/region_geometry.cpp
   src/table_column_anchor.cpp
