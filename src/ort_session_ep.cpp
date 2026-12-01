@@ -393,6 +393,19 @@ void record_level_zero_placement(std::string_view what) {
   record_placement(what, OrtEp::kLevelZero, {});
 }
 
+void record_embedding_placement(OrtEp backend, std::string device) {
+  std::lock_guard<std::mutex> lock(placement_mutex);
+  for (OrtPlacement& existing : placements) {
+    if (existing.model == "embeddings" && existing.actual == backend && existing.device == device) {
+      ++existing.sessions;
+      return;
+    }
+  }
+  placements.push_back(OrtPlacement{.model = "embeddings", .requested = backend, .actual = backend,
+                                    .device = std::move(device), .pin_reason = {},
+                                    .sessions = 1});
+}
+
 std::vector<OrtPlacement> ort_placements() {
   std::lock_guard<std::mutex> lock(placement_mutex);
   return placements;

@@ -1,6 +1,7 @@
 #include "grparse/embedding.h"
 #include "failure.h"
 #include "tensor_backend.h"
+#include "grparse_session_ep.h"
 #include "../targets/sha256.h"
 #include "../chunking/token_counter.h"
 
@@ -88,6 +89,12 @@ class LocalEmbeddingEngine final : public EmbeddingEngine {
       default:
         throw std::invalid_argument("invalid local embedding backend");
     }
+    // Beside the image models, so the startup placement lines and
+    // grparse_ort_sessions show where the embedding model runs.
+    record_embedding_placement(config.backend == EmbeddingBackend::openvino ? OrtEp::kOpenVino
+                               : config.backend == EmbeddingBackend::tensorrt ? OrtEp::kTensorRt
+                                                                             : OrtEp::kCpu,
+                               backend_->device());
   }
 
   EmbeddingModelIdentity identity() const override { return identity_; }

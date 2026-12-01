@@ -323,13 +323,15 @@ int main() {
     // startup instead of failing the first save that names the target.
     std::println("{}", grparse::targets::describe_repository_setting());
     grparse::report_retired_settings();
+    // Built before the placement report so the embedding model is listed
+    // with the image models.
+    const auto embedding_config = grparse::read_embedding_config(process.models_dir);
+    const auto embedding_engine = grparse::make_embedding_engine(embedding_config);
     grparse::report_model_placements();
     const grparse::CallExecutor::Options executor_options = grparse::read_executor_options();
     std::println("gRParse unary executor: {} workers, queue {}", executor_options.workers,
                  executor_options.queue_capacity);
     const std::optional<grparse::RepairOptions> repair = grparse::configure_repair();
-    const auto embedding_config = grparse::read_embedding_config(process.models_dir);
-    const auto embedding_engine = grparse::make_embedding_engine(embedding_config);
     const auto inflight =
         std::make_shared<grparse::InflightBytes>(grparse::read_inflight_byte_budget());
     std::println("gRParse in-flight document bytes: at most {} MiB (GRPARSE_MAX_INFLIGHT_BYTES)",
