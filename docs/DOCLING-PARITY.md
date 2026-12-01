@@ -192,3 +192,7 @@ Serve/sister tickets: #501 (serve sync + slim 2.155.0 + callback admission), #50
 - Experimental layout-crop VLM pipeline and `Cluster.code_language`: not a `ProcessingPipeline` member (`legacy`, `standard`, `native`, `vlm`, `asr`); gRParse does not host it.
 - `DocumentLimits` zip limits (`max_zip_member_size`, `max_zip_expanded_size`, `max_zip_member_count`, slim 2.154.0): gRParse does not expand a generic ZIP into documents.
 - Serve 1.40.0 idle model unload (`idle_unload_seconds`), callback enable and per-request callback cap, memory API key / memory RPC: serve process and orchestrator settings; gRParse has no local model cache (`ClearConverters` stays the explicit gRPC action on serve), no `CallbackSpec` and no memory RPC.
+
+### Recorded gaps (no convert-request field)
+
+- `ScriptPositionOptions.enabled` (default `false`, docling #4815, v2.148.0) and `PdfPipelineOptions.use_embedded_picture_images` (default `false`, docling #5143, v2.149.0): PDF pipeline options rather than `ConvertDocumentsOptions` fields; gRParse has no PDF pipeline options message today, so no field is added to `ConvertDocumentOptions`. When a PDF pipeline options message is introduced, reserve `ScriptPositionOptions.enabled = 1` and a typed bool `use_embedded_picture_images` with no `*_raw` companions (#322).
