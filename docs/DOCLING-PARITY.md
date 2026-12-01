@@ -206,3 +206,10 @@ Serve/sister tickets: #501 (serve sync + slim 2.155.0 + callback admission), #50
 - `XBRLBackendOptions.source_uri` (docling #4689, v2.150.0): backend-specific option rather than a `ConvertDocumentsOptions` field; gRParse has no XBRL collector, so no collector or convert-request field is added (#323).
 - Slide media conversion (`ConvertPipelineOptions.do_media_conversion`, `keep_media`, `media_asr_options` default `WHISPER_TINY`, docling #4752): typed skip, gRParse does not run slide media ASR conversion; no unused request fields added (#392).
 - `EmailBackendOptions.parse_calendar_invitations` (default `true`, docling #5357): documented follow-up; `ParseEmailOptions` is not introduced for this single unimplemented field while `InputFormat.CALENDAR` remains `NOT_IMPLEMENTED` (#392).
+
+## docling-core v2.109.0 / docling-serve v1.41.0 (2026-12-01)
+
+| Upstream change | gRParse / sisters | Notes |
+|---|---|---|
+| `docling` #5693 / `docling-serve` #802 (`v1.41.0`): default VLM preset changed from `granite_docling` to `granite_docling_v2_500m` (`ibm-granite/granite-docling-v2-500m`, DocLang) | `apply_vlm_convert_options`, `grpc-vlm-convert` `7e8346d`, vendored `collectors/vlm_convert.proto` | Unset VLM selection and `vlm_pipeline_preset = "default"` (when typed `vlm_pipeline_preset_enum` is unset) default to `VLM_PRESET_GRANITE_DOCLING_V2_500M` (`ibm-granite/granite-docling-v2-500m`, `RESPONSE_FORMAT_DOCLANG`, `<doclang>`). Explicit `vlm_pipeline_model`, `_local`, `_api`, `_custom_config`, or named preset still takes precedence. In `grpc-vlm-convert`, `VLM_PRESET_UNSPECIFIED` defaults to `VLM_PRESET_GRANITE_DOCLING_V2_500M` and applies Granite-Docling v2 generation settings (`temperature: 0.0`, `skip_special_tokens: false`, `include_stop_str_in_output: true`, `max_tokens: 8192`). |
+| `docling-core` #1092 (`v2.109.0`): keep empty `<heading>` elements with provenance when deserializing DocLang | `grpc-vlm-convert` `doclang.cpp` (`heading`) | Empty and whitespace-only `<heading>` elements with head tags (`<location>`, `<layer>`) now emit empty `title` / `section_header` items with their provenance instead of being dropped. |
