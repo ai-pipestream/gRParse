@@ -25,15 +25,15 @@
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
-#include <google/protobuf/util/json_util.h>
+#include <google/protobuf/unknown_field_set.h>
 
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_types.pb.h"
-#include "google/rpc/status.pb.h"
 #include "storage/connectors.h"
 #include "grparse/ocr_preset_policy.h"
 
 #include "grparse/base64.h"
 #include "grparse/chart_derender.h"
+#include "grparse/code_formula_crops.h"
 #include "grparse/confidence.h"
 #include "grparse/content_sniff.h"
 #include "grparse/data_totals.h"
@@ -43,14 +43,19 @@
 #include "grparse/document_passwords.h"
 #include "grparse/heading_hierarchy.h"
 #include "grparse/input_format.h"
+#include "grparse/lighton_ocr.h"
 #include "grparse/page_previews.h"
 #include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
 #include "grparse/schema_version.h"
 #include "grparse/service_version.h"
 #include "grparse/vlm_convert.h"
+#include "heading_numbering_lexicon.h"
+#include "model_pass_report.h"
 #include "parse_support.h"
+#include "preset_options.h"
 #include "structure_validation.h"
+#include "vlm_custom_options.h"
 #include "targets/sha256.h"
 
 namespace fs = std::filesystem;
@@ -71,16 +76,6 @@ void stamp_origin_mimetype(const std::string& declared_content_type,
     data_counters().mimetypes_sniffed.fetch_add(1, std::memory_order_relaxed);
     data_log("origin " + filename.string() + " mimetype " + resolved.mimetype +
              " from the bytes");
-  }
-}
-
-const char* pdf_class_name(PdfClass pdf_class) {
-  switch (pdf_class) {
-    case PdfClass::kTextBased: return "text-based";
-    case PdfClass::kScanned: return "scanned";
-    case PdfClass::kImageBased: return "image-based";
-    case PdfClass::kMixed: return "mixed";
-    default: return "unknown";
   }
 }
 
@@ -153,9 +148,7 @@ bool implemented_option(std::string_view name) {
       "to_formats",
       "collectors",
       "ebcdic_layout",
-      "ebcdic_layout_json",
       "lol_html_options",
-      "lol_html_options_json",
       "do_ocr",
       "force_ocr",
       "render_scale",
@@ -163,9 +156,11 @@ bool implemented_option(std::string_view name) {
       "include_page_images",
       "md_page_break_placeholder",
       "md_compact_tables",
+      "formatting_fallback_mode",
       "do_pdf_heading_hierarchy",
       "pdf_heading_hierarchy_options",
       "chunking_preset",
+      "chunking_preset_enum",
       "hierarchical_chunking",
       "hybrid_chunking",
       "document_timeout",
@@ -185,11 +180,13 @@ bool implemented_option(std::string_view name) {
       "do_picture_description",
       "picture_description_area_threshold",
       "picture_description_preset",
+      "picture_description_preset_enum",
       "picture_description_local",
       "picture_description_api",
       "do_code_enrichment",
       "do_formula_enrichment",
       "code_formula_preset",
+      "code_formula_preset_enum",
       // Accepted for Docling clients that always populate them. PROCESSING_PIPELINE_VLM
       // dials grpc-vlm-convert when GRPARSE_VLM_CONVERT_TARGET is set. The
       // presets and maps no leg reads pass only at their Docling defaults
@@ -198,15 +195,21 @@ bool implemented_option(std::string_view name) {
       "vlm_pipeline_model_local",
       "vlm_pipeline_model_api",
       "vlm_pipeline_preset",
+      "vlm_pipeline_preset_enum",
       "ocr_preset",
+      "ocr_preset_enum",
       "table_structure_preset",
+      "table_structure_preset_enum",
       "layout_preset",
+      "layout_preset_enum",
       "picture_classification_preset",
+      "picture_classification_preset_enum",
       "vlm_pipeline_custom_config",
       "picture_description_custom_config",
       "code_formula_custom_config",
       "caption_placement",
       "chart_extraction_preset",
+      "chart_extraction_preset_enum",
       "chart_extraction_custom_config",
       "table_structure_custom_config",
       "layout_custom_config",
@@ -218,6 +221,16 @@ bool implemented_option(std::string_view name) {
       "structure_repairs",
       "structure_table_cell_limits",
       "extract_form_fields",
+      "ocr_options",
+      "ocr_auto",
+      "easyocr",
+      "tesseract",
+      "tesseract_cli",
+      "rapidocr",
+      "ocrmac",
+      "nemotron_ocr",
+      "kserve_v2_ocr",
+      "asr_options",
   };
   return std::ranges::find(kImplemented, name) != std::end(kImplemented);
 }
@@ -267,7 +280,8 @@ grpc::Status validate_ocr_engine(const pipestream::parse::v1::ConvertDocumentOpt
 
 // One RapidTable model is installed; FAST and ACCURATE both use it. The
 // field is accepted so Docling clients that always set table_mode are not
-// turned away for a distinction this binary does not host.
+// turned away for a distinction this binary does not host, and the response
+// says the value selected nothing (option_notices).
 grpc::Status validate_table_mode(const pipestream::parse::v1::ConvertDocumentOptions& options,
                                  const std::string& surface) {
   if (!options.has_table_mode()) return grpc::Status::OK;
@@ -281,7 +295,8 @@ grpc::Status validate_table_mode(const pipestream::parse::v1::ConvertDocumentOpt
 // PDFs are read here by the PdfBackendService GRPARSE_PDF_BACKEND names, not
 // by Docling's Python backends. Named PdfBackend values are accepted so
 // clients that always set the field are not turned away; the deployment's
-// configured backend reads the document either way.
+// configured backend reads the document either way, and the response says
+// so (option_notices).
 grpc::Status validate_pdf_backend(const pipestream::parse::v1::ConvertDocumentOptions& options,
                                   const std::string& surface) {
   if (!options.has_pdf_backend()) return grpc::Status::OK;
@@ -444,7 +459,8 @@ std::expected<std::vector<ai::pipestream::enrich::v1::VlmHeader>, grpc::Status> 
 // api's prompt, params and headers in the enrich service's typed form).
 // Local and API are mutually exclusive. The local engine's prompt and
 // generation_config are accepted for Docling clients (ScalarValue maps) even
-// though the enrich dial does not forward them.
+// though the enrich dial does not forward them; the response names both as
+// not forwarded (option_notices).
 grpc::Status validate_picture_description_engines(
     const pipestream::parse::v1::ConvertDocumentOptions& options, const std::string& surface) {
   if (options.has_picture_description_local() && options.has_picture_description_api()) {
@@ -549,9 +565,7 @@ grpc::Status validate_response_format(const Message& message, const std::string&
     return option_rejected(typed ? path + ".response_format" : path + ".response_format_raw",
                            parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED, name,
                            surface + ": " + path + " response format '" + name +
-                               "' is not one the VLM convert collector maps (it maps every "
-                               "docling format except mineru2, whose two-pass protocol "
-                               "it does not drive)");
+                               "' is not one the VLM convert collector maps");
   }
   return grpc::Status::OK;
 }
@@ -572,14 +586,20 @@ grpc::Status validate_vlm_selection(const pipestream::parse::v1::ConvertDocument
   if (options.has_vlm_pipeline_model_api()) {
     ++engines;
   }
-  if (options.has_vlm_pipeline_preset() && !options.vlm_pipeline_preset().empty()) {
+  // The typed preset (field 77) and its raw id (field 30) are one
+  // selection; validate_vlm_pipeline_preset makes them agree.
+  if ((options.has_vlm_pipeline_preset() && !options.vlm_pipeline_preset().empty()) ||
+      options.has_vlm_pipeline_preset_enum()) {
     ++engines;
   }
   if (engines > 1) {
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         surface + ": vlm_pipeline_model, vlm_pipeline_model_local, "
                                   "vlm_pipeline_model_api, and vlm_pipeline_preset "
-                                  "are mutually exclusive");
+                                  "(or vlm_pipeline_preset_enum) are mutually exclusive");
+  }
+  if (auto s = grparse::validate_vlm_pipeline_preset(options, surface); !s.ok()) {
+    return s;
   }
   if (options.has_vlm_pipeline_model() &&
       !pipestream::parse::v1::VlmModelType_IsValid(options.vlm_pipeline_model())) {
@@ -674,6 +694,11 @@ grpc::Status validate_custom_configs(const pipestream::parse::v1::ConvertDocumen
                           surface + ": " + std::string(name) +
                               ".model_spec requires name and default_repo_id");
     }
+    if (const auto dtype = validate_engine_overrides(spec, std::string(name) + ".model_spec",
+                                                    surface);
+        !dtype.ok()) {
+      return dtype;
+    }
     // Only the VLM pipeline's spec format reaches a collector that reads
     // it; the enrich legs' specs are checked for a known, agreeing value.
     return validate_response_format(spec, std::string(name) + ".model_spec", surface,
@@ -688,6 +713,52 @@ grpc::Status validate_custom_configs(const pipestream::parse::v1::ConvertDocumen
     }
     if (auto s = require_model_spec(cfg.model_spec(), "vlm_pipeline_custom_config"); !s.ok()) {
       return s;
+    }
+    // The convert peer has no equivalent for these generation, engine,
+    // batching, or text-merging controls. Presence matters, including an
+    // explicitly supplied zero, false, or empty optional string.
+    const auto require_supported_fields = [&](const google::protobuf::Message& message,
+                                              const std::string& path,
+                                              std::initializer_list<std::string_view> supported) {
+      std::vector<const google::protobuf::FieldDescriptor*> fields;
+      message.GetReflection()->ListFields(message, &fields);
+      for (const auto* field : fields) {
+        if (std::find(supported.begin(), supported.end(), field->name()) == supported.end()) {
+          return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                              surface + ": " + path + "." + std::string(field->name()) +
+                                  " is not implemented by the VLM convert path");
+        }
+      }
+      return grpc::Status::OK;
+    };
+    if (cfg.has_nemotron_parse()) {
+      const std::string path = "vlm_pipeline_custom_config.nemotron_parse";
+      if (auto s = validate_nemotron_parse(cfg.nemotron_parse(), path, surface); !s.ok()) {
+        return s;
+      }
+    }
+    if (cfg.has_doclang()) {
+      if (auto s = validate_doclang(cfg.doclang(), "vlm_pipeline_custom_config.doclang",
+                                    named_response_format(cfg.model_spec()), surface);
+          !s.ok()) {
+        return s;
+      }
+    }
+    if (auto s = require_supported_fields(cfg, "vlm_pipeline_custom_config",
+                                         {"engine_options", "model_spec", "scale",
+                                          "nemotron_parse", "doclang"}); !s.ok()) {
+      return s;
+    }
+    if (auto s = require_supported_fields(cfg.model_spec(), "vlm_pipeline_custom_config.model_spec",
+                                         {"name", "default_repo_id", "prompt", "response_format",
+                                          "response_format_raw", "trust_remote_code"}); !s.ok()) {
+      return s;
+    }
+    if (cfg.model_spec().trust_remote_code()) {
+      return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                          surface + ": vlm_pipeline_custom_config.model_spec.trust_remote_code"
+                                    " = true is not implemented; no gRParse leg runs"
+                                    " model-repository code");
     }
   }
   if (options.has_picture_description_custom_config()) {
@@ -742,14 +813,16 @@ grpc::Status validate_custom_configs(const pipestream::parse::v1::ConvertDocumen
   (void)options.table_structure_custom_config();
   (void)options.layout_custom_config();
 
-  const bool has_chart_preset = options.has_chart_extraction_preset();
+  const bool has_chart_preset =
+      options.has_chart_extraction_preset() || options.has_chart_extraction_preset_enum();
   const bool has_chart_config = options.has_chart_extraction_custom_config();
   if (has_chart_preset && has_chart_config) {
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         surface + ": chart_extraction_preset and "
                                   "chart_extraction_custom_config are mutually exclusive");
   }
-  if (has_chart_preset && options.chart_extraction_preset().empty()) {
+  if (options.has_chart_extraction_preset() && options.chart_extraction_preset().empty() &&
+      !options.has_chart_extraction_preset_enum()) {
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         surface + ": chart_extraction_preset is empty");
   }
@@ -768,6 +841,12 @@ grpc::Status validate_custom_configs(const pipestream::parse::v1::ConvertDocumen
     if (auto s = require_model_spec(cfg.model_spec(), "chart_extraction_custom_config");
         !s.ok()) {
       return s;
+    }
+    if (cfg.has_scale() && !(std::isfinite(cfg.scale()) && cfg.scale() > 0.0)) {
+      return option_rejected("chart_extraction_custom_config.scale",
+                             pipestream::parse::v1::OPTION_REJECTION_REASON_OUT_OF_RANGE,
+                             std::format("{}", cfg.scale()),
+                             surface + ": chart_extraction_custom_config.scale must be > 0");
     }
     // Docling's ChartExtractionVlmEngineOptions validator: the three
     // outputs are independent, but at least one must be on. All three, and
@@ -876,46 +955,35 @@ grpc::Status validate_heading_options(
                            surface + ": pdf_heading_hierarchy_options.bookmark_match_threshold "
                                      "must be in [0, 1]");
   }
+  if (auto kw_status = validate_heading_numbering_keywords(heading, surface); !kw_status.ok()) {
+    return kw_status;
+  }
+  const bool has_custom_families = std::ranges::any_of(
+      heading.numbering_keywords(),
+      [&heading](const auto& entry) {
+        return is_declared_custom_heading_family(heading, entry.family());
+      });
+  if (has_custom_families && !heading.numbering_schemes_raw().empty()) {
+    return resolve_custom_heading_scheme_names(heading, surface, nullptr);
+  }
   const auto schemes = resolve_numbering_schemes(options, surface);
   if (!schemes.has_value()) return schemes.error();
   return grpc::Status::OK;
 }
 
-// The per-collector rules in each collector's typed form. The typed fields
-// are the contract; the deprecated JSON fields still work alone (the ebcdic
-// layout JSON is the collector's own layout_json input, forwarded as is;
-// the lol-html JSON is read here into the typed message), and a request
-// that sets both forms of one is refused rather than guessed at.
+// The per-collector rules in each collector's typed form, forwarded as is.
+// The typed fields are the only form: the JSON spellings that once sat at
+// tags 45 and 46 are retired and refused up front (retired_option_status).
 grpc::Status resolve_collector_rules(const pipestream::parse::v1::ConvertDocumentOptions& options,
-                                     const std::string& surface, CollectorRules* rules) {
-  if (options.has_ebcdic_layout() && options.has_ebcdic_layout_json()) {
-    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                        surface + ": ebcdic_layout and the deprecated ebcdic_layout_json are "
-                                  "mutually exclusive");
-  }
-  if (options.has_lol_html_options() && options.has_lol_html_options_json()) {
-    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                        surface + ": lol_html_options and the deprecated lol_html_options_json "
-                                  "are mutually exclusive");
-  }
+                                     const std::string& /*surface*/, CollectorRules* rules) {
   if (options.has_ebcdic_layout()) {
     *rules->ebcdic.mutable_layout() = options.ebcdic_layout();
-  } else if (!options.ebcdic_layout_json().empty()) {
-    rules->ebcdic.set_layout_json(options.ebcdic_layout_json());
   }
   if (options.has_lol_html_options()) {
     rules->lol_html = options.lol_html_options();
-  } else if (!options.lol_html_options_json().empty()) {
-    lolhtml::v1::ExtractOptions parsed;
-    const auto status =
-        google::protobuf::util::JsonStringToMessage(options.lol_html_options_json(), &parsed);
-    if (!status.ok()) {
-      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                          surface + ": lol_html_options_json does not parse as "
-                                    "lolhtml.v1.ExtractOptions: " +
-                              std::string(status.message()));
-    }
-    rules->lol_html = std::move(parsed);
+  }
+  if (options.has_asr_options()) {
+    rules->asr_options = options.asr_options();
   }
   return grpc::Status::OK;
 }
@@ -952,26 +1020,32 @@ grpc::Status validate_unread_options(const pipestream::parse::v1::ConvertDocumen
   if (options.has_abort_on_error() && options.abort_on_error() && !vlm_pipeline) {
     return rejected("abort_on_error");
   }
-  const auto default_preset = [](bool has, const std::string& value) {
-    return !has || value.empty() || value == "default";
+  const auto default_preset = [](const std::string& value) {
+    return value.empty() || value == "default";
   };
   // ocr_preset resolves through the OCR preset policy (ocr_preset_policy.h)
   // once the server's settings are at hand, in parse_source.
-  if (!default_preset(options.has_table_structure_preset(), options.table_structure_preset())) {
-    return rejected("table_structure_preset");
+  if (const std::string table_preset = resolved_table_structure_preset(options);
+      !default_preset(table_preset)) {
+    return rejected(options.has_table_structure_preset_enum() ? "table_structure_preset_enum"
+                                                              : "table_structure_preset");
   }
-  if (!default_preset(options.has_layout_preset(), options.layout_preset())) {
-    return rejected("layout_preset");
+  if (const std::string layout_preset = resolved_layout_preset(options);
+      !default_preset(layout_preset)) {
+    return rejected(options.has_layout_preset_enum() ? "layout_preset_enum" : "layout_preset");
   }
-  if (!default_preset(options.has_picture_classification_preset(),
-                      options.picture_classification_preset())) {
-    return rejected("picture_classification_preset");
+  if (const std::string picture_preset = resolved_picture_classification_preset(options);
+      !default_preset(picture_preset)) {
+    return rejected(options.has_picture_classification_preset_enum()
+                        ? "picture_classification_preset_enum"
+                        : "picture_classification_preset");
   }
   // There is no chunking preset catalog: the only preset this server can
   // honour is the hierarchical defaults it falls back to.
-  if (!default_preset(options.has_chunking_preset(), options.chunking_preset()) &&
-      options.chunking_preset() != "hierarchical") {
-    return rejected("chunking_preset");
+  if (const std::string chunk_preset = resolved_chunking_preset(options);
+      !default_preset(chunk_preset) && chunk_preset != "hierarchical") {
+    return rejected(options.has_chunking_preset_enum() ? "chunking_preset_enum"
+                                                       : "chunking_preset");
   }
   if (!options.table_structure_custom_config().empty()) {
     return rejected("table_structure_custom_config");
@@ -999,6 +1073,17 @@ grpc::Status validate_unread_options(const pipestream::parse::v1::ConvertDocumen
     }
     return rejected("ocr_custom_config." + key);
   }
+  // The figure classifier has no settings either. threshold is the one key
+  // of its map that anything reads (option_notices says which stage); any
+  // other key is turned down the same way.
+  std::vector<std::string> classification_keys;
+  for (const auto& entry : options.picture_classification_custom_config()) {
+    if (entry.first != "threshold") classification_keys.push_back(entry.first);
+  }
+  if (!classification_keys.empty()) {
+    return rejected("picture_classification_custom_config." +
+                    *std::ranges::min_element(classification_keys));
+  }
   return grpc::Status::OK;
 }
 
@@ -1006,24 +1091,6 @@ grpc::Status validate_unread_options(const pipestream::parse::v1::ConvertDocumen
 
 bool s3_source_verify_ssl(const pipestream::parse::v1::S3Source& source) {
   return !source.has_verify_ssl() || source.verify_ssl();
-}
-
-grpc::Status option_rejected(const std::string& option_path,
-                             pipestream::parse::v1::OptionRejectionReason reason,
-                             const std::string& rejected_value_raw, const std::string& message) {
-  pipestream::parse::v1::OptionRejection rejection;
-  rejection.set_option_path(option_path);
-  rejection.set_reason(reason);
-  rejection.set_rejected_value_raw(rejected_value_raw);
-  google::rpc::Status status;
-  status.set_code(static_cast<int>(grpc::StatusCode::INVALID_ARGUMENT));
-  status.set_message(message);
-  if (!status.add_details()->PackFrom(rejection)) {
-    // Packing a generated message cannot fail; if it ever does the people
-    // message still stands, without the typed detail.
-    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, message);
-  }
-  return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, message, status.SerializeAsString());
 }
 
 std::expected<std::vector<pipestream::parse::v1::HeadingNumberingScheme>, grpc::Status>
@@ -1083,20 +1150,23 @@ resolve_numbering_schemes(const pipestream::parse::v1::ConvertDocumentOptions& o
 std::expected<pipestream::parse::v1::CodeFormulaPresetId, grpc::Status>
 resolve_code_formula_preset(const pipestream::parse::v1::ConvertDocumentOptions& options,
                             const std::string& surface) {
+  if (const grpc::Status preset_status = validate_code_formula_preset(options, surface);
+      !preset_status.ok()) {
+    return std::unexpected(preset_status);
+  }
   // Docling's default code/formula preset is "codeformulav2"; the unset,
   // empty and "default" spellings all mean it.
-  if (!options.has_code_formula_preset() || options.code_formula_preset().empty() ||
-      options.code_formula_preset() == "default" ||
-      options.code_formula_preset() == "codeformulav2") {
+  const std::string resolved = resolved_code_formula_preset(options);
+  if (resolved.empty() || resolved == "default" || resolved == "codeformulav2") {
     return pipestream::parse::v1::CODE_FORMULA_PRESET_ID_CODEFORMULAV2;
   }
-  if (options.code_formula_preset() == "granite_docling") {
+  if (resolved == "granite_docling") {
     return pipestream::parse::v1::CODE_FORMULA_PRESET_ID_GRANITE_DOCLING;
   }
   return std::unexpected(option_rejected(
       "code_formula_preset", pipestream::parse::v1::OPTION_REJECTION_REASON_UNKNOWN_VALUE,
-      options.code_formula_preset(),
-      surface + ": code_formula_preset '" + options.code_formula_preset() +
+      resolved,
+      surface + ": code_formula_preset '" + resolved +
           "' is not a Docling code/formula preset (codeformulav2, granite_docling)"));
 }
 
@@ -1111,6 +1181,51 @@ ai::pipestream::enrich::v1::CodeFormulaPreset enrich_code_formula_preset(
   }
 }
 
+HeadingOptions heading_options_from(const pipestream::parse::v1::ConvertDocumentOptions& options) {
+  HeadingOptions heading;
+  if (options.has_do_pdf_heading_hierarchy()) heading.enabled = options.do_pdf_heading_hierarchy();
+  if (!options.has_pdf_heading_hierarchy_options()) return heading;
+  const auto& requested = options.pdf_heading_hierarchy_options();
+  if (requested.has_enabled()) heading.enabled = requested.enabled();
+  if (requested.has_use_numbering()) heading.use_numbering = requested.use_numbering();
+  if (requested.has_use_style()) heading.use_style = requested.use_style();
+  if (requested.has_max_level()) heading.max_level = requested.max_level();
+  if (requested.has_style_size_tolerance()) {
+    heading.style_size_tolerance = requested.style_size_tolerance();
+  }
+  if (requested.has_use_bookmarks()) heading.use_bookmarks = requested.use_bookmarks();
+  if (requested.has_bookmark_match_threshold()) {
+    heading.bookmark_match_threshold = requested.bookmark_match_threshold();
+  }
+  if (requested.has_use_font_style()) heading.use_font_style = requested.use_font_style();
+  for (const auto& entry : requested.numbering_keywords()) {
+    std::string_view fam = entry.family();
+    while (!fam.empty() && std::isspace(static_cast<unsigned char>(fam.front()))) {
+      fam.remove_prefix(1);
+    }
+    while (!fam.empty() && std::isspace(static_cast<unsigned char>(fam.back()))) {
+      fam.remove_suffix(1);
+    }
+    auto& words = heading.numbering_keywords[std::string(fam)];
+    for (const std::string& w : entry.words()) words.push_back(w);
+  }
+  for (const std::string& w : requested.numbering_number_words()) {
+    heading.numbering_number_words.push_back(w);
+  }
+  const bool has_custom_families = std::ranges::any_of(
+      requested.numbering_keywords(),
+      [&requested](const auto& entry) {
+        return is_declared_custom_heading_family(requested, entry.family());
+      });
+  std::vector<std::string> custom_names;
+  if (has_custom_families &&
+      resolve_custom_heading_scheme_names(requested, "heading", &custom_names).ok()) {
+    heading.numbering_scheme_names = std::move(custom_names);
+  } else if (auto schemes = resolve_numbering_schemes(options, "heading"); schemes.has_value()) {
+    heading.numbering_schemes = std::move(*schemes);
+  }
+  return heading;
+}
 
 namespace {
 
@@ -1118,6 +1233,39 @@ namespace {
 // characters, rounded up).
 uint64_t decoded_file_bytes(const pipestream::parse::v1::FileSource& file) {
   return file.base64_string().size() / 4 * 3 + 3;
+}
+
+// The ConvertDocumentOptions tags that were retired in favour of a typed
+// twin, with the field to send instead. The schema reserves them, so a
+// request that still carries one parses with the tag in the unknown-field
+// set; it is refused by name rather than silently dropped, since dropping
+// the rules would run the collector without them.
+struct RetiredOption {
+  int tag;
+  std::string_view name;
+  std::string_view replacement;
+};
+constexpr RetiredOption kRetiredOptions[] = {
+    {45, "ebcdic_layout_json", "ebcdic_layout"},
+    {46, "lol_html_options_json", "lol_html_options"},
+};
+
+grpc::Status retired_option_status(const pipestream::parse::v1::ConvertDocumentOptions& options,
+                                   const std::string& surface) {
+  const google::protobuf::UnknownFieldSet& unknown =
+      options.GetReflection()->GetUnknownFields(options);
+  for (int index = 0; index < unknown.field_count(); ++index) {
+    const int tag = unknown.field(index).number();
+    for (const RetiredOption& retired : kRetiredOptions) {
+      if (retired.tag != tag) continue;
+      return option_rejected(
+          std::string(retired.name), pipestream::parse::v1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED,
+          "",
+          std::format("{}: option '{}' (tag {}) is retired; send the typed {} instead", surface,
+                      retired.name, retired.tag, retired.replacement));
+    }
+  }
+  return grpc::Status::OK;
 }
 
 }  // namespace
@@ -1133,8 +1281,67 @@ uint64_t decoded_source_bytes(
 
 // `surface` names the RPC in the rejections so a caller learns which of the
 // conversion surfaces turned its request down.
+google::protobuf::RepeatedPtrField<pipestream::parse::v1::OptionNotice> option_notices(
+    const pipestream::parse::v1::ConvertDocumentOptions& options, const OcrPreset& ocr_preset) {
+  namespace parsev1 = pipestream::parse::v1;
+  google::protobuf::RepeatedPtrField<parsev1::OptionNotice> notices;
+  const auto notice = [&notices](std::string path, parsev1::OptionNoticeReason reason,
+                                 std::string message) {
+    parsev1::OptionNotice* one = notices.Add();
+    one->set_option_path(std::move(path));
+    one->set_reason(reason);
+    one->set_message(std::move(message));
+  };
+  // In the order of the fields in ConvertDocumentOptions, which is the order
+  // the response promises.
+  if (options.has_pdf_backend() && options.pdf_backend() != parsev1::PDF_BACKEND_UNSPECIFIED) {
+    notice("pdf_backend", parsev1::OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION,
+           "pdf_backend selects nothing: the PDF backend this deployment configures "
+           "(GRPARSE_PDF_BACKEND) reads every PDF");
+  }
+  if (options.has_table_mode() &&
+      options.table_mode() != parsev1::TABLE_FORMER_MODE_UNSPECIFIED) {
+    notice("table_mode", parsev1::OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION,
+           "table_mode selects nothing: one table-structure model serves ACCURATE and FAST");
+  }
+  if (options.has_picture_description_local()) {
+    const auto& local = options.picture_description_local();
+    if (local.has_prompt() && !local.prompt().empty()) {
+      notice("picture_description_local.prompt",
+             parsev1::OPTION_NOTICE_REASON_IGNORED_NOT_FORWARDED,
+             "picture_description_local.prompt is accepted and not forwarded: the enrich "
+             "service that describes pictures is not sent it");
+    }
+    if (!local.generation_config().empty()) {
+      notice("picture_description_local.generation_config",
+             parsev1::OPTION_NOTICE_REASON_IGNORED_NOT_FORWARDED,
+             "picture_description_local.generation_config is accepted and not forwarded: the "
+             "enrich service that describes pictures is not sent it");
+    }
+  }
+  if ((options.has_ocr_preset_enum() ||
+       (options.has_ocr_preset() && !options.ocr_preset().empty())) &&
+      !ocr_preset.lang.empty()) {
+    notice(options.has_ocr_preset_enum() ? "ocr_preset_enum" : "ocr_preset",
+           parsev1::OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION,
+           "ocr_preset '" + ocr_preset.id +
+               "' names languages, which select nothing: the installed OCR models read "
+               "Chinese and English whatever a preset lists");
+  }
+  if (options.picture_classification_custom_config().contains("threshold")) {
+    notice("picture_classification_custom_config.threshold",
+           parsev1::OPTION_NOTICE_REASON_READ_BY_ANOTHER_STAGE,
+           "picture_classification_custom_config.threshold does not reach the figure "
+           "classifier: it is read only as the picture-description confidence gate, and only "
+           "when no picture_description option sets one");
+  }
+  return notices;
+}
+
 grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOptions& options,
                               const std::string& surface) {
+  const grpc::Status retired_status = retired_option_status(options, surface);
+  if (!retired_status.ok()) return retired_status;
   std::vector<const google::protobuf::FieldDescriptor*> populated;
   options.GetReflection()->ListFields(options, &populated);
   for (const auto* field : populated) {
@@ -1149,6 +1356,16 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
       validate_ocr_tuning(options.has_do_ocr(), options.do_ocr(), options.force_ocr(),
                           options.has_render_scale(), options.render_scale());
   if (!tuning_status.ok()) return tuning_status;
+  std::optional<bool> replace_broken;
+  const grpc::Status replace_status =
+      resolve_replace_broken_text_layer(options, &replace_broken);
+  if (!replace_status.ok()) return replace_status;
+  std::optional<bool> detect_orientation;
+  const grpc::Status orientation_status =
+      resolve_rapidocr_detect_orientation(options, &detect_orientation);
+  if (!orientation_status.ok()) return orientation_status;
+  const grpc::Status preset_enums_status = validate_convert_preset_enums(options, surface);
+  if (!preset_enums_status.ok()) return preset_enums_status;
   const grpc::Status unread_status = validate_unread_options(options, surface);
   if (!unread_status.ok()) return unread_status;
   CollectorRules rules;
@@ -1169,6 +1386,15 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
   if (!vlm_selection_status.ok()) return vlm_selection_status;
   const grpc::Status custom_config_status = validate_custom_configs(options, surface);
   if (!custom_config_status.ok()) return custom_config_status;
+  if (options.has_formatting_fallback_mode() &&
+      !pipestream::parse::v1::FormattingFallbackMode_IsValid(
+          options.formatting_fallback_mode())) {
+    return option_rejected(
+        "formatting_fallback_mode",
+        pipestream::parse::v1::OPTION_REJECTION_REASON_UNKNOWN_VALUE,
+        std::to_string(static_cast<int>(options.formatting_fallback_mode())),
+        surface + ": formatting_fallback_mode is not a known value");
+  }
   const grpc::Status heading_status = validate_heading_options(options, surface);
   if (!heading_status.ok()) return heading_status;
   if (auto preset = resolve_code_formula_preset(options, surface); !preset.has_value()) {
@@ -1196,8 +1422,7 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
                         surface + ": COLLECTOR_VLM must be the only collector "
                                   "(it maps to PROCESSING_PIPELINE_VLM)");
   }
-  const bool has_chunking_preset =
-      options.has_chunking_preset() && !options.chunking_preset().empty();
+  const bool has_chunking_preset = has_chunking_preset_selection(options);
   const bool has_chunking_options = options.chunking_options_case() !=
                                     pipestream::parse::v1::ConvertDocumentOptions::CHUNKING_OPTIONS_NOT_SET;
   if (has_chunking_preset && has_chunking_options) {
@@ -1253,7 +1478,11 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
   if (options.has_page_range()) {
     const int start = options.page_range().start();
     const int end = options.page_range().end();
-    if (start < 1 || end < start) {
+    // Reject only inverted spans. Ends above int32 max cannot arrive on the
+    // wire (IntSpan is int32); a start below 1 is clamped at apply time to
+    // match jobkit normalize_page_range, but an explicit end < start stays
+    // INVALID_ARGUMENT so clients see the mistake.
+    if (end < start) {
       return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                           surface + " page_range must be a 1-indexed inclusive span");
     }
@@ -1323,14 +1552,18 @@ std::expected<std::optional<ChartExtractionPreset>, grpc::Status> resolve_chart_
     if (!allowed.ok()) return rejected(allowed);
     return std::optional<ChartExtractionPreset>(chart_preset_from_custom_config(config));
   }
+  if (const grpc::Status preset_status = validate_chart_extraction_preset(options, surface);
+      !preset_status.ok()) {
+    return std::unexpected(preset_status);
+  }
   // An unset do_chart_extraction keeps the environment opt-in (the leg runs
   // when GRPARSE_ENRICH_TARGET is set), so it resolves the default preset
   // too; only an explicit false with no preset named turns charts off.
-  if (!options.has_chart_extraction_preset() && options.has_do_chart_extraction() &&
+  if (!has_chart_extraction_preset_selection(options) && options.has_do_chart_extraction() &&
       !options.do_chart_extraction()) {
     return std::optional<ChartExtractionPreset>();
   }
-  auto preset = policy.resolve(options.chart_extraction_preset());
+  auto preset = policy.resolve(resolved_chart_extraction_preset(options));
   if (!preset.has_value()) return rejected(preset.error());
   return std::optional<ChartExtractionPreset>(std::move(*preset));
 }
@@ -1375,8 +1608,8 @@ std::expected<PictureDescriptionCall, grpc::Status> picture_description_call(
 std::string picture_description_repo_id(
     const pipestream::parse::v1::ConvertDocumentOptions& options) {
   if (options.has_picture_description_local()) return options.picture_description_local().repo_id();
-  if (options.has_picture_description_preset() && !options.picture_description_preset().empty()) {
-    return options.picture_description_preset();
+  if (const std::string preset = resolved_picture_description_preset(options); !preset.empty()) {
+    return preset;
   }
   if (options.has_picture_description_custom_config()) {
     return options.picture_description_custom_config().model_spec().default_repo_id();
@@ -1471,32 +1704,57 @@ using CvConfidence = std::shared_ptr<std::optional<pipestream::parse::v1::Confid
 // page set applied.
 class CvCollector {
  public:
-  CvCollector(grpc::CallbackServerContext* context, PageScheduler& scheduler,
+  CvCollector(const ParseCall& call, PageScheduler& scheduler,
               std::shared_ptr<const std::string> bytes, bool pdf, CvOffsets offsets,
               CvConfidence confidence, HeadingOptions heading_options,
               CollectorDeadline deadline)
-      : context_(context),
+      : call_(call),
         scheduler_(scheduler),
         bytes_(std::move(bytes)),
         pdf_(pdf),
         offsets_(std::move(offsets)),
         confidence_(std::move(confidence)),
         heading_options_(std::move(heading_options)),
-        deadline_(deadline) {}
+        deadline_(deadline),
+        sha256_(std::make_shared<RequestDigest>()) {}
 
   CollectorOutcome operator()(const PageScheduler::OcrTuning& tuning) const {
     try {
       PageSet pages;
-      if (std::optional<CollectorOutcome> failure = collect_pages(tuning, &pages)) {
+      // A PDF's source addresses its backend by the document's SHA-256,
+      // computed here once per request (the routing leg can run the
+      // collector twice) and handed through the tuning, so no source hashes
+      // the upload itself.
+      PageScheduler::OcrTuning hashed = tuning;
+      if (pdf_ && hashed.sha256_hex.empty() && bytes_ != nullptr) {
+        std::lock_guard<std::mutex> lock(sha256_->mutex);
+        if (sha256_->hex.empty()) sha256_->hex = targets::sha256_hex(*bytes_);
+        hashed.sha256_hex = sha256_->hex;
+      }
+      if (std::optional<CollectorOutcome> failure = collect_pages(hashed, &pages)) {
         return std::move(*failure);
       }
-      return assemble(pages);
+      return assemble(pages, hashed);
     } catch (...) {
       return outcome_from_exception(std::current_exception());
     }
   }
 
+  // The request's SHA-256 if a CV run already computed it, else empty, so
+  // a later backend call on the same bytes can reuse it.
+  std::string computed_sha256() const {
+    std::lock_guard<std::mutex> lock(sha256_->mutex);
+    return sha256_->hex;
+  }
+
  private:
+  // The request's SHA-256, shared by every copy of this collector; empty
+  // until a CV run needed it.
+  struct RequestDigest {
+    std::mutex mutex;
+    std::string hex;
+  };
+
   // Every page one submission produced, in page order.
   struct PageSet {
     std::map<int, std::shared_ptr<const OcrPage>> pages;
@@ -1521,7 +1779,7 @@ class CvCollector {
   std::optional<CollectorOutcome> collect_pages(const PageScheduler::OcrTuning& tuning,
                                                 PageSet* collected) const {
     Run state;
-    auto* context = context_;
+    const ParseCall call = call_;
     const auto ticket = scheduler_.submit(
         bytes_, pdf_, tuning,
         PageScheduler::Callbacks{
@@ -1530,8 +1788,8 @@ class CvCollector {
               state.total_pages = total_pages;
               state.changed.notify_all();
             },
-            [&state, context](int page_number, std::shared_ptr<const OcrPage> page) {
-              if (context->IsCancelled()) return PageScheduler::DeliveryResult::kCancelled;
+            [&state, call](int page_number, std::shared_ptr<const OcrPage> page) {
+              if (call.cancelled()) return PageScheduler::DeliveryResult::kCancelled;
               std::lock_guard<std::mutex> lock(state.mutex);
               state.pages.emplace(page_number, std::move(page));
               return PageScheduler::DeliveryResult::kAcceptedAndRelease;
@@ -1548,9 +1806,9 @@ class CvCollector {
     while (!state.finished) {
       state.changed.wait_for(lock, std::chrono::milliseconds(25));
       if (!expired && std::chrono::system_clock::now() >= deadline_) expired = true;
-      if (context_->IsCancelled() || expired) ticket.cancel();
+      if (call_.cancelled() || expired) ticket.cancel();
     }
-    if (context_->IsCancelled()) return cancelled_outcome();
+    if (call_.cancelled()) return cancelled_outcome();
     if (expired) {
       CollectorOutcome outcome;
       outcome.error = "document deadline exceeded before every page was read";
@@ -1575,19 +1833,30 @@ class CvCollector {
   }
 
   // Folds the collected pages into one document fragment and keeps the
-  // offset rows its text stream produced.
-  CollectorOutcome assemble(const PageSet& collected) const {
+  // offset rows its text stream produced. `tuning` is the one the pages ran
+  // under: its request switches decide which missing pass the document is
+  // told about.
+  CollectorOutcome assemble(const PageSet& collected,
+                            const PageScheduler::OcrTuning& tuning) const {
     CollectorOutcome outcome;
     std::string plain_text;
     AssemblyCursor assembly_cursor;
     google::protobuf::RepeatedPtrField<pipestream::parse::v1::TextOffset> offsets;
     std::vector<const OcrPage*> assembled_pages;
     assembled_pages.reserve(collected.pages.size());
+    PassDemand pass_demand;
     for (const auto& [page_number, page] : collected.pages) {
       append_page_to_document(*page, page_number, &assembly_cursor,
                               &outcome.document, &plain_text, &offsets,
                               &outcome.warnings);
       assembled_pages.push_back(page.get());
+      pass_demand.note(*page);
+    }
+    // A pass this deployment runs without is said once for the document,
+    // after every page is in, never page by page.
+    for (Warning& warning :
+         disabled_pass_warnings(scheduler_.model_passes(), tuning, pass_demand)) {
+      outcome.warnings.push_back(std::move(warning));
     }
     // A PDF read through several backends claims its vote: one aggregate
     // "protomolt" claim for the document, no-op when nothing voted.
@@ -1608,7 +1877,7 @@ class CvCollector {
     return outcome;
   }
 
-  grpc::CallbackServerContext* context_;
+  ParseCall call_;
   PageScheduler& scheduler_;
   std::shared_ptr<const std::string> bytes_;
   bool pdf_;
@@ -1616,13 +1885,14 @@ class CvCollector {
   CvConfidence confidence_;
   HeadingOptions heading_options_;
   CollectorDeadline deadline_;
+  std::shared_ptr<RequestDigest> sha256_;
 };
 
 // Everything one parse's collector legs read: the request's bytes and
 // identity, the endpoints they dial, and the ceilings they run under. Copied
 // into each leg, which is why every member is a value or a shared handle.
 struct ParseInputs {
-  grpc::CallbackServerContext* context = nullptr;
+  ParseCall call;
   std::shared_ptr<CollectorEndpoints> endpoints;
   std::shared_ptr<const std::string> bytes;
   std::shared_ptr<const CollectorRules> collector_rules;
@@ -1748,36 +2018,10 @@ std::vector<std::string> classification_class_names(
   return names;
 }
 
-// The heading pass's tuning as the request states it; every unset field
-// keeps the pass's own default (HeadingOptions).
-HeadingOptions heading_options_from(const pipestream::parse::v1::ConvertDocumentOptions& options) {
-  HeadingOptions heading;
-  if (options.has_do_pdf_heading_hierarchy()) heading.enabled = options.do_pdf_heading_hierarchy();
-  if (!options.has_pdf_heading_hierarchy_options()) return heading;
-  const auto& requested = options.pdf_heading_hierarchy_options();
-  if (requested.has_enabled()) heading.enabled = requested.enabled();
-  if (requested.has_use_numbering()) heading.use_numbering = requested.use_numbering();
-  if (requested.has_use_style()) heading.use_style = requested.use_style();
-  if (requested.has_max_level()) heading.max_level = requested.max_level();
-  if (requested.has_style_size_tolerance()) {
-    heading.style_size_tolerance = requested.style_size_tolerance();
-  }
-  if (requested.has_use_bookmarks()) heading.use_bookmarks = requested.use_bookmarks();
-  if (requested.has_bookmark_match_threshold()) {
-    heading.bookmark_match_threshold = requested.bookmark_match_threshold();
-  }
-  if (requested.has_use_font_style()) heading.use_font_style = requested.use_font_style();
-  // Validated before the parse runs (validate_heading_options).
-  if (auto schemes = resolve_numbering_schemes(options, "heading"); schemes.has_value()) {
-    heading.numbering_schemes = std::move(*schemes);
-  }
-  return heading;
-}
-
 // One parse's inputs, read off the request once. The mimetype is the
 // origin's own resolved type, so the routing and every dialed collector see
 // what the bytes were decided to be.
-ParseInputs parse_inputs(grpc::CallbackServerContext* context,
+ParseInputs parse_inputs(const ParseCall& call,
                          const pipestream::parse::v1::ConvertDocumentRequest& request,
                          const PageScheduler& scheduler,
                          const std::shared_ptr<CollectorEndpoints>& collectors,
@@ -1788,7 +2032,7 @@ ParseInputs parse_inputs(grpc::CallbackServerContext* context,
                          const DocumentPasswords& passwords) {
   const auto& options = request.options();
   ParseInputs inputs;
-  inputs.context = context;
+  inputs.call = call;
   inputs.endpoints = collectors;
   inputs.bytes = std::move(bytes);
   // validate_options already refused rules that do not resolve.
@@ -1805,9 +2049,24 @@ ParseInputs parse_inputs(grpc::CallbackServerContext* context,
   inputs.content_type = std::move(content_type);
   inputs.tuning = ocr_tuning(options.has_do_ocr(), options.do_ocr(), options.force_ocr(),
                              options.has_render_scale(), options.render_scale());
+  {
+    // validate_options already refused disagreeing / unsupported OCR arms.
+    std::optional<bool> replace_broken;
+    static_cast<void>(resolve_replace_broken_text_layer(options, &replace_broken));
+    if (replace_broken.value_or(false)) inputs.tuning.replace_broken_text_layer = true;
+    std::optional<bool> detect_orientation;
+    static_cast<void>(resolve_rapidocr_detect_orientation(options, &detect_orientation));
+    inputs.tuning.detect_orientation = detect_orientation;
+  }
   if (options.has_page_range()) {
-    inputs.tuning.page_range =
-        std::make_pair(options.page_range().start(), options.page_range().end());
+    // jobkit #282 / slim safe page clamp: [1, 2147483647], start <= end.
+    constexpr int kMaxSafePage = 2147483647;
+    int start = options.page_range().start();
+    int end = options.page_range().end();
+    if (start < 1) start = 1;
+    if (end > kMaxSafePage) end = kMaxSafePage;
+    if (start > end) end = start;
+    inputs.tuning.page_range = std::make_pair(start, end);
   }
   if (options.has_include_images()) {
     inputs.tuning.capture_picture_images = options.include_images();
@@ -1908,7 +2167,7 @@ ParseInputs parse_inputs(grpc::CallbackServerContext* context,
   // its own static cap exactly as before. document_timeout (seconds) further
   // caps that ceiling when set — parity with Docling Convert options.
   inputs.inbound_deadline = deadline_with_document_timeout(
-      context->deadline(), options.has_document_timeout(), options.document_timeout());
+      call.deadline(), options.has_document_timeout(), options.document_timeout());
   inputs.tuning.deadline = inputs.inbound_deadline;
   inputs.tuning.passwords = passwords;
   // A collector-folded PDF never rasterized; when previews are on, it gets
@@ -1944,30 +2203,6 @@ void lend_source_meta(const CollectorOutcome& inspector, CollectorOutcome* cv) {
   }
 }
 
-// Why the routed PDF went to the CV path instead of the inspector's
-// extraction, and how recognition was scoped there.
-std::string cv_route_warning(const PdfClassification& classification,
-                             const PdfRouteDecision& route, bool forced) {
-  return "pdf inspector classified the document as " +
-         std::string(pdf_class_name(classification.pdf_class)) +
-         (classification.encoding_issues
-              ? " with encoding issues in the text layer, so its extraction was not taken"
-              : "") +
-         (classification.empty_body
-              ? "; its extraction carried no body text, so it was not taken"
-              : "") +
-         (!classification.ocr_recommended ? ""
-          : route.force_ocr
-              ? "; it recommended OCR over the text layer, so its extraction was not taken"
-              : "; it recommended OCR for the scanned pages it named, and the other pages "
-                "keep their text layers") +
-         (forced ? "; recognition was forced on every page in place of the embedded layer"
-          : route.ocr_pages.empty()
-              ? "; the CV path's own per-page heuristic decided recognition"
-              : "; recognition restricted to the " + std::to_string(route.ocr_pages.size()) +
-                    " page(s) needing OCR");
-}
-
 // The inspector's own extraction as the leg's result: the fast path, or
 // pipeline NATIVE taking it whatever the classification said.
 CollectorOutcome take_inspector_extraction(const ParseInputs& inputs,
@@ -1975,18 +2210,24 @@ CollectorOutcome take_inspector_extraction(const ParseInputs& inputs,
                                            const PdfRouteDecision& route) {
   PdfParseResult fast = parsed;
   if (inputs.previews) {
-    attach_page_previews(inputs.bytes, &fast.outcome.document, inputs.tuning.page_range,
-                         [&inputs] {
-                           return inputs.context->IsCancelled() ||
-                                  std::chrono::system_clock::now() >= inputs.inbound_deadline;
-                         },
-                         inputs.inbound_deadline);
+    // The request asked for page images: the ones that could not be rendered
+    // ride the leg's warnings, so their absence is not the only sign.
+    for (Warning& missing : attach_page_previews(
+             inputs.bytes, &fast.outcome.document, inputs.tuning.page_range,
+             [&inputs] {
+               return inputs.call.cancelled() ||
+                      std::chrono::system_clock::now() >= inputs.inbound_deadline;
+             },
+             inputs.inbound_deadline, inputs.tuning.passwords)) {
+      fast.outcome.warnings.push_back(std::move(missing));
+    }
   }
   if (!route.fast_path) {
     // NATIVE asked for the text layer as it is; say what the models would
     // have been run for, so a caller can tell a thin result from a thin
     // document.
-    fast.outcome.warnings.push_back(
+    fast.outcome.warnings.push_back(Warning(
+        pipestream::document::v1::WARNING_CODE_TEXT_LAYER_TAKEN_AS_IS,
         "pipeline NATIVE took the pdf collector's extraction although the inspector "
         "classified the document as " +
         std::string(pdf_class_name(parsed.classification.pdf_class)) +
@@ -1994,7 +2235,7 @@ CollectorOutcome take_inspector_extraction(const ParseInputs& inputs,
                                                : "") +
         (parsed.classification.empty_body ? " and its extraction carried no body text" : "") +
         (parsed.classification.ocr_recommended ? " and recommended OCR for it" : "") +
-        "; no layout, OCR, or table-structure model ran");
+        "; no layout, OCR, or table-structure model ran"));
   }
   return fast.outcome;
 }
@@ -2006,11 +2247,11 @@ CollectorOutcome take_inspector_extraction(const ParseInputs& inputs,
 CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run_cv) {
   // Same pre-dial cancellation check as the plain collector legs: a call
   // that died after the dequeue check must not dial the inspector either.
-  if (inputs.context->IsCancelled()) return cancelled_outcome();
+  if (inputs.call.cancelled()) return cancelled_outcome();
   const PdfParseResult parsed =
       collect_pdf(inputs.endpoints->channel(pipestream::parse::v1::COLLECTOR_PDF),
                   *inputs.bytes, inputs.inbound_deadline, inputs.tuning.page_range,
-                  [context = inputs.context] { return context->IsCancelled(); });
+                  [call = inputs.call] { return call.cancelled(); });
   const PdfRouteDecision route = route_pdf_by_classification(parsed.classification);
   if (parsed.outcome.success && (route.fast_path || inputs.native_pipeline)) {
     return take_inspector_extraction(inputs, parsed, route);
@@ -2035,8 +2276,7 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
     record_collector_call(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
                           collector_call_status_for(outcome.success, outcome.code),
                           cv_elapsed_ns, 0);
-    outcome.warnings.push_back("pdf collector failed (" + parsed.outcome.error +
-                               "); fell back to the in-process CV path");
+    outcome.warnings.push_back(pdf_fallback_warning(parsed.outcome.error));
     return outcome;
   }
   PageScheduler::OcrTuning routed_tuning = inputs.tuning;
@@ -2128,14 +2368,14 @@ std::vector<PlannedCollector> build_plan(
         // The dequeue check answered "still listening" before this parse
         // started; a cancel can land any time after. Ask again before
         // dialing so a dead call costs no collector leg.
-        if (inputs.context->IsCancelled()) return cancelled_outcome();
+        if (inputs.call.cancelled()) return cancelled_outcome();
         // The leg's own call ends with this one: a client that cancels
         // mid-leg leaves no collector working for nobody.
         return run_remote_collector(id, inputs.endpoints, inputs.document_id,
                                     inputs.filename.string(), inputs.content_type,
                                     *inputs.bytes, *inputs.collector_rules,
                                     inputs.inbound_deadline,
-                                    [context = inputs.context] { return context->IsCancelled(); });
+                                    [call = inputs.call] { return call.cancelled(); });
       };
     }
     plan.push_back(std::move(collector));
@@ -2161,10 +2401,10 @@ grpc::Status all_failed_status(const CoordinatorResult& result) {
 // Advisory and bounded: it edits picture annotations only, never the text or
 // the arenas, and its failures are warnings.
 void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& collectors,
-                                   grpc::CallbackServerContext* context,
+                                   const ParseCall& call,
                                    CollectorDeadline inbound_deadline,
                                    const ParseInputs& inputs, CoordinatorResult* result) {
-  if (collectors == nullptr || !collectors->has_derender() || context->IsCancelled()) return;
+  if (collectors == nullptr || !collectors->has_derender() || call.cancelled()) return;
   ChartDerenderOptions enrich = collectors->derender();
   // Explicit false on the request turns chart extraction off even when enrich
   // is wired. Unset keeps the historical env opt-in (do_chart_extraction true
@@ -2195,11 +2435,39 @@ void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& co
   enrich.picture_description_deny = inputs.picture_description_deny;
   enrich.picture_description_min_confidence = inputs.picture_description_min_confidence;
   if (!enrich.any_job()) return;
+  CodeFormulaCrops item_crops = enrich_item_crops(
+      enrich, inputs.bytes, result->document,
+      [call, inbound_deadline] {
+        return call.cancelled() || std::chrono::system_clock::now() >= inbound_deadline;
+      },
+      inbound_deadline);
+  // An item that goes to enrichment without its crop is read from its text
+  // alone; the caller is told which, so two runs can be compared.
+  for (Warning& missing : item_crops.warnings) {
+    result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, std::move(missing));
+  }
   const ChartDerenderReport derendered =
       derender_charts(collectors->enrich_channel(), enrich, &result->document, inbound_deadline,
-                      [context] { return context->IsCancelled(); });
-  for (const std::string& warning : derendered.warnings) {
+                      [call] { return call.cancelled(); }, std::move(item_crops.crops));
+  for (const Warning& warning : derendered.warnings) {
     result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
+  }
+}
+
+// The AcroForm step's warnings join the parse under the CV collector, the
+// part of gRParse that reads a PDF through its backend. A backend repeats
+// what it has to say about a page on every call that touches the page, so
+// a warning the CV leg already raised in the same words is not said twice.
+void add_form_widget_warnings(std::vector<Warning> warnings, CoordinatorResult* result) {
+  for (Warning& warning : warnings) {
+    const bool already_said = std::ranges::any_of(result->warnings, [&warning](const auto& entry) {
+      return entry.first == pipestream::parse::v1::COLLECTOR_GRPARSE_CV &&
+             entry.second == warning;
+    });
+    if (already_said) continue;
+    result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
+                                  std::move(warning));
+    record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
   }
 }
 
@@ -2207,16 +2475,20 @@ void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& co
 // under the collector that raised it, so nothing the collectors reported is
 // dropped.
 void stamp_collector_warnings(CoordinatorResult* result) {
-  for (const auto& [collector, text] : result->warnings) {
-    auto* warning = result->document.add_warnings();
-    warning->mutable_source()->set_collector(collector_name(collector));
-    warning->set_message(text);
+  for (const auto& [collector, warning] : result->warnings) {
+    stamp_warning(warning, collector_name(collector), result->document.add_warnings());
   }
 }
 
 }  // namespace
 
-grpc::Status parse_source(grpc::CallbackServerContext* context,
+grpc::Status ParseCall::read_passwords(DocumentPasswords* passwords) const {
+  if (context_ != nullptr) return read_document_passwords(*context_, passwords);
+  *passwords = passwords_;
+  return grpc::Status::OK;
+}
+
+grpc::Status parse_source(const ParseCall& call,
                           const pipestream::parse::v1::ConvertDocumentRequest& request,
                           PageScheduler& scheduler,
                           const std::shared_ptr<CollectorEndpoints>& collectors,
@@ -2255,10 +2527,11 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
     // A name and policy gate only: every kind this server runs is the one
     // RapidOCR set, which reads Chinese and English whatever the preset's
     // lang says, so the resolved preset selects nothing further
-    // (ocr_preset_policy.h).
-    if (auto ocr = ocr_policy.resolve(request.options(), surface); !ocr.has_value()) {
-      return ocr.error();
-    }
+    // (ocr_preset_policy.h); a preset that names languages is one of the
+    // options the response reports as not applied.
+    auto ocr = ocr_policy.resolve(request.options(), surface);
+    if (!ocr.has_value()) return ocr.error();
+    parsed->option_notices = option_notices(request.options(), *ocr);
   }
   auto picture_description =
       request_picture_description_call(request.options(), *chart_extraction, surface);
@@ -2270,7 +2543,7 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
   // Candidate passwords for an encrypted document come from the call's
   // metadata only; see document_passwords.h.
   DocumentPasswords passwords;
-  if (const grpc::Status read = read_document_passwords(*context, &passwords); !read.ok()) {
+  if (const grpc::Status read = call.read_passwords(&passwords); !read.ok()) {
     return grpc::Status(read.error_code(), surface + ": " + read.error_message());
   }
   // A storage or plugin source resolves to the one document it names; a
@@ -2292,7 +2565,7 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
     // the fetched copy is charged.
     RemoteFetchSlots::Slot slot;
     if (remote_source && admission.fetch_slots != nullptr) {
-      slot = admission.fetch_slots->acquire([context] { return context->IsCancelled(); });
+      slot = admission.fetch_slots->acquire([&call] { return call.cancelled(); });
       if (!slot.held()) {
         return grpc::Status(grpc::StatusCode::CANCELLED,
                             surface + ": request cancelled while waiting for a remote fetch "
@@ -2355,9 +2628,14 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
     // collector merge alike), so no path can return a document without it.
     *base.mutable_parse() = parse_identity(request.options());
 
+    const auto detected = input_format_for(base.origin().mimetype(), requested_name);
+    if (detected == pipestream::parse::v1::INPUT_FORMAT_CALENDAR) {
+      return option_rejected(
+          "sources[0]", pipestream::parse::v1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED,
+          "INPUT_FORMAT_CALENDAR",
+          surface + ": INPUT_FORMAT_CALENDAR has no collector");
+    }
     if (!request.options().from_formats().empty()) {
-      const auto detected =
-          input_format_for(base.origin().mimetype(), requested_name);
       if (!detected.has_value()) {
         return grpc::Status(
             grpc::StatusCode::INVALID_ARGUMENT,
@@ -2373,7 +2651,7 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
     }
 
     const ParseInputs inputs =
-        parse_inputs(context, request, scheduler, collectors, bytes, requested_name,
+        parse_inputs(call, request, scheduler, collectors, bytes, requested_name,
                      base.origin().mimetype(), std::move(*chart_extraction),
                      std::move(*picture_description), passwords);
 
@@ -2395,13 +2673,21 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
                                        "AcroForm widgets (GRPARSE_PDF_BACKEND names none)");
     }
     if (inputs.vlm_pipeline) {
-      if (collectors == nullptr || !collectors->has_vlm()) {
+      // A request that names the LightOnOCR model goes to grpc-lighton-ocr
+      // when GRPARSE_LIGHTON_TARGET is set, and to grpc-vlm-convert's
+      // LightOnOCR preset otherwise; every other selection goes to
+      // grpc-vlm-convert. Once grpc-lighton-ocr is chosen its failure is the
+      // parse's: there is no second try on the other peer.
+      VlmConvertOptions vlm = collectors == nullptr ? VlmConvertOptions{} : collectors->vlm();
+      apply_vlm_convert_options(request.options(), &vlm);
+      const VlmBodyEngine engine = choose_vlm_body_engine(
+          vlm, collectors != nullptr && collectors->has_lighton());
+      if (engine == VlmBodyEngine::kVlmConvert &&
+          (collectors == nullptr || !collectors->has_vlm())) {
         return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
                             surface + ": pipeline VLM needs grpc-vlm-convert "
                                       "(GRPARSE_VLM_CONVERT_TARGET)");
       }
-      VlmConvertOptions vlm = collectors->vlm();
-      apply_vlm_convert_options(request.options(), &vlm);
       if (inputs.tuning.render_dpi > 0.0 && vlm.render_dpi <= 0.0) {
         vlm.render_dpi = inputs.tuning.render_dpi;
       }
@@ -2411,11 +2697,24 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
       CoordinatorResult result;
       result.document = std::move(base);
       parsed->collectors_ran = true;
+      const auto request_cancelled = [&call] { return call.cancelled(); };
       const VlmConvertReport report =
-          convert_vlm_pages(collectors->vlm_channel(), vlm, bytes, pdf, &result.document,
-                            inputs.inbound_deadline, [context] { return context->IsCancelled(); });
-      for (const std::string& warning : report.warnings) {
-        result.warnings.emplace_back(pipestream::parse::v1::COLLECTOR_VLM, warning);
+          engine == VlmBodyEngine::kLightonOcr
+              ? convert_lighton_pages(collectors->lighton_channel(), collectors->lighton(), vlm,
+                                      bytes, pdf, &result.document, inputs.inbound_deadline,
+                                      request_cancelled)
+              : convert_vlm_pages(collectors->vlm_channel(), vlm, bytes, pdf, &result.document,
+                                  inputs.inbound_deadline, request_cancelled);
+      // grpc-lighton-ocr has no Collector value of its own: its warnings
+      // name it directly, the way its items' CollectorSource does.
+      if (report.engine == VlmBodyEngine::kLightonOcr) {
+        for (const Warning& warning : report.warnings) {
+          stamp_warning(warning, kLightonCollectorName, result.document.add_warnings());
+        }
+      } else {
+        for (const Warning& warning : report.warnings) {
+          result.warnings.emplace_back(pipestream::parse::v1::COLLECTOR_VLM, warning);
+        }
       }
       if (!report.success) {
         return grpc::Status(report.code, report.error.empty()
@@ -2423,40 +2722,41 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
                                              : report.error);
       }
       result.succeeded = 1;
-      if (context->IsCancelled()) {
+      if (call.cancelled()) {
         return grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled");
       }
-      const bool repaired_text =
-          repair.has_value() &&
-          run_repair_pass(&result.document, *repair).changed_text_or_arenas();
-      (void)repaired_text;
-      derender_charts_if_configured(collectors, context, inputs.inbound_deadline, inputs,
+      if (repair.has_value()) run_repair_pass(&result.document, *repair);
+      derender_charts_if_configured(collectors, call, inputs.inbound_deadline, inputs,
                                     &result);
       // The VLM body gets AcroForm widgets only when the request asks:
       // unset keeps this path's output as it was.
-      if (pdf && form_fields_requested && !context->IsCancelled()) {
-        if (auto warning = fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline,
-                                                              &result.document)) {
-          result.warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
-                                       std::move(*warning));
-          record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
-        }
+      if (pdf && form_fields_requested && !call.cancelled()) {
+        add_form_widget_warnings(
+            fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document),
+            &result);
       }
       if (!pdf && form_fields_requested) {
-        result.warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
-                                     "extract_form_fields: the input is not a PDF, so it has "
-                                     "no AcroForm widgets to read");
+        result.warnings.emplace_back(
+            pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
+            Warning(pipestream::document::v1::WARNING_CODE_OPTION_NOT_APPLICABLE,
+                    "extract_form_fields: the input is not a PDF, so it has no AcroForm "
+                    "widgets to read"));
         record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
       }
       const grpc::Status structure_status = check_structure(
           result.document, structure, surface, &parsed->structure_findings);
       if (!structure_status.ok()) return structure_status;
+      // The offset table, as on the collector path below: derived from the
+      // final document, so the response's rows and the chunker's spans name
+      // the items this document carries. The CV collector did not run, so
+      // there are no per-item read sources to lay over it.
+      parsed->offsets = chunking::derive_offsets(result.document);
       stamp_collector_warnings(&result);
       parsed->filename = requested_name;
       parsed->result = std::move(result);
       return grpc::Status::OK;
     }
-    const CvCollector run_cv(context, scheduler, bytes, pdf, cv_offsets, cv_confidence,
+    const CvCollector run_cv(call, scheduler, bytes, pdf, cv_offsets, cv_confidence,
                              inputs.heading, inputs.inbound_deadline);
 
     const RoutedPlan routed = route_plan(request.options().collectors(), pdf, inputs);
@@ -2472,11 +2772,29 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
                                     "(GRPARSE_PDF_TARGET) for PDF input and does not "
                                     "apply to raster input");
     }
+    // do_table_structure and do_picture_classification name passes of the
+    // CV path. Set to true on a document that path may read (planned
+    // outright, or behind the pdf routing leg), they are a request this
+    // deployment cannot honour when the pass is off, and the caller hears
+    // that instead of an OK document without it. NATIVE never reaches the
+    // models, so there is nothing to refuse there.
+    const bool cv_may_read =
+        !inputs.native_pipeline &&
+        (routed.pdf_routing ||
+         std::ranges::find(routed.ids, pipestream::parse::v1::COLLECTOR_GRPARSE_CV) !=
+             routed.ids.end());
+    if (cv_may_read) {
+      if (grpc::Status refused =
+              refuse_disabled_passes(request.options(), scheduler.model_passes(), surface);
+          !refused.ok()) {
+        return refused;
+      }
+    }
     parsed->collectors_ran = true;
     CoordinatorResult result = run_collectors(
         build_plan(routed.ids, routed.pdf_routing, routed.office_fanout, inputs, run_cv),
         std::move(base));
-    if (context->IsCancelled()) {
+    if (call.cancelled()) {
       return grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled");
     }
     if (result.succeeded == 0) return all_failed_status(result);
@@ -2488,24 +2806,24 @@ grpc::Status parse_source(grpc::CallbackServerContext* context,
     const bool repaired_text =
         repair.has_value() &&
         run_repair_pass(&result.document, *repair).changed_text_or_arenas();
-    derender_charts_if_configured(collectors, context, inputs.inbound_deadline, inputs, &result);
+    derender_charts_if_configured(collectors, call, inputs.inbound_deadline, inputs, &result);
     // AcroForm widgets join the finished body as field items, whichever
     // path produced it; the backend that owns the PDF layer supplies them
     // (pdf_form_widgets.h). Appending to the arenas leaves the offset table
     // below describing the same items.
     if (!pdf && form_fields_requested) {
-      result.warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
-                                   "extract_form_fields: the input is not a PDF, so it has no "
-                                   "AcroForm widgets to read");
+      result.warnings.emplace_back(
+          pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
+          Warning(pipestream::document::v1::WARNING_CODE_OPTION_NOT_APPLICABLE,
+                  "extract_form_fields: the input is not a PDF, so it has no AcroForm "
+                  "widgets to read"));
       record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
     }
-    if (pdf && !form_fields_off && !context->IsCancelled()) {
-      if (auto warning = fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline,
-                                                            &result.document)) {
-        result.warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
-                                     std::move(*warning));
-        record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
-      }
+    if (pdf && !form_fields_off && !call.cancelled()) {
+      add_form_widget_warnings(
+          fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document,
+                                             run_cv.computed_sha256()),
+          &result);
     }
     // The document is final here: every surface renders, chunks or delivers
     // exactly this, so the structural rules check this.
@@ -2558,6 +2876,8 @@ constexpr std::string_view kIdentitySettings[] = {
     "GRPARSE_LAYOUT",
     "GRPARSE_LAYOUT_MODEL",
     "GRPARSE_LIBREOFFICE_TARGET",
+    "GRPARSE_LIGHTON_MODEL",
+    "GRPARSE_LIGHTON_TARGET",
     "GRPARSE_LOL_HTML_TARGET",
     "GRPARSE_MARKUP_TARGET",
     "GRPARSE_MAX_IMAGE_PIXELS",
@@ -2566,6 +2886,8 @@ constexpr std::string_view kIdentitySettings[] = {
     "GRPARSE_OCR_BOX_THRESH",
     "GRPARSE_OCR_MAX_SIDE",
     "GRPARSE_OCR_PADDING",
+    "GRPARSE_OCR_RESCUE_BOX_SCORE",
+    "GRPARSE_OCR_RESCUE_CONFIDENCE",
     "GRPARSE_OCR_ROTATION",
     "GRPARSE_OCR_UNCLIP",
     "GRPARSE_OPENVINO_DEVICE",
@@ -2604,6 +2926,10 @@ std::string read_settings_digest() {
   for (const std::string_view name : kIdentitySettings) {
     const char* value = std::getenv(std::string(name).c_str());
     if (value == nullptr) continue;
+    // An empty target is an unconfigured collector, the same as an unset
+    // one, so a compose file that passes one through empty by default
+    // (GRPARSE_LIGHTON_TARGET) leaves the digest where it was.
+    if (*value == '\0' && name.ends_with("_TARGET")) continue;
     manifest += std::format("{}={}\n", name, value);
   }
   manifest += std::format("models/MANIFEST={}\n", models_manifest_digest());
@@ -2617,10 +2943,12 @@ std::string options_digest(const pipestream::parse::v1::ConvertDocumentOptions& 
   decisive.clear_image_export_mode();
   decisive.clear_md_page_break_placeholder();
   decisive.clear_md_compact_tables();
+  decisive.clear_formatting_fallback_mode();
   decisive.clear_doclang_include_namespace();
   decisive.clear_document_timeout();
   decisive.clear_abort_on_error();
   decisive.clear_chunking_preset();
+  decisive.clear_chunking_preset_enum();
   decisive.clear_chunking_options();
   decisive.clear_structure_validation();
   decisive.clear_structure_validation_rules();
@@ -2660,7 +2988,7 @@ ai::pipestream::document::v1::ParseIdentity parse_identity(
   identity.set_producer(std::string(kServiceVersion));
   identity.set_options_digest(options_digest(options));
   identity.set_settings_digest(settings_digest());
-  identity.set_build(std::string(kSourceDigest));
+  identity.set_build(std::string(source_digest()));
   return identity;
 }
 

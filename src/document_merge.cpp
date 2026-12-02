@@ -10,6 +10,8 @@
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
 
+#include "grparse/image_ref.h"
+
 namespace docv1 = ai::pipestream::document::v1;
 
 namespace grparse {
@@ -383,6 +385,8 @@ void merge_arenas(docv1::Document&& source, docv1::Document* target) {
             self_ref_field, &mapping);
   map_arena(source.field_items(), target->field_items_size(), "#/field_items/",
             self_ref_field, &mapping);
+  map_arena(source.tracks(), target->tracks_size(), "#/tracks/", self_ref_field,
+            &mapping);
 
   rewrite_refs(mapping, &source);
 
@@ -404,6 +408,9 @@ void merge_arenas(docv1::Document&& source, docv1::Document* target) {
   for (auto& item : *source.mutable_field_items()) {
     *target->add_field_items() = std::move(item);
   }
+  for (auto& item : *source.mutable_tracks()) {
+    *target->add_tracks() = std::move(item);
+  }
   source.clear_groups();
   source.clear_texts();
   source.clear_pictures();
@@ -412,6 +419,7 @@ void merge_arenas(docv1::Document&& source, docv1::Document* target) {
   source.clear_form_items();
   source.clear_field_regions();
   source.clear_field_items();
+  source.clear_tracks();
 
   // Everything else: the root groups (children append, meta merges), pages
   // by number with the target winning a collision, the origin and the
@@ -485,11 +493,15 @@ void retain_claims_only(docv1::Document* source) {
   const auto* reflection = source->GetReflection();
   for (int index = 0; index < descriptor->field_count(); ++index) {
     const auto* field = descriptor->field(index);
-    if (!is_claim_field(field->name())) reflection->ClearField(source, field);
+    // A model's decode record is not a reading of the body: it is kept so
+    // no generated output is lost even when the leg's items are.
+    if (is_claim_field(field->name()) || field->name() == "generation_traces") continue;
+    reflection->ClearField(source, field);
   }
 }
 
 void merge_documents(docv1::Document&& source, docv1::Document* target) {
+  hold_image_bytes(&source);
   merge_arenas(std::move(source), target);
   merge_message(std::move(source), target, Tracking{});
 }
@@ -501,6 +513,7 @@ void merge_documents(docv1::Document&& source, docv1::Document* target,
     return;
   }
   std::optional<docv1::CollectorClaim> claim = claim_of(source, claimant);
+  hold_image_bytes(&source);
   merge_arenas(std::move(source), target);
   Tracking tracking;
   tracking.claimant = &claimant;

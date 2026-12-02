@@ -19,6 +19,12 @@ namespace grparse {
 // keeps the target's entry for a key both carry. Nothing already in target
 // is modified, which is the scatter-gather rule: sources never overwrite
 // each other.
+//
+// One thing about the source is brought to the schema's current spelling
+// on the way in: an image whose bytes a collector still spells as a base64
+// data: URI is held as bytes (hold_image_bytes in image_ref.h), so the
+// merged Document carries held images one way whichever collector sent
+// them.
 void merge_documents(ai::pipestream::document::v1::Document&& source,
                      ai::pipestream::document::v1::Document* target);
 
@@ -41,8 +47,9 @@ int document_claim_rank(const std::string& collector, const std::string& mimetyp
 
 // Reduces `source` to the document-level account the claims machinery keeps
 // (the same set claim_of carries onto Document.claims: source_meta, origin,
-// page_styles, email, media). Arenas, body and furniture children,
-// attachments, named ranges and pages drop. The coordinator applies it to a
+// page_styles, email, media), plus the leg's generation_traces, which are
+// the model's own output rather than a reading of the body. Arenas, body
+// and furniture children, attachments, named ranges and pages drop. The coordinator applies it to a
 // routed office fan-out leg once the plan's primary has contributed a body:
 // the leg read the same bytes, and merging its reading would print the body
 // a second time, while its claims still merge and rank.

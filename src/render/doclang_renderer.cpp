@@ -1,6 +1,7 @@
 // The DocLang XML renderer behind render_doclang; semantics documented on
 // the declaration in include/grparse/document_render.h.
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <set>
 #include <string>
@@ -9,37 +10,138 @@
 
 #include "doclang_markup.h"
 #include "grparse/document_render.h"
+#include "grparse/image_ref.h"
 #include "picture_image.h"
 #include "renderer_base.h"
 
 namespace docv1 = ai::pipestream::document::v1;
+namespace parsev1 = ai::pipestream::parse::v1;
 
 namespace grparse {
 namespace {
 
 using namespace grparse::render;
 
+struct TrackTurn {
+  std::string text;
+  const docv1::TrackSource* source = nullptr;
+};
+
+struct TrackCue {
+  long long start_ms = 0;
+  long long end_ms = 0;
+  const docv1::PictureItem* frame = nullptr;
+  const docv1::TrackSource* source = nullptr;
+  std::string text;
+};
+
+struct TrackCueBlock {
+  long long start_ms = 0;
+  long long end_ms = 0;
+  const docv1::PictureItem* frame = nullptr;
+  std::vector<TrackTurn> turns;
+};
+
+const docv1::TrackSource* first_track_source(
+    const google::protobuf::RepeatedPtrField<docv1::SourceType>& sources) {
+  for (const auto& source : sources) {
+    if (source.has_track()) return &source.track();
+  }
+  return nullptr;
+}
+
+bool has_edge_ascii_whitespace(std::string_view text) {
+  if (text.empty()) return false;
+  auto is_ws = [](char ch) {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == '\v';
+  };
+  return is_ws(text.front()) || is_ws(text.back());
+}
+
+long long to_ms(double seconds) {
+  return std::llround(std::max(seconds, 0.0) * 1000.0);
+}
+
+std::vector<TrackCueBlock> group_track_cue_blocks(std::vector<TrackCue> cues) {
+  std::ranges::stable_sort(cues, {}, &TrackCue::start_ms);
+  std::vector<TrackCueBlock> blocks;
+  for (const auto& cue : cues) {
+    if (cue.frame != nullptr) continue;
+    if (blocks.empty() || blocks.back().start_ms != cue.start_ms ||
+        blocks.back().end_ms != cue.end_ms) {
+      blocks.push_back(TrackCueBlock{cue.start_ms, cue.end_ms, nullptr, {}});
+    }
+    blocks.back().turns.push_back(TrackTurn{cue.text, cue.source});
+  }
+  for (const auto& cue : cues) {
+    if (cue.frame == nullptr) continue;
+    TrackCueBlock* target = nullptr;
+    for (auto& block : blocks) {
+      if (block.start_ms == cue.start_ms && block.frame == nullptr) {
+        target = &block;
+        break;
+      }
+    }
+    if (target == nullptr) {
+      blocks.push_back(TrackCueBlock{cue.start_ms, cue.start_ms, cue.frame, {}});
+    } else {
+      target->frame = cue.frame;
+    }
+  }
+  std::ranges::stable_sort(blocks, {}, &TrackCueBlock::start_ms);
+  return blocks;
+}
+
 class DoclangRenderer : RendererBase {
  public:
-  DoclangRenderer(const docv1::Document& document, bool include_namespace,
+  DoclangRenderer(const docv1::Document& document, bool include_namespace, bool add_page_breaks,
                   const PictureUri& picture_uri)
-      : RendererBase(document), include_namespace_(include_namespace), picture_uri_(picture_uri) {
+      : RendererBase(document),
+        include_namespace_(include_namespace),
+        add_page_breaks_(add_page_breaks),
+        picture_uri_(picture_uri) {
+    if (add_page_breaks_) {
+      for (const auto& [page_no, _] : document_.pages()) {
+        if (page_no >= 1) declared_pages_.push_back(page_no);
+      }
+      std::ranges::sort(declared_pages_);
+    }
     claim_satellites();
   }
 
+  using RendererBase::report_omissions;
+
   std::string render() {
-    // The root grpc-xml sniffs: the doclang local name in its NS_DOCLANG
-    // namespace. Without the namespace it falls back to the local name.
+    out_.clear();
+    render_children(document_.body(), 1);
+    std::string body = std::move(out_);
     out_ = include_namespace_ ? "<doclang xmlns=\"http://docling-project.org/ns/doclang/v1\">\n"
                               : "<doclang>\n";
-    render_children(document_.body(), 1);
+    if (add_page_breaks_ && !declared_pages_.empty()) {
+      const int first_page = first_content_page_.value_or(declared_pages_.front());
+      const int last_page = last_content_page_.value_or(first_page);
+      const int leading = static_cast<int>(
+          std::ranges::lower_bound(declared_pages_, first_page) - declared_pages_.begin());
+      const int trailing = static_cast<int>(
+          declared_pages_.end() - std::ranges::upper_bound(declared_pages_, last_page));
+      for (int i = 0; i < leading; ++i) line(1, "<page_break/>");
+      out_.append(body);
+      for (int i = 0; i < trailing; ++i) line(1, "<page_break/>");
+    } else {
+      out_.append(body);
+    }
     out_.append("</doclang>");
     return out_;
   }
 
  private:
   const bool include_namespace_;
+  const bool add_page_breaks_;
   const PictureUri& picture_uri_;
+  std::vector<int> declared_pages_;
+  std::optional<int> first_content_page_;
+  std::optional<int> prev_content_page_;
+  std::optional<int> last_content_page_;
   std::string out_;
   // A table's or picture's captions and footnotes (its satellites) render
   // with it and nowhere else, and so does everything nested under them;
@@ -53,6 +155,26 @@ class DoclangRenderer : RendererBase {
     out_.append(static_cast<size_t>(depth) * 2, ' ');
     out_.append(text);
     out_.push_back('\n');
+  }
+
+  // Advance DocLang page-break tracking before an item whose first provenance
+  // names a positive page_no, bounded by declared_pages_ (docling-core #993).
+  void note_item_page(int page_no, int depth) {
+    if (!add_page_breaks_ || satellite_depth_ > 0 || page_no < 1) return;
+    if (!first_content_page_.has_value()) {
+      first_content_page_ = page_no;
+      prev_content_page_ = page_no;
+      last_content_page_ = page_no;
+      return;
+    }
+    if (page_no != *prev_content_page_) {
+      const auto skipped = std::ranges::upper_bound(declared_pages_, page_no) -
+                           std::ranges::upper_bound(declared_pages_, *prev_content_page_);
+      const int breaks = std::max(1, static_cast<int>(skipped));
+      for (int i = 0; i < breaks; ++i) line(depth, "<page_break/>");
+      prev_content_page_ = page_no;
+      last_content_page_ = std::max(*last_content_page_, page_no);
+    }
   }
 
   static std::string element(const std::string& tag, const std::string& attributes,
@@ -77,6 +199,11 @@ class DoclangRenderer : RendererBase {
       case ArenaRef::kPicture:
         if (ref.index < document_.pictures_size()) {
           render_picture(document_.pictures(ref.index), depth);
+        }
+        break;
+      case ArenaRef::kTrack:
+        if (ref.index < document_.tracks_size()) {
+          render_track(document_.tracks(ref.index), depth);
         }
         break;
       case ArenaRef::kGroup:
@@ -138,6 +265,11 @@ class DoclangRenderer : RendererBase {
       claim(picture.captions());
       claim(picture.footnotes());
     }
+    for (const auto& track : document_.tracks()) {
+      if (excluded_layer(track.content_layer())) continue;
+      claim(track.captions());
+      claim(track.footnotes());
+    }
     std::vector<std::string> pending;
     const auto push_children = [this, &pending](const std::string& ref) {
       if (const auto* children = children_of(ref)) {
@@ -188,6 +320,10 @@ class DoclangRenderer : RendererBase {
         return ref.index < document_.field_items_size()
                    ? &document_.field_items(ref.index).children()
                    : nullptr;
+      case ArenaRef::kTrack:
+        return ref.index < document_.tracks_size()
+                   ? &document_.tracks(ref.index).children()
+                   : nullptr;
       default: return nullptr;
     }
   }
@@ -199,12 +335,6 @@ class DoclangRenderer : RendererBase {
     std::vector<std::string> blocks;
     bool runs = false;
   };
-
-  static void append_run(std::string& text, const std::string& run) {
-    if (run.empty()) return;
-    if (!text.empty()) text.push_back(' ');
-    text.append(run);
-  }
 
   // Folds one member of an inline flow into `content`: a text run joins the
   // text (its own children folding after it), a group's members fold in
@@ -223,7 +353,8 @@ class DoclangRenderer : RendererBase {
       const auto* base = text_base(run);
       if (!code && base == nullptr) return;
       if (excluded_layer(code ? run.code().content_layer() : base->content_layer())) return;
-      append_run(content.text, code ? run.code().text() : base->text());
+      // Runs carry their own boundary whitespace, so they concatenate.
+      content.text.append(code ? run.code().text() : base->text());
       for (const auto& child : text_children(run)) append_inline(child.ref(), content);
       return;
     }
@@ -244,9 +375,10 @@ class DoclangRenderer : RendererBase {
   // A host's own text, then the runs of its first child when that child is
   // an inline group (a text item with no text of its own over its runs,
   // DocLang's mixed content): the runs are part of the host's text, never
-  // items of their own.
+  // items of their own. The own text and the runs are two pieces of one
+  // flow, so one space separates them, as docling joins them.
   HostContent host_content(const docv1::BaseTextItem& item, const std::string& own) {
-    HostContent content{own, {}, false};
+    HostContent content{std::string(), {}, false};
     const auto& children = text_children(item);
     for (int index = 0; index < children.size(); ++index) {
       const std::string& raw = children[index].ref();
@@ -258,6 +390,9 @@ class DoclangRenderer : RendererBase {
         continue;
       }
       content.blocks.push_back(raw);
+    }
+    if (!own.empty()) {
+      content.text = content.text.empty() ? own : own + " " + content.text;
     }
     return content;
   }
@@ -308,6 +443,7 @@ class DoclangRenderer : RendererBase {
     if (item.item_case() == docv1::BaseTextItem::kCode) {
       const auto& code = item.code();
       if (excluded_layer(code.content_layer())) return;
+      if (!code.prov().empty()) note_item_page(code.prov(0).page_no(), depth);
       const std::string language = code_fence_language(code);
       const std::string attributes =
           language.empty() ? std::string()
@@ -317,6 +453,7 @@ class DoclangRenderer : RendererBase {
     }
     const auto* base = text_base(item);
     if (base == nullptr || excluded_layer(base->content_layer())) return;
+    if (!base->prov().empty()) note_item_page(base->prov(0).page_no(), depth);
     switch (item.item_case()) {
       case docv1::BaseTextItem::kTitle:
         render_host(item, base->text(), "title", "", depth, Nest::kWhenBare, false);
@@ -465,6 +602,7 @@ class DoclangRenderer : RendererBase {
 
   void render_table(const docv1::TableItem& table, int depth) {
     if (excluded_layer(table.content_layer())) return;
+    if (!table.prov().empty()) note_item_page(table.prov(0).page_no(), depth);
     render_satellites(table.captions(), "caption", depth);
     render_grid(table, depth);
     render_satellites(table.footnotes(), "footnote", depth);
@@ -509,6 +647,7 @@ class DoclangRenderer : RendererBase {
 
   void render_picture(const docv1::PictureItem& picture, int depth) {
     if (excluded_layer(picture.content_layer())) return;
+    if (!picture.prov().empty()) note_item_page(picture.prov(0).page_no(), depth);
     render_satellites(picture.captions(), "caption", depth);
     const std::string uri = picture_uri_ ? picture_uri_(picture) : std::string();
     const std::string open =
@@ -525,6 +664,174 @@ class DoclangRenderer : RendererBase {
     }
     render_satellites(picture.footnotes(), "footnote", depth);
   }
+
+  void consume_subtree(const std::string& raw) {
+    if (const auto* children = children_of(raw)) {
+      for (const auto& sub : *children) {
+        if (consume(sub.ref())) consume_subtree(sub.ref());
+      }
+    }
+  }
+
+  void append_inline_group_turns(const docv1::GroupItem& group, std::vector<TrackCue>& cues) const {
+    if (excluded_layer(group.content_layer()) || group.children().empty()) return;
+    struct RawRun {
+      const docv1::TrackSource* source = nullptr;
+      std::string text;
+    };
+    std::vector<RawRun> runs;
+    for (const auto& child : group.children()) {
+      const ArenaRef ref = parse_ref(child.ref());
+      if (ref.kind != ArenaRef::kText || ref.index >= document_.texts_size()) return;
+      const auto* base = text_base(document_.texts(ref.index));
+      if (base == nullptr || excluded_layer(base->content_layer())) return;
+      const docv1::TrackSource* ts = first_track_source(base->source());
+      if (ts == nullptr) return;
+      if (!runs.empty() && runs.back().source->start_time() == ts->start_time() &&
+          runs.back().source->end_time() == ts->end_time() &&
+          runs.back().source->voice() == ts->voice()) {
+        runs.back().text.append(base->text());
+      } else {
+        runs.push_back(RawRun{ts, base->text()});
+      }
+    }
+    for (auto& run : runs) {
+      cues.push_back(TrackCue{to_ms(run.source->start_time()), to_ms(run.source->end_time()),
+                              nullptr, run.source, std::move(run.text)});
+    }
+  }
+
+  std::string text_cue_payload(const docv1::BaseTextItem& item, const docv1::TextItemBase& base) const {
+    if (!base.text().empty()) return base.text();
+    std::string combined;
+    for (const auto& child : text_children(item)) {
+      const ArenaRef ref = parse_ref(child.ref());
+      if (ref.kind != ArenaRef::kGroup || ref.index >= document_.groups_size()) continue;
+      const auto& group = document_.groups(ref.index);
+      if (group.label() != docv1::GROUP_LABEL_INLINE || excluded_layer(group.content_layer())) {
+        continue;
+      }
+      for (const auto& run_ref : group.children()) {
+        const ArenaRef run_parsed = parse_ref(run_ref.ref());
+        if (run_parsed.kind != ArenaRef::kText || run_parsed.index >= document_.texts_size()) {
+          continue;
+        }
+        const auto* run_base = text_base(document_.texts(run_parsed.index));
+        if (run_base != nullptr && !excluded_layer(run_base->content_layer())) {
+          combined.append(run_base->text());
+        }
+      }
+    }
+    return combined;
+  }
+
+  std::vector<TrackCue> collect_track_cues(const docv1::TrackItem& track) {
+    std::set<std::string> satellite_refs;
+    for (const auto& ref : track.captions()) satellite_refs.insert(ref.ref());
+    for (const auto& ref : track.footnotes()) satellite_refs.insert(ref.ref());
+    std::vector<TrackCue> cues;
+    for (const auto& child : track.children()) {
+      if (satellite_refs.contains(child.ref()) || claimed(child.ref()) || !consume(child.ref())) {
+        continue;
+      }
+      consume_subtree(child.ref());
+      const ArenaRef ref = parse_ref(child.ref());
+      if (ref.kind == ArenaRef::kPicture && ref.index < document_.pictures_size()) {
+        const auto& picture = document_.pictures(ref.index);
+        if (excluded_layer(picture.content_layer())) continue;
+        const docv1::TrackSource* ts = first_track_source(picture.source());
+        if (ts != nullptr) {
+          cues.push_back(
+              TrackCue{to_ms(ts->start_time()), to_ms(ts->end_time()), &picture, nullptr, {}});
+        }
+      } else if (ref.kind == ArenaRef::kText && ref.index < document_.texts_size()) {
+        const auto& item = document_.texts(ref.index);
+        const auto* base = text_base(item);
+        if (base == nullptr || excluded_layer(base->content_layer())) continue;
+        const docv1::TrackSource* ts = first_track_source(base->source());
+        if (ts != nullptr) {
+          cues.push_back(TrackCue{to_ms(ts->start_time()), to_ms(ts->end_time()), nullptr, ts,
+                                  text_cue_payload(item, *base)});
+        }
+      } else if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
+        const auto& group = document_.groups(ref.index);
+        if (group.label() == docv1::GROUP_LABEL_INLINE) {
+          append_inline_group_turns(group, cues);
+        }
+      }
+    }
+    return cues;
+  }
+
+  void emit_timestamp_tokens(long long total_ms, int depth) {
+    if (total_ms < 0) total_ms = 0;
+    const long long hours = total_ms / 3600000;
+    const long long minutes = (total_ms / 60000) % 60;
+    const long long seconds = (total_ms / 1000) % 60;
+    const long long msecs = total_ms % 1000;
+    if (hours > 0) line(depth, "<hours value=\"" + std::to_string(hours) + "\"/>");
+    if (minutes > 0) line(depth, "<minutes value=\"" + std::to_string(minutes) + "\"/>");
+    line(depth, "<seconds value=\"" + std::to_string(seconds) + "\"/>");
+    if (msecs > 0) line(depth, "<msecs value=\"" + std::to_string(msecs) + "\"/>");
+  }
+
+  void render_track(const docv1::TrackItem& track, int depth) {
+    if (excluded_layer(track.content_layer())) return;
+    if (!track.prov().empty()) note_item_page(track.prov(0).page_no(), depth);
+    render_satellites(track.captions(), "caption", depth);
+
+    const std::string cover_uri =
+        track.has_image() ? image_uri(track.image()) : std::string();
+    const std::vector<TrackCueBlock> blocks = group_track_cue_blocks(collect_track_cues(track));
+    if (cover_uri.empty() && blocks.empty()) {
+      line(depth, "<track/>");
+      render_satellites(track.footnotes(), "footnote", depth);
+      return;
+    }
+
+    line(depth, "<track>");
+    if (!cover_uri.empty()) {
+      line(depth + 1, "<cover>");
+      line(depth + 2, "<src uri=\"" + escape_xml_attribute(cover_uri) + "\"/>");
+      line(depth + 1, "</cover>");
+    }
+    for (const auto& block : blocks) {
+      line(depth + 1, "<bdiv/>");
+      emit_timestamp_tokens(block.start_ms, depth + 1);
+      if (block.end_ms > block.start_ms) {
+        emit_timestamp_tokens(block.end_ms, depth + 1);
+      }
+      if (block.frame != nullptr) {
+        const std::string furi =
+            picture_uri_ ? picture_uri_(*block.frame)
+                         : (block.frame->has_image() ? image_uri(block.frame->image())
+                                                     : std::string());
+        if (furi.empty()) {
+          line(depth + 1, "<frame/>");
+        } else {
+          line(depth + 1, "<frame>");
+          line(depth + 2, "<src uri=\"" + escape_xml_attribute(furi) + "\"/>");
+          line(depth + 1, "</frame>");
+        }
+      }
+      for (size_t idx = 0; idx < block.turns.size(); ++idx) {
+        const TrackTurn& turn = block.turns[idx];
+        if (turn.source != nullptr && turn.source->has_voice() &&
+            !turn.source->voice().empty()) {
+          line(depth + 1, element("voice", "", turn.source->voice()));
+        } else if (idx > 0) {
+          line(depth + 1, "<voice></voice>");
+        }
+        if (has_edge_ascii_whitespace(turn.text)) {
+          line(depth + 1, element("content", "", turn.text));
+        } else if (!turn.text.empty()) {
+          line(depth + 1, escape_xml_text(turn.text));
+        }
+      }
+    }
+    line(depth, "</track>");
+    render_satellites(track.footnotes(), "footnote", depth);
+  }
 };
 
 }  // namespace
@@ -532,8 +839,12 @@ class DoclangRenderer : RendererBase {
 namespace render {
 
 std::string render_doclang_markup(const docv1::Document& document, bool include_namespace,
-                                  const PictureUri& picture_uri) {
-  return DoclangRenderer(document, include_namespace, picture_uri).render();
+                                  bool add_page_breaks, const PictureUri& picture_uri,
+                                  parsev1::RenderOmissions* omissions) {
+  DoclangRenderer renderer(document, include_namespace, add_page_breaks, picture_uri);
+  std::string markup = renderer.render();
+  renderer.report_omissions(omissions);
+  return markup;
 }
 
 }  // namespace render
@@ -543,6 +854,11 @@ std::string render_doclang(const docv1::Document& document) {
 }
 
 std::string render_doclang(const docv1::Document& document, const DoclangOptions& options) {
+  return render_doclang(document, options, nullptr);
+}
+
+std::string render_doclang(const docv1::Document& document, const DoclangOptions& options,
+                           parsev1::RenderOmissions* omissions) {
   using Mode = DoclangOptions::ImageMode;
   // docling-core's export_to_doclang default.
   const Mode mode = options.image_mode.value_or(Mode::kPlaceholder);
@@ -552,22 +868,27 @@ std::string render_doclang(const docv1::Document& document, const DoclangOptions
       // No source on the picture element.
       break;
     case Mode::kReferenced:
-      // The picture's existing image uri, whatever it is.
+      // The picture's existing image uri, whatever it is; bytes it holds
+      // in ImageRef.data are spelled as a data: URI.
       picture_uri = [](const docv1::PictureItem& picture) {
-        return picture.has_image() ? picture.image().uri() : std::string();
+        return picture.has_image() ? image_uri(picture.image()) : std::string();
       };
       break;
     case Mode::kEmbedded:
       // The existing uri when there is one (docling writes it as is, data
       // URI or not), otherwise the picture cropped out of its page image.
       picture_uri = [&document](const docv1::PictureItem& picture) {
-        if (picture.has_image() && !picture.image().uri().empty()) return picture.image().uri();
+        if (picture.has_image()) {
+          if (std::string uri = image_uri(picture.image()); !uri.empty()) return uri;
+        }
         const auto png = render::crop_picture_png(document, picture);
         return png.has_value() ? render::png_data_uri(*png) : std::string();
       };
       break;
   }
-  return render::render_doclang_markup(document, options.include_namespace, picture_uri);
+  return render::render_doclang_markup(document, options.include_namespace,
+                                       options.add_page_breaks.value_or(false), picture_uri,
+                                       omissions);
 }
 
 }  // namespace grparse

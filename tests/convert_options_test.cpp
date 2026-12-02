@@ -6,14 +6,20 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
+
+#include <google/protobuf/descriptor.h>
+#include <google/protobuf/unknown_field_set.h>
 
 #include "../src/parse_support.h"
 #include "../src/source_parse.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
 #include "google/rpc/status.pb.h"
 #include "grparse/chart_extraction_policy.h"
+#include "grparse/ocr_preset_policy.h"
 #include "grparse/vlm_convert.h"
 #include "support/check.h"
 
@@ -218,6 +224,15 @@ void verify_unread_options_are_rejected_unless_default() {
     (*o->mutable_ocr_custom_config())["lang"].set_string_value("en");
     (*o->mutable_ocr_custom_config())["det_limit_side_len"].set_int_value(960);
   });
+  // threshold is the one key of this map anything reads (it gets a notice
+  // saying which stage). Any other key used to be accepted and read by
+  // nothing; it is turned down by name, first key in name order.
+  rejects("picture_classification_custom_config.batch_size",
+          [](parsev1::ConvertDocumentOptions* o) {
+            (*o->mutable_picture_classification_custom_config())["threshold"].set_double_value(0.5);
+            (*o->mutable_picture_classification_custom_config())["top_k"].set_int_value(3);
+            (*o->mutable_picture_classification_custom_config())["batch_size"].set_int_value(8);
+          });
   {
     // The VLM pipeline does stop at the first failed page.
     parsev1::ConvertDocumentOptions options;
@@ -235,9 +250,153 @@ void verify_unread_options_are_rejected_unless_default() {
   }
 }
 
-// The per-collector rules travel typed; the deprecated JSON forms still work
-// alone, a request that sets both forms of one is refused, and lol-html JSON
-// that does not parse is refused up front instead of failing the leg.
+// One notice as the tests compare it: the option and why it was not applied.
+struct Noticed {
+  std::string option_path;
+  parsev1::OptionNoticeReason reason;
+
+  bool operator==(const Noticed&) const = default;
+};
+
+std::string shown_notices(const std::vector<Noticed>& notices) {
+  std::string text;
+  for (const Noticed& notice : notices) {
+    text += " " + notice.option_path + "=" + parsev1::OptionNoticeReason_Name(notice.reason);
+  }
+  return text.empty() ? " (none)" : text;
+}
+
+// The notices `options` earns under `policy`, after checking that the
+// options still validate: a notice is for an option the server accepts.
+std::vector<Noticed> notices_for(
+    const parsev1::ConvertDocumentOptions& options,
+    const grparse::OcrPresetPolicy& policy = grparse::default_ocr_preset_policy()) {
+  const grpc::Status status = grparse::validate_options(options, kSurface);
+  require(status.ok(), "a noticed option is still accepted: " + status.error_message());
+  const auto preset = policy.resolve(options, kSurface);
+  require(preset.has_value(), "the OCR preset resolves");
+  std::vector<Noticed> notices;
+  for (const parsev1::OptionNotice& notice : grparse::option_notices(options, *preset)) {
+    require(!notice.message().empty(),
+            "the notice on " + notice.option_path() + " says what happened in words too");
+    notices.push_back({notice.option_path(), notice.reason()});
+  }
+  return notices;
+}
+
+void require_notices(const std::vector<Noticed>& actual, const std::vector<Noticed>& expected,
+                     const std::string& what) {
+  require(actual == expected,
+          what + "\nexpected:" + shown_notices(expected) + "\nactual:  " + shown_notices(actual));
+}
+
+// An option that passes validation and changes nothing must be named on the
+// response, with a typed reason: Docling clients send these on every request,
+// so they are served, and told which of their options selected nothing.
+void verify_accepted_and_ignored_options_are_noticed() {
+  const auto single = parsev1::OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION;
+  const auto not_forwarded = parsev1::OPTION_NOTICE_REASON_IGNORED_NOT_FORWARDED;
+  const auto other_stage = parsev1::OPTION_NOTICE_REASON_READ_BY_ANOTHER_STAGE;
+  {
+    parsev1::ConvertDocumentOptions options;
+    // Set back to front: the notices come in field order, not call order.
+    (*options.mutable_picture_classification_custom_config())["threshold"].set_double_value(0.5);
+    auto* local = options.mutable_picture_description_local();
+    local->set_repo_id("HuggingFaceTB/SmolVLM-256M-Instruct");
+    local->set_prompt("Describe this image in a few sentences.");
+    (*local->mutable_generation_config())["max_new_tokens"].set_int_value(200);
+    options.set_table_mode(parsev1::TABLE_FORMER_MODE_ACCURATE);
+    options.set_pdf_backend(parsev1::PDF_BACKEND_DLPARSE_V4);
+    require_notices(notices_for(options),
+                    {{"pdf_backend", single},
+                     {"table_mode", single},
+                     {"picture_description_local.prompt", not_forwarded},
+                     {"picture_description_local.generation_config", not_forwarded},
+                     {"picture_classification_custom_config.threshold", other_stage}},
+                    "every accepted-and-ignored option is noticed, in field order");
+  }
+  {
+    // FAST is served by the same one model, so it is noticed like ACCURATE.
+    parsev1::ConvertDocumentOptions options;
+    options.set_table_mode(parsev1::TABLE_FORMER_MODE_FAST);
+    require_notices(notices_for(options), {{"table_mode", single}}, "table_mode FAST");
+  }
+  {
+    // Options the server applies, or forwards, earn no notice; nor does a
+    // field set to the value that asks for nothing.
+    parsev1::ConvertDocumentOptions options;
+    options.set_do_ocr(true);
+    options.set_ocr_preset("rapidocr");
+    options.set_table_mode(parsev1::TABLE_FORMER_MODE_UNSPECIFIED);
+    options.set_pdf_backend(parsev1::PDF_BACKEND_UNSPECIFIED);
+    auto* local = options.mutable_picture_description_local();
+    local->set_repo_id("HuggingFaceTB/SmolVLM-256M-Instruct");
+    local->set_prompt("");
+    local->set_classification_min_confidence(0.4);
+    require_notices(notices_for(options), {}, "applied options are not noticed");
+    require_notices(notices_for(parsev1::ConvertDocumentOptions{}), {}, "no options, no notice");
+  }
+  {
+    // The api engine's prompt is forwarded to the enrich peer.
+    parsev1::ConvertDocumentOptions options;
+    options.mutable_picture_description_api()->set_url("http://vlm.test");
+    options.mutable_picture_description_api()->set_prompt("Describe this image.");
+    require_notices(notices_for(options), {}, "a forwarded prompt is not noticed");
+  }
+  {
+    // A custom preset's languages select no model: a request that names such
+    // a preset is told, and one that names a preset without any is not.
+    grparse::OcrPresetPolicySettings settings;
+    settings.custom_presets["english-only"].set_kind(parsev1::OCR_ENGINE_KIND_RAPIDOCR);
+    settings.custom_presets["english-only"].add_lang("en");
+    settings.custom_presets["plain"].set_kind(parsev1::OCR_ENGINE_KIND_RAPIDOCR);
+    const grparse::OcrPresetPolicy policy(settings);
+    parsev1::ConvertDocumentOptions options;
+    options.set_ocr_preset("english-only");
+    const auto preset = policy.resolve(options, kSurface);
+    require(preset.has_value() && preset->lang == std::vector<std::string>{"en"},
+            "the resolved preset carries the languages its spec names");
+    require_notices(notices_for(options, policy), {{"ocr_preset", single}},
+                    "a preset with languages");
+    options.set_ocr_preset("plain");
+    require_notices(notices_for(options, policy), {}, "a preset without languages");
+    // The request that names no preset set no option to notice, whatever the
+    // server's default resolves to.
+    require_notices(notices_for(parsev1::ConvertDocumentOptions{}, policy), {}, "no preset named");
+  }
+}
+
+// A request built against an older contract that still carries one of the
+// retired JSON tags: the bytes a client stub of that contract would put on
+// the wire, parsed by today's schema, where the tag is reserved and lands in
+// the unknown-field set.
+parsev1::ConvertDocumentOptions options_with_retired_tag(int tag, const std::string& payload) {
+  google::protobuf::UnknownFieldSet old_contract;
+  old_contract.AddLengthDelimited(tag, payload);
+  std::string wire;
+  require(old_contract.SerializeToString(&wire), "the old-contract bytes serialize");
+  parsev1::ConvertDocumentOptions options;
+  require(options.ParseFromString(wire), "the retired tag still parses as an unknown field");
+  return options;
+}
+
+void require_retired(const grpc::Status& status, const std::string& retired,
+                     const std::string& typed) {
+  require_invalid(status, retired);
+  require(status.error_message().contains("send the typed " + typed + " instead"),
+          "the rejection names the typed field: " + status.error_message());
+  google::rpc::Status detail;
+  require(detail.ParseFromString(status.error_details()) && detail.details_size() == 1,
+          "the rejection carries one typed detail");
+  parsev1::OptionRejection rejection;
+  require(detail.details(0).UnpackTo(&rejection), "the detail is an OptionRejection");
+  require_equal(rejection.option_path(), retired, "the detail names the retired option");
+}
+
+// The per-collector rules travel typed and only typed: the JSON spellings
+// at tags 45 and 46 are reserved, and a request that still sends either is
+// refused by name, pointing at the typed field, rather than having its rules
+// silently dropped.
 void verify_collector_rules_are_typed() {
   {
     parsev1::ConvertDocumentOptions options;
@@ -247,31 +406,69 @@ void verify_collector_rules_are_typed() {
     require(status.ok(), "the typed rules pass: " + status.error_message());
   }
   {
-    parsev1::ConvertDocumentOptions options;
-    options.set_ebcdic_layout_json(R"({"records": []})");
-    options.set_lol_html_options_json(R"({"rules":[{"id":"links","selector":"a"}]})");
-    const grpc::Status status = grparse::validate_options(options, kSurface);
-    require(status.ok(), "the deprecated JSON forms still pass alone: " + status.error_message());
+    const auto* descriptor = parsev1::ConvertDocumentOptions::descriptor();
+    require(descriptor->FindFieldByNumber(45) == nullptr &&
+                descriptor->FindFieldByNumber(46) == nullptr,
+            "tags 45 and 46 are no longer fields");
+    require(descriptor->IsReservedNumber(45) && descriptor->IsReservedNumber(46),
+            "tags 45 and 46 are reserved, never reused");
+    require(descriptor->IsReservedName("ebcdic_layout_json") &&
+                descriptor->IsReservedName("lol_html_options_json"),
+            "the retired names are reserved");
   }
   {
-    parsev1::ConvertDocumentOptions options;
-    options.mutable_ebcdic_layout()->add_records()->set_name("CUSTOMER");
-    options.set_ebcdic_layout_json(R"({"records": []})");
-    require_invalid(grparse::validate_options(options, kSurface),
-                    "ebcdic_layout and the deprecated ebcdic_layout_json");
+    const auto options = options_with_retired_tag(45, R"({"records": []})");
+    require(options.GetReflection()->GetUnknownFields(options).field_count() == 1,
+            "tag 45 survives the parse as an unknown field");
+    require_retired(grparse::validate_options(options, kSurface), "ebcdic_layout_json",
+                    "ebcdic_layout");
   }
   {
-    parsev1::ConvertDocumentOptions options;
+    const auto options =
+        options_with_retired_tag(46, R"({"rules":[{"id":"links","selector":"a"}]})");
+    require_retired(grparse::validate_options(options, kSurface), "lol_html_options_json",
+                    "lol_html_options");
+  }
+  {
+    // The typed twin beside the retired tag does not excuse it: the old
+    // bytes would otherwise vanish without a word.
+    auto options = options_with_retired_tag(46, "not json");
     options.mutable_lol_html_options()->add_rules()->set_id("links");
-    options.set_lol_html_options_json(R"({"rules":[]})");
-    require_invalid(grparse::validate_options(options, kSurface),
-                    "lol_html_options and the deprecated lol_html_options_json");
+    require_retired(grparse::validate_options(options, kSurface), "lol_html_options_json",
+                    "lol_html_options");
   }
   {
-    parsev1::ConvertDocumentOptions options;
-    options.set_lol_html_options_json("not json");
-    require_invalid(grparse::validate_options(options, kSurface), "lolhtml.v1.ExtractOptions");
+    auto options = options_with_retired_tag(45, "");
+    options.mutable_ebcdic_layout()->add_records()->set_name("CUSTOMER");
+    require_retired(grparse::validate_options(options, kSurface), "ebcdic_layout_json",
+                    "ebcdic_layout");
   }
+  {
+    // An unknown tag that was never one of these is not mistaken for one.
+    parsev1::ConvertDocumentOptions options;
+    options.GetReflection()->MutableUnknownFields(&options)->AddVarint(999, 1);
+    const grpc::Status status = grparse::validate_options(options, kSurface);
+    require(status.ok(), "an unrelated unknown tag is not a retired option: " +
+                             status.error_message());
+  }
+}
+
+// The open bags beside typed twins are retired: the failure detail map and
+// the stringified chunk metadata are reserved (number and name), and
+// typed_metadata and text_source carry what the chunk map held.
+void verify_retired_bags_stay_reserved() {
+  const auto* failure = parsev1::PublicFailureInfo::descriptor();
+  require(failure->FindFieldByNumber(5) == nullptr && failure->IsReservedNumber(5) &&
+              failure->IsReservedName("details"),
+          "PublicFailureInfo.details is reserved, number and name");
+  const auto* chunk = parsev1::Chunk::descriptor();
+  require(chunk->FindFieldByNumber(10) == nullptr && chunk->IsReservedNumber(10) &&
+              chunk->IsReservedName("metadata"),
+          "Chunk.metadata is reserved, number and name");
+  const auto* text_source = chunk->FindFieldByName("text_source");
+  require(text_source != nullptr && text_source->number() == 18 &&
+              text_source->enum_type() == parsev1::ChunkTextSource_descriptor(),
+          "Chunk.text_source is the typed enum at a new tag");
 }
 
 // The PDF signature outranks the name: a header in the first kilobyte is a
@@ -669,6 +866,11 @@ void verify_settings_digest_follows_settings_and_models() {
   ::setenv("GRPARSE_REPAIR", "off", 1);
   require(grparse::read_settings_digest() != swapped, "the repair setting enters the digest");
   ::unsetenv("GRPARSE_REPAIR");
+  ::setenv("GRPARSE_LIGHTON_TARGET", "", 1);
+  require(grparse::read_settings_digest() == swapped, "an empty collector target is an unset one");
+  ::setenv("GRPARSE_LIGHTON_TARGET", "lighton-ocr:50074", 1);
+  require(grparse::read_settings_digest() != swapped, "a configured LightOnOCR target enters the digest");
+  ::unsetenv("GRPARSE_LIGHTON_TARGET");
   ::unsetenv("GRPARSE_UNARY_WORKERS");
   ::unsetenv("GRPARSE_MODELS_DIR");
   fs::remove_all(models);
@@ -946,12 +1148,12 @@ void verify_vlm_response_formats_are_typed() {
            {std::pair{&typed, std::string("vlm_pipeline_model_api.response_format")},
             std::pair{&raw, std::string("vlm_pipeline_model_local.response_format_raw")}}) {
         const grpc::Status status = grparse::validate_options(*options, kSurface);
-        if (format == parsev1::RESPONSE_FORMAT_MINERU2) {
+        if (!grparse::vlm_collector_response_format(format).has_value()) {
           const auto rejection = rejection_of(status);
           require(rejection.option_path() == path &&
                       rejection.reason() == parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED &&
-                      rejection.rejected_value_raw() == "mineru2",
-                  "mineru2 is a typed NOT_IMPLEMENTED at " + path);
+                      rejection.rejected_value_raw() == name,
+                  name + " is a typed NOT_IMPLEMENTED at " + path);
         } else {
           require(status.ok(), "the VLM pipeline accepts " + name + " at " + path + ": " +
                                    status.error_message());
@@ -1139,8 +1341,192 @@ void verify_picture_description_custom_config_is_wired() {
   require(call.has_value() && call->prompt.empty(), "nothing set sends no prompt");
 }
 
+void verify_unsupported_vlm_custom_fields() {
+  const auto valid = [] {
+    parsev1::ConvertDocumentOptions options;
+    auto* cfg = options.mutable_vlm_pipeline_custom_config();
+    cfg->mutable_engine_options()->set_engine_type(parsev1::VLM_ENGINE_TYPE_TRANSFORMERS);
+    cfg->mutable_engine_options()->set_trust_remote_code(false);
+    cfg->mutable_model_spec()->set_name("custom");
+    cfg->mutable_model_spec()->set_default_repo_id("example/model");
+    cfg->mutable_model_spec()->set_trust_remote_code(false);
+    cfg->mutable_model_spec()->set_prompt("Convert the page.");
+    cfg->mutable_model_spec()->set_response_format(parsev1::RESPONSE_FORMAT_HTML);
+    cfg->set_scale(1.25);
+    return options;
+  };
+  require(grparse::validate_options(valid(), kSurface).ok(),
+          "existing VLM defaults and explicit safe trust settings remain valid");
+  grparse::VlmConvertOptions forwarded;
+  grparse::apply_vlm_convert_options(valid(), &forwarded);
+  require(forwarded.preset_raw == "example/model" && forwarded.prompt == "Convert the page." &&
+              forwarded.scale == 1.25 && forwarded.response_format_raw == "html",
+          "supported VLM custom settings retain their forwarding");
+  for (const bool nondefault : {false, true}) {
+    for (const std::string field_name : {
+             "max_size", "batch_size", "force_backend_text", "model_spec.revision",
+             "model_spec.supported_engines", "model_spec.engine_overrides",
+             "model_spec.api_overrides", "model_spec.stop_strings", "model_spec.temperature",
+             "model_spec.max_new_tokens", "model_spec.extra_generation_config"}) {
+      auto options = valid();
+      auto* cfg = options.mutable_vlm_pipeline_custom_config();
+      const bool spec_field = field_name.starts_with("model_spec.");
+      google::protobuf::Message* message = spec_field
+          ? static_cast<google::protobuf::Message*>(cfg->mutable_model_spec()) : cfg;
+      const auto name = spec_field ? field_name.substr(11) : field_name;
+      const auto* field = message->GetDescriptor()->FindFieldByName(name);
+      require(field != nullptr, "VLM test field exists: " + field_name);
+      const auto* reflection = message->GetReflection();
+      using Field = google::protobuf::FieldDescriptor;
+      if (field->is_repeated()) {
+        if (field->cpp_type() == Field::CPPTYPE_MESSAGE) reflection->AddMessage(message, field);
+        else if (field->cpp_type() == Field::CPPTYPE_ENUM)
+          reflection->AddEnumValue(message, field, parsev1::VLM_ENGINE_TYPE_TRANSFORMERS);
+        else reflection->AddString(message, field, nondefault ? "stop" : "");
+      } else if (field->cpp_type() == Field::CPPTYPE_STRING)
+        reflection->SetString(message, field, nondefault ? "revision" : "");
+      else if (field->cpp_type() == Field::CPPTYPE_BOOL)
+        reflection->SetBool(message, field, nondefault);
+      else if (field->cpp_type() == Field::CPPTYPE_DOUBLE)
+        reflection->SetDouble(message, field, nondefault ? 0.5 : 0.0);
+      else reflection->SetInt32(message, field, nondefault ? 10 : 0);
+      const auto status = grparse::validate_options(options, kSurface);
+      require(status.error_code() == grpc::StatusCode::UNIMPLEMENTED &&
+                  status.error_message().find("vlm_pipeline_custom_config." + field_name) !=
+                      std::string::npos,
+              "unsupported VLM field must be rejected by path: " + field_name);
+    }
+  }
+  auto trust = valid();
+  trust.mutable_vlm_pipeline_custom_config()->mutable_model_spec()->set_trust_remote_code(true);
+  require(grparse::validate_options(trust, kSurface).error_code() == grpc::StatusCode::UNIMPLEMENTED,
+          "model spec must not silently enable repository code");
+}
+
+void verify_unimplemented_nested_ocr_options() {
+  for (const bool value : {false, true}) {
+    parsev1::ConvertDocumentOptions options;
+    options.mutable_rapidocr()->set_use_rec(value);
+    require(grparse::validate_options(options, kSurface).error_code() == grpc::StatusCode::UNIMPLEMENTED,
+            "unsupported rapidocr.use_rec must not silently succeed");
+    options.clear_rapidocr();
+    options.mutable_ocr_auto()->mutable_base()->set_force_full_page_ocr(value);
+    require(grparse::validate_options(options, kSurface).error_code() == grpc::StatusCode::UNIMPLEMENTED,
+            "unsupported nested force_full_page_ocr must not silently succeed");
+  }
+}
+
+void verify_formatting_fallback_mode_is_a_closed_set() {
+  parsev1::ConvertDocumentOptions none;
+  none.set_formatting_fallback_mode(parsev1::FORMATTING_FALLBACK_MODE_NONE);
+  require(grparse::validate_options(none, kSurface).ok(), "NONE is accepted");
+  parsev1::ConvertDocumentOptions html;
+  html.set_formatting_fallback_mode(parsev1::FORMATTING_FALLBACK_MODE_HTML);
+  require(grparse::validate_options(html, kSurface).ok(), "HTML is accepted");
+  parsev1::ConvertDocumentOptions unset;
+  require(grparse::validate_options(unset, kSurface).ok(), "unset matches the renderer default");
+}
+
+void verify_from_formats_may_name_calendar() {
+  parsev1::ConvertDocumentOptions options;
+  options.add_from_formats(parsev1::INPUT_FORMAT_PDF);
+  options.add_from_formats(parsev1::INPUT_FORMAT_CALENDAR);
+  require(grparse::validate_options(options, kSurface).ok(),
+          "from_formats may include INPUT_FORMAT_CALENDAR");
+}
+
+// Pins the merge with main: FormattingFallbackMode stays field 76, and it
+// validates beside INPUT_FORMAT_CALENDAR (enum 37 on InputFormat, a
+// different message).
+void verify_formatting_fallback_stays_field_76_beside_calendar() {
+  const auto* options = parsev1::ConvertDocumentOptions::descriptor();
+  const auto* fallback = options->FindFieldByName("formatting_fallback_mode");
+  const auto* asr = options->FindFieldByName("asr_options");
+  require(fallback != nullptr && fallback->number() == 76 &&
+              fallback->type() == google::protobuf::FieldDescriptor::TYPE_ENUM &&
+              std::string(fallback->enum_type()->name()) == "FormattingFallbackMode",
+          "formatting_fallback_mode is the FormattingFallbackMode enum on field 76");
+  require(asr != nullptr && asr->number() == 75,
+          "asr_options keeps field 75, so 76 is not reused");
+  require(parsev1::FORMATTING_FALLBACK_MODE_HTML == 2 &&
+              parsev1::INPUT_FORMAT_CALENDAR == 37,
+          "HTML is 2 and calendar is InputFormat 37");
+  parsev1::ConvertDocumentOptions both;
+  both.set_formatting_fallback_mode(parsev1::FORMATTING_FALLBACK_MODE_HTML);
+  both.add_from_formats(parsev1::INPUT_FORMAT_CALENDAR);
+  require(grparse::validate_options(both, kSurface).ok(),
+          "field 76 and INPUT_FORMAT_CALENDAR validate on one request");
+}
+
+void verify_replace_broken_and_rapidocr_orientation_options() {
+  {
+    parsev1::ConvertDocumentOptions options;
+    options.mutable_rapidocr()->mutable_base()->set_replace_broken_text_layer(true);
+    require(grparse::validate_options(options, kSurface).ok(),
+            "rapidocr.base.replace_broken_text_layer true is accepted");
+  }
+  {
+    parsev1::ConvertDocumentOptions options;
+    options.set_force_ocr(true);
+    options.mutable_ocr_auto()->mutable_base()->set_replace_broken_text_layer(true);
+    require_invalid(grparse::validate_options(options, kSurface), "force_ocr");
+  }
+  {
+    parsev1::ConvertDocumentOptions options;
+    options.mutable_rapidocr()->set_detect_orientation(true);
+    require(grparse::validate_options(options, kSurface).ok(),
+            "rapidocr.detect_orientation true is accepted");
+  }
+  {
+    parsev1::ConvertDocumentOptions options;
+    options.mutable_ocr_auto();
+    require(grparse::validate_options(options, kSurface).ok(),
+            "ocr_auto arm is implemented");
+  }
+  {
+    parsev1::ConvertDocumentOptions options;
+    options.mutable_rapidocr();
+    require(grparse::validate_options(options, kSurface).ok(),
+            "rapidocr arm is implemented");
+  }
+  for (const char* arm : {"easyocr", "tesseract", "tesseract_cli", "ocrmac",
+                          "nemotron_ocr", "kserve_v2_ocr"}) {
+    parsev1::ConvertDocumentOptions options;
+    if (std::string_view(arm) == "easyocr") options.mutable_easyocr();
+    else if (std::string_view(arm) == "tesseract") options.mutable_tesseract();
+    else if (std::string_view(arm) == "tesseract_cli") options.mutable_tesseract_cli();
+    else if (std::string_view(arm) == "ocrmac") options.mutable_ocrmac();
+    else if (std::string_view(arm) == "nemotron_ocr") options.mutable_nemotron_ocr();
+    else options.mutable_kserve_v2_ocr();
+    require_equal(static_cast<int>(grparse::validate_options(options, kSurface).error_code()),
+                  static_cast<int>(grpc::StatusCode::UNIMPLEMENTED),
+                  std::string(arm) + " arm is UNIMPLEMENTED");
+  }
+  {
+    parsev1::ConvertDocumentOptions options;
+    options.mutable_page_range()->set_start(0);
+    options.mutable_page_range()->set_end(3);
+    // start < 1 is clamped at apply time; validation accepts the span shape.
+    require(grparse::validate_options(options, kSurface).ok(),
+            "page_range start below 1 is accepted for clamp");
+  }
+  {
+    parsev1::ConvertDocumentOptions options;
+    options.mutable_page_range()->set_start(5);
+    options.mutable_page_range()->set_end(2);
+    require_invalid(grparse::validate_options(options, kSurface), "page_range");
+  }
+}
+
+
 int main() {
   return grparse_test::run_test_main("convert-options-test", "ok", {
+      verify_unsupported_vlm_custom_fields,
+      verify_unimplemented_nested_ocr_options,
+      verify_formatting_fallback_mode_is_a_closed_set,
+      verify_from_formats_may_name_calendar,
+      verify_formatting_fallback_stays_field_76_beside_calendar,
+      verify_replace_broken_and_rapidocr_orientation_options,
       verify_picture_description_custom_config_is_wired,
       verify_typed_rejections_and_heading_options,
       verify_vlm_response_formats_are_typed,
@@ -1149,7 +1535,9 @@ int main() {
       verify_chart_and_caption_options,
       verify_hybrid_chunking_is_validated,
       verify_unread_options_are_rejected_unless_default,
+      verify_accepted_and_ignored_options_are_noticed,
       verify_collector_rules_are_typed,
+      verify_retired_bags_stay_reserved,
       verify_is_pdf_prefers_the_signature,
       verify_status_from_exception_covers_every_throw,
       verify_outcome_from_exception_is_a_failure,

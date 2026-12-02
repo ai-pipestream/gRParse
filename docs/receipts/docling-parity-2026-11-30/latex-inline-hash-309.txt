@@ -1,0 +1,20 @@
+Receipt: LaTeX inline code single backslash before # (#309)
+Date: 2026-11-30T20:03:50-05:00
+Host: krick (Linux x86_64)
+Repo: ai-pipestream/gRParse
+Base commit: 2381e7415b34dd45a5b03f451c9a3d1c63416156
+Upstream reference: docling-core d25d97bff9cbdd577674abc561d0a731de268029 (#950)
+Implementation commit: 60390640a9d05da44f03ecf8ed02011c127b14f8 (src/render/latex_renderer.cpp line 506: safe.append("\\#"))
+
+=== Change ===
+- tests/latex_renderer_test.cpp (verify_code_uses_verbatim_blocks_and_inline_texttt):
+  added literal `#309` check confirming inline code `a#b` renders `\texttt{a\#b}`
+  without `\\#`, while block code containing `a#b` stays unescaped inside `\begin{verbatim}`.
+
+=== Exact build and CTest command ===
+unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+
+=== CTest output ===
+96/142 Test #120: latex-renderer-test ...................   Passed    0.03 sec
+100% tests passed, 0 tests failed out of 142
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -8,12 +9,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <print>
 #include <stdexcept>
+#include <stop_token>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -21,19 +26,37 @@
 #include <utility>
 #include <vector>
 
+#include <malloc.h>
+
+#if defined(__SANITIZE_ADDRESS__)
+// From the sanitizer runtime's allocator interface; declared here because
+// the image toolchain ships the runtime without its headers.
+extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
+#endif
+
 #include <google/protobuf/util/message_differencer.h>
 #include <grpcpp/grpcpp.h>
+#include <opencv2/imgcodecs.hpp>
 
+#include "../src/parse_support.h"
 #include "../src/render/renderer_base.h"
 #include "../src/source_parse.h"
+#include "../src/task_registry.h"
+#include "../src/targets/bundle.h"
+#include "../src/targets/sha256.h"
+#include "../src/targets/zip_writer.h"
 #include "ai/pipestream/email/v1/email_service.grpc.pb.h"
+#include "ai/pipestream/enrich/v1/enrich_service.grpc.pb.h"
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
 #include "ai/pipestream/vlm/v1/vlm_convert.grpc.pb.h"
+#include "google/rpc/status.pb.h"
 #include "grparse/base64.h"
 #include "grparse/confluence_storage.h"
 #include "grparse/document_assembly.h"
 #include "grparse/document_parser_service.h"
+#include "grparse/document_render.h"
+#include "grparse/layout_engine.h"
 #include "grparse/page_scheduler.h"
 #include "grparse/service_version.h"
 #include "grparse/stream_delta.h"
@@ -50,6 +73,7 @@ namespace pdfv1 = ai::pipestream::pdf::v1;
 namespace pipestream = ai::pipestream;
 
 using grparse_test::require;
+using grparse_test::require_equal;
 
 // Field-wise message equality. Serialized bytes are not a stable identity:
 // protobuf map fields (Chunk.metadata, Chunk.typed_metadata) iterate in a
@@ -115,7 +139,7 @@ class TestServer final {
                       bool remote_services = false)
       : recognizer_(inference_delay),
         scheduler_(recognizer_, {2, 3, 2, 3, 2, 2, 2},
-                   [this, digital](std::shared_ptr<const std::string>, bool, double render_dpi) {
+                   [this, digital](std::shared_ptr<const std::string>, bool, double render_dpi, const std::string&) {
                      last_render_dpi_.store(render_dpi);
                      return std::make_shared<FakeSource>(digital);
                    }),
@@ -161,6 +185,73 @@ class TestServer final {
   int port_ = 0;
 };
 
+// Reads a server-side gauge at the moment a call's final status is handed
+// to the transport. gRPC runs a server interceptor's PRE_SEND_STATUS hook
+// inside Finish, before the status is sent, so what the gauge shows there is
+// what the server had done before the client could see the call end: ordered
+// by construction, not by timing. `read` runs on the thread that finishes
+// the call and under whatever locks it holds, so it must take none of them.
+class StatusProbe final {
+ public:
+  // `method` is the bare RPC name; calls to other methods are not probed.
+  StatusProbe(std::string method, std::function<size_t()> read)
+      : state_(std::make_shared<State>(std::move(method), std::move(read))) {}
+
+  void install(grpc::ServerBuilder* builder) const {
+    std::vector<std::unique_ptr<grpc::experimental::ServerInterceptorFactoryInterface>> creators;
+    creators.push_back(std::make_unique<Factory>(state_));
+    builder->experimental().SetInterceptorCreators(std::move(creators));
+  }
+
+  // The gauge as each probed call's status left, in the order they left.
+  std::vector<size_t> readings() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->readings;
+  }
+
+ private:
+  struct State {
+    State(std::string probed, std::function<size_t()> gauge)
+        : method("/" + std::move(probed)), read(std::move(gauge)) {}
+    const std::string method;
+    const std::function<size_t()> read;
+    std::mutex mutex;
+    std::vector<size_t> readings;
+  };
+
+  class Hook final : public grpc::experimental::Interceptor {
+   public:
+    explicit Hook(std::shared_ptr<State> state) : state_(std::move(state)) {}
+    void Intercept(grpc::experimental::InterceptorBatchMethods* methods) override {
+      if (methods->QueryInterceptionHookPoint(
+              grpc::experimental::InterceptionHookPoints::PRE_SEND_STATUS)) {
+        const size_t reading = state_->read();
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        state_->readings.push_back(reading);
+      }
+      methods->Proceed();
+    }
+
+   private:
+    std::shared_ptr<State> state_;
+  };
+
+  class Factory final : public grpc::experimental::ServerInterceptorFactoryInterface {
+   public:
+    explicit Factory(std::shared_ptr<State> state) : state_(std::move(state)) {}
+    grpc::experimental::Interceptor* CreateServerInterceptor(
+        grpc::experimental::ServerRpcInfo* info) override {
+      if (!std::string_view(info->method()).ends_with(state_->method)) return nullptr;
+      return new Hook(state_);
+    }
+
+   private:
+    std::shared_ptr<State> state_;
+  };
+
+  std::shared_ptr<State> state_;
+};
+
 // Holds page one back so the pages behind it pile up undelivered, which is what
 // exercises the reactor's buffer bound rather than its steady-state path.
 class HeadOfLineRecognizer final : public grparse::PageRecognizer {
@@ -203,7 +294,7 @@ void verify_wide_page_window_streams_completely() {
 
   HeadOfLineRecognizer recognizer;
   grparse::PageScheduler scheduler(recognizer, options,
-                                   [pages = kPages](std::shared_ptr<const std::string>, bool, double) {
+                                   [pages = kPages](std::shared_ptr<const std::string>, bool, double, const std::string&) {
                                      return std::make_shared<WideSource>(pages);
                                    });
   grparse::DocumentStreamingService streaming_service(
@@ -377,6 +468,288 @@ void verify_unary_uses_scheduler_and_shared_assembly(TestServer* server) {
           "profiling sample matches the timings total");
 }
 
+// One StreamDocument call, read to the end.
+struct EnvelopeRun {
+  std::vector<pipestream::parse::v1::StreamDocumentResponse> envelopes;
+  grpc::Status status;
+};
+
+EnvelopeRun run_stream_document(pipestream::parse::v1::ParseStreamingService::Stub* client,
+                                const pipestream::parse::v1::StreamDocumentRequest& request,
+                                std::chrono::milliseconds deadline = 20s) {
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + deadline);
+  auto reader = client->StreamDocument(&context, request);
+  EnvelopeRun run;
+  pipestream::parse::v1::StreamDocumentResponse envelope;
+  while (reader->Read(&envelope)) run.envelopes.push_back(envelope);
+  run.status = reader->Finish();
+  return run;
+}
+
+pipestream::parse::v1::StreamDocumentRequest stream_document_request(
+    const pipestream::parse::v1::ConvertSourceRequest& convert) {
+  pipestream::parse::v1::StreamDocumentRequest request;
+  *request.mutable_request() = convert.request();
+  return request;
+}
+
+// Every envelope echoes the request_id (or carries none when the request
+// set none) and the sequence counts 1, 2, 3, ... with no gap.
+void require_envelope_order(const EnvelopeRun& run, const std::optional<std::string>& request_id,
+                            const std::string& label) {
+  uint64_t expected = 0;
+  for (const auto& envelope : run.envelopes) {
+    ++expected;
+    require(envelope.sequence_number() == expected,
+            label + ": sequence_number " + std::to_string(envelope.sequence_number()) +
+                " where " + std::to_string(expected) + " was due");
+    require(envelope.has_request_id() == request_id.has_value() &&
+                (!request_id.has_value() || envelope.request_id() == *request_id),
+            label + ": every envelope echoes the request_id");
+    require(envelope.timestamp_ms() > 0, label + ": every envelope carries its emit time");
+  }
+}
+
+bool is_status(const pipestream::parse::v1::StreamDocumentResponse& envelope,
+               pipestream::parse::v1::StreamStatus::Phase phase) {
+  return envelope.has_status() && envelope.status().phase() == phase;
+}
+
+// StreamDocument over inline sources: the envelopes run QUEUED, STARTED,
+// then per source PROCESSING and either EXPORTING, the final_document, its
+// source_outputs and a source_result, or an error with a failed
+// source_result, and close with COMPLETED. The final_document and the
+// exports are the ones the unary ConvertSource returns for the same bytes
+// and options, and a failed source does not stop the next one.
+void verify_stream_document_inline_sources(TestServer* server) {
+  namespace parsev1 = pipestream::parse::v1;
+  auto client = server->stub();
+  const auto convert = unary_request();
+  grpc::ClientContext unary_context;
+  unary_context.set_deadline(std::chrono::system_clock::now() + 10s);
+  parsev1::ConvertSourceResponse unary;
+  require(server->unary_stub()->ConvertSource(&unary_context, convert, &unary).ok(),
+          "the unary conversion the stream is compared with");
+
+  auto request = stream_document_request(convert);
+  request.set_request_id("req-377");
+  auto* broken = request.mutable_request()->add_sources()->mutable_file();
+  broken->set_filename("broken.png");
+  broken->set_base64_string("%%%%");
+  *request.mutable_request()->add_sources() = convert.request().sources(0);
+
+  const EnvelopeRun run = run_stream_document(client.get(), request);
+  require(run.status.ok(), "StreamDocument finishes OK: " + run.status.error_message());
+  require_envelope_order(run, "req-377", "inline sources");
+  const auto& envelopes = run.envelopes;
+  require(envelopes.size() == 16,
+          "QUEUED, STARTED, five envelopes for each converted source and three for the "
+          "failed one, COMPLETED; got " +
+              std::to_string(envelopes.size()));
+  require(is_status(envelopes[0], parsev1::StreamStatus::PHASE_QUEUED) &&
+              !envelopes[0].has_source_index() && envelopes[0].status().num_docs() == 3,
+          "the stream opens QUEUED with the source count");
+  require(is_status(envelopes[1], parsev1::StreamStatus::PHASE_STARTED), "then STARTED");
+  // Where each source's envelopes start: the failed one in the middle
+  // sends no EXPORTING and no source_outputs.
+  const size_t first[] = {2, 7, 10};
+  for (uint32_t index = 0; index < 3; ++index) {
+    const bool converted = index != 1;
+    const auto& processing = envelopes[first[index]];
+    const auto& outcome = envelopes[first[index] + (converted ? 2 : 1)];
+    const auto& result = envelopes[first[index] + (converted ? 4 : 2)];
+    const std::string label = "sources[" + std::to_string(index) + "]";
+    require(is_status(processing, parsev1::StreamStatus::PHASE_PROCESSING) &&
+                processing.source_index() == index &&
+                processing.status().num_processed() == index,
+            label + " opens with PROCESSING");
+    require(outcome.has_source_index() && outcome.source_index() == index &&
+                result.has_source_result() && result.source_index() == index &&
+                result.source_result().source_index() == index,
+            label + "'s envelopes are scoped to it");
+    if (index == 1) {
+      require(outcome.has_error() && !outcome.error().terminal() &&
+                  outcome.error().code() == parsev1::STREAM_ERROR_CODE_INVALID_ARGUMENT &&
+                  outcome.error().has_failure() &&
+                  outcome.error().failure().category() == parsev1::FAILURE_CATEGORY_POLICY &&
+                  !outcome.error().failure().retryable(),
+              "an undecodable source fails with a typed, classified error");
+      require(!result.source_result().success() && result.source_result().has_error_message() &&
+                  result.source_result().filename() == "broken.png",
+              "its source_result reports the failure");
+      require(result.source_result().status() == parsev1::CONVERSION_STATUS_FAILURE &&
+                  result.source_result().collector_failures_size() == 0,
+              "and types it: status FAILURE, no Document a collector is missing from");
+      continue;
+    }
+    const auto& exporting = envelopes[first[index] + 1];
+    const auto& outputs = envelopes[first[index] + 3];
+    require(is_status(exporting, parsev1::StreamStatus::PHASE_EXPORTING) &&
+                exporting.source_index() == index,
+            label + " reports EXPORTING before its results");
+    require(outcome.has_final_document(), label + " streams its final_document");
+    require(same_message(outcome.final_document(), unary.response().document().doc()),
+            label + "'s final_document is the unary ConvertSource Document");
+    require(outputs.has_source_outputs() && outputs.source_index() == index &&
+                outputs.source_outputs().exports().text() == "one\ntwo\nthree" &&
+                same_message(outputs.source_outputs().exports(),
+                             unary.response().document().exports()),
+            label + "'s source_outputs carries the unary exports");
+    require(result.source_result().success() && result.source_result().filename() == "image.png" &&
+                !result.source_result().has_error_message(),
+            label + "'s source_result reports success");
+    require(result.source_result().status() == parsev1::CONVERSION_STATUS_SUCCESS &&
+                result.source_result().collector_failures_size() == 0,
+            label + "'s source_result is a full conversion: status SUCCESS, no failed collector");
+  }
+  const auto& closing = envelopes.back();
+  require(is_status(closing, parsev1::StreamStatus::PHASE_COMPLETED) &&
+              closing.status().num_processed() == 3 && closing.status().num_succeeded() == 2 &&
+              closing.status().num_failed() == 1 && closing.status().progress_percentage() == 1.0F,
+          "the stream closes COMPLETED with the counts");
+
+  // No source converted: the stream still runs every source and closes
+  // FAILED, OK on the wire; the envelopes carry the failure.
+  parsev1::StreamDocumentRequest failing;
+  *failing.mutable_request()->add_sources()->mutable_file() = *broken;
+  const EnvelopeRun failed = run_stream_document(client.get(), failing);
+  require(failed.status.ok(), "a stream whose every source failed still finishes OK");
+  require_envelope_order(failed, std::nullopt, "failing source");
+  require(failed.envelopes.size() == 6 && failed.envelopes[3].has_error() &&
+              is_status(failed.envelopes.back(), parsev1::StreamStatus::PHASE_FAILED) &&
+              failed.envelopes.back().status().num_failed() == 1,
+          "and closes FAILED");
+}
+
+// A source one collector failed on while another converted it is a partial
+// conversion, and its source_result says so in typed fields: success stays
+// true (a Document was produced), status is PARTIAL_SUCCESS as the unary
+// ConvertSource reports it for the same request, and collector_failures
+// names the leg with the category the unary ErrorItem carries. The joined
+// error_message stays for readers that predate them.
+void verify_stream_document_types_a_partial_conversion(TestServer* server) {
+  namespace parsev1 = pipestream::parse::v1;
+  // The email collector is not configured here, so it fails beside CV.
+  auto convert = unary_request();
+  convert.mutable_request()->mutable_options()->add_collectors(parsev1::COLLECTOR_GRPARSE_CV);
+  convert.mutable_request()->mutable_options()->add_collectors(parsev1::COLLECTOR_EMAIL);
+  grpc::ClientContext unary_context;
+  unary_context.set_deadline(std::chrono::system_clock::now() + 10s);
+  parsev1::ConvertSourceResponse unary;
+  require(server->unary_stub()->ConvertSource(&unary_context, convert, &unary).ok(),
+          "the unary conversion the stream is compared with");
+  require(unary.response().status() == parsev1::CONVERSION_STATUS_PARTIAL_SUCCESS &&
+              unary.response().errors_size() == 1 &&
+              unary.response().errors(0).module_name() == "collector:email" &&
+              unary.response().errors(0).category() == parsev1::FAILURE_CATEGORY_BACKEND_FAILURE,
+          "the unary surface reports the failed email leg as a partial success");
+
+  auto client = server->stub();
+  const EnvelopeRun run = run_stream_document(client.get(), stream_document_request(convert));
+  require(run.status.ok(), "a partial conversion still streams: " + run.status.error_message());
+  const parsev1::StreamSourceResult* result = nullptr;
+  bool document_sent = false;
+  for (const auto& envelope : run.envelopes) {
+    if (envelope.has_final_document()) document_sent = true;
+    if (envelope.has_source_result()) result = &envelope.source_result();
+  }
+  require(document_sent && result != nullptr,
+          "the surviving collector's Document and the source_result arrive");
+  require(result->success(), "success says a Document was produced");
+  require_equal(std::string(parsev1::ConversionStatus_Name(result->status())),
+                std::string("CONVERSION_STATUS_PARTIAL_SUCCESS"),
+                "the source_result's status tells the partial conversion from a full one");
+  require_equal(result->collector_failures_size(), 1, "one typed failure for the one failed leg");
+  const auto& failure = result->collector_failures(0);
+  require(failure.collector() == parsev1::COLLECTOR_EMAIL,
+          "the failure names its collector as an enum, not inside a string");
+  require(failure.category() == unary.response().errors(0).category(),
+          "with the category the unary ErrorItem carries: " +
+              parsev1::FailureCategory_Name(failure.category()));
+  require_equal(failure.error(), unary.response().errors(0).error_message(),
+                "and the collector's own error text");
+  require(result->has_error_message() &&
+              result->error_message() == "collector:email: " + failure.error(),
+          "error_message keeps its line for older readers: " + result->error_message());
+  const auto& closing = run.envelopes.back();
+  require(is_status(closing, parsev1::StreamStatus::PHASE_COMPLETED) &&
+              closing.status().num_partially_succeeded() == 1 &&
+              closing.status().num_succeeded() == 0 && closing.status().num_failed() == 0,
+          "the closing counts place the source under partially succeeded");
+}
+
+// What the stream refuses as a whole is refused before any envelope, with
+// the status the unary surface would give.
+void verify_stream_document_refuses_requests(TestServer* server) {
+  namespace parsev1 = pipestream::parse::v1;
+  auto client = server->stub();
+  const EnvelopeRun empty = run_stream_document(client.get(), {});
+  require(empty.status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              empty.envelopes.empty(),
+          "a request without a source is refused without an envelope");
+
+  auto targeted = stream_document_request(unary_request());
+  targeted.mutable_request()->mutable_target()->mutable_zip();
+  const EnvelopeRun target = run_stream_document(client.get(), targeted);
+  require(target.status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              target.status.error_message().contains("target") && target.envelopes.empty(),
+          "a delivery target is refused: " + target.status.error_message());
+  // The refusal is typed: a program reads which request field the stream
+  // cannot serve without parsing the message.
+  google::rpc::Status rich;
+  parsev1::OptionRejection rejection;
+  require(rich.ParseFromString(target.status.error_details()) && rich.details_size() == 1 &&
+              rich.details(0).UnpackTo(&rejection),
+          "the target refusal carries an OptionRejection");
+  require(rejection.option_path() == "target" &&
+              rejection.reason() == parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED &&
+              rejection.rejected_value_raw() == "zip",
+          "the OptionRejection names the target and its kind; got " +
+              rejection.ShortDebugString());
+
+  auto unsupported = stream_document_request(unary_request());
+  unsupported.mutable_request()->mutable_options()->set_ocr_engine(
+      parsev1::OCR_ENGINE_EASYOCR);
+  grpc::ClientContext unary_context;
+  parsev1::ConvertSourceRequest unary;
+  *unary.mutable_request() = unsupported.request();
+  parsev1::ConvertSourceResponse ignored;
+  const grpc::Status unary_status =
+      server->unary_stub()->ConvertSource(&unary_context, unary, &ignored);
+  const EnvelopeRun options = run_stream_document(client.get(), unsupported);
+  require(!options.status.ok() && options.status.error_code() == unary_status.error_code() &&
+              options.envelopes.empty(),
+          "invalid options are refused as ConvertSource refuses them: " +
+              options.status.error_message());
+}
+
+// A client that cancels mid-stream ends the call CANCELLED, and the page
+// work still queued for it is cancelled rather than run.
+void verify_stream_document_cancels_with_the_client() {
+  TestServer server(200ms);
+  auto client = server.stub();
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  auto reader = client->StreamDocument(&context, stream_document_request(unary_request()));
+  pipestream::parse::v1::StreamDocumentResponse envelope;
+  bool processing = false;
+  while (!processing && reader->Read(&envelope)) {
+    processing = is_status(envelope, pipestream::parse::v1::StreamStatus::PHASE_PROCESSING);
+  }
+  require(processing, "the stream reaches its first source");
+  context.TryCancel();
+  bool final_document = false;
+  while (reader->Read(&envelope)) final_document = final_document || envelope.has_final_document();
+  require(reader->Finish().error_code() == grpc::StatusCode::CANCELLED,
+          "a cancelled StreamDocument ends CANCELLED");
+  require(!final_document, "no final_document follows the cancel");
+  for (int attempt = 0; attempt < 100 && server.metrics().pages_cancelled == 0; ++attempt) {
+    std::this_thread::sleep_for(10ms);
+  }
+  require(server.metrics().pages_cancelled > 0, "the cancel reached the queued page work");
+}
+
 void verify_unsupported_options_are_rejected(TestServer* server) {
   auto client = server->unary_stub();
   auto request = unary_request();
@@ -417,6 +790,47 @@ void verify_unsupported_options_are_rejected(TestServer* server) {
   require(unspecified_status.error_message().contains("OUTPUT_FORMAT_UNSPECIFIED"),
           "the rejection must name the unrenderable format: " +
               unspecified_status.error_message());
+}
+
+void verify_a_calendar_input_is_not_implemented(TestServer* server) {
+  auto client = server->unary_stub();
+  auto request = unary_request();
+  request.mutable_request()->mutable_sources(0)->mutable_file()->set_filename("invite.ics");
+  grpc::ClientContext context;
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              status.error_message().contains("INPUT_FORMAT_CALENDAR"),
+          "a detected calendar input is refused: " + status.error_message());
+
+  // unary_request names image.png but its bytes are the text "memory", so
+  // the sniffed type is text/plain and the detected InputFormat is MD.
+  request = unary_request();
+  request.mutable_request()->mutable_options()->add_from_formats(
+      pipestream::parse::v1::INPUT_FORMAT_IMAGE);
+  request.mutable_request()->mutable_options()->add_from_formats(
+      pipestream::parse::v1::INPUT_FORMAT_CALENDAR);
+  grpc::ClientContext image_only;
+  pipestream::parse::v1::ConvertSourceResponse image_only_response;
+  const grpc::Status image_only_status =
+      client->ConvertSource(&image_only, request, &image_only_response);
+  require(image_only_status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              image_only_status.error_message().contains("INPUT_FORMAT_MD"),
+          "CALENDAR beside IMAGE does not allow the detected markdown bytes: " +
+              image_only_status.error_message());
+
+  request = unary_request();
+  request.mutable_request()->mutable_options()->add_from_formats(
+      pipestream::parse::v1::INPUT_FORMAT_MD);
+  request.mutable_request()->mutable_options()->add_from_formats(
+      pipestream::parse::v1::INPUT_FORMAT_CALENDAR);
+  grpc::ClientContext allowed;
+  pipestream::parse::v1::ConvertSourceResponse allowed_response;
+  const grpc::Status allowed_status =
+      client->ConvertSource(&allowed, request, &allowed_response);
+  require(allowed_status.ok(),
+          "from_formats may name CALENDAR beside the detected format: " +
+              allowed_status.error_message());
 }
 
 // The docling-serve parity options: the export and heading tunings are
@@ -465,9 +879,14 @@ void verify_parity_options_and_confidence(TestServer* server) {
   options->set_do_pdf_heading_hierarchy(true);
   options->mutable_pdf_heading_hierarchy_options()->set_max_level(3);
   options->set_ocr_engine(pipestream::parse::v1::OCR_ENGINE_RAPIDOCR);
-  options->set_do_table_structure(true);
+  // This server's scheduler runs no layout, table-structure or figure
+  // model, so the two pass switches are populated with the value it can
+  // honour. true is turned down here, and accepted where the passes run:
+  // verify_an_explicit_request_for_a_disabled_pass_is_rejected and
+  // verify_a_disabled_model_pass_is_warned_once_per_document.
+  options->set_do_table_structure(false);
   options->set_table_mode(pipestream::parse::v1::TABLE_FORMER_MODE_ACCURATE);
-  options->set_do_picture_classification(true);
+  options->set_do_picture_classification(false);
   options->add_ocr_lang("en");
   options->set_pdf_backend(pipestream::parse::v1::PDF_BACKEND_DOCLING_PARSE);
   options->set_table_cell_matching(true);
@@ -986,6 +1405,86 @@ void verify_unary_zip_target_delivers_an_archive(TestServer* server) {
 
   require(convert().response().target_result().archive() == delivered.archive(),
           "two identical conversions must deliver identical archives");
+
+  // The archive is the bundle of the very response the caller holds, status
+  // and errors included: whoever reads the delivered bundle and whoever
+  // reads the RPC response are told the same thing about the conversion.
+  require(response.response().status() == pipestream::parse::v1::CONVERSION_STATUS_SUCCESS,
+          "the conversion succeeded");
+  pipestream::parse::v1::TargetResult rebuilt;
+  require(grparse::targets::write_zip(
+              grparse::targets::build_bundle(response.response(), &rebuilt)) ==
+              delivered.archive(),
+          "the delivered archive must be the bundle of the response the caller received");
+}
+
+// The repository target is an add-on: a server with no repository configured
+// turns it down by name before it converts anything, and a configured
+// repository that cannot be reached costs the caller the save, never the
+// conversion, and never reads as a save.
+void verify_unary_repository_target_is_refused_or_reported(TestServer* server) {
+  namespace parsev1 = pipestream::parse::v1;
+  auto client = server->unary_stub();
+  auto request = unary_request();
+  auto* repository = request.mutable_request()->mutable_target()->mutable_repository();
+  repository->set_account_id("acme");
+  repository->set_datasource_id("contracts");
+  repository->set_doc_id("doc-1");
+  repository->set_create(true);
+  {
+    ::unsetenv("GRPARSE_REPOSITORY_TARGET");
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    pipestream::parse::v1::ConvertSourceResponse response;
+    const grpc::Status status = client->ConvertSource(&context, request, &response);
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+            "a repository target on a server with no repository must be refused; got " +
+                status.error_message());
+    google::rpc::Status rich;
+    parsev1::OptionRejection rejection;
+    require(rich.ParseFromString(status.error_details()) && rich.details_size() == 1 &&
+                rich.details(0).UnpackTo(&rejection),
+            "the repository refusal carries an OptionRejection");
+    require(rejection.option_path() == "target.repository" &&
+                rejection.reason() == parsev1::OPTION_REJECTION_REASON_NOT_ALLOWED,
+            "the OptionRejection names the repository target as not allowed; got " +
+                rejection.ShortDebugString());
+  }
+  // Nothing listens on loopback's discard port.
+  ::setenv("GRPARSE_REPOSITORY_TARGET", "127.0.0.1:9", 1);
+  ::setenv("GRPARSE_REPOSITORY_TIMEOUT_SECONDS", "5", 1);
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 30s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  ::unsetenv("GRPARSE_REPOSITORY_TARGET");
+  ::unsetenv("GRPARSE_REPOSITORY_TIMEOUT_SECONDS");
+  require(status.ok(), "an unreachable repository must not fail the conversion: " +
+                           status.error_message());
+  const auto& converted = response.response();
+  require(converted.document().doc().texts_size() == 3 &&
+              converted.document().exports().text() == "one\ntwo\nthree",
+          "the response body stays complete when the save did not commit");
+  require(converted.status() == pipestream::parse::v1::CONVERSION_STATUS_PARTIAL_SUCCESS,
+          "a save that did not commit makes the conversion a partial success");
+  bool reported = false;
+  for (const auto& error : converted.errors()) {
+    reported = reported ||
+               (error.module_name() == "target-delivery" &&
+                error.category() == pipestream::parse::v1::FAILURE_CATEGORY_TARGET_UNAVAILABLE);
+  }
+  require(reported, "the failed save is an error item of category TARGET_UNAVAILABLE");
+  const auto& delivered = converted.target_result();
+  require(!delivered.has_repository() && delivered.objects().empty(),
+          "a save that did not commit reports no accession and no objects");
+  require(delivered.has_repository_failure(), "the response says why the save did not commit");
+  const auto reason = delivered.repository_failure().reason();
+  require(reason == parsev1::REPOSITORY_FAILURE_REASON_UNREACHABLE ||
+              reason == parsev1::REPOSITORY_FAILURE_REASON_DEADLINE_EXCEEDED,
+          "an unreachable repository is reported as unreachable; got " +
+              delivered.repository_failure().ShortDebugString());
+  require(!delivered.repository_failure().operation_id().empty(),
+          "the failure names the operation id an outcome lookup needs");
 }
 
 // The targets the wire declares but this server does not serve say so by
@@ -1117,6 +1616,204 @@ StreamRun run_chunks(pipestream::parse::v1::ParseStreamingService::Stub* client,
   return run;
 }
 
+// A weak embedded layer whose source, like a PDF backend that skipped part
+// of the page, has a typed warning about its read of every page.
+class WarnedDigitalSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 2; }
+
+  std::optional<grparse::OcrPage> extract_digital_page(int page_number) const override {
+    grparse::OcrPage page{100, 200,
+                          {{"native-" + std::to_string(page_number),
+                            {{1, 30}, {20, 30}, {20, 40}, {1, 40}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    return page;
+  }
+
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(1, 1, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+
+  std::vector<grparse::Warning> page_warnings(int page_number) const override {
+    return {grparse::Warning(docv1::WARNING_CODE_BACKEND_CONTENT_SKIPPED,
+                             "PDF backend skipped content on page " + std::to_string(page_number))
+                .on_page(page_number)};
+  }
+};
+
+// What a page's source says about its read of the page reaches the stream's
+// caller on the complete event, typed and with its page: the streamed pages
+// have no warning slot of their own.
+void verify_stream_carries_source_warnings_typed() {
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<WarnedDigitalSource>();
+      });
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "source-warning test server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  const StreamRun run = run_chunks(client.get(), {recognition_chunk("in-memory-source", true)});
+  require(run.status.ok(), "warned stream failed: " + run.status.error_message());
+  require(!run.events.empty() && run.events.back().has_complete(),
+          "the warned stream closes with the complete event");
+  const auto& complete = run.events.back().complete();
+  for (int page_number = 1; page_number <= 2; ++page_number) {
+    const bool carried =
+        std::ranges::any_of(complete.typed_warnings(), [&](const docv1::CollectorWarning& warning) {
+          return warning.code() == docv1::WARNING_CODE_BACKEND_CONTENT_SKIPPED &&
+                 warning.has_page_no() && warning.page_no() == page_number;
+        });
+    require(carried, "the complete event carries page " + std::to_string(page_number) +
+                         "'s source warning, typed and on its page");
+  }
+  server->Shutdown();
+}
+
+// One raster page holding a four-row table: a header row, a body row, and
+// two more body rows the structure model below never reaches.
+class LongTableSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(500, 700, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+};
+
+class LongTableRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat&) override {
+    const auto word = [](std::string text, int left, int top, int width) {
+      return grparse::OcrLine{std::move(text),
+                              {{left, top}, {left + width, top}, {left + width, top + 20},
+                               {left, top + 20}},
+                              0.95F};
+    };
+    return {700, 500,
+            {word("Model", 100, 100, 60), word("MSE", 300, 100, 40), word("MAE", 440, 100, 40),
+             word("ETT", 100, 140, 40), word("0.429", 290, 140, 50), word("0.421", 430, 140, 50),
+             word("ECL", 100, 180, 40), word("0.154", 300, 180, 50), word("0.153", 440, 180, 50),
+             word("Avg", 100, 220, 40), word("0.240", 300, 220, 50), word("0.241", 445, 220, 50)}};
+  }
+};
+
+class LongTableDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    return {grparse::LayoutRegion{"table", 0.9F, 80, 80, 600, 400}};
+  }
+};
+
+// The structure model's answer for that table, in crop coordinates: the
+// header row and the first body row. `truncated` is what the engine sets
+// when its decode used every step without reaching eos.
+class TwoRowStructurer final : public grparse::TableStructurer {
+ public:
+  explicit TwoRowStructurer(bool truncated) : truncated_(truncated) {}
+  grparse::TableStructure recognize(const cv::Mat&) override {
+    grparse::TableStructure structure;
+    structure.rows = 2;
+    structure.cols = 3;
+    structure.score = 0.9F;
+    structure.cells = {{0, 0, 1, 1, true, 10, 15, 120, 45},   {0, 1, 1, 1, true, 200, 15, 300, 45},
+                       {0, 2, 1, 1, true, 340, 15, 440, 45},  {1, 0, 1, 1, false, 10, 55, 120, 85},
+                       {1, 1, 1, 1, false, 160, 55, 220, 85}, {1, 2, 1, 1, false, 300, 55, 360, 85}};
+    structure.truncated = truncated_;
+    return structure;
+  }
+
+ private:
+  bool truncated_;
+};
+
+struct LongTableRun {
+  docv1::TableItem table;
+  pipestream::parse::v1::DocumentComplete complete;
+};
+
+LongTableRun stream_long_table(bool truncated) {
+  LongTableRecognizer recognizer;
+  LongTableDetector detector;
+  TwoRowStructurer structurer(truncated);
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<LongTableSource>();
+      },
+      &detector, &structurer);
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "long-table test server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  const StreamRun run = run_chunks(client.get(), {recognition_chunk("in-memory-source", true)});
+  server->Shutdown();
+  require(run.status.ok(), "long-table stream failed: " + run.status.error_message());
+  require(!run.events.empty() && run.events.back().has_complete(),
+          "the long-table stream closes with the complete event");
+  LongTableRun out;
+  out.complete = run.events.back().complete();
+  for (const auto& event : run.events) {
+    if (event.has_page() && event.page().tables_size() == 1) out.table = event.page().tables(0);
+  }
+  return out;
+}
+
+// A table longer than the structure model's decode: the model's cells stop
+// part way down and the rows under them are placed from line geometry. The
+// caller must be told so, typed, by page and by table: the item alone reads
+// like a complete decode. A decode that reached its end says nothing.
+void verify_a_cut_off_table_structure_decode_reaches_the_caller_typed() {
+  const LongTableRun cut = stream_long_table(/*truncated=*/true);
+  require(cut.table.self_ref() == "#/tables/0" && cut.table.data().num_rows() == 4,
+          "the cut-off table is extended from its lines to four rows: " +
+              std::to_string(cut.table.data().num_rows()));
+  std::vector<docv1::CollectorWarning> found;
+  for (const docv1::CollectorWarning& warning : cut.complete.typed_warnings()) {
+    if (warning.code() == docv1::WARNING_CODE_TABLE_STRUCTURE_TRUNCATED) found.push_back(warning);
+  }
+  require(found.size() == 1,
+          "the cut-off decode is one typed warning on the complete event: " +
+              std::to_string(found.size()) + " of " +
+              std::to_string(cut.complete.typed_warnings_size()) + " typed warnings");
+  require(found[0].has_page_no() && found[0].page_no() == 1 && found[0].has_item_ref() &&
+              found[0].item_ref() == "#/tables/0" && found[0].source().collector() == "grparse-cv",
+          "the warning names its page and the table item: " + found[0].ShortDebugString());
+  require(std::ranges::find(cut.complete.warnings(), found[0].message()) !=
+              cut.complete.warnings().end(),
+          "the same words ride the string list");
+  require(cut.table.source_size() == 2 &&
+              cut.table.source(0).collector().model() == "slanet-plus" &&
+              cut.table.source(1).collector().model() == "geometry",
+          "the table names both producers of its cells: " +
+              std::to_string(cut.table.source_size()) + " sources");
+
+  const LongTableRun whole = stream_long_table(/*truncated=*/false);
+  require(whole.table.data().num_rows() == 2 && whole.table.source_size() == 1 &&
+              whole.table.source(0).collector().model() == "slanet-plus",
+          "a decode that reached its end stands as the model gave it");
+  for (const docv1::CollectorWarning& warning : whole.complete.typed_warnings()) {
+    require(warning.code() != docv1::WARNING_CODE_TABLE_STRUCTURE_TRUNCATED,
+            "a decode that reached its end raises no cut-off warning");
+  }
+}
+
 // The streaming chunk fields do_ocr, force_ocr, and render_scale resolve from
 // the first chunk that sets each one, steer the CV leg exactly like the unary
 // options, and fail the stream by name when invalid.
@@ -1125,7 +1822,7 @@ void verify_stream_resolves_recognition_options() {
   std::atomic<double> factory_dpi{0.0};
   grparse::PageScheduler scheduler(
       recognizer, {2, 3, 2, 3, 2, 2, 2},
-      [&factory_dpi](std::shared_ptr<const std::string>, bool, double render_dpi) {
+      [&factory_dpi](std::shared_ptr<const std::string>, bool, double render_dpi, const std::string&) {
         factory_dpi.store(render_dpi);
         return std::make_shared<WeakDigitalSource>();
       });
@@ -1217,6 +1914,129 @@ void verify_stream_resolves_recognition_options() {
   server->Wait();
 }
 
+// One text-layer PDF page with a chart on it. The embedded layer settles
+// the page, so recognition reads only the chart, which the detector below
+// finds as a picture.
+class ChartPdfSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+  std::optional<grparse::OcrPage> extract_digital_page(int) const override {
+    grparse::OcrPage page{200, 200,
+                          {{"Quarterly results", {{4, 4}, {120, 4}, {120, 16}, {4, 16}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    page.skip_ocr = true;
+    return page;
+  }
+  cv::Mat render_page(int) const override { return cv::Mat(200, 200, CV_8UC3, cv::Scalar(255)); }
+};
+
+// The same PDF opened a second time at the OCR image DPI: the render the
+// chart was to be read from, which the backend either gives or refuses.
+class SharperChartPdfSource final : public grparse::PageSource {
+ public:
+  explicit SharperChartPdfSource(bool fails) : fails_(fails) {}
+  int page_count() const override { return 1; }
+  cv::Mat render_page(int) const override {
+    if (fails_) throw std::runtime_error("render refused at 300 DPI");
+    return cv::Mat(300, 300, CV_8UC3, cv::Scalar(255));
+  }
+
+ private:
+  bool fails_;
+};
+
+class ChartDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    return {grparse::LayoutRegion{"picture", 0.9F, 20, 40, 120, 140}};
+  }
+};
+
+class ChartLabelRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    return {image.cols, image.rows, {{"Revenue", {{6, 6}, {40, 6}, {40, 16}, {6, 16}}, 0.9F}}};
+  }
+};
+
+pipestream::parse::v1::DocumentComplete stream_chart_pdf(bool sharper_render_fails) {
+  ChartLabelRecognizer recognizer;
+  ChartDetector detector;
+  grparse::PageScheduler::Options options{2, 3, 2, 3, 2, 2, 2};
+  options.ocr_image_dpi = 300.0;
+  grparse::PageScheduler scheduler(
+      recognizer, options,
+      [sharper_render_fails](std::shared_ptr<const std::string>, bool, double render_dpi,
+                             const std::string&) -> std::shared_ptr<grparse::PageSource> {
+        if (render_dpi > grparse::kDefaultRenderDpi) {
+          return std::make_shared<SharperChartPdfSource>(sharper_render_fails);
+        }
+        return std::make_shared<ChartPdfSource>();
+      },
+      &detector);
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "chart test server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  pipestream::parse::v1::DocumentChunk source;
+  source.set_document_id("chart-stream");
+  source.set_filename("chart.pdf");
+  source.set_content_type("application/pdf");
+  source.set_data("%PDF-chart-fixture");
+  source.set_complete(true);
+  const StreamRun run = run_chunks(client.get(), {source});
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  require(run.status.ok(), "chart stream failed: " + run.status.error_message());
+  require(run.events.size() == 2 && run.events.front().has_page() &&
+              run.events.front().page().pictures_size() == 1 &&
+              run.events.front().page().pictures(0).self_ref() == "#/pictures/0" &&
+              run.events.back().has_complete(),
+          "the chart stream is one page with its picture, then the complete event");
+  return run.events.back().complete();
+}
+
+// The chart on a text-layer PDF page is read from a sharper render of the
+// page. When the backend refuses that render the chart is still read, from
+// the page raster, and nothing about the picture item shows it. The caller
+// must be told, typed, by page and by picture; a render that worked says
+// nothing.
+void verify_a_failed_sharper_picture_render_reaches_the_caller_typed() {
+  const pipestream::parse::v1::DocumentComplete failed =
+      stream_chart_pdf(/*sharper_render_fails=*/true);
+  std::vector<docv1::CollectorWarning> found;
+  for (const docv1::CollectorWarning& warning : failed.typed_warnings()) {
+    if (warning.code() == docv1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION) found.push_back(warning);
+  }
+  require(found.size() == 1,
+          "the failed sharper render is one typed warning on the complete event: " +
+              std::to_string(found.size()) + " of " + std::to_string(failed.typed_warnings_size()) +
+              " typed warnings");
+  require(found[0].has_page_no() && found[0].page_no() == 1 && found[0].has_item_ref() &&
+              found[0].item_ref() == "#/pictures/0" &&
+              found[0].source().collector() == "grparse-cv",
+          "the warning names its page and the picture item: " + found[0].ShortDebugString());
+  require(found[0].message().contains("render refused at 300 DPI"),
+          "its words carry the backend's reason: " + found[0].message());
+  require(std::ranges::find(failed.warnings(), found[0].message()) != failed.warnings().end(),
+          "the same words ride the string list");
+
+  const pipestream::parse::v1::DocumentComplete sharp =
+      stream_chart_pdf(/*sharper_render_fails=*/false);
+  for (const docv1::CollectorWarning& warning : sharp.typed_warnings()) {
+    require(warning.code() != docv1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION,
+            "a sharper render that worked raises no warning: " + warning.message());
+  }
+}
+
 // A storage body small enough to pin exactly: one heading, one paragraph
 // with inline formatting, one task.
 constexpr char kStorageBody[] =
@@ -1260,6 +2080,202 @@ void verify_unary_storage_suffix_routes_in_process(TestServer* server) {
   require(response.response().document().exports().text() == "Runbook\nstep one\ndone",
           "the text export of the storage body: " +
               response.response().document().exports().text());
+}
+
+// A storage body no rendering carries whole. 65 x 64 is past the storage
+// handler's grid ceiling, so the table keeps its flat cells and every
+// renderer places them itself. Its one cell spans the whole table and is
+// 17,000 bytes long: repeating it at 4,160 positions is over the document's
+// budget for repeated cell text, so each rendering places it once.
+std::string wide_span_storage() {
+  std::string storage = "<p>before</p><table><tbody><tr><td rowspan=\"65\" colspan=\"64\">" +
+                        std::string(17000, 'x') + "</td></tr>";
+  for (int row = 1; row < 65; ++row) storage += "<tr></tr>";
+  storage += "</tbody></table>";
+  return storage;
+}
+
+pipestream::parse::v1::Source storage_source(const std::string& body) {
+  pipestream::parse::v1::Source source;
+  source.mutable_file()->set_filename("wide.confluence");
+  source.mutable_file()->set_base64_string(grparse::encode_base64(body.data(), body.size()));
+  return source;
+}
+
+// The report every rendering of wide_span_storage owes: one span placed
+// once, in a table that was not cut, named by its self_ref.
+void require_the_span(const pipestream::parse::v1::RenderOmissions& omissions,
+                      const std::string& where) {
+  require(omissions.spans_not_repeated() == 1 && omissions.tables_cut() == 0 &&
+              omissions.tables_size() == 1 && omissions.tables(0).item_ref() == "#/tables/0" &&
+              omissions.tables(0).spans_not_repeated() == 1 &&
+              omissions.tables(0).declared_rows() == 65 &&
+              omissions.tables(0).declared_cols() == 64 &&
+              omissions.tables(0).kept_rows() == 65 && omissions.tables(0).kept_cols() == 64,
+          where + " names the table and the span it placed once: " +
+              omissions.ShortDebugString());
+}
+
+// The request both conversion surfaces answer for wide_span_storage: three
+// exports that lay the table out, one that does not, and the chunks.
+pipestream::parse::v1::ConvertSourceRequest wide_span_request() {
+  pipestream::parse::v1::ConvertSourceRequest convert;
+  *convert.mutable_request()->add_sources() = storage_source(wide_span_storage());
+  auto* options = convert.mutable_request()->mutable_options();
+  options->add_to_formats(pipestream::parse::v1::OUTPUT_FORMAT_TEXT);
+  options->add_to_formats(pipestream::parse::v1::OUTPUT_FORMAT_MARKDOWN);
+  options->add_to_formats(pipestream::parse::v1::OUTPUT_FORMAT_HTML);
+  options->add_to_formats(pipestream::parse::v1::OUTPUT_FORMAT_LATEX);
+  options->add_to_formats(pipestream::parse::v1::OUTPUT_FORMAT_CHUNKS);
+  options->set_md_compact_tables(true);
+  return convert;
+}
+
+// Each export that lays the table out reports it under its format, in
+// render order; the text export has nothing to report.
+void require_the_export_omissions(const pipestream::parse::v1::DocumentExports& exports,
+                                  const std::string& where) {
+  require(exports.omissions_size() == 3,
+          where + ": each export that lays the table out reports it, the text export has " +
+              "nothing to: " + std::to_string(exports.omissions_size()) + " entries");
+  const pipestream::parse::v1::OutputFormat formats[] = {
+      pipestream::parse::v1::OUTPUT_FORMAT_MARKDOWN,
+      pipestream::parse::v1::OUTPUT_FORMAT_HTML,
+      pipestream::parse::v1::OUTPUT_FORMAT_LATEX,
+  };
+  for (int index = 0; index < 3; ++index) {
+    const auto& entry = exports.omissions(index);
+    require(entry.format() == formats[index],
+            where + ": the entries follow the formats in render order: " +
+                pipestream::parse::v1::OutputFormat_Name(entry.format()));
+    require_the_span(entry.omissions(),
+                     where + "'s " + pipestream::parse::v1::OutputFormat_Name(entry.format()) +
+                         " export");
+  }
+}
+
+// A rendering that reached a budget says so on the wire, typed, beside the
+// export or the chunks it describes: before, only the service's stderr did.
+void verify_render_omissions_reach_the_caller(TestServer* server) {
+  const std::string storage = wide_span_storage();
+  auto client = server->unary_stub();
+
+  pipestream::parse::v1::ConvertSourceRequest convert = wide_span_request();
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    pipestream::parse::v1::ConvertSourceResponse response;
+    const grpc::Status status = client->ConvertSource(&context, convert, &response);
+    require(status.ok(), "the wide table converts: " + status.error_message());
+    const auto& data = response.response().document().doc().tables(0).data();
+    require(data.num_rows() == 65 && data.num_cols() == 64 && data.grid_size() == 0,
+            "the storage table keeps its flat cells");
+    const auto& exports = response.response().document().exports();
+    require(exports.has_text() && exports.has_md() && exports.has_html() && exports.has_latex(),
+            "every requested export is rendered");
+    require_the_export_omissions(exports, "ConvertSource");
+    require(response.response().has_chunk_omissions(),
+            "ConvertSource says what its chunks left out");
+    require_the_span(response.response().chunk_omissions(), "ConvertSource's chunk list");
+  }
+
+  pipestream::parse::v1::ChunkHierarchicalSourceRequest chunk;
+  *chunk.mutable_request()->add_sources() = storage_source(storage);
+  chunk.mutable_request()->set_include_converted_doc(true);
+  chunk.mutable_request()->mutable_convert_options()->add_to_formats(
+      pipestream::parse::v1::OUTPUT_FORMAT_HTML);
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    pipestream::parse::v1::ChunkHierarchicalSourceResponse response;
+    const grpc::Status status = client->ChunkHierarchicalSource(&context, chunk, &response);
+    require(status.ok(), "the wide table chunks: " + status.error_message());
+    require(response.response().has_chunk_omissions(),
+            "ChunkHierarchicalSource says what its chunks left out");
+    require_the_span(response.response().chunk_omissions(), "the hierarchical chunk list");
+    require(response.response().documents_size() == 1 &&
+                response.response().documents(0).content().exports().omissions_size() == 1,
+            "the converted document's export reports its own omissions");
+    require_the_span(response.response().documents(0).content().exports().omissions(0).omissions(),
+                     "the converted document's HTML export");
+  }
+
+  pipestream::parse::v1::ChunkHybridSourceRequest hybrid;
+  *hybrid.mutable_request()->add_sources() = storage_source(storage);
+  hybrid.mutable_request()->mutable_chunking_options()->set_max_tokens(64);
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    pipestream::parse::v1::ChunkHybridSourceResponse response;
+    const grpc::Status status = client->ChunkHybridSource(&context, hybrid, &response);
+    require(status.ok(), "the wide table chunks under a budget: " + status.error_message());
+    require(response.response().has_chunk_omissions(),
+            "ChunkHybridSource says what its chunks left out");
+    require_the_span(response.response().chunk_omissions(), "the hybrid chunk list");
+  }
+
+  pipestream::parse::v1::StreamChunksRequest stream;
+  *stream.mutable_hierarchical() = chunk.request();
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto reader = client->StreamChunks(&context, stream);
+    pipestream::parse::v1::StreamChunksResponse message;
+    pipestream::parse::v1::StreamChunksSummary summary;
+    while (reader->Read(&message)) {
+      if (message.has_summary()) summary = message.summary();
+    }
+    const grpc::Status status = reader->Finish();
+    require(status.ok(), "the wide table streams its chunks: " + status.error_message());
+    require(summary.has_chunk_omissions(), "the StreamChunks summary carries the report");
+    require_the_span(summary.chunk_omissions(), "the streamed chunk list");
+  }
+
+  // A document every rendering carries whole reports nothing anywhere.
+  convert.mutable_request()->clear_sources();
+  *convert.mutable_request()->add_sources() =
+      storage_source(std::string(kStorageBody, sizeof(kStorageBody) - 1));
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceResponse whole;
+  const grpc::Status status = client->ConvertSource(&context, convert, &whole);
+  require(status.ok(), "the small body converts: " + status.error_message());
+  require(whole.response().chunks_size() > 0 &&
+              whole.response().document().exports().omissions_size() == 0 &&
+              !whole.response().has_chunk_omissions(),
+          "complete renderings carry no omissions");
+}
+
+// StreamDocument answers the same request with the same reports, through
+// the code ConvertSource fills its response with: what the exports left out
+// rides inside source_outputs.exports, what the chunks left out beside them.
+void verify_stream_document_reports_render_omissions(TestServer* server) {
+  auto client = server->stub();
+  pipestream::parse::v1::ConvertSourceRequest convert = wide_span_request();
+  const auto outputs_of = [&client](const pipestream::parse::v1::ConvertSourceRequest& request,
+                                    const std::string& what) {
+    const EnvelopeRun run = run_stream_document(client.get(), stream_document_request(request));
+    require(run.status.ok(), what + " streams: " + run.status.error_message());
+    const auto outputs = std::ranges::find_if(
+        run.envelopes, [](const auto& envelope) { return envelope.has_source_outputs(); });
+    require(outputs != run.envelopes.end(), what + " sends its source_outputs");
+    return outputs->source_outputs();
+  };
+
+  const auto sent = outputs_of(convert, "the wide table");
+  require(sent.exports().has_md() && sent.chunks_size() > 0,
+          "the stream carries the exports and the chunks");
+  require_the_export_omissions(sent.exports(), "StreamDocument");
+  require(sent.has_chunk_omissions(), "StreamDocument says what its chunks left out");
+  require_the_span(sent.chunk_omissions(), "StreamDocument's chunk list");
+
+  convert.mutable_request()->clear_sources();
+  *convert.mutable_request()->add_sources() =
+      storage_source(std::string(kStorageBody, sizeof(kStorageBody) - 1));
+  const auto whole = outputs_of(convert, "the small body");
+  require(whole.chunks_size() > 0 && whole.exports().omissions_size() == 0 &&
+              !whole.has_chunk_omissions(),
+          "complete renderings carry no omissions on the stream either");
 }
 
 void verify_stream_storage_content_type_routes_in_process(TestServer* server) {
@@ -1490,6 +2506,228 @@ void verify_table_cell_limits_on_the_wire(TestServer* server) {
           "ENFORCE with field 14 fails the stream: " + enforced.error_message());
 }
 
+// Element-wise same_message over two repeated fields.
+template <typename Message>
+bool same_messages(const google::protobuf::RepeatedPtrField<Message>& a,
+                   const google::protobuf::RepeatedPtrField<Message>& b) {
+  return std::ranges::equal(a, b, [](const Message& left, const Message& right) {
+    return same_message(left, right);
+  });
+}
+
+// StreamDocument delivers the conversion ConvertSource returns, not the
+// Document alone: after an EXPORTING status, each converted source sends its
+// final_document and then a source_outputs envelope with the exports, the
+// chunks, the structure findings, the confidence and the offset table of
+// the unary response for the same source and options. The two sources
+// cover both kinds of content: a storage page whose table breaks the cell
+// limit (findings, no CV page to grade) and a raster the CV path reads
+// (confidence, no finding).
+void verify_stream_document_sends_the_whole_conversion(TestServer* server) {
+  namespace parsev1 = pipestream::parse::v1;
+  parsev1::StreamDocumentRequest request;
+  auto* table = request.mutable_request()->add_sources()->mutable_file();
+  table->set_filename("table.confluence");
+  table->set_base64_string(grparse::encode_base64(kStorageTable, sizeof(kStorageTable) - 1));
+  *request.mutable_request()->add_sources() = unary_request().request().sources(0);
+  auto* options = request.mutable_request()->mutable_options();
+  options->add_to_formats(parsev1::OUTPUT_FORMAT_MARKDOWN);
+  options->add_to_formats(parsev1::OUTPUT_FORMAT_CHUNKS);
+  options->set_structure_validation(parsev1::STRUCTURE_VALIDATION_REPORT);
+  options->mutable_structure_table_cell_limits()->set_max_table_cells(3);
+
+  auto client = server->stub();
+  const EnvelopeRun run = run_stream_document(client.get(), request);
+  require(run.status.ok(), "the stream finishes OK: " + run.status.error_message());
+  require_envelope_order(run, std::nullopt, "whole conversion");
+  const auto& envelopes = run.envelopes;
+  const auto outputs_sent = std::ranges::count_if(
+      envelopes, [](const auto& envelope) { return envelope.has_source_outputs(); });
+  require(outputs_sent == 2,
+          "each of the two converted sources sends its source_outputs; got " +
+              std::to_string(outputs_sent));
+  require(envelopes.size() == 13,
+          "QUEUED, STARTED, two sources of five envelopes, COMPLETED; got " +
+              std::to_string(envelopes.size()));
+
+  for (uint32_t index = 0; index < 2; ++index) {
+    const std::string label = "sources[" + std::to_string(index) + "]";
+    parsev1::ConvertSourceRequest convert;
+    *convert.mutable_request()->add_sources() = request.request().sources(static_cast<int>(index));
+    *convert.mutable_request()->mutable_options() = request.request().options();
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    parsev1::ConvertSourceResponse unary;
+    const grpc::Status converted = server->unary_stub()->ConvertSource(&context, convert, &unary);
+    require(converted.ok(), label + " converts over ConvertSource: " + converted.error_message());
+    const auto& expected = unary.response();
+
+    const auto& processing = envelopes[2 + index * 5];
+    const auto& exporting = envelopes[3 + index * 5];
+    const auto& document = envelopes[4 + index * 5];
+    const auto& outputs = envelopes[5 + index * 5];
+    const auto& result = envelopes[6 + index * 5];
+    require(is_status(processing, parsev1::StreamStatus::PHASE_PROCESSING) &&
+                processing.source_index() == index,
+            label + " opens with PROCESSING");
+    require(is_status(exporting, parsev1::StreamStatus::PHASE_EXPORTING) &&
+                exporting.source_index() == index && exporting.status().num_processed() == index,
+            label + " reports EXPORTING once it parsed");
+    require(document.has_final_document() &&
+                same_message(document.final_document(), expected.document().doc()),
+            label + "'s final_document is the unary Document");
+    require(outputs.has_source_outputs() && outputs.source_index() == index,
+            label + "'s source_outputs follows its final_document");
+    require(result.has_source_result() && result.source_result().success(),
+            label + " closes with its source_result");
+
+    const auto& sent = outputs.source_outputs();
+    require(sent.exports().has_md() && !sent.exports().md().empty() &&
+                same_message(sent.exports(), expected.document().exports()),
+            label + "'s exports are the unary exports");
+    require(sent.chunks_size() > 0 && same_messages(sent.chunks(), expected.chunks()),
+            label + "'s chunks are the unary chunks; got " + std::to_string(sent.chunks_size()) +
+                " where " + std::to_string(expected.chunks_size()) + " were due");
+    require(same_messages(sent.structure_findings(), expected.structure_findings()),
+            label + "'s structure findings are the unary findings");
+    require(sent.has_confidence() == expected.has_confidence() &&
+                same_message(sent.confidence(), expected.confidence()),
+            label + "'s confidence is the unary confidence");
+    require(sent.text_offsets_size() > 0 &&
+                same_messages(sent.text_offsets(), expected.text_offsets()),
+            label + "'s offset table is the unary offset table");
+    // Each kind of content reaches the comparison non-empty on one source.
+    if (index == 0) {
+      require(rules_on_the_wire(sent.structure_findings()) ==
+                  std::vector<int>{parsev1::STRUCTURE_RULE_TABLE_CELLS_OVER_LIMIT} &&
+                  !sent.has_confidence(),
+              "the storage table's cell finding streams, with no CV confidence");
+    } else {
+      require(sent.has_confidence() && sent.structure_findings().empty(),
+              "the raster's confidence streams, with no finding");
+    }
+  }
+}
+
+// An option the server accepts and does not apply as named is named on the
+// response of every surface that takes ConvertDocumentOptions, typed and
+// the same everywhere: the unary conversion, StreamDocument's source_outputs
+// (its completion of a source), both chunk RPCs' response and StreamChunks'
+// summary. A request that sets none of them carries no notice.
+void verify_ignored_options_are_noticed_on_every_surface(TestServer* server) {
+  namespace parsev1 = pipestream::parse::v1;
+  parsev1::ConvertDocumentOptions options;
+  options.set_table_mode(parsev1::TABLE_FORMER_MODE_ACCURATE);
+  options.set_pdf_backend(parsev1::PDF_BACKEND_DLPARSE_V4);
+  options.mutable_picture_description_local()->set_repo_id("HuggingFaceTB/SmolVLM-256M-Instruct");
+  options.mutable_picture_description_local()->set_prompt("Describe this image.");
+  (*options.mutable_picture_classification_custom_config())["threshold"].set_double_value(0.5);
+  parsev1::Source source;
+  source.mutable_file()->set_filename("handbook.confluence");
+  source.mutable_file()->set_base64_string(
+      grparse::encode_base64(kStorageBody, sizeof(kStorageBody) - 1));
+
+  const auto paths = [](const google::protobuf::RepeatedPtrField<parsev1::OptionNotice>& sent) {
+    std::string joined;
+    for (const auto& notice : sent) joined += notice.option_path() + ";";
+    return joined;
+  };
+  const std::string expected_paths =
+      "pdf_backend;table_mode;picture_description_local.prompt;"
+      "picture_classification_custom_config.threshold;";
+
+  auto client = server->unary_stub();
+  parsev1::ConvertSourceRequest convert;
+  *convert.mutable_request()->add_sources() = source;
+  *convert.mutable_request()->mutable_options() = options;
+  parsev1::ConvertSourceResponse unary;
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    const grpc::Status status = client->ConvertSource(&context, convert, &unary);
+    require(status.ok(), "a request with ignored options still converts: " + status.error_message());
+  }
+  const auto& notices = unary.response().option_notices();
+  require(paths(notices) == expected_paths,
+          "ConvertSource names every ignored option, in field order; got '" + paths(notices) + "'");
+  require(notices.Get(0).reason() ==
+                  parsev1::OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION &&
+              notices.Get(2).reason() == parsev1::OPTION_NOTICE_REASON_IGNORED_NOT_FORWARDED &&
+              notices.Get(3).reason() == parsev1::OPTION_NOTICE_REASON_READ_BY_ANOTHER_STAGE,
+          "each notice carries its typed reason");
+
+  {
+    parsev1::StreamDocumentRequest request;
+    *request.mutable_request() = convert.request();
+    auto stream_client = server->stub();
+    const EnvelopeRun run = run_stream_document(stream_client.get(), request);
+    require(run.status.ok(), "the stream finishes OK: " + run.status.error_message());
+    const auto outputs = std::ranges::find_if(
+        run.envelopes, [](const auto& envelope) { return envelope.has_source_outputs(); });
+    require(outputs != run.envelopes.end(), "the stream sends the source's outputs");
+    require(same_messages(outputs->source_outputs().option_notices(), notices),
+            "StreamDocument's source_outputs carries the unary notices; got '" +
+                paths(outputs->source_outputs().option_notices()) + "'");
+  }
+  {
+    parsev1::ChunkHierarchicalSourceRequest request;
+    *request.mutable_request()->add_sources() = source;
+    *request.mutable_request()->mutable_convert_options() = options;
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    parsev1::ChunkHierarchicalSourceResponse response;
+    const grpc::Status status = client->ChunkHierarchicalSource(&context, request, &response);
+    require(status.ok(), "the hierarchical chunks: " + status.error_message());
+    require(same_messages(response.response().option_notices(), notices),
+            "ChunkHierarchicalSource carries the unary notices; got '" +
+                paths(response.response().option_notices()) + "'");
+  }
+  {
+    parsev1::ChunkHybridSourceRequest request;
+    *request.mutable_request()->add_sources() = source;
+    *request.mutable_request()->mutable_convert_options() = options;
+    request.mutable_request()->mutable_chunking_options()->set_max_tokens(64);
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    parsev1::ChunkHybridSourceResponse response;
+    const grpc::Status status = client->ChunkHybridSource(&context, request, &response);
+    require(status.ok(), "the hybrid chunks: " + status.error_message());
+    require(same_messages(response.response().option_notices(), notices),
+            "ChunkHybridSource carries the unary notices; got '" +
+                paths(response.response().option_notices()) + "'");
+  }
+  {
+    parsev1::StreamChunksRequest request;
+    *request.mutable_hierarchical()->add_sources() = source;
+    *request.mutable_hierarchical()->mutable_convert_options() = options;
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto reader = client->StreamChunks(&context, request);
+    parsev1::StreamChunksResponse message;
+    std::optional<parsev1::StreamChunksSummary> summary;
+    while (reader->Read(&message)) {
+      if (message.has_summary()) summary = message.summary();
+    }
+    const grpc::Status status = reader->Finish();
+    require(status.ok() && summary.has_value(),
+            "StreamChunks ends with its summary: " + status.error_message());
+    require(same_messages(summary->option_notices(), notices),
+            "StreamChunks' summary carries the unary notices; got '" +
+                paths(summary->option_notices()) + "'");
+  }
+  {
+    convert.mutable_request()->clear_options();
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    parsev1::ConvertSourceResponse plain;
+    const grpc::Status status = client->ConvertSource(&context, convert, &plain);
+    require(status.ok(), "the plain request converts: " + status.error_message());
+    require(plain.response().option_notices().empty(),
+            "a request that sets no ignored option carries no notice; got '" +
+                paths(plain.response().option_notices()) + "'");
+  }
+}
+
 void verify_get_service_info(TestServer* server) {
   auto client = server->unary_stub();
   grpc::ClientContext context;
@@ -1577,7 +2815,7 @@ void verify_unary_callback_path_admits_concurrent_conversions() {
   };
   RendezvousRecognizer recognizer(kCalls);
   grparse::PageScheduler scheduler(recognizer, options,
-                                   [](std::shared_ptr<const std::string>, bool, double) {
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
                                      return std::make_shared<SinglePageSource>();
                                    });
   grparse::DocumentParserService service(
@@ -1692,6 +2930,41 @@ class RoutableDigitalSource final : public grparse::PageSource {
   }
 };
 
+// RoutableDigitalSource's three pages with a raster large enough to crop a
+// figure out of, for the runs that install the layout and figure passes.
+class ChartRasterSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return digital_.page_count(); }
+  std::optional<grparse::OcrPage> extract_digital_page(int page_number) const override {
+    return digital_.extract_digital_page(page_number);
+  }
+  // Every pixel is the page number, which is how FakeRecognizer tells the
+  // page, or a crop of it, apart.
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(200, 100, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+
+ private:
+  RoutableDigitalSource digital_;
+};
+
+// The layout pass of the chart runs: one picture on every page it is shown.
+class ChartRegionDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    return {{"picture", 0.9F, 10, 40, 90, 160}};
+  }
+};
+
+// The figure pass of the chart runs: every picture is a bar chart, the
+// verdict the enrichment leg sends a picture to its peer on.
+class BarChartClassifier final : public grparse::FigureClassifierBase {
+ public:
+  std::vector<grparse::FigureClass> classify(const cv::Mat&) override {
+    return {{"bar_chart", 0.9F}};
+  }
+};
+
 // Serves the inspector's routing contract: the classification first, then
 // one folded document, then the status trailer.
 class FakePdfInspector final : public pdfv1::PdfParseService::Service {
@@ -1715,6 +2988,20 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   // Sets PdfInfo.ocr_recommendation_reasons: why detection recommends OCR.
   void set_ocr_recommendation_reasons(std::vector<pdfv1::OcrRecommendationReason> reasons) {
     ocr_recommendation_reasons_ = std::move(reasons);
+  }
+  // Holds the folded document and the status trailer back this long after
+  // the info event: an inspector still reading a long document.
+  void set_trailer_delay(std::chrono::milliseconds delay) { trailer_delay_ = delay; }
+  // Adds one picture the fold labels a chart and holds the pixels of: what
+  // the enrichment leg sends for its data table.
+  void set_chart_picture(std::string png) { chart_png_ = std::move(png); }
+  // Ends the call with INTERNAL after the info event: an inspector that
+  // classified the document and then died reading it.
+  void fail_after_info() { fail_after_info_ = true; }
+  // When the trailer went out (steady clock); the epoch until then.
+  std::chrono::steady_clock::time_point trailer_sent_at() const {
+    std::lock_guard<std::mutex> lock(trailer_mutex_);
+    return trailer_sent_at_;
   }
 
   grpc::Status ParsePdf(
@@ -1751,6 +3038,10 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
         stream->Write(event);
         event.Clear();
       }
+    }
+    if (trailer_delay_ > 0ms) std::this_thread::sleep_for(trailer_delay_);
+    if (fail_after_info_) {
+      return grpc::Status(grpc::StatusCode::INTERNAL, "inspector died after its info event");
     }
     docv1::Document document;
     document.mutable_body()->set_self_ref("#/body");
@@ -1799,12 +3090,34 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
         page.mutable_size()->set_height(792);
       }
     }
+    if (!chart_png_.empty()) {
+      const std::string ref = "#/pictures/" + std::to_string(document.pictures_size());
+      auto* chart = document.add_pictures();
+      chart->set_self_ref(ref);
+      chart->mutable_parent()->set_ref("#/body");
+      chart->set_label(docv1::DOC_ITEM_LABEL_CHART);
+      chart->add_source()->mutable_collector()->set_collector("pdf");
+      chart->mutable_image()->set_mimetype("image/png");
+      chart->mutable_image()->set_data(chart_png_);
+      // On a page, so the stream has a page event to carry it on.
+      auto* placed = chart->add_prov();
+      placed->set_page_no(1);
+      placed->mutable_bbox()->set_l(72);
+      placed->mutable_bbox()->set_t(700);
+      placed->mutable_bbox()->set_r(300);
+      placed->mutable_bbox()->set_b(500);
+      document.mutable_body()->add_children()->set_ref(ref);
+    }
     if (searchable_scan_) base->set_content_layer(docv1::CONTENT_LAYER_INVISIBLE);
     *event.mutable_document() = std::move(document);
     stream->Write(event);
     event.Clear();
     event.mutable_status()->set_pages_extracted(searchable_scan_ ? 3 : 0);
     event.mutable_status()->set_has_invisible_text(searchable_scan_);
+    {
+      std::lock_guard<std::mutex> lock(trailer_mutex_);
+      trailer_sent_at_ = std::chrono::steady_clock::now();
+    }
     stream->Write(event);
     return grpc::Status::OK;
   }
@@ -1817,6 +3130,11 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   bool ocr_recommended_ = false;
   std::vector<pdfv1::OcrRecommendationReason> ocr_recommendation_reasons_;
   std::atomic<int> dials_{0};
+  std::chrono::milliseconds trailer_delay_{0};
+  std::string chart_png_;
+  bool fail_after_info_ = false;
+  mutable std::mutex trailer_mutex_;
+  std::chrono::steady_clock::time_point trailer_sent_at_{};
 };
 
 class FailingPdfInspector final : public pdfv1::PdfParseService::Service {
@@ -1858,16 +3176,29 @@ struct UnaryPdfRun {
 };
 
 // One unary ConvertSource for a .pdf against a gRParse whose only
-// configured collector is the given pdf inspector target.
-UnaryPdfRun run_unary_pdf(const std::string& pdf_target) {
+// configured collector is the given pdf inspector target. `page_images`
+// asks for a rendered image of every page; a non-empty `password` rides the
+// call's metadata as the candidate for an encrypted document.
+UnaryPdfRun run_unary_pdf(const std::string& pdf_target, bool page_images = false,
+                          const std::string& bytes = "%PDF-in-memory",
+                          const std::string& password = {},
+                          const std::string& enrich_target = {}, bool chart_passes = false) {
   FakeRecognizer recognizer;
+  ChartRegionDetector detector;
+  BarChartClassifier classifier;
+  grparse::PageScheduler::Options options{2, 3, 2, 3, 2, 2, 2};
+  options.capture_picture_images = chart_passes;
   grparse::PageScheduler scheduler(
-      recognizer, {2, 3, 2, 3, 2, 2, 2},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      recognizer, options,
+      [chart_passes](std::shared_ptr<const std::string>, bool, double,
+                     const std::string&) -> std::shared_ptr<grparse::PageSource> {
+        if (chart_passes) return std::make_shared<ChartRasterSource>();
         return std::make_shared<RoutableDigitalSource>();
-      });
+      },
+      chart_passes ? &detector : nullptr, nullptr, chart_passes ? &classifier : nullptr);
   grparse::CollectorTargets targets;
   targets.pdf = pdf_target;
+  targets.derender.target = enrich_target;
   grparse::DocumentParserService parser_service(
       scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
   int port = 0;
@@ -1880,11 +3211,12 @@ UnaryPdfRun run_unary_pdf(const std::string& pdf_target) {
       grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
   grpc::ClientContext context;
   context.set_deadline(std::chrono::system_clock::now() + 10s);
+  if (!password.empty()) context.AddMetadata("document-password", password);
   pipestream::parse::v1::ConvertSourceRequest request;
   auto* source = request.mutable_request()->add_sources()->mutable_file();
   source->set_filename("routing.pdf");
-  const std::string bytes = "%PDF-in-memory";
   source->set_base64_string(grparse::encode_base64(bytes.data(), bytes.size()));
+  if (page_images) request.mutable_request()->mutable_options()->set_include_page_images(true);
   UnaryPdfRun run;
   run.status = client->ConvertSource(&context, request, &run.response);
   server->Shutdown(std::chrono::system_clock::now() + 2s);
@@ -1928,7 +3260,7 @@ void verify_remote_legs_get_a_per_call_document_id() {
 
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
-                                   [](std::shared_ptr<const std::string>, bool, double) {
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
                                      return std::make_shared<FakeSource>();
                                    });
   grparse::CollectorTargets targets;
@@ -1987,7 +3319,7 @@ void verify_collector_pages_return_no_scheduler_credit(const std::string& pdf_ta
   HeadOfLineRecognizer recognizer;
   grparse::PageScheduler scheduler(recognizer, options,
                                    [pages = kPages](std::shared_ptr<const std::string>, bool,
-                                                    double) {
+                                                    double, const std::string&) {
                                      return std::make_shared<WideSource>(pages);
                                    });
   grparse::CollectorTargets targets;
@@ -2071,7 +3403,7 @@ void verify_document_timeout_bounds_the_cv_leg() {
 void verify_inflight_byte_budget() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
-                                   [](std::shared_ptr<const std::string>, bool, double) {
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
                                      return std::make_shared<FakeSource>();
                                    });
   const auto endpoints = std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{});
@@ -2217,10 +3549,12 @@ class BudgetedParseServer final {
  public:
   BudgetedParseServer(std::shared_ptr<grparse::InflightBytes> inflight,
                       std::shared_ptr<grparse::RemoteFetchSlots> slots,
-                      std::chrono::milliseconds inference_delay = 0ms)
+                      std::chrono::milliseconds inference_delay = 0ms,
+                      std::optional<grparse::TaskRegistryOptions> tasks = std::nullopt,
+                      const StatusProbe* probe = nullptr)
       : recognizer_(inference_delay),
         scheduler_(recognizer_, {2, 3, 2, 3, 2, 2, 2},
-                   [](std::shared_ptr<const std::string>, bool, double) {
+                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
                      return std::make_shared<FakeSource>();
                    }),
         service_(scheduler_,
@@ -2228,9 +3562,11 @@ class BudgetedParseServer final {
                  grparse::CallExecutor::Options{}, grparse::RepairOptions{}, {}, {},
                  std::move(inflight)) {
     service_.set_remote_fetch_slots(std::move(slots));
+    if (tasks.has_value()) service_.set_task_options(*tasks);
     grpc::ServerBuilder builder;
     builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port_);
     builder.RegisterService(&service_);
+    if (probe != nullptr) probe->install(&builder);
     server_ = builder.BuildAndStart();
     require(server_ && port_ != 0, "budgeted parse server failed to start");
     stub_ = pipestream::parse::v1::ParseService::NewStub(
@@ -2253,6 +3589,7 @@ class BudgetedParseServer final {
   }
 
   pipestream::parse::v1::ParseService::Stub& stub() { return *stub_; }
+  grparse::DocumentParserService& service() { return service_; }
 
  private:
   FakeRecognizer recognizer_;
@@ -2398,7 +3735,11 @@ void verify_remote_fetches_wait_for_a_slot() {
     require(!slots.acquire([&asked] { return ++asked == 3; }).held() && asked == 3,
             "a full set waits, asking stop each time, and gives up when told");
     grparse::RemoteFetchSlots::Slot third;
-    std::thread waiter([&] { third = slots.acquire([] { return false; }); });
+    // Gives up when the thread is asked to stop, so a failed check below is
+    // reported by name instead of leaving a joinable thread to terminate on.
+    std::jthread waiter([&](std::stop_token stop) {
+      third = slots.acquire([&stop] { return stop.stop_requested(); });
+    });
     wait_until([&] { return slots.waiting() == 1; }, "the third acquire waits");
     require(slots.in_use() == 2, "the waiter holds nothing while every slot is taken");
     first.reset();
@@ -2420,7 +3761,9 @@ void verify_remote_fetches_wait_for_a_slot() {
     context.set_deadline(std::chrono::system_clock::now() + 20s);
     pipestream::parse::v1::ConvertSourceResponse response;
     grpc::Status waited;
-    std::thread call([&] {
+    // A stop request cancels the call, so the thread ends on every exit path.
+    std::jthread call([&](std::stop_token stop) {
+      const std::stop_callback cancel(stop, [&context] { context.TryCancel(); });
       waited = server.stub().ConvertSource(&context, origin.request("/image.png"), &response);
     });
     wait_until([&] { return slots->waiting() == 1; }, "the remote source waits for the slot");
@@ -2439,6 +3782,626 @@ void verify_remote_fetches_wait_for_a_slot() {
   require(origin.connections() == 1, "the source was fetched once");
   require(slots->in_use() == 0, "the fetch returned its slot");
   wait_for_charges_returned(*inflight, "every charge is returned");
+}
+
+// A StreamDocument service over a fake CV scheduler, with the budget and
+// fetch slots a test hands it.
+class BudgetedStreamServer final {
+ public:
+  BudgetedStreamServer(std::shared_ptr<grparse::InflightBytes> inflight,
+                       std::shared_ptr<grparse::RemoteFetchSlots> slots)
+      : scheduler_(recognizer_, {2, 3, 2, 3, 2, 2, 2},
+                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                     return std::make_shared<FakeSource>();
+                   }),
+        service_(scheduler_,
+                 std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}),
+                 grparse::RepairOptions{}, std::move(inflight)) {
+    service_.set_remote_fetch_slots(std::move(slots));
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port_);
+    builder.RegisterService(&service_);
+    server_ = builder.BuildAndStart();
+    require(server_ && port_ != 0, "budgeted stream server failed to start");
+    stub_ = pipestream::parse::v1::ParseStreamingService::NewStub(grpc::CreateChannel(
+        "127.0.0.1:" + std::to_string(port_), grpc::InsecureChannelCredentials()));
+  }
+
+  ~BudgetedStreamServer() {
+    server_->Shutdown(std::chrono::system_clock::now() + 2s);
+    server_->Wait();
+  }
+
+  pipestream::parse::v1::ParseStreamingService::Stub& stub() { return *stub_; }
+
+ private:
+  FakeRecognizer recognizer_;
+  grparse::PageScheduler scheduler_;
+  grparse::DocumentStreamingService service_;
+  int port_ = 0;
+  std::unique_ptr<grpc::Server> server_;
+  std::unique_ptr<pipestream::parse::v1::ParseStreamingService::Stub> stub_;
+};
+
+// StreamDocument fetches a remote source the way ConvertSource does: behind
+// a fetch slot (a call that goes away while it waits never fetches) and
+// charged to the in-flight budget, every charge returned with the call.
+void verify_stream_document_fetches_remote_sources() {
+  RemoteSourceOrigin origin;
+  const auto inflight = std::make_shared<grparse::InflightBytes>(64ULL << 20U);
+  const auto slots = std::make_shared<grparse::RemoteFetchSlots>(1);
+  BudgetedStreamServer server(inflight, slots);
+  const auto request = stream_document_request(origin.request("/image.png"));
+
+  auto held = slots->acquire([] { return true; });
+  require(held.held(), "the test holds the only fetch slot");
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 20s);
+    auto reader = server.stub().StreamDocument(&context, request);
+    wait_until([&] { return slots->waiting() == 1; }, "the remote source waits for the slot");
+    context.TryCancel();
+    pipestream::parse::v1::StreamDocumentResponse ignored;
+    while (reader->Read(&ignored)) {
+    }
+    require(reader->Finish().error_code() == grpc::StatusCode::CANCELLED,
+            "the cancelled stream ends while it waits");
+  }
+  wait_until([&] { return slots->waiting() == 0; }, "the cancelled parse stops waiting");
+  held.reset();
+  require(origin.connections() == 0, "the stream that went away never fetched");
+
+  const EnvelopeRun run = run_stream_document(&server.stub(), request);
+  require(run.status.ok(), "a fetched source streams: " + run.status.error_message());
+  require_envelope_order(run, std::nullopt, "fetched source");
+  require(origin.connections() == 1, "the source was fetched once");
+  const auto final_document =
+      std::ranges::find_if(run.envelopes, [](const auto& envelope) {
+        return envelope.has_final_document();
+      });
+  require(final_document != run.envelopes.end() &&
+              final_document->final_document().texts_size() == 3,
+          "the fetched source's Document streams whole");
+  require(slots->in_use() == 0, "the fetch returned its slot");
+  wait_for_charges_returned(*inflight, "every charge the stream took is returned");
+
+  // A fetched copy past the budget is that source's failure, typed.
+  const auto small = std::make_shared<grparse::InflightBytes>(request.ByteSizeLong() * 3);
+  BudgetedStreamServer tight(small, std::make_shared<grparse::RemoteFetchSlots>(1));
+  const EnvelopeRun refused =
+      run_stream_document(&tight.stub(), stream_document_request(origin.request("/large.png")));
+  require(refused.status.ok(), "the stream reports the refused fetch on its envelopes");
+  const auto error = std::ranges::find_if(
+      refused.envelopes, [](const auto& envelope) { return envelope.has_error(); });
+  require(error != refused.envelopes.end() &&
+              error->error().code() ==
+                  pipestream::parse::v1::STREAM_ERROR_CODE_RESOURCE_EXHAUSTED &&
+              error->error().failure().retryable() &&
+              error->error().message().contains("GRPARSE_MAX_INFLIGHT_BYTES"),
+          "a fetched copy past the budget is a RESOURCE_EXHAUSTED source error");
+  wait_for_charges_returned(*small, "the refused stream returns every charge");
+}
+
+
+pipestream::parse::v1::TaskStatusPollResponse poll_task(pipestream::parse::v1::ParseService::Stub& client,
+                                          const std::string& task_id, double wait_time,
+                                          grpc::Status* status) {
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 30s);
+  pipestream::parse::v1::PollTaskStatusRequest request;
+  request.mutable_request()->set_task_id(task_id);
+  request.mutable_request()->set_wait_time(wait_time);
+  pipestream::parse::v1::PollTaskStatusResponse response;
+  *status = client.PollTaskStatus(&context, request, &response);
+  return response.response();
+}
+
+// Polls with a wait until the task is terminal.
+pipestream::parse::v1::TaskStatusPollResponse poll_until_finished(pipestream::parse::v1::ParseService::Stub& client,
+                                                    const std::string& task_id,
+                                                    const std::string& label) {
+  for (int attempt = 0; attempt < 20; ++attempt) {
+    grpc::Status status;
+    const auto polled = poll_task(client, task_id, 5.0, &status);
+    require(status.ok(), label + ": poll failed: " + status.error_message());
+    require(polled.task_id() == task_id, label + ": the poll names its task");
+    if (polled.task_status() == pipestream::parse::v1::TASK_STATUS_SUCCESS ||
+        polled.task_status() == pipestream::parse::v1::TASK_STATUS_FAILURE) {
+      return polled;
+    }
+  }
+  require(false, label + ": the task never finished");
+  return {};
+}
+
+grpc::Status convert_async(pipestream::parse::v1::ParseService::Stub& client,
+                           const pipestream::parse::v1::ConvertDocumentRequest& convert,
+                           pipestream::parse::v1::TaskStatusPollResponse* accepted) {
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceAsyncRequest request;
+  *request.mutable_request() = convert;
+  pipestream::parse::v1::ConvertSourceAsyncResponse response;
+  const grpc::Status status = client.ConvertSourceAsync(&context, request, &response);
+  *accepted = response.response();
+  return status;
+}
+
+grpc::Status convert_result(pipestream::parse::v1::ParseService::Stub& client, const std::string& task_id,
+                            pipestream::parse::v1::ConvertDocumentResponse* result) {
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::GetConvertResultRequest request;
+  request.mutable_request()->set_task_id(task_id);
+  pipestream::parse::v1::GetConvertResultResponse response;
+  const grpc::Status status = client.GetConvertResult(&context, request, &response);
+  *result = response.response();
+  return status;
+}
+
+// What two conversions of the same bytes and options share: everything
+// but the wall-clock fields.
+void require_same_conversion(pipestream::parse::v1::ConvertDocumentResponse a,
+                             pipestream::parse::v1::ConvertDocumentResponse b, const std::string& label) {
+  for (auto* response : {&a, &b}) {
+    response->clear_processing_time();
+    response->clear_timings();
+    response->clear_profiling();
+  }
+  require(same_message(a, b), label);
+}
+
+// Submit, poll, fetch: ConvertSourceAsync answers at once with a pending
+// task, PollTaskStatus follows it to SUCCESS, and GetConvertResult returns
+// what the unary ConvertSource returns for the same bytes and options. The
+// result stays readable until cleared, an unknown id is NOT_FOUND, and the
+// other kind's result RPC is refused.
+void verify_convert_task_matches_the_unary_conversion(TestServer* server) {
+  auto client = server->unary_stub();
+  const auto request = unary_request();
+  grpc::ClientContext unary_context;
+  unary_context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceResponse unary;
+  require(client->ConvertSource(&unary_context, request, &unary).ok(), "the unary conversion");
+
+  pipestream::parse::v1::TaskStatusPollResponse accepted;
+  const grpc::Status submitted = convert_async(*client, request.request(), &accepted);
+  require(submitted.ok(), "ConvertSourceAsync accepts the request: " + submitted.error_message());
+  require(!accepted.task_id().empty() && accepted.task_kind() == pipestream::parse::v1::TASK_TYPE_CONVERT &&
+              accepted.task_type() == "convert" &&
+              accepted.task_status() == pipestream::parse::v1::TASK_STATUS_PENDING &&
+              accepted.has_task_position() && accepted.task_meta().num_docs() == 1,
+          "the submission answers with the pending task");
+  const auto finished = poll_until_finished(*client, accepted.task_id(), "convert task");
+  require(finished.task_status() == pipestream::parse::v1::TASK_STATUS_SUCCESS &&
+              finished.task_meta().num_succeeded() == 1 && !finished.has_failure(),
+          "the task succeeds: " + finished.error_message());
+  for (int read = 0; read < 2; ++read) {
+    pipestream::parse::v1::ConvertDocumentResponse result;
+    const grpc::Status fetched = convert_result(*client, accepted.task_id(), &result);
+    require(fetched.ok(), "GetConvertResult returns the result: " + fetched.error_message());
+    require_same_conversion(result, unary.response(),
+                            "the task's result is the unary ConvertSource response");
+  }
+
+  grpc::ClientContext chunk_context;
+  pipestream::parse::v1::GetChunkResultRequest chunk_request;
+  chunk_request.mutable_request()->set_task_id(accepted.task_id());
+  pipestream::parse::v1::GetChunkResultResponse chunk_response;
+  const grpc::Status wrong_kind = client->GetChunkResult(&chunk_context, chunk_request, &chunk_response);
+  require(wrong_kind.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              wrong_kind.error_message().contains("GetConvertResult"),
+          "a convert task's result is not a chunk result");
+
+  grpc::Status unknown;
+  poll_task(*client, "no-such-task", 0, &unknown);
+  require(unknown.error_code() == grpc::StatusCode::NOT_FOUND, "an unknown task id is NOT_FOUND");
+
+  grpc::ClientContext converters_context;
+  pipestream::parse::v1::ClearConvertersResponse converters;
+  require(client->ClearConverters(&converters_context, {}, &converters).ok() &&
+              converters.response().status() == "ok",
+          "ClearConverters acknowledges");
+  grpc::ClientContext clear_context;
+  pipestream::parse::v1::ClearResultsRequest clear;
+  clear.set_older_than(0);
+  pipestream::parse::v1::ClearResultsResponse cleared;
+  require(client->ClearResults(&clear_context, clear, &cleared).ok() &&
+              cleared.response().status() == "ok",
+          "ClearResults acknowledges");
+  grpc::Status gone;
+  poll_task(*client, accepted.task_id(), 0, &gone);
+  require(gone.error_code() == grpc::StatusCode::NOT_FOUND,
+          "a cleared task is gone: " + gone.error_message());
+
+  // A source that cannot be parsed fails the task, typed and classified;
+  // its result RPC answers with that failure.
+  auto broken = request.request();
+  broken.mutable_sources(0)->mutable_file()->set_base64_string("%%%%");
+  require(convert_async(*client, broken, &accepted).ok(), "the broken source is accepted");
+  const auto failed = poll_until_finished(*client, accepted.task_id(), "broken task");
+  require(failed.task_status() == pipestream::parse::v1::TASK_STATUS_FAILURE && failed.has_error_message() &&
+              failed.has_failure() &&
+              failed.failure().category() == pipestream::parse::v1::FAILURE_CATEGORY_POLICY &&
+              failed.task_meta().num_failed() == 1,
+          "the broken source fails its task");
+  pipestream::parse::v1::ConvertDocumentResponse none;
+  require(convert_result(*client, accepted.task_id(), &none).error_code() ==
+              grpc::StatusCode::INVALID_ARGUMENT,
+          "the failed task's result is its failure");
+
+  // What the synchronous RPC refuses before parsing, the async one refuses
+  // before registering a task.
+  auto two = request.request();
+  *two.add_sources() = two.sources(0);
+  require(convert_async(*client, two, &accepted).error_code() ==
+              grpc::StatusCode::INVALID_ARGUMENT,
+          "two sources are refused at submission");
+}
+
+// WatchConvertSource submits and streams every status the task takes, in
+// order and each once, closing OK after the terminal one; the chunk
+// watchers do the same, and their results are the synchronous chunk RPCs'
+// chunks. ConvertSourceStream answers with one message, the unary result.
+void verify_watch_streams_the_task_to_its_end(TestServer* server) {
+  auto client = server->unary_stub();
+  const auto request = unary_request();
+
+  const auto check_statuses = [](const std::vector<pipestream::parse::v1::TaskStatusPollResponse>& statuses,
+                                 const grpc::Status& status, const std::string& label) {
+    require(status.ok(), label + ": the watch closes OK: " + status.error_message());
+    require(!statuses.empty() &&
+                statuses.back().task_status() == pipestream::parse::v1::TASK_STATUS_SUCCESS,
+            label + ": the watch ends with SUCCESS");
+    int last = 0;
+    for (const auto& status_message : statuses) {
+      require(status_message.task_id() == statuses.front().task_id(),
+              label + ": every status names the one task");
+      const int rank = status_message.task_status();
+      require(rank > last, label + ": statuses arrive in order, each once");
+      last = rank;
+    }
+    return statuses.back().task_id();
+  };
+
+  grpc::ClientContext watch_context;
+  watch_context.set_deadline(std::chrono::system_clock::now() + 30s);
+  pipestream::parse::v1::WatchConvertSourceRequest watch;
+  *watch.mutable_request() = request.request();
+  auto reader = client->WatchConvertSource(&watch_context, watch);
+  std::vector<pipestream::parse::v1::TaskStatusPollResponse> statuses;
+  pipestream::parse::v1::WatchConvertSourceResponse message;
+  while (reader->Read(&message)) statuses.push_back(message.response());
+  const std::string task_id = check_statuses(statuses, reader->Finish(), "WatchConvertSource");
+  pipestream::parse::v1::ConvertDocumentResponse watched;
+  require(convert_result(*client, task_id, &watched).ok(), "the watched task's result");
+
+  grpc::ClientContext stream_context;
+  stream_context.set_deadline(std::chrono::system_clock::now() + 30s);
+  pipestream::parse::v1::ConvertSourceStreamRequest stream_request;
+  *stream_request.mutable_request() = request.request();
+  auto stream = client->ConvertSourceStream(&stream_context, stream_request);
+  std::vector<pipestream::parse::v1::ConvertSourceStreamResponse> streamed;
+  pipestream::parse::v1::ConvertSourceStreamResponse streamed_message;
+  while (stream->Read(&streamed_message)) streamed.push_back(streamed_message);
+  const grpc::Status stream_status = stream->Finish();
+  require(stream_status.ok() && streamed.size() == 1,
+          "ConvertSourceStream answers with one message: " + stream_status.error_message());
+  require_same_conversion(streamed.front().response(), watched,
+                          "ConvertSourceStream's message is the conversion the task stored");
+
+  grpc::ClientContext sync_context;
+  pipestream::parse::v1::ChunkHierarchicalSourceRequest sync;
+  *sync.mutable_request()->mutable_sources() = request.request().sources();
+  pipestream::parse::v1::ChunkHierarchicalSourceResponse sync_response;
+  require(client->ChunkHierarchicalSource(&sync_context, sync, &sync_response).ok(),
+          "the synchronous hierarchical chunks");
+  grpc::ClientContext hierarchical_context;
+  hierarchical_context.set_deadline(std::chrono::system_clock::now() + 30s);
+  pipestream::parse::v1::WatchChunkHierarchicalSourceRequest hierarchical;
+  *hierarchical.mutable_request() = sync.request();
+  auto hierarchical_reader = client->WatchChunkHierarchicalSource(&hierarchical_context, hierarchical);
+  statuses.clear();
+  pipestream::parse::v1::WatchChunkHierarchicalSourceResponse hierarchical_message;
+  while (hierarchical_reader->Read(&hierarchical_message)) {
+    statuses.push_back(hierarchical_message.response());
+  }
+  const std::string chunk_task =
+      check_statuses(statuses, hierarchical_reader->Finish(), "WatchChunkHierarchicalSource");
+  require(statuses.back().task_kind() == pipestream::parse::v1::TASK_TYPE_CHUNK, "a chunk task");
+  grpc::ClientContext result_context;
+  pipestream::parse::v1::GetChunkResultRequest result_request;
+  result_request.mutable_request()->set_task_id(chunk_task);
+  pipestream::parse::v1::GetChunkResultResponse result;
+  require(client->GetChunkResult(&result_context, result_request, &result).ok(),
+          "the chunk task's result");
+  require(result.response().chunks_size() == sync_response.response().chunks_size() &&
+              result.response().chunks_size() > 0,
+          "the chunk task returns the synchronous RPC's chunks");
+  for (int index = 0; index < result.response().chunks_size(); ++index) {
+    require(same_message(result.response().chunks(index), sync_response.response().chunks(index)),
+            "chunk " + std::to_string(index) + " matches the synchronous RPC");
+  }
+
+  grpc::ClientContext hybrid_context;
+  hybrid_context.set_deadline(std::chrono::system_clock::now() + 30s);
+  pipestream::parse::v1::WatchChunkHybridSourceRequest hybrid;
+  *hybrid.mutable_request()->mutable_sources() = request.request().sources();
+  hybrid.mutable_request()->mutable_chunking_options()->set_max_tokens(64);
+  auto hybrid_reader = client->WatchChunkHybridSource(&hybrid_context, hybrid);
+  statuses.clear();
+  pipestream::parse::v1::WatchChunkHybridSourceResponse hybrid_message;
+  while (hybrid_reader->Read(&hybrid_message)) statuses.push_back(hybrid_message.response());
+  check_statuses(statuses, hybrid_reader->Finish(), "WatchChunkHybridSource");
+
+  // The hybrid budget is checked at submission, as the synchronous RPC
+  // checks it before parsing.
+  grpc::ClientContext refused_context;
+  pipestream::parse::v1::ChunkHybridSourceAsyncRequest refused;
+  *refused.mutable_request()->mutable_sources() = request.request().sources();
+  pipestream::parse::v1::ChunkHybridSourceAsyncResponse refused_response;
+  require(client->ChunkHybridSourceAsync(&refused_context, refused, &refused_response)
+                  .error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+          "a hybrid task without max_tokens is refused at submission");
+}
+
+// The registry's bounds: past GRPARSE_MAX_TASKS a submission is refused
+// naming it, past GRPARSE_MAX_WATCHERS a watch is, and a finished task's
+// stored result is charged to the in-flight budget until its TTL passes,
+// when it expires and the budget is whole again.
+void verify_task_registry_bounds() {
+  const auto inflight = std::make_shared<grparse::InflightBytes>(64ULL << 20U);
+  grparse::TaskRegistryOptions options;
+  options.max_tasks = 1;
+  options.max_watchers = 1;
+  options.result_ttl = 1000ms;
+  BudgetedParseServer server(inflight, std::make_shared<grparse::RemoteFetchSlots>(4), 400ms,
+                             options);
+  auto& client = server.stub();
+  const auto request = unary_request();
+
+  pipestream::parse::v1::TaskStatusPollResponse first;
+  require(convert_async(client, request.request(), &first).ok(), "the first task is accepted");
+  pipestream::parse::v1::TaskStatusPollResponse second;
+  const grpc::Status full = convert_async(client, request.request(), &second);
+  require(full.error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED &&
+              full.error_message().contains("GRPARSE_MAX_TASKS"),
+          "a task past the cap is refused naming GRPARSE_MAX_TASKS: " + full.error_message());
+
+  // One waiting poll is the one watcher; a watch beside it is refused.
+  grpc::Status waited;
+  // Joined on every exit path: the poll answers when the task ends, so a
+  // failed check below is reported by name rather than by std::terminate.
+  std::jthread waiter([&] { poll_task(client, first.task_id(), 20.0, &waited); });
+  wait_until([&] { return server.service().tasks().watchers() == 1; }, "the poll waits");
+  grpc::ClientContext watch_context;
+  pipestream::parse::v1::WatchConvertSourceRequest watch;
+  *watch.mutable_request() = request.request();
+  auto reader = client.WatchConvertSource(&watch_context, watch);
+  pipestream::parse::v1::WatchConvertSourceResponse ignored;
+  while (reader->Read(&ignored)) {
+  }
+  const grpc::Status watch_status = reader->Finish();
+  require(watch_status.error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED,
+          "a submission past the task cap fails the watch too: " + watch_status.error_message());
+  waiter.join();
+  require(waited.ok(), "the waiting poll answers when the task ends");
+
+  const auto finished = poll_until_finished(client, first.task_id(), "bounded task");
+  require(finished.task_status() == pipestream::parse::v1::TASK_STATUS_SUCCESS, "the bounded task succeeds");
+  require(inflight->in_use() > 0, "the stored result is charged to the in-flight budget");
+  wait_until([&] { return inflight->in_use() == 0; },
+             "the result expires after its TTL and returns its charge");
+  grpc::Status expired;
+  poll_task(client, first.task_id(), 0, &expired);
+  require(expired.error_code() == grpc::StatusCode::NOT_FOUND, "an expired task is NOT_FOUND");
+  require(convert_async(client, request.request(), &second).ok(),
+          "the expired task freed its place");
+  poll_until_finished(client, second.task_id(), "the next task");
+
+  // The watcher cap, with a watch already open on a running task.
+  require(server.service().tasks().watchers() == 0, "no watcher left");
+  grparse::TaskRegistry registry(options, inflight);
+  const auto created = registry.create(pipestream::parse::v1::TASK_TYPE_CONVERT);
+  require(created.has_value(), "a registry task");
+  const auto watched = registry.watch(created->task_id(), [](const auto&) {});
+  require(watched.has_value(), "the first watcher subscribes");
+  const auto refused = registry.watch(created->task_id(), [](const auto&) {});
+  require(!refused.has_value() &&
+              refused.error().error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED &&
+              refused.error().error_message().contains("GRPARSE_MAX_WATCHERS"),
+          "a watcher past the cap is refused naming GRPARSE_MAX_WATCHERS");
+  registry.unwatch(watched->token);
+  require(registry.watchers() == 0, "unwatch removes the subscription");
+}
+
+// A watcher gives its place under GRPARSE_MAX_WATCHERS back before the
+// client can see its watch or its waiting poll end: the registry drops a
+// task's watchers with the terminal status, a watch of a task that already
+// finished takes no place, and a poll whose wait ran out leaves the registry
+// before it answers. With the cap at 1, watches and waiting polls issued
+// back to back are therefore all served. A cancelled one is known to its
+// client first, so its place is only required to come back, once.
+void verify_finished_watch_frees_its_place_before_its_status_is_sent() {
+  {
+    grparse::TaskRegistryOptions options;
+    options.max_tasks = 2;
+    options.max_watchers = 1;
+    grparse::TaskRegistry registry(options, nullptr);
+    const auto task = registry.create(pipestream::parse::v1::TASK_TYPE_CONVERT);
+    const auto other = registry.create(pipestream::parse::v1::TASK_TYPE_CONVERT);
+    require(task.has_value() && other.has_value(), "two registry tasks");
+    int heard = 0;
+    const auto watched = registry.watch(task->task_id(), [&heard](const auto&) { ++heard; });
+    require(watched.has_value(), "the watcher subscribes");
+    registry.start(task->task_id());
+    require(heard == 1 && registry.watchers() == 1, "a running task keeps its watcher");
+    registry.fail(task->task_id(), grpc::Status(grpc::StatusCode::INTERNAL, "ended"),
+                  pipestream::parse::v1::FAILURE_PHASE_EXECUTION);
+    require_equal(heard, 2, "the watcher hears the terminal status");
+    require_equal(registry.watchers(), size_t{0},
+                  "watchers left in the registry once the task they watched finished");
+    const auto next = registry.watch(other->task_id(), [](const auto&) {});
+    require(next.has_value(), "the freed place goes to the next watcher");
+    // Nothing more will be said about a finished task, so a watch of one is
+    // answered with its status and holds no place, at the cap too.
+    const auto late = registry.watch(task->task_id(), [&heard](const auto&) { ++heard; });
+    require(late.has_value() && grparse::TaskRegistry::terminal(late->current.task_status()),
+            "a watch of a finished task is answered with its status at the cap");
+    require_equal(registry.watchers(), size_t{1}, "a watch of a finished task takes no place");
+    registry.unwatch(late->token);
+    registry.unwatch(watched->token);
+    require_equal(registry.watchers(), size_t{1}, "a spent token removes nobody else's watcher");
+    registry.unwatch(next->token);
+    require_equal(registry.watchers(), size_t{0}, "unwatch removes the subscription");
+  }
+
+  const auto request = unary_request();
+  const auto watch_to_the_end = [&request](pipestream::parse::v1::ParseService::Stub& client) {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 30s);
+    pipestream::parse::v1::WatchConvertSourceRequest watch;
+    *watch.mutable_request() = request.request();
+    auto reader = client.WatchConvertSource(&context, watch);
+    pipestream::parse::v1::WatchConvertSourceResponse message;
+    bool finished = false;
+    while (reader->Read(&message)) {
+      finished = grparse::TaskRegistry::terminal(message.response().task_status());
+    }
+    const grpc::Status status = reader->Finish();
+    require(!status.ok() || finished, "a watch that closes OK ended with a terminal status");
+    return status;
+  };
+  {
+    const auto inflight = std::make_shared<grparse::InflightBytes>(64ULL << 20U);
+    grparse::TaskRegistryOptions options;
+    options.max_watchers = 1;
+    // Only watches that run to their task's end are probed: nothing is said
+    // about a finished task, so no listener can be waiting on the reactor
+    // whose Finish reads the registry here.
+    BudgetedParseServer* probed = nullptr;
+    const StatusProbe probe("WatchConvertSource",
+                            [&probed] { return probed->service().tasks().watchers(); });
+    BudgetedParseServer server(inflight, std::make_shared<grparse::RemoteFetchSlots>(4), 0ms,
+                               options, &probe);
+    probed = &server;
+    auto& client = server.stub();
+
+    // Watches back to back: each opens the moment the one before closed.
+    constexpr int kWatches = 30;
+    int refused = 0;
+    std::string refusal;
+    for (int index = 0; index < kWatches; ++index) {
+      const grpc::Status status = watch_to_the_end(client);
+      if (status.error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED) {
+        ++refused;
+        refusal = status.error_message();
+        continue;
+      }
+      require(status.ok(), "a back-to-back watch closes OK: " + status.error_message());
+    }
+    require(refused == 0, std::to_string(refused) + " of " + std::to_string(kWatches) +
+                              " watches opened right after the one before closed were refused: " +
+                              refusal);
+    const std::vector<size_t> closed = probe.readings();
+    require_equal(closed.size(), static_cast<size_t>(kWatches),
+                  "every watch's status passed the probe");
+    const auto still_held = std::ranges::count_if(closed, [](size_t places) { return places != 0; });
+    require(still_held == 0, std::to_string(still_held) + " of " + std::to_string(closed.size()) +
+                                 " watches still held their place when their status was handed "
+                                 "to gRPC");
+
+    // A waiting poll the task's end answered, and the polls right behind it.
+    for (int round = 0; round < 20; ++round) {
+      const std::string label = "waiting poll round " + std::to_string(round);
+      pipestream::parse::v1::TaskStatusPollResponse accepted;
+      require(convert_async(client, request.request(), &accepted).ok(), label + ": accepted");
+      poll_until_finished(client, accepted.task_id(), label);
+      require_equal(server.service().tasks().watchers(), size_t{0},
+                    label + ": watchers left once the waiting poll has answered");
+      for (int again = 0; again < 10; ++again) {
+        grpc::Status status;
+        poll_task(client, accepted.task_id(), 5.0, &status);
+        require(status.ok(), label + ": a waiting poll of a finished task is answered at once: " +
+                                 status.error_message());
+      }
+    }
+  }
+
+  // The rest needs a task that is still running when its watcher leaves, so
+  // it runs on a server whose pages take long enough to be sure of it.
+  const auto inflight = std::make_shared<grparse::InflightBytes>(64ULL << 20U);
+  grparse::TaskRegistryOptions options;
+  options.max_watchers = 1;
+  BudgetedParseServer server(inflight, std::make_shared<grparse::RemoteFetchSlots>(4), 400ms,
+                             options);
+  auto& client = server.stub();
+
+  // Polls whose wait runs out while the task still runs, back to back.
+  int ran_out = 0;
+  for (int round = 0; round < 2; ++round) {
+    const std::string label = "short poll round " + std::to_string(round);
+    pipestream::parse::v1::TaskStatusPollResponse accepted;
+    require(convert_async(client, request.request(), &accepted).ok(), label + ": accepted");
+    bool finished = false;
+    for (int attempt = 0; attempt < 10000 && !finished; ++attempt) {
+      grpc::Status status;
+      const auto polled = poll_task(client, accepted.task_id(), 0.002, &status);
+      require(status.ok(), label + ": the poll right after one whose wait ran out is served: " +
+                               status.error_message());
+      finished = grparse::TaskRegistry::terminal(polled.task_status());
+      if (!finished) ++ran_out;
+    }
+    require(finished, label + ": the task finishes");
+  }
+  require(ran_out > 0, "some polls ran out their wait while the task still ran");
+  require_equal(server.service().tasks().watchers(), size_t{0}, "no watcher outlives its poll");
+
+  // Cancelled while the task still runs: the client knows first, and the
+  // poll's and the watch's places both come back.
+  pipestream::parse::v1::TaskStatusPollResponse accepted;
+  require(convert_async(client, request.request(), &accepted).ok(), "the slow task is accepted");
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 30s);
+    grpc::Status cancelled;
+    {
+      // The stop request cancels the poll, so the thread ends whichever way
+      // this scope is left.
+      std::jthread waiter([&](std::stop_token stop) {
+        const std::stop_callback cancel(stop, [&context] { context.TryCancel(); });
+        pipestream::parse::v1::PollTaskStatusRequest poll;
+        poll.mutable_request()->set_task_id(accepted.task_id());
+        poll.mutable_request()->set_wait_time(20.0);
+        pipestream::parse::v1::PollTaskStatusResponse response;
+        cancelled = client.PollTaskStatus(&context, poll, &response);
+      });
+      wait_until([&] { return server.service().tasks().watchers() == 1; }, "the poll waits");
+    }
+    require(cancelled.error_code() == grpc::StatusCode::CANCELLED,
+            "the cancelled poll ends CANCELLED: " + cancelled.error_message());
+    wait_until([&] { return server.service().tasks().watchers() == 0; },
+               "a cancelled poll returns its place");
+  }
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 30s);
+    pipestream::parse::v1::WatchConvertSourceRequest watch;
+    *watch.mutable_request() = request.request();
+    auto reader = client.WatchConvertSource(&context, watch);
+    pipestream::parse::v1::WatchConvertSourceResponse message;
+    require(reader->Read(&message), "the watch reports its task");
+    require_equal(server.service().tasks().watchers(), size_t{1}, "an open watch holds a place");
+    context.TryCancel();
+    while (reader->Read(&message)) {
+    }
+    require(reader->Finish().error_code() == grpc::StatusCode::CANCELLED,
+            "the cancelled watch ends CANCELLED");
+    wait_until([&] { return server.service().tasks().watchers() == 0; },
+               "a cancelled watch returns its place");
+  }
+  require(watch_to_the_end(client).ok(), "a watch after the cancelled ones is served");
+  require_equal(server.service().tasks().watchers(), size_t{0}, "no watcher is left at the end");
 }
 
 // The chunk RPCs have nowhere to report a delivery, so a target is refused
@@ -2502,23 +4465,33 @@ struct StreamPdfRun {
   grpc::Status status;
   std::vector<pipestream::parse::v1::DocumentStreamEvent> events;
   int recognizer_calls = 0;
+  // DocumentStreamingService::folded_page_events once the stream ended.
+  uint64_t folded_page_events = 0;
 };
 
 StreamPdfRun run_stream_pdf(
     const std::string& pdf_target, bool capture_page_images = false,
     const std::string& pdf_bytes = "%PDF-in-memory",
     const std::function<void(const pipestream::parse::v1::DocumentStreamEvent&)>& observe = {},
-    bool slim_collector_documents = false) {
+    bool slim_collector_documents = false, std::optional<bool> repair_delta = std::nullopt,
+    const std::string& enrich_target = {}, bool chart_passes = false) {
   FakeRecognizer recognizer;
+  ChartRegionDetector detector;
+  BarChartClassifier classifier;
   grparse::PageScheduler::Options options{2, 3, 2, 3, 2, 2, 2};
   options.capture_page_images = capture_page_images;
+  options.capture_picture_images = chart_passes;
   grparse::PageScheduler scheduler(
       recognizer, options,
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [chart_passes](std::shared_ptr<const std::string>, bool, double,
+                     const std::string&) -> std::shared_ptr<grparse::PageSource> {
+        if (chart_passes) return std::make_shared<ChartRasterSource>();
         return std::make_shared<RoutableDigitalSource>();
-      });
+      },
+      chart_passes ? &detector : nullptr, nullptr, chart_passes ? &classifier : nullptr);
   grparse::CollectorTargets targets;
   targets.pdf = pdf_target;
+  targets.derender.target = enrich_target;
   grparse::DocumentStreamingService streaming_service(
       scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
   int port = 0;
@@ -2539,6 +4512,7 @@ StreamPdfRun run_stream_pdf(
   chunk.set_data(pdf_bytes);
   chunk.set_complete(true);
   if (slim_collector_documents) chunk.set_slim_collector_documents(true);
+  if (repair_delta.has_value()) chunk.set_repair_delta(*repair_delta);
   require(stream->Write(chunk), "pdf routing client could not write the source chunk");
   stream->WritesDone();
   StreamPdfRun run;
@@ -2551,6 +4525,7 @@ StreamPdfRun run_stream_pdf(
   server->Shutdown(std::chrono::system_clock::now() + 2s);
   server->Wait();
   run.recognizer_calls = recognizer.calls.load();
+  run.folded_page_events = streaming_service.folded_page_events();
   return run;
 }
 
@@ -2567,7 +4542,7 @@ void verify_stream_charge_follows_the_bytes() {
     FakeRecognizer recognizer;
     grparse::PageScheduler scheduler(
         recognizer, {2, 3, 2, 3, 2, 2, 2},
-        [&held_mutex, &held](std::shared_ptr<const std::string> bytes, bool, double) {
+        [&held_mutex, &held](std::shared_ptr<const std::string> bytes, bool, double, const std::string&) {
           const std::lock_guard<std::mutex> lock(held_mutex);
           held = std::move(bytes);
           return std::make_shared<FakeSource>();
@@ -2621,8 +4596,9 @@ class HangingPdfInspector final : public pdfv1::PdfParseService::Service {
     received_.store(true);
     const auto ceiling = std::chrono::steady_clock::now() + 5s;
     while (!context->IsCancelled() && std::chrono::steady_clock::now() < ceiling) {
-      std::this_thread::sleep_for(5ms);
+      std::this_thread::sleep_for(1ms);
     }
+    cancelled_at_.store(std::chrono::steady_clock::now());
     cancelled_.store(context->IsCancelled());
     finished_.store(true);
     return grpc::Status(grpc::StatusCode::UNAVAILABLE, "held until cancelled");
@@ -2631,11 +4607,14 @@ class HangingPdfInspector final : public pdfv1::PdfParseService::Service {
   bool received() const { return received_.load(); }
   bool cancelled() const { return cancelled_.load(); }
   bool finished() const { return finished_.load(); }
+  // When the call saw its cancel, to within the 1 ms poll above.
+  std::chrono::steady_clock::time_point cancelled_at() const { return cancelled_at_.load(); }
 
  private:
   std::atomic<bool> received_{false};
   std::atomic<bool> cancelled_{false};
   std::atomic<bool> finished_{false};
+  std::atomic<std::chrono::steady_clock::time_point> cancelled_at_{};
 };
 
 // Waits up to `limit` for `condition`, polling.
@@ -2650,13 +4629,16 @@ bool wait_for(Condition condition, std::chrono::milliseconds limit) {
 
 // A client that cancels mid-classification cancels the pdf routing leg's
 // own call too, like every other remote leg, instead of leaving it to run
-// to the call's deadline.
+// to the call's deadline. The cancel is pushed from the reactor's OnCancel,
+// so the inspector sees it within a couple of loopback round trips; the
+// 100 ms CancelWatch poll it replaced would miss the bound three times in
+// four.
 void verify_streaming_pdf_router_cancels_with_the_client() {
   HangingPdfInspector inspector;
   PdfInspectorServer inspector_server(&inspector);
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
-                                   [](std::shared_ptr<const std::string>, bool, double) {
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
                                      return std::make_shared<RoutableDigitalSource>();
                                    });
   grparse::CollectorTargets targets;
@@ -2684,6 +4666,7 @@ void verify_streaming_pdf_router_cancels_with_the_client() {
   stream->WritesDone();
   require(wait_for([&inspector] { return inspector.received(); }, 5000ms),
           "the routing leg reaches the inspector");
+  const auto cancelled_at = std::chrono::steady_clock::now();
   context.TryCancel();
   pipestream::parse::v1::DocumentStreamEvent ignored;
   while (stream->Read(&ignored)) {
@@ -2692,8 +4675,488 @@ void verify_streaming_pdf_router_cancels_with_the_client() {
   require(wait_for([&inspector] { return inspector.finished(); }, 6000ms),
           "the inspector call ends");
   require(inspector.cancelled(), "the routing leg's own call is cancelled with the client");
+  const auto latency = std::chrono::duration_cast<std::chrono::milliseconds>(
+      inspector.cancelled_at() - cancelled_at);
+  std::println("pdf router cancel: the inspector saw it {} ms after the client", latency.count());
+  require(latency < 25ms, "the cancel reaches the routing leg pushed, not polled: " +
+                              std::to_string(latency.count()) + " ms");
   server->Shutdown(std::chrono::system_clock::now() + 2s);
   server->Wait();
+}
+
+// Holds every ParsePdf call until released, then fails it, so the routing
+// leg falls back to the CV path and the stream still completes.
+class GatedPdfInspector final : public pdfv1::PdfParseService::Service {
+ public:
+  grpc::Status ParsePdf(
+      grpc::ServerContext* context,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream)
+      override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    std::unique_lock<std::mutex> lock(mutex_);
+    ++received_;
+    arrived_.notify_all();
+    released_cv_.wait_for(lock, 10s, [this, context] { return released_ || context->IsCancelled(); });
+    return grpc::Status(grpc::StatusCode::UNAVAILABLE, "held until released");
+  }
+
+  bool wait_received(int count, std::chrono::milliseconds limit) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return arrived_.wait_for(lock, limit, [this, count] { return received_ >= count; });
+  }
+
+  void release() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      released_ = true;
+    }
+    released_cv_.notify_all();
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable arrived_;
+  std::condition_variable released_cv_;
+  int received_ = 0;
+  bool released_ = false;
+};
+
+pipestream::parse::v1::DocumentChunk routed_pdf_chunk(const std::string& id) {
+  pipestream::parse::v1::DocumentChunk chunk;
+  chunk.set_document_id(id);
+  chunk.set_filename(id + ".pdf");
+  chunk.set_content_type("application/pdf");
+  chunk.set_data("%PDF-in-memory");
+  chunk.set_complete(true);
+  return chunk;
+}
+
+// GRPARSE_MAX_ACTIVE_STREAMS counts open streams server wide: with the cap
+// held by streams waiting on a slow collector, one more stream finishes
+// RESOURCE_EXHAUSTED naming the variable, and the held ones still complete.
+void verify_stream_admission_cap() {
+  GatedPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<RoutableDigitalSource>();
+                                   });
+  grparse::CollectorTargets targets;
+  targets.pdf = inspector_server.target();
+  grparse::StreamingLimits limits;
+  limits.max_active_streams = 2;
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets), grparse::RepairOptions{},
+      {}, {}, limits);
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "admission stream server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  struct Held {
+    grpc::ClientContext context;
+    std::unique_ptr<grpc::ClientReaderWriter<pipestream::parse::v1::DocumentChunk,
+                                             pipestream::parse::v1::DocumentStreamEvent>>
+        stream;
+  };
+  std::array<Held, 2> held;
+  for (size_t index = 0; index < held.size(); ++index) {
+    held[index].context.set_deadline(std::chrono::system_clock::now() + 30s);
+    held[index].stream = client->StreamProcessDocument(&held[index].context);
+    require(held[index].stream->Write(routed_pdf_chunk("held-" + std::to_string(index))),
+            "a held stream could not write its chunk");
+    held[index].stream->WritesDone();
+  }
+  require(inspector.wait_received(2, 5000ms), "both admitted streams reach the inspector");
+  require(streaming_service.active_streams() == 2, "both streams hold a slot");
+
+  grpc::ClientContext refused_context;
+  refused_context.set_deadline(std::chrono::system_clock::now() + 10s);
+  auto refused = client->StreamProcessDocument(&refused_context);
+  refused->Write(routed_pdf_chunk("refused"));
+  refused->WritesDone();
+  pipestream::parse::v1::DocumentStreamEvent event;
+  int refused_events = 0;
+  while (refused->Read(&event)) ++refused_events;
+  const grpc::Status refused_status = refused->Finish();
+  require(refused_status.error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED,
+          "the stream past the cap is refused: " + refused_status.error_message());
+  require(refused_status.error_message().find("GRPARSE_MAX_ACTIVE_STREAMS") != std::string::npos,
+          "the refusal names the cap: " + refused_status.error_message());
+  require(refused_events == 0, "a refused stream emits nothing");
+
+  inspector.release();
+  for (auto& stream : held) {
+    bool complete = false;
+    while (stream.stream->Read(&event)) {
+      if (event.has_complete()) complete = true;
+    }
+    const grpc::Status status = stream.stream->Finish();
+    require(status.ok(), "an admitted stream completes: " + status.error_message());
+    require(complete, "an admitted stream ends with its complete event");
+  }
+  require(wait_for([&streaming_service] { return streaming_service.active_streams() == 0; },
+                   5000ms),
+          "finished streams return their slots");
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+}
+
+// One in-process stream, as short as a stream gets: a storage body parsed by
+// the compiled-in handler, no collector dialed.
+pipestream::parse::v1::DocumentChunk storage_chunk(const std::string& id) {
+  pipestream::parse::v1::DocumentChunk chunk;
+  chunk.set_document_id(id);
+  chunk.set_filename("page.bin");
+  chunk.set_content_type(grparse::kConfluenceStorageMimetype);
+  chunk.set_data(kStorageBody);
+  chunk.add_collectors(pipestream::parse::v1::COLLECTOR_CONFLUENCE);
+  chunk.set_complete(true);
+  return chunk;
+}
+
+// One single-chunk stream run to its status. Unlike run_chunks the write is
+// not checked: a stream refused at the cap may be finished before its chunk
+// is taken, and the refusal is what the caller wants to read.
+StreamRun run_to_status(pipestream::parse::v1::ParseStreamingService::Stub* client,
+                        const pipestream::parse::v1::DocumentChunk& chunk) {
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  auto stream = client->StreamProcessDocument(&context);
+  stream->Write(chunk);
+  stream->WritesDone();
+  StreamRun run;
+  pipestream::parse::v1::DocumentStreamEvent event;
+  while (stream->Read(&event)) run.events.push_back(event);
+  run.status = stream->Finish();
+  return run;
+}
+
+// A stream gives its GRPARSE_MAX_ACTIVE_STREAMS slot back before its final
+// status is handed to gRPC, so a client that has seen its stream end can
+// always open the next one. With the cap at 1, streams opened back to back
+// are all admitted, whether the one before ended OK or with an error, and
+// the gauge read as each status leaves the server is already zero. A
+// cancelled stream's client learns of the end before the server does, so
+// for it only the server's own order (slot back, then status) is pinned.
+// The cap still holds meanwhile: a stream beside an open one is refused.
+void verify_finished_stream_frees_its_slot_before_its_status_is_sent() {
+  GatedPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<RoutableDigitalSource>();
+                                   });
+  grparse::CollectorTargets targets;
+  targets.pdf = inspector_server.target();
+  grparse::StreamingLimits limits;
+  limits.max_active_streams = 1;
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets), grparse::RepairOptions{},
+      {}, {}, limits);
+  const StatusProbe probe("StreamProcessDocument", [&streaming_service] {
+    return streaming_service.active_streams();
+  });
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  probe.install(&builder);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "slot release stream server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  // Back to back: each stream opens the moment the one before returned its
+  // status, which is all the time the server gets to free the slot.
+  constexpr int kStreams = 200;
+  int refused = 0;
+  std::string refusal;
+  for (int index = 0; index < kStreams; ++index) {
+    const StreamRun run =
+        run_to_status(client.get(), storage_chunk("next-" + std::to_string(index)));
+    if (run.status.error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED) {
+      ++refused;
+      refusal = run.status.error_message();
+      continue;
+    }
+    require(run.status.ok(), "a back-to-back stream completes: " + run.status.error_message());
+    require(!run.events.empty() && run.events.back().has_complete(),
+            "a back-to-back stream ends with its complete event");
+  }
+  require(refused == 0, std::to_string(refused) + " of " + std::to_string(kStreams) +
+                            " streams opened right after the one before ended were refused: " +
+                            refusal);
+  constexpr int kFailed = 50;
+  for (int index = 0; index < kFailed; ++index) {
+    auto truncated = storage_chunk("truncated-" + std::to_string(index));
+    truncated.set_complete(false);
+    const StreamRun failed = run_to_status(client.get(), truncated);
+    require(failed.status.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+            "a stream without its complete chunk fails as such: " + failed.status.error_message());
+    const StreamRun next =
+        run_to_status(client.get(), storage_chunk("after-error-" + std::to_string(index)));
+    require(next.status.ok(),
+            "the stream opened right after a failed one is admitted: " + next.status.error_message());
+  }
+  const std::vector<size_t> finished = probe.readings();
+  require_equal(finished.size(), static_cast<size_t>(kStreams + 2 * kFailed),
+                "every stream's status passed the probe");
+  const auto still_held = std::ranges::count_if(finished, [](size_t slots) { return slots != 0; });
+  require(still_held == 0, std::to_string(still_held) + " of " + std::to_string(finished.size()) +
+                               " streams still held their slot when their status was handed to gRPC");
+
+  // The cap is still a cap while a stream is open.
+  grpc::ClientContext held_context;
+  held_context.set_deadline(std::chrono::system_clock::now() + 30s);
+  auto held = client->StreamProcessDocument(&held_context);
+  require(held->Write(routed_pdf_chunk("held")), "the held stream could not write its chunk");
+  held->WritesDone();
+  require(inspector.wait_received(1, 5000ms), "the held stream reaches the inspector");
+  require_equal(streaming_service.active_streams(), size_t{1}, "an open stream holds the slot");
+  const StreamRun beside = run_to_status(client.get(), storage_chunk("beside"));
+  require(beside.events.empty(), "a refused stream emits nothing");
+  require(beside.status.error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED &&
+              beside.status.error_message().contains("GRPARSE_MAX_ACTIVE_STREAMS"),
+          "a stream beside an open one is refused at the cap: " + beside.status.error_message());
+  require_equal(probe.readings().back(), size_t{1},
+                "the refused stream's status left while the open one held the slot");
+
+  const size_t before_cancel = probe.readings().size();
+  held_context.TryCancel();
+  pipestream::parse::v1::DocumentStreamEvent ignored;
+  while (held->Read(&ignored)) {
+  }
+  require(held->Finish().error_code() == grpc::StatusCode::CANCELLED,
+          "the cancelled stream ends CANCELLED");
+  require(wait_for([&probe, before_cancel] { return probe.readings().size() > before_cancel; },
+                   5000ms),
+          "the server finishes the cancelled stream");
+  require_equal(probe.readings().back(), size_t{0},
+                "a cancelled stream's slot is back before its status is handed to gRPC");
+  const StreamRun after_cancel = run_to_status(client.get(), storage_chunk("after-cancel"));
+  require(after_cancel.status.ok(), "a stream opened after the cancelled one finished is admitted: " +
+                                        after_cancel.status.error_message());
+  inspector.release();
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  // Every status has left and the server is down: a slot returned twice
+  // on the way would have wrapped the count instead of leaving it at zero.
+  require_equal(streaming_service.active_streams(), size_t{0}, "every slot came back exactly once");
+}
+
+// A leg the full stream queue refuses fails that collector alone: with one
+// worker (running the plan) and a queue of one (taken by the first leg),
+// the second leg is a capacity failure on the complete event while the
+// first leg's Document still arrives.
+void verify_refused_leg_is_a_capacity_failure() {
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<FakeSource>();
+                                   });
+  grparse::StreamingLimits limits;
+  limits.executor.workers = 1;
+  limits.executor.queue_capacity = 1;
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}),
+      grparse::RepairOptions{}, {}, {}, limits);
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "capacity stream server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+  pipestream::parse::v1::DocumentChunk source;
+  source.set_document_id("capacity");
+  source.set_filename("page.bin");
+  source.set_content_type(grparse::kConfluenceStorageMimetype);
+  source.set_data(kStorageBody);
+  source.add_collectors(pipestream::parse::v1::COLLECTOR_CONFLUENCE);
+  source.add_collectors(pipestream::parse::v1::COLLECTOR_EMAIL);
+  source.set_complete(true);
+  const StreamRun run = run_chunks(client.get(), {source});
+  require(run.status.ok(), "one refused leg does not fail the parse: " + run.status.error_message());
+  bool storage_document = false;
+  for (const auto& event : run.events) {
+    if (event.has_collector_document() &&
+        event.collector_document().collector() == pipestream::parse::v1::COLLECTOR_CONFLUENCE) {
+      storage_document = true;
+    }
+  }
+  require(storage_document, "the admitted leg's Document still arrives");
+  require(!run.events.empty() && run.events.back().has_complete(), "the stream completes");
+  const auto& failures = run.events.back().complete().collector_failures();
+  require(failures.size() == 1 &&
+              failures[0].collector() == pipestream::parse::v1::COLLECTOR_EMAIL,
+          "the refused leg is the one failure");
+  require(failures[0].category() == pipestream::parse::v1::FAILURE_CATEGORY_CAPACITY,
+          "a refused leg is a capacity failure");
+  require(failures[0].error().find("GRPARSE_STREAM_QUEUE") != std::string::npos,
+          "the failure names the queue: " + failures[0].error());
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+}
+
+// Threads this process runs now, from /proc/self/status.
+size_t process_threads() {
+  std::ifstream status("/proc/self/status");
+  std::string line;
+  while (std::getline(status, line)) {
+    if (line.starts_with("Threads:")) return std::stoul(line.substr(8));
+  }
+  return 0;
+}
+
+// Holds each ParseEmail call a little, then fails it, so many legs overlap.
+class SlowEmailService final : public ai::pipestream::email::v1::EmailParseService::Service {
+ public:
+  grpc::Status ParseEmail(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::email::v1::ParseEmailResponse,
+                               ai::pipestream::email::v1::ParseEmailRequest>* stream) override {
+    ai::pipestream::email::v1::ParseEmailRequest request;
+    while (stream->Read(&request)) {
+    }
+    calls.fetch_add(1);
+    std::this_thread::sleep_for(100ms);
+    return grpc::Status(grpc::StatusCode::UNAVAILABLE, "slow email fake");
+  }
+
+  std::atomic<int> calls{0};
+};
+
+// The threads a stream costs come out of the stream pool, not the OS: 100
+// streams open at once, each with an in-process leg and a remote leg (an
+// upload thread, a pushed cancel registration, no watch thread), never
+// raise the thread count past the pool's own workers plus one upload per
+// running leg and a fixed allowance for gRPC's own threads. The detached
+// design this replaced ran 100 x 4 threads here.
+void verify_stream_threads_stay_bounded_under_load() {
+  SlowEmailService email;
+  grpc::ServerBuilder email_builder;
+  int email_port = 0;
+  email_builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &email_port);
+  email_builder.RegisterService(&email);
+  auto email_server = email_builder.BuildAndStart();
+  require(email_server && email_port != 0, "slow email collector failed to start");
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<FakeSource>();
+                                   });
+  grparse::CollectorTargets targets;
+  targets.email = "127.0.0.1:" + std::to_string(email_port);
+  constexpr size_t kStreams = 100;
+  constexpr size_t kWorkers = 8;
+  grparse::StreamingLimits limits;
+  limits.max_active_streams = kStreams;
+  limits.executor.workers = kWorkers;
+  limits.executor.queue_capacity = 4 * kStreams;
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets), grparse::RepairOptions{},
+      {}, {}, limits);
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "load stream server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+  // Warm the channels and gRPC's pools before taking the baseline.
+  {
+    pipestream::parse::v1::DocumentChunk warm;
+    warm.set_document_id("warm");
+    warm.set_filename("page.bin");
+    warm.set_content_type(grparse::kConfluenceStorageMimetype);
+    warm.set_data(kStorageBody);
+    warm.add_collectors(pipestream::parse::v1::COLLECTOR_CONFLUENCE);
+    warm.add_collectors(pipestream::parse::v1::COLLECTOR_EMAIL);
+    warm.set_complete(true);
+    require(run_chunks(client.get(), {warm}).status.ok(), "the warm-up stream completes");
+  }
+  const size_t baseline = process_threads();
+  require(baseline > 0, "the thread count is readable");
+  std::atomic<size_t> peak{baseline};
+  // Stopped and joined on every exit path, so a failed check below is
+  // reported by name rather than by std::terminate.
+  std::jthread sampler([&peak](std::stop_token stop) {
+    while (!stop.stop_requested()) {
+      const size_t now = process_threads();
+      size_t seen = peak.load();
+      while (now > seen && !peak.compare_exchange_weak(seen, now)) {
+      }
+      std::this_thread::sleep_for(2ms);
+    }
+  });
+  struct Open {
+    grpc::ClientContext context;
+    std::unique_ptr<grpc::ClientReaderWriter<pipestream::parse::v1::DocumentChunk,
+                                             pipestream::parse::v1::DocumentStreamEvent>>
+        stream;
+  };
+  std::vector<std::unique_ptr<Open>> streams;
+  for (size_t index = 0; index < kStreams; ++index) {
+    auto open = std::make_unique<Open>();
+    open->context.set_deadline(std::chrono::system_clock::now() + 60s);
+    open->stream = client->StreamProcessDocument(&open->context);
+    pipestream::parse::v1::DocumentChunk source;
+    source.set_document_id("load-" + std::to_string(index));
+    source.set_filename("page.bin");
+    source.set_content_type(grparse::kConfluenceStorageMimetype);
+    source.set_data(kStorageBody);
+    source.add_collectors(pipestream::parse::v1::COLLECTOR_CONFLUENCE);
+    source.add_collectors(pipestream::parse::v1::COLLECTOR_EMAIL);
+    source.set_complete(true);
+    require(open->stream->Write(source), "a load stream could not write its chunk");
+    open->stream->WritesDone();
+    streams.push_back(std::move(open));
+  }
+  require(wait_for([&email] { return email.calls.load() >= static_cast<int>(kWorkers); },
+                   10000ms),
+          "the remote legs run");
+  size_t completed = 0;
+  pipestream::parse::v1::DocumentStreamEvent event;
+  for (auto& open : streams) {
+    bool complete = false;
+    while (open->stream->Read(&event)) {
+      if (event.has_complete()) complete = true;
+    }
+    const grpc::Status status = open->stream->Finish();
+    require(status.ok(), "a load stream completes: " + status.error_message());
+    if (complete) ++completed;
+  }
+  sampler.request_stop();
+  sampler.join();
+  require(completed == kStreams, "every load stream ends with its complete event");
+  require(email.calls.load() == static_cast<int>(kStreams + 1), "every remote leg ran");
+  // The stream workers already run in the baseline; what may grow is one
+  // upload thread per running remote leg (at most kWorkers), the email
+  // fake's per-call server threads (at most kWorkers more) and gRPC's own
+  // pools.
+  constexpr size_t kGrpcAllowance = 32;
+  const size_t ceiling = baseline + 2 * kWorkers + kGrpcAllowance;
+  std::println("stream load: {} streams, thread peak {} over a baseline of {} (ceiling {})",
+               kStreams, peak.load(), baseline, ceiling);
+  require(peak.load() <= ceiling, "threads stayed bounded under load: peak " +
+                                      std::to_string(peak.load()) + ", baseline " +
+                                      std::to_string(baseline) + ", ceiling " +
+                                      std::to_string(ceiling));
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  email_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  email_server->Wait();
 }
 
 void verify_pdf_fast_path_skips_the_cv_pipeline() {
@@ -2721,6 +5184,117 @@ bool warned(const docv1::Document& document, const std::string& collector,
   });
 }
 
+
+// A one-page text PDF whose fold holds a formula with a box on a sized
+// page: the shape the enrich leg crops out of the rendered page.
+class FormulaPdfInspector final : public pdfv1::PdfParseService::Service {
+ public:
+  grpc::Status ParsePdf(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream)
+      override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    pdfv1::ParsePdfResponse event;
+    event.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_TEXT_BASED);
+    event.mutable_info()->set_page_count(1);
+    stream->Write(event);
+    docv1::Document document;
+    document.mutable_body()->set_self_ref("#/body");
+    document.mutable_furniture()->set_self_ref("#/furniture");
+    auto* text = document.add_texts()->mutable_text()->mutable_base();
+    text->set_self_ref("#/texts/0");
+    text->mutable_parent()->set_ref("#/body");
+    text->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+    text->set_text("The energy of a body at rest is given by");
+    text->add_prov()->set_page_no(1);
+    document.mutable_body()->add_children()->set_ref("#/texts/0");
+    auto* formula = document.add_texts()->mutable_formula()->mutable_base();
+    formula->set_self_ref("#/texts/1");
+    formula->mutable_parent()->set_ref("#/body");
+    formula->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
+    formula->set_text("E = mc2");
+    auto* prov = formula->add_prov();
+    prov->set_page_no(1);
+    prov->mutable_bbox()->set_l(100);
+    prov->mutable_bbox()->set_t(200);
+    prov->mutable_bbox()->set_r(300);
+    prov->mutable_bbox()->set_b(240);
+    prov->mutable_bbox()->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
+    document.mutable_body()->add_children()->set_ref("#/texts/1");
+    auto& page = (*document.mutable_pages())[1];
+    page.set_page_no(1);
+    page.mutable_size()->set_width(612);
+    page.mutable_size()->set_height(792);
+    event.Clear();
+    *event.mutable_document() = std::move(document);
+    stream->Write(event);
+    event.Clear();
+    event.mutable_status()->set_pages_extracted(1);
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+// Formula enrichment reads each formula from a crop of the rendered page.
+// When the PDF cannot be opened for that render the formula still goes to
+// the enrich service, with its text alone, so the parse must say that the
+// crop was missing: one typed warning from gRParse itself, counting the
+// items it stands for. The parse is still OK.
+void verify_unary_parse_says_when_enrichment_crops_are_missing() {
+  // This backend holds no such document, so the crop session cannot open it.
+  grparse_test::ScopedPdfBackend pdf_backend;
+  FormulaPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<RoutableDigitalSource>();
+      });
+  grparse::CollectorTargets targets;
+  targets.pdf = inspector_server.target();
+  // A reachable peer is enough to turn the enrich leg on; this one does not
+  // serve it, which the leg reports and the parse survives.
+  targets.derender.target = inspector_server.target();
+  grparse::DocumentParserService parser_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&parser_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "enrichment crop test server failed to start");
+  auto client = pipestream::parse::v1::ParseService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  pipestream::parse::v1::ConvertSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("formula.pdf");
+  const std::string bytes = "%PDF-formula-crop-fixture";
+  source->set_base64_string(grparse::encode_base64(bytes.data(), bytes.size()));
+  request.mutable_request()->mutable_options()->set_do_formula_enrichment(true);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  require(status.ok(), "a missing crop must not fail the parse: " + status.error_message());
+  const auto& document = response.response().document().doc();
+  const auto missing =
+      std::ranges::find_if(document.warnings(), [](const docv1::CollectorWarning& warning) {
+        return warning.code() == docv1::WARNING_CODE_ENRICHMENT_CROP_MISSING;
+      });
+  require(missing != document.warnings().end(),
+          "the document says the formula was enriched without its crop");
+  require(missing->source().collector() == "grparse-cv",
+          "gRParse renders the crops, so the warning is its own");
+  require(missing->has_count() && missing->count() == 1,
+          "the one warning counts the one formula left without a crop");
+  require(!missing->has_page_no() && !missing->has_item_ref(),
+          "a document that never opened names no page and no item");
+}
 
 void verify_pdf_searchable_scan_takes_the_cv_path() {
   FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/false,
@@ -2773,6 +5347,46 @@ void verify_streaming_pdf_ocr_recommendation_takes_the_cv_path() {
   for (const auto& event : run.events) {
     require(!event.has_collector_document(),
             "the streamed leg does not deliver the fold as the fast-path result");
+  }
+}
+
+// An info event that recommends OCR for the whole document settles the
+// route before the inspector reads on: the CV run starts at once, so its
+// first page reaches the client while the inspector still holds its
+// trailer back, and the terminal event still waits for that trailer.
+void verify_streaming_forced_ocr_starts_before_the_inspector_trailer() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  inspector.set_ocr_recommended(true);
+  inspector.set_trailer_delay(1s);
+  PdfInspectorServer inspector_server(&inspector);
+  std::optional<std::chrono::steady_clock::time_point> first_page_at;
+  std::optional<std::chrono::steady_clock::time_point> complete_at;
+  const StreamPdfRun run = run_stream_pdf(
+      inspector_server.target(), false, "%PDF-in-memory",
+      [&first_page_at, &complete_at](const pipestream::parse::v1::DocumentStreamEvent& event) {
+        if (event.has_page() && !first_page_at.has_value()) {
+          first_page_at = std::chrono::steady_clock::now();
+        }
+        if (event.has_complete()) complete_at = std::chrono::steady_clock::now();
+      });
+  require(run.status.ok(), "early forced-OCR stream failed: " + run.status.error_message());
+  require(run.recognizer_calls == 3,
+          "the early CV run still recognizes every page, got " +
+              std::to_string(run.recognizer_calls));
+  const auto trailer_at = inspector.trailer_sent_at();
+  require(first_page_at.has_value() && trailer_at != std::chrono::steady_clock::time_point{},
+          "the stream delivered a page and the inspector sent its trailer");
+  require(*first_page_at < trailer_at,
+          "the first CV page arrives before the inspector's trailer, " +
+              std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 trailer_at - *first_page_at)
+                                 .count()) +
+              " ms ahead");
+  require(complete_at.has_value() && *complete_at >= trailer_at,
+          "the complete event waits for the inspector to drain");
+  for (const auto& event : run.events) {
+    require(!event.has_collector_document(),
+            "the early route never delivers the fold as the fast-path result");
   }
 }
 
@@ -2855,6 +5469,13 @@ void verify_pdf_collector_failure_degrades_to_the_cv_path() {
   require(warned(run.response.response().document().doc(), "pdf",
                  "fell back to the in-process CV path"),
           "the degradation is recorded as a collector warning");
+  const auto& warnings = run.response.response().document().doc().warnings();
+  require(std::ranges::any_of(warnings,
+                              [](const docv1::CollectorWarning& warning) {
+                                return warning.code() ==
+                                       docv1::WARNING_CODE_COLLECTOR_FALLBACK;
+                              }),
+          "the degradation carries its typed code, so a consumer need not match the words");
 }
 
 // Holds the first recognition until released, so one conversion can be
@@ -2917,7 +5538,7 @@ void verify_queued_then_cancelled_call_never_dials_a_collector() {
   GateRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {2, 3, 2, 3, 2, 2, 2},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RoutableDigitalSource>();
       });
   grparse::CollectorTargets targets;
@@ -2937,7 +5558,10 @@ void verify_queued_then_cancelled_call_never_dials_a_collector() {
                                            grpc::InsecureChannelCredentials());
 
   grpc::Status holder_status;
-  std::thread holder([&] {
+  // A stop request opens the gate, so the held conversion (and with it this
+  // thread) ends on every exit path and a failed check is reported by name.
+  std::jthread holder([&](std::stop_token stop) {
+    const std::stop_callback open(stop, [&recognizer] { recognizer.release(); });
     auto client = pipestream::parse::v1::ParseService::NewStub(channel);
     grpc::ClientContext context;
     context.set_deadline(std::chrono::system_clock::now() + 30s);
@@ -2952,7 +5576,7 @@ void verify_queued_then_cancelled_call_never_dials_a_collector() {
   // call is queued well before it fires.
   expired_context.set_deadline(std::chrono::system_clock::now() + 600ms);
   grpc::Status expired_status;
-  std::thread queued([&] {
+  std::jthread queued([&] {
     auto client = pipestream::parse::v1::ParseService::NewStub(channel);
     pipestream::parse::v1::ConvertSourceResponse response;
     expired_status = client->ConvertSource(&expired_context, pdf_unary_request(), &response);
@@ -3051,6 +5675,306 @@ void verify_streaming_pdf_fast_path_projects_pages() {
               run.events.at(2).collector_document().document().texts_size() == 2,
           "the whole document still follows the pages");
   require(run.events.at(3).has_complete(), "the stream closes with the complete event");
+}
+
+// One "<field>: <n> kB" line of /proc/self/status, in bytes.
+[[maybe_unused]] uint64_t proc_status_bytes(std::string_view field) {
+  std::ifstream status("/proc/self/status");
+  std::string line;
+  while (std::getline(status, line)) {
+    if (line.size() > field.size() && line.starts_with(field) && line[field.size()] == ':') {
+      return std::stoull(line.substr(field.size() + 1)) * 1024U;
+    }
+  }
+  throw std::runtime_error("no " + std::string(field) + " line in /proc/self/status");
+}
+
+// Resets VmHWM to the current resident set (clear_refs value 5, proc(5)),
+// so the peak read later belongs to what ran after this call and not to an
+// earlier case in the same process.
+[[maybe_unused]] void reset_peak_rss() {
+  std::ofstream clear_refs("/proc/self/clear_refs");
+  clear_refs << "5";
+  clear_refs.flush();
+  require(clear_refs.good(), "could not reset the peak RSS through /proc/self/clear_refs");
+}
+
+constexpr std::size_t kLargePictureImageBytes = 4U << 20U;
+constexpr int kLargePictureTexts = 2000;
+
+// A collector Document dominated by one picture: 4 MiB of image bytes on its
+// PictureItem.image beside 2,000 short texts. Nothing is placed on a page,
+// so the stream carries it as the collector-document event alone.
+docv1::Document large_picture_document() {
+  docv1::Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  document.mutable_furniture()->set_self_ref("#/furniture");
+  for (int i = 0; i < kLargePictureTexts; ++i) {
+    const std::string ref = std::format("#/texts/{}", i);
+    auto* base = document.add_texts()->mutable_text()->mutable_base();
+    base->set_self_ref(ref);
+    base->mutable_parent()->set_ref("#/body");
+    base->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+    base->set_text(std::format("caption line {}", i));
+    base->add_source()->mutable_collector()->set_collector("pdf");
+    document.mutable_body()->add_children()->set_ref(ref);
+  }
+  auto* picture = document.add_pictures();
+  picture->set_self_ref("#/pictures/0");
+  picture->mutable_parent()->set_ref("#/body");
+  picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
+  picture->mutable_image()->set_mimetype("image/png");
+  picture->mutable_image()->set_data(std::string(kLargePictureImageBytes, 'A'));
+  document.mutable_body()->add_children()->set_ref("#/pictures/0");
+  return document;
+}
+
+// The inspector's fast path with large_picture_document(), held open at the
+// end so the test can mark where the coordinator's emission of it begins:
+// the handler writes the classification, the Document and the trailer,
+// says so, and returns only once the test releases it. The collector call
+// ends on that return, and the outcome goes straight on to the stream.
+class LargeDocumentInspector final : public pdfv1::PdfParseService::Service {
+ public:
+  grpc::Status ParsePdf(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream)
+      override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    {
+      pdfv1::ParsePdfResponse event;
+      event.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_TEXT_BASED);
+      event.mutable_info()->set_page_count(1);
+      stream->Write(event);
+    }
+    {
+      // Scoped, so this side's copy is gone before the test resets the peak.
+      pdfv1::ParsePdfResponse event;
+      *event.mutable_document() = large_picture_document();
+      stream->Write(event);
+    }
+    {
+      pdfv1::ParsePdfResponse event;
+      event.mutable_status();
+      stream->Write(event);
+    }
+    std::unique_lock<std::mutex> lock(mutex_);
+    written_ = true;
+    changed_.notify_all();
+    changed_.wait_for(lock, 20s, [this] { return released_; });
+    return grpc::Status::OK;
+  }
+
+  bool wait_until_written(std::chrono::milliseconds limit) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return changed_.wait_for(lock, limit, [this] { return written_; });
+  }
+
+  void release() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    released_ = true;
+    changed_.notify_all();
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  bool written_ = false;
+  bool released_ = false;
+};
+
+// A collector that still spells a picture's bytes as a base64 data: URI.
+class DataUriPictureInspector final : public pdfv1::PdfParseService::Service {
+ public:
+  grpc::Status ParsePdf(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream)
+      override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    pdfv1::ParsePdfResponse event;
+    event.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_TEXT_BASED);
+    event.mutable_info()->set_page_count(1);
+    stream->Write(event);
+    docv1::Document document;
+    document.mutable_body()->set_self_ref("#/body");
+    document.mutable_furniture()->set_self_ref("#/furniture");
+    // Body text, or the inspector's reading is not taken at all.
+    auto* text = document.add_texts()->mutable_text()->mutable_base();
+    text->set_self_ref("#/texts/0");
+    text->mutable_parent()->set_ref("#/body");
+    text->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+    text->set_text("A figure follows.");
+    document.mutable_body()->add_children()->set_ref("#/texts/0");
+    auto* picture = document.add_pictures();
+    picture->set_self_ref("#/pictures/0");
+    picture->mutable_parent()->set_ref("#/body");
+    picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
+    // "\x89PNG\x00\xff" in base64.
+    picture->mutable_image()->set_uri("data:image/png;base64,iVBORwD/");
+    document.mutable_body()->add_children()->set_ref("#/pictures/0");
+    event.Clear();
+    *event.mutable_document() = std::move(document);
+    stream->Write(event);
+    event.Clear();
+    event.mutable_status();
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+// The stream answers with held image bytes spelled one way, as the unary
+// surface does: a collector Document whose picture still carries a base64
+// data: URI goes out with the bytes in ImageRef.data and no URI.
+void verify_stream_holds_a_collectors_data_uri_image_as_bytes() {
+  DataUriPictureInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun run = run_stream_pdf(inspector_server.target());
+  require(run.status.ok(), "data URI picture stream failed: " + run.status.error_message());
+  int pictures = 0;
+  for (const auto& event : run.events) {
+    if (!event.has_collector_document()) continue;
+    for (const auto& picture : event.collector_document().document().pictures()) {
+      ++pictures;
+      require(picture.image().data() == std::string("\x89PNG\x00\xff", 6),
+              "the streamed picture holds the data URI's bytes in ImageRef.data, got " +
+                  std::to_string(picture.image().data().size()) + " bytes");
+      require(picture.image().uri().empty() && picture.image().mimetype() == "image/png",
+              "the data URI is gone and its media type rides beside the bytes, got uri '" +
+                  picture.image().uri() + "'");
+    }
+  }
+  require(pictures == 1, "the collector's picture reached the stream, got " +
+                             std::to_string(pictures));
+}
+
+// A collector Document moves into its collector-document event; it is not
+// copied. The peak resident set is reset once the coordinator holds the
+// collector's Document and read again after the emission (the event built
+// and its write serialized), while the client reads nothing: with BDP
+// probing off its stream window stays at the 64 KiB default, so the event
+// waits on the server side rather than in the client's transport. The
+// write's serialized bytes are one Document's worth of growth; a deep copy
+// into the event adds a second Document. Measured (CPU image, 8 runs each):
+// 1.04-1.05x the serialized size with the move, 2.30-2.32x with the copy;
+// the 1.5x line sits about 2 MB clear of either.
+void verify_collector_document_moves_into_its_event() {
+  const uint64_t serialized = large_picture_document().ByteSizeLong();
+  LargeDocumentInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<RoutableDigitalSource>();
+      });
+  grparse::CollectorTargets targets;
+  targets.pdf = inspector_server.target();
+  auto transfer_observer = std::make_shared<grparse::CollectorDocumentTransferObserver>();
+  std::atomic<int> transfer_observations{0};
+#if defined(__SANITIZE_ADDRESS__)
+  uint64_t transfer_baseline = 0;
+  std::atomic<uint64_t> transfer_growth{0};
+  transfer_observer->before_transfer = [&] {
+    transfer_baseline = __sanitizer_get_current_allocated_bytes();
+  };
+#endif
+  transfer_observer->after_transfer = [&] {
+#if defined(__SANITIZE_ADDRESS__)
+    const uint64_t live = __sanitizer_get_current_allocated_bytes();
+    transfer_growth.store(live > transfer_baseline ? live - transfer_baseline : 0);
+#endif
+    ++transfer_observations;
+  };
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets),
+      grparse::RepairOptions{}, nullptr, transfer_observer);
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "large document stream server failed to start");
+  grpc::ChannelArguments arguments;
+  arguments.SetInt(GRPC_ARG_HTTP2_BDP_PROBE, 0);
+  arguments.SetMaxReceiveMessageSize(64 << 20);
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(grpc::CreateCustomChannel(
+      "127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials(), arguments));
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  auto stream = client->StreamProcessDocument(&context);
+  pipestream::parse::v1::DocumentChunk chunk;
+  chunk.set_document_id("large-picture");
+  chunk.set_filename("large-picture.pdf");
+  chunk.set_content_type("application/pdf");
+  chunk.set_data("%PDF-in-memory");
+  chunk.set_complete(true);
+  require(stream->Write(chunk), "large document client could not write the source chunk");
+  stream->WritesDone();
+  require(inspector.wait_until_written(10s), "the inspector never wrote the large document");
+#if !defined(__SANITIZE_ADDRESS__)
+  // RSS includes serialization, so measure while the unread client's small
+  // HTTP/2 window retains the event. The synchronous ASan transfer probe
+  // needs neither these timing assumptions nor malloc_trim.
+  std::this_thread::sleep_for(300ms);
+  malloc_trim(0);
+  reset_peak_rss();
+  const uint64_t baseline = proc_status_bytes("VmHWM");
+#endif
+  inspector.release();
+#if !defined(__SANITIZE_ADDRESS__)
+  std::this_thread::sleep_for(500ms);
+  const uint64_t peak = proc_status_bytes("VmHWM");
+  const uint64_t growth = peak > baseline ? peak - baseline : 0;
+#endif
+  int collector_documents = 0;
+  int pages = 0;
+  int texts = 0;
+  std::size_t image_bytes = 0;
+  bool complete = false;
+  pipestream::parse::v1::DocumentStreamEvent event;
+  while (stream->Read(&event)) {
+    if (event.has_page()) ++pages;
+    if (event.has_complete()) complete = true;
+    if (event.has_collector_document()) {
+      ++collector_documents;
+      const auto& document = event.collector_document().document();
+      texts = document.texts_size();
+      if (document.pictures_size() == 1) image_bytes = document.pictures(0).image().data().size();
+    }
+  }
+  const grpc::Status status = stream->Finish();
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  require(status.ok(), "large document stream failed: " + status.error_message());
+  require(collector_documents == 1 && pages == 0 && complete,
+          "a Document placed on no page streams as one collector-document event, then complete");
+  require(texts == kLargePictureTexts && image_bytes == kLargePictureImageBytes,
+          "the collector-document event carries the whole Document");
+  require(transfer_observations.load() == 1, "the collector transfer was observed exactly once");
+#if defined(__SANITIZE_ADDRESS__)
+  // Sample synchronously at the assignment, before outcome.document can be
+  // destroyed. A copy must coexist with its source here; HTTP/2 backpressure
+  // and thread scheduling cannot hide it. Serialization has not started yet,
+  // so allow only half a Document of incidental allocations, not the 1.5x
+  // RSS allowance (which includes serialized transport bytes).
+  const uint64_t growth = transfer_growth.load();
+  std::println("collector-document transfer: live heap growth {} bytes, Document serialized {} bytes",
+               growth, serialized);
+  require(growth < serialized / 2,
+          std::format("collector transfer allocated {} live bytes, at least half the Document's "
+                      "{} serialized bytes: expected a move, not a copy", growth, serialized));
+#else
+  std::println("collector-document emission: peak RSS growth {} bytes, Document serialized {} bytes",
+               growth, serialized);
+  require(growth < serialized * 3 / 2,
+          std::format("emitting the collector document grew the peak RSS by {} bytes, at least "
+                      "1.5x the Document's {} serialized bytes: the Document was copied into its "
+                      "event instead of moved", growth, serialized));
+#endif
 }
 
 // Holds the last page's recognition until the client has read page one. A
@@ -3158,7 +6082,7 @@ void verify_pages_stream_before_the_document_finishes() {
   LastPageGate gate(kPages);
   const std::vector<int> pages = stream_behind_gate(
       gate, kPages,
-      [count = kPages](std::shared_ptr<const std::string>, bool, double) {
+      [count = kPages](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<WideSource>(count);
       },
       grparse::CollectorTargets{}, "scan.png", "image/png", "in-memory-source");
@@ -3180,7 +6104,7 @@ void verify_routed_scan_pages_stream_before_the_document_finishes() {
   LastPageGate gate(3);
   const std::vector<int> pages = stream_behind_gate(
       gate, 3,
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RoutableDigitalSource>();
       },
       std::move(targets), "scan.pdf", "application/pdf", "%PDF-in-memory");
@@ -3235,6 +6159,101 @@ void verify_streaming_pdf_fast_path_skips_previews_when_off() {
   require(run.status.ok(), "stream failed: " + run.status.error_message());
   require(!run.events.at(0).page().page_meta().has_image(), "no preview was asked for");
   require(pdf_backend.backend().render_calls() == 0, "nothing was rendered");
+}
+
+// The typed preview failures among `warnings`: what a caller that asked for
+// page images reads to learn which ones it did not get.
+std::vector<docv1::CollectorWarning> preview_failures(
+    const google::protobuf::RepeatedPtrField<docv1::CollectorWarning>& warnings) {
+  std::vector<docv1::CollectorWarning> failures;
+  for (const docv1::CollectorWarning& warning : warnings) {
+    if (warning.code() == docv1::WARNING_CODE_PAGE_PREVIEW_FAILED) failures.push_back(warning);
+  }
+  return failures;
+}
+
+// A unary parse that asked for page images and lost one says which: the
+// response is still OK, the pages that rendered keep their images, and the
+// document carries a typed warning naming the page that has none.
+void verify_unary_pdf_fast_path_names_the_page_without_a_preview() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_two_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().fail_renders_of_page(1);
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun run =
+      run_unary_pdf(inspector_server.target(), /*page_images=*/true, kTwoPagePdf);
+  require(run.status.ok(), "a lost preview must not fail the parse: " + run.status.error_message());
+  const auto& document = run.response.response().document().doc();
+  require(document.pages().at(1).has_image(), "the page that rendered carries its image");
+  require(!document.pages().at(2).has_image(), "the page that failed carries none");
+  const auto failures = preview_failures(document.warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning for the one missing page image");
+  require(failures.front().has_page_no() && failures.front().page_no() == 2,
+          "the warning names the page without an image");
+  require(failures.front().source().collector() == "pdf",
+          "the warning rides the leg whose document lost the image");
+  require(!failures.front().message().empty(), "the warning keeps words for a person");
+}
+
+// A unary parse whose document could not be opened for rendering at all is
+// told once, about the document, instead of once for every page.
+void verify_unary_pdf_fast_path_says_when_no_preview_could_be_rendered() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun run =
+      run_unary_pdf(inspector_server.target(), /*page_images=*/true, kTwoPagePdf);
+  require(run.status.ok(), "missing previews must not fail the parse: " +
+                               run.status.error_message());
+  const auto& document = run.response.response().document().doc();
+  require(!document.pages().at(1).has_image() && !document.pages().at(2).has_image(),
+          "no page carries an image");
+  const auto failures = preview_failures(document.warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning about the document");
+  require(!failures.front().has_page_no(), "a document that never opened names no page");
+}
+
+// An encrypted PDF the inspector read with the request's password gets its
+// page images rendered with the same password.
+void verify_unary_pdf_fast_path_renders_previews_of_an_encrypted_pdf() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_two_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().require_password(kTwoPagePdf, "open-sesame");
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun run = run_unary_pdf(inspector_server.target(), /*page_images=*/true,
+                                        kTwoPagePdf, "open-sesame");
+  require(run.status.ok(), "encrypted fast-path parse failed: " + run.status.error_message());
+  const auto& document = run.response.response().document().doc();
+  require(preview_failures(document.warnings()).empty(),
+          "the request's password opens the document for previews");
+  require(document.pages().at(1).has_image() && document.pages().at(2).has_image(),
+          "both pages of the encrypted document carry their images");
+}
+
+// The streamed fast path reports the same loss: the collector document that
+// follows the pages carries the typed warning for the page with no preview.
+void verify_streaming_pdf_fast_path_names_the_page_without_a_preview() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_two_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().fail_renders_of_page(1);
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun run =
+      run_stream_pdf(inspector_server.target(), /*capture_page_images=*/true, kTwoPagePdf);
+  require(run.status.ok(), "a lost preview must not fail the stream: " +
+                               run.status.error_message());
+  require(run.events.size() == 4, "two pages, the document, complete");
+  require(run.events.at(0).page().page_meta().has_image(), "page one streams with its preview");
+  require(!run.events.at(1).page().page_meta().has_image(), "page two streams without one");
+  const auto& collector_document = run.events.at(2).collector_document();
+  const auto failures = preview_failures(collector_document.typed_warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning for the one missing preview");
+  require(failures.front().has_page_no() && failures.front().page_no() == 2,
+          "the warning names the page without a preview");
+  require(collector_document.warnings_size() == collector_document.typed_warnings_size(),
+          "the typed warning has its words beside it");
 }
 
 // Serves the inspector's page-document contract for a three-page text
@@ -3409,6 +6428,76 @@ void verify_streaming_pdf_hands_the_rest_to_the_cv_path() {
                                 return warning.find("pages 1-1 streamed") != std::string::npos;
                               }),
           "the complete event says which pages came from the text layer");
+  require(complete.typed_warnings_size() == complete.warnings_size(),
+          "every warning on the complete event has its typed twin");
+  for (int index = 0; index < complete.warnings_size(); ++index) {
+    require(complete.typed_warnings(index).message() == complete.warnings(index),
+            "the typed twins keep the order and the words");
+    require(complete.typed_warnings(index).source().collector() == "grparse-cv",
+            "the CV path is the source of the complete event's warnings");
+  }
+}
+
+const std::string kThreePagePdf = "%PDF-three-page-preview-fixture";
+
+void add_three_page_pdf(grparse_test::FakePdfBackend& backend) {
+  backend.add_document(kThreePagePdf,
+                       {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
+                        grparse_test::text_page({"Three"})});
+}
+
+// Pages that stream one by one as the inspector reads them each ask the
+// preview session for their own image; a page that gets none is named on
+// the collector document that follows the pages.
+void verify_streaming_pdf_page_by_page_names_the_page_without_a_preview() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_three_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().fail_renders_of_page(1);
+  SlicingPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun run = run_stream_pdf(
+      inspector_server.target(), /*capture_page_images=*/true, kThreePagePdf,
+      [&inspector](const pipestream::parse::v1::DocumentStreamEvent& event) {
+        if (event.has_page() && event.page().page_number() == 1) inspector.first_page_read();
+      });
+  require(run.status.ok(), "streamed fast path failed: " + run.status.error_message());
+  require(run.events.size() == 5, "three page events, the collector document, then complete");
+  require(run.events.at(0).page().page_meta().has_image() &&
+              !run.events.at(1).page().page_meta().has_image() &&
+              run.events.at(2).page().page_meta().has_image(),
+          "pages one and three stream with their previews, page two without");
+  const auto failures = preview_failures(run.events.at(3).collector_document().typed_warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning for the one missing preview");
+  require(failures.front().has_page_no() && failures.front().page_no() == 2,
+          "the warning names the page without a preview");
+}
+
+// When recognition takes the document over after a streamed run, the run's
+// pages are already on the wire and no collector document follows them: a
+// preview one of them lost is said on the complete event instead.
+void verify_streaming_pdf_handed_to_the_cv_path_keeps_the_preview_warning() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_three_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().fail_renders_of_page(0);
+  SlicingPdfInspector inspector(/*needs_ocr_page=*/2);
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun run = run_stream_pdf(
+      inspector_server.target(), /*capture_page_images=*/true, kThreePagePdf,
+      [&inspector](const pipestream::parse::v1::DocumentStreamEvent& event) {
+        if (event.has_page() && event.page().page_number() == 1) inspector.first_page_read();
+      });
+  require(run.status.ok(), "the handed-over stream failed: " + run.status.error_message());
+  require(run.events.size() == 4, "three page events then complete; got " +
+                                      std::to_string(run.events.size()));
+  require(!run.events.at(0).page().page_meta().has_image(),
+          "the streamed page whose render failed carries no preview");
+  const auto& complete = run.events.back().complete();
+  const auto failures = preview_failures(complete.typed_warnings());
+  require_equal(failures.size(), size_t{1}, "one typed warning for the one missing preview");
+  require(failures.front().has_page_no() && failures.front().page_no() == 1,
+          "the warning names the streamed page without a preview");
+  require(complete.typed_warnings_size() == complete.warnings_size(),
+          "every warning on the complete event keeps its words beside it");
 }
 
 // Streams a three-page text document page by page whose whole-document
@@ -3554,6 +6643,557 @@ void verify_streamed_pages_plus_repair_rebuild_the_document() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Worker-count invariance. One synthetic 24-page scan whose whole-document
+// passes all have work to do: section headers at three heights (levels
+// cluster over every page's heights at stream end), a running header in
+// the top band of every page (demoted by the repair pass), a paragraph a
+// page break splits between pages three and four (rejoined, renumbering
+// every text after it), a table spanning pages seven and eight and a list
+// running from page twelve onto thirteen. Pixel (0, 0) of each raster is
+// its page number, so the recognizer and the detector agree on the page.
+
+constexpr int kInvariancePages = 24;
+constexpr int kSyntheticWidth = 600;
+constexpr int kSyntheticHeight = 800;
+
+struct SyntheticPage {
+  std::vector<grparse::OcrLine> lines;
+  std::vector<grparse::LayoutRegion> regions;
+};
+
+SyntheticPage synthetic_page(int page) {
+  static const std::vector<std::string> names{
+      "",        "alpha",  "bravo",  "charlie", "delta",   "echo",    "foxtrot",
+      "golf",    "hotel",  "india",  "juliett", "kilo",    "lima",    "mike",
+      "november", "oscar", "papa",   "quebec",  "romeo",   "sierra",  "tango",
+      "uniform", "victor", "whiskey", "xray"};
+  const std::string& name = names.at(page);
+  SyntheticPage out;
+  const auto line = [&out](std::string text, int left, int top, int right, int bottom) {
+    out.lines.push_back(
+        {std::move(text), {{left, top}, {right, top}, {right, bottom}, {left, bottom}}, 0.9F});
+  };
+  const auto region = [&out](std::string label, int left, int top, int right, int bottom) {
+    out.regions.push_back({std::move(label), 0.9F, left, top, right, bottom});
+  };
+  line("SYNTHETIC REPORT", 40, 20, 260, 40);
+  // Pages that open on a continuation carry no heading above it, and page
+  // one none at all (a first-page heading is a title candidate).
+  const bool continues_from_before = page == 4 || page == 8 || page == 13;
+  if (page != 1 && !continues_from_before) {
+    const int height = page % 6 == 2 ? 40 : (page % 2 == 0 ? 28 : 20);
+    const std::string kind = height == 40 ? "Survey " : (height == 28 ? "Method " : "Detail ");
+    region("section_header", 36, 316, 400, 320 + height + 4);
+    line(kind + name, 40, 320, 360, 320 + height);
+  }
+  region("text", 36, 396, 564, 450);
+  line("Findings for " + name + " open the page body and", 40, 400, 540, 420);
+  line("close it again on a second line.", 40, 425, 500, 445);
+  if (page == 3) {
+    region("text", 36, 646, 564, 674);
+    line("The committee decided that the", 40, 650, 400, 670);
+  }
+  if (page == 4) {
+    region("text", 36, 116, 564, 144);
+    line("budget would be approved by the board.", 40, 120, 520, 140);
+  }
+  // The table: three rows at the foot of page seven, two more at the head
+  // of page eight, the same two columns.
+  if (page == 7 || page == 8) {
+    const int top = page == 7 ? 500 : 120;
+    const int rows = page == 7 ? 3 : 2;
+    region("table", 36, top - 4, 564, top + rows * 60);
+    for (int row = 0; row < rows; ++row) {
+      const std::string id = std::to_string(page * 10 + row);
+      const int y = top + row * 60;
+      line("Metric " + id, 40, y, 240, y + 20);
+      line("Value " + id, 320, y, 520, y + 20);
+    }
+  }
+  // The list: three items at the foot of page twelve, two at the head of
+  // page thirteen.
+  if (page == 12 || page == 13) {
+    const int top = page == 12 ? 520 : 120;
+    const int items = page == 12 ? 3 : 2;
+    for (int item = 0; item < items; ++item) {
+      const int y = top + item * 50;
+      region("list_item", 36, y - 4, 564, y + 24);
+      line("• point " + names.at(page + item) + " of the running list", 40, y, 500, y + 20);
+    }
+  }
+  return out;
+}
+
+class SyntheticSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return kInvariancePages; }
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(kSyntheticHeight, kSyntheticWidth, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+};
+
+// page_scheduler_test's jitter: within each run of eight pages the later
+// ones finish first, so completion order is never document order.
+class JitteredRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    const int page = image.at<unsigned char>(0, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds((8 - page % 8) * 2));
+    return {kSyntheticWidth, kSyntheticHeight, synthetic_page(page).lines};
+  }
+};
+
+class SyntheticDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat& image) override {
+    return synthetic_page(image.at<unsigned char>(0, 0)).regions;
+  }
+};
+
+// TestServer's shape with the scheduler's three worker pools chosen by the
+// caller (GRPARSE_RENDER_WORKERS, GRPARSE_PAGE_WORKERS and
+// GRPARSE_ASSEMBLY_WORKERS in a deployment).
+class WorkerCountServer final {
+ public:
+  WorkerCountServer(size_t render_workers, size_t inference_workers, size_t assembly_workers)
+      : scheduler_(recognizer_,
+                   grparse::PageScheduler::Options{
+                       .render_workers = render_workers,
+                       .inference_workers = inference_workers,
+                       .assembly_workers = assembly_workers,
+                       .page_window = 8,
+                   },
+                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                     return std::make_shared<SyntheticSource>();
+                   },
+                   &detector_),
+        parser_service_(scheduler_,
+                        std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{})),
+        streaming_service_(scheduler_,
+                           std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{})) {
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port_);
+    builder.RegisterService(&parser_service_);
+    builder.RegisterService(&streaming_service_);
+    server_ = builder.BuildAndStart();
+    if (!server_ || port_ == 0) throw std::runtime_error("worker-count server failed to start");
+  }
+
+  ~WorkerCountServer() {
+    server_->Shutdown(std::chrono::system_clock::now() + 2s);
+    server_->Wait();
+  }
+
+  std::unique_ptr<pipestream::parse::v1::ParseStreamingService::Stub> stub() const {
+    return pipestream::parse::v1::ParseStreamingService::NewStub(
+        grpc::CreateChannel("127.0.0.1:" + std::to_string(port_), grpc::InsecureChannelCredentials()));
+  }
+
+  std::unique_ptr<pipestream::parse::v1::ParseService::Stub> unary_stub() const {
+    return pipestream::parse::v1::ParseService::NewStub(
+        grpc::CreateChannel("127.0.0.1:" + std::to_string(port_), grpc::InsecureChannelCredentials()));
+  }
+
+  uint64_t folded_page_events() const { return streaming_service_.folded_page_events(); }
+
+ private:
+  JitteredRecognizer recognizer_;
+  SyntheticDetector detector_;
+  grparse::PageScheduler scheduler_;
+  grparse::DocumentParserService parser_service_;
+  grparse::DocumentStreamingService streaming_service_;
+  std::unique_ptr<grpc::Server> server_;
+  int port_ = 0;
+};
+
+// What a client holds once the stream ends: the page events folded, the
+// complete event's heading levels applied, then the repair event.
+docv1::Document fold_events(const StreamRun& run, const std::string& label) {
+  require(run.status.ok(), label + ": stream failed: " + run.status.error_message());
+  require(!run.events.empty() && run.events.back().has_complete(),
+          label + ": the stream closes with the complete event");
+  grparse::PageFold fold;
+  int pages = 0;
+  int repairs = 0;
+  for (const auto& event : run.events) {
+    if (event.has_page()) {
+      require(event.page().page_number() == ++pages, label + ": pages stream in document order");
+      fold.fold(event.page());
+    } else if (event.has_repair()) {
+      ++repairs;
+    }
+  }
+  require(pages == kInvariancePages, label + ": every page streams once");
+  require(repairs == 1, label + ": one repair event; got " + std::to_string(repairs));
+  const auto& complete = run.events.back().complete();
+  const std::map<std::string, int32_t> levels(complete.section_header_levels().begin(),
+                                              complete.section_header_levels().end());
+  docv1::Document rebuilt = fold.document();
+  grparse::apply_section_header_levels(levels, &rebuilt);
+  for (const auto& event : run.events) {
+    if (event.has_repair()) {
+      require(grparse::apply_repair_delta(event.repair(), &rebuilt),
+              label + ": the repair event applies to the fold");
+    }
+  }
+  return rebuilt;
+}
+
+docv1::Document fold_stream(const WorkerCountServer& server, const std::string& label) {
+  auto client = server.stub();
+  return fold_events(run_chunks(client.get(), {chunk(true)}), label);
+}
+
+docv1::Document convert_unary(const WorkerCountServer& server, const std::string& label) {
+  auto client = server.unary_stub();
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, unary_request(), &response);
+  require(status.ok(), label + ": unary conversion failed: " + status.error_message());
+  return response.response().document().doc();
+}
+
+// The final_document StreamDocument sends for the unary request, after
+// checking the envelopes around it arrive in sequence.
+docv1::Document stream_document(const WorkerCountServer& server, const std::string& label) {
+  auto client = server.stub();
+  const EnvelopeRun run = run_stream_document(client.get(), stream_document_request(unary_request()));
+  require(run.status.ok(), label + ": stream failed: " + run.status.error_message());
+  require_envelope_order(run, std::nullopt, label);
+  require(run.envelopes.size() == 8 && run.envelopes[4].has_final_document(),
+          label + ": QUEUED, STARTED, PROCESSING, EXPORTING, final_document, source_outputs, "
+                  "source_result, COMPLETED");
+  return run.envelopes[4].final_document();
+}
+
+// Where two renderings first part, with a little of each side.
+std::string first_difference(const std::string& expected, const std::string& actual) {
+  const auto mismatch = std::ranges::mismatch(expected, actual);
+  const auto at = static_cast<size_t>(mismatch.in1 - expected.begin());
+  const size_t from = at > 160 ? at - 160 : 0;
+  return std::format("first difference at byte {} of {} vs {}:\n  expected ...{}\n  actual   ...{}",
+                     at, expected.size(), actual.size(), expected.substr(from, 320),
+                     actual.substr(from, 320));
+}
+
+// Proves the synthetic document reaches every whole-document pass the
+// comparison is meant to cover, so the identity below is not vacuous.
+void require_synthetic_structure(const docv1::Document& document) {
+  std::set<int32_t> levels;
+  int headers = 0;
+  bool rejoined = false;
+  for (const auto& text : document.texts()) {
+    if (text.has_section_header()) {
+      ++headers;
+      levels.insert(text.section_header().level());
+    }
+    if (text.has_text() &&
+        text.text().base().text() == "The committee decided that the budget would be approved by the board.") {
+      rejoined = true;
+    }
+  }
+  require(headers == kInvariancePages - 4, "one heading on every page that opens fresh");
+  require(levels.size() == 3 && !levels.contains(0),
+          "three heading heights cluster into three levels; got " + std::to_string(levels.size()));
+  require(rejoined, "the paragraph split across pages three and four is rejoined");
+  require(document.furniture().children_size() == kInvariancePages,
+          "the running header is furniture on every page; got " +
+              std::to_string(document.furniture().children_size()));
+  std::set<int> table_pages;
+  for (const auto& table : document.tables()) {
+    for (const auto& prov : table.prov()) table_pages.insert(prov.page_no());
+  }
+  require(table_pages == std::set<int>{7, 8}, "the table spans pages seven and eight");
+  std::set<int> list_pages;
+  bool grouped = false;
+  for (const auto& group : document.groups()) {
+    if (group.label() == docv1::GROUP_LABEL_LIST) grouped = true;
+  }
+  for (const auto& text : document.texts()) {
+    if (!text.has_list_item()) continue;
+    for (const auto& prov : text.list_item().base().prov()) list_pages.insert(prov.page_no());
+  }
+  require(grouped && list_pages == std::set<int>{12, 13},
+          "the list runs from page twelve onto thirteen, grouped");
+}
+
+// The scheduler's output must not depend on its worker counts or on the
+// order pages finish: three worker configurations, each streamed twice
+// against the jittered recognizer, fold to byte-identical canonical JSON,
+// and to the unary ConvertSource of the same input. Heading levels
+// clustered over every page, the ref cursor that spans the stream and the
+// reorder buffer are where an interleaving would show.
+void verify_stream_is_invariant_under_worker_counts() {
+  struct Workers {
+    size_t render;
+    size_t inference;
+    size_t assembly;
+  };
+  std::optional<std::string> expected;
+  std::string expected_label;
+  for (const Workers workers : {Workers{1, 1, 1}, Workers{4, 2, 2}, Workers{2, 4, 1}}) {
+    WorkerCountServer server(workers.render, workers.inference, workers.assembly);
+    const std::string config = std::format("workers ({},{},{})", workers.render, workers.inference,
+                                           workers.assembly);
+    for (int attempt = 1; attempt <= 2; ++attempt) {
+      const std::string label = std::format("{} run {}", config, attempt);
+      const docv1::Document streamed = fold_stream(server, label + " stream");
+      if (!expected.has_value()) require_synthetic_structure(streamed);
+      const std::string stream_json = grparse::render_canonical_json(rebuilt_part(streamed));
+      if (!expected.has_value()) {
+        expected = stream_json;
+        expected_label = label + " stream";
+      }
+      require(stream_json == *expected, label + " stream differs from " + expected_label + ": " +
+                                            first_difference(*expected, stream_json));
+      const std::string unary_json =
+          grparse::render_canonical_json(rebuilt_part(convert_unary(server, label + " unary")));
+      require(unary_json == *expected, label + " unary differs from " + expected_label + ": " +
+                                           first_difference(*expected, unary_json));
+      const std::string source_stream_json = grparse::render_canonical_json(
+          rebuilt_part(stream_document(server, label + " StreamDocument")));
+      require(source_stream_json == *expected,
+              label + " StreamDocument differs from " + expected_label + ": " +
+                  first_difference(*expected, source_stream_json));
+    }
+  }
+}
+
+// DocumentChunk.repair_delta = false: the client folds no page events, so
+// the server keeps no fold of them (the service's fold counter does not
+// move), computes and sends no repair event, and says so on the complete
+// event. Everything else is the stream the default sends: the same page
+// events, the repaired collector document, and the complete event's
+// heading levels. Unset or true keeps the repair event and the fold.
+void verify_repair_delta_opt_out_keeps_no_fold() {
+  using Events = std::vector<pipestream::parse::v1::DocumentStreamEvent>;
+  const auto count_repairs = [](const Events& events) {
+    return std::ranges::count_if(events, [](const auto& event) { return event.has_repair(); });
+  };
+  const auto pages_of = [](const Events& events) {
+    std::vector<pipestream::parse::v1::PageData> pages;
+    for (const auto& event : events) {
+      if (event.has_page()) pages.push_back(event.page());
+    }
+    return pages;
+  };
+  const auto same_pages = [](const std::vector<pipestream::parse::v1::PageData>& left,
+                             const std::vector<pipestream::parse::v1::PageData>& right) {
+    if (left.size() != right.size()) return false;
+    for (size_t index = 0; index < left.size(); ++index) {
+      if (!google::protobuf::util::MessageDifferencer::Equals(left[index], right[index])) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const auto levels_of = [](const pipestream::parse::v1::DocumentComplete& complete) {
+    return std::map<std::string, int32_t>(complete.section_header_levels().begin(),
+                                          complete.section_header_levels().end());
+  };
+  {
+    // The inspector's streamed fast path, whose pages go out before the
+    // repair pass rejoins a paragraph and demotes the running header.
+    RepairablePdfInspector inspector;
+    PdfInspectorServer inspector_server(&inspector);
+    for (const std::optional<bool> wanted : {std::optional<bool>{}, std::optional<bool>{true}}) {
+      const std::string label = wanted.has_value() ? "repair_delta = true" : "repair_delta unset";
+      const StreamPdfRun run =
+          run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false, wanted);
+      require(run.status.ok(), label + ": stream failed: " + run.status.error_message());
+      require(count_repairs(run.events) == 1, label + ": the repair event is sent");
+      require(run.folded_page_events == 3, label + ": the server folds the three streamed pages");
+      require(run.events.back().has_complete() &&
+                  !run.events.back().complete().repair_delta_omitted(),
+              label + ": the complete event reports no omission");
+    }
+    const StreamPdfRun kept = run_stream_pdf(inspector_server.target());
+    const StreamPdfRun run =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false, false);
+    require(run.status.ok(), "opted-out stream failed: " + run.status.error_message());
+    require(run.events.size() == 5,
+            "three pages, the collector document, then complete; got " +
+                std::to_string(run.events.size()));
+    require(count_repairs(run.events) == 0, "an opted-out stream sends no repair event");
+    require(run.folded_page_events == 0, "an opted-out stream keeps no fold of its pages");
+    require(same_pages(pages_of(run.events), pages_of(kept.events)),
+            "the page events are the ones the default stream sends");
+    const auto& collector = run.events.at(3);
+    require(collector.has_collector_document() &&
+                collector.collector_document().document().furniture().children_size() == 3 &&
+                collector.collector_document().document().texts_size() == 6,
+            "the collector document is still the repaired one");
+    require(run.events.at(4).has_complete() && run.events.at(4).complete().repair_delta_omitted(),
+            "the complete event records the requested omission");
+  }
+  {
+    // Pages projected from a finished collector Document build no fold
+    // either.
+    FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+    PdfInspectorServer inspector_server(&inspector);
+    const StreamPdfRun kept = run_stream_pdf(inspector_server.target());
+    require(kept.status.ok() && kept.folded_page_events == 2,
+            "the default projected stream folds its two pages for the delta");
+    const StreamPdfRun run =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false, false);
+    require(run.status.ok(), "opted-out projected stream failed: " + run.status.error_message());
+    require(run.folded_page_events == 0, "an opted-out projected stream folds nothing");
+    require(count_repairs(run.events) == 0 && run.events.size() == 4 &&
+                run.events.back().has_complete() &&
+                run.events.back().complete().repair_delta_omitted(),
+            "two pages, the collector document, then the complete event marking the omission");
+  }
+  {
+    // CV pages: the default folds every page and sends what the list
+    // grouping and the repair pass changed; the opt-out (resolved from the
+    // first chunk that sets it, so a later true does not undo it) keeps
+    // neither, while the heading levels still ship.
+    WorkerCountServer server(2, 2, 2);
+    auto client = server.stub();
+    const StreamRun kept = run_chunks(client.get(), {chunk(true)});
+    require(kept.status.ok(), "default CV stream failed: " + kept.status.error_message());
+    require(count_repairs(kept.events) == 1, "the default CV stream sends its repair event");
+    require(server.folded_page_events() == kInvariancePages,
+            "the default CV stream folds every page; got " +
+                std::to_string(server.folded_page_events()));
+    require(!kept.events.empty() && kept.events.back().has_complete() &&
+                !kept.events.back().complete().repair_delta_omitted(),
+            "the default reports no omission");
+    auto first = chunk(false);
+    first.set_repair_delta(false);
+    auto last = chunk(true);
+    last.set_repair_delta(true);
+    const StreamRun run = run_chunks(client.get(), {first, last});
+    require(run.status.ok(), "opted-out CV stream failed: " + run.status.error_message());
+    require(count_repairs(run.events) == 0, "the opted-out CV stream sends no repair event");
+    require(server.folded_page_events() == kInvariancePages,
+            "the opted-out CV stream folds no page; the counter moved to " +
+                std::to_string(server.folded_page_events()));
+    require(pages_of(run.events).size() == static_cast<size_t>(kInvariancePages),
+            "every CV page still streams");
+    require(!run.events.empty() && run.events.back().has_complete(),
+            "the opted-out CV stream closes with the complete event");
+    const auto& complete = run.events.back().complete();
+    require(complete.repair_delta_omitted(), "the complete event records the omission");
+    std::set<int32_t> levels;
+    for (const auto& [_, level] : complete.section_header_levels()) levels.insert(level);
+    require(complete.section_header_levels_size() == kInvariancePages - 4 && levels.size() == 3,
+            "the heading levels still ship with the complete event; got " +
+                std::to_string(complete.section_header_levels_size()));
+    require(levels_of(complete) == levels_of(kept.events.back().complete()),
+            "the levels match the default stream's");
+  }
+}
+
+// The structural rules reach the CV path, whose pages stream with no
+// collector Document behind them. The synthetic scan's running header is
+// demoted into the furniture tree, which docling-core's rules call
+// deprecated, so the same bytes break a rule on both surfaces: REPORT puts
+// on the complete event exactly the findings ConvertSource returns (and the
+// library computes on the document a client folds from the stream), ENFORCE
+// ends the stream with ConvertSource's status, and a rule filter the
+// document passes lets it through. repair_delta = false changes none of
+// that: the check needs the folded pages, so only the repair event goes.
+void verify_structure_validation_reaches_cv_pages() {
+  namespace parsev1 = pipestream::parse::v1;
+  WorkerCountServer server(2, 2, 2);
+  const auto convert = [&server](parsev1::StructureValidation validation,
+                                 parsev1::ConvertSourceResponse* response) {
+    auto client = server.unary_stub();
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 20s);
+    parsev1::ConvertSourceRequest request;
+    const std::string bytes = chunk(true).data();
+    auto* source = request.mutable_request()->add_sources()->mutable_file();
+    source->set_filename(chunk(true).filename());
+    source->set_base64_string(grparse::encode_base64(bytes.data(), bytes.size()));
+    request.mutable_request()->mutable_options()->set_structure_validation(validation);
+    return client->ConvertSource(&context, request, response);
+  };
+  // What ENFORCE says after the surface's own name.
+  const auto verdict = [](const grpc::Status& status) {
+    const size_t at = status.error_message().find(": the document breaks");
+    return at == std::string::npos ? std::string() : status.error_message().substr(at);
+  };
+  using Findings = google::protobuf::RepeatedPtrField<parsev1::StructureFinding>;
+  const auto same_findings = [](const Findings& left, const Findings& right) {
+    if (left.size() != right.size()) return false;
+    for (int index = 0; index < left.size(); ++index) {
+      if (!same_message(left.Get(index), right.Get(index))) return false;
+    }
+    return true;
+  };
+
+  parsev1::ConvertSourceResponse unary_report;
+  const grpc::Status reported = convert(parsev1::STRUCTURE_VALIDATION_REPORT, &unary_report);
+  require(reported.ok(), "unary REPORT failed: " + reported.error_message());
+  const Findings& expected = unary_report.response().structure_findings();
+  require(std::ranges::any_of(expected,
+                              [](const auto& finding) {
+                                return finding.rule() ==
+                                       parsev1::STRUCTURE_RULE_DEPRECATED_FURNITURE_TREE;
+                              }),
+          "the scan's demoted running header breaks the furniture rule on the unary surface");
+  parsev1::ConvertSourceResponse unary_enforce;
+  const grpc::Status unary_enforced =
+      convert(parsev1::STRUCTURE_VALIDATION_ENFORCE, &unary_enforce);
+  require(unary_enforced.error_code() == grpc::StatusCode::FAILED_PRECONDITION &&
+              !verdict(unary_enforced).empty(),
+          "unary ENFORCE fails on the same bytes: " + unary_enforced.error_message());
+
+  auto client = server.stub();
+  for (const bool repair_delta : {true, false}) {
+    const std::string label = repair_delta ? "repair_delta on" : "repair_delta off";
+    auto report = chunk(true);
+    report.set_structure_validation(parsev1::STRUCTURE_VALIDATION_REPORT);
+    if (!repair_delta) report.set_repair_delta(false);
+    const StreamRun run = run_chunks(client.get(), {report});
+    require(run.status.ok(), label + ": REPORT stream failed: " + run.status.error_message());
+    require(!run.events.empty() && run.events.back().has_complete(),
+            label + ": the REPORT stream closes with the complete event");
+    const Findings& streamed = run.events.back().complete().structure_findings();
+    require(same_findings(streamed, expected),
+            label + ": the complete event carries the findings ConvertSource returns; got " +
+                std::to_string(streamed.size()) + " of " + std::to_string(expected.size()));
+    const auto repairs = std::ranges::count_if(
+        run.events, [](const auto& event) { return event.has_repair(); });
+    require(repairs == (repair_delta ? 1 : 0), label + ": the repair event follows repair_delta");
+    if (repair_delta) {
+      require(wire_findings(streamed) == local_findings(fold_events(run, label)),
+              "the findings are those of the document the stream folds to");
+    }
+
+    auto enforce = chunk(true);
+    enforce.set_structure_validation(parsev1::STRUCTURE_VALIDATION_ENFORCE);
+    if (!repair_delta) enforce.set_repair_delta(false);
+    const StreamRun enforced = run_chunks(client.get(), {enforce});
+    require(enforced.status.error_code() == grpc::StatusCode::FAILED_PRECONDITION,
+            label + ": ENFORCE fails the stream FAILED_PRECONDITION; got code " +
+                std::to_string(enforced.status.error_code()) + " " +
+                enforced.status.error_message());
+    require(enforced.status.error_message().starts_with("StreamProcessDocument: ") &&
+                verdict(enforced.status) == verdict(unary_enforced),
+            label + ": the stream's status lists what ConvertSource's does: " +
+                enforced.status.error_message());
+    require(std::ranges::none_of(enforced.events,
+                                 [](const auto& event) { return event.has_complete(); }),
+            label + ": a failed check sends no complete event");
+
+    // A rule the document does not break: ENFORCE has nothing to refuse.
+    auto filtered = chunk(true);
+    filtered.set_structure_validation(parsev1::STRUCTURE_VALIDATION_ENFORCE);
+    filtered.add_structure_validation_rules(parsev1::STRUCTURE_RULE_PARENT_MISSING);
+    if (!repair_delta) filtered.set_repair_delta(false);
+    const StreamRun passed = run_chunks(client.get(), {filtered});
+    require(passed.status.ok() && !passed.events.empty() && passed.events.back().has_complete() &&
+                passed.events.back().complete().structure_findings().empty(),
+            label + ": ENFORCE on a rule the document keeps passes: " +
+                passed.status.error_message());
+  }
+}
+
 // gRParse reads PDFs only through a PdfBackendService. With none configured
 // a PDF on the CV path fails the way an unconfigured collector does
 // (FAILED_PRECONDITION), naming the variable that fixes it.
@@ -3633,6 +7273,625 @@ void verify_streaming_pdf_mixed_recommendation_stays_on_named_pages() {
           "page three keeps its embedded layer");
 }
 
+// The steps DocumentComplete.omitted_steps names, in wire order.
+std::vector<pipestream::parse::v1::StreamOmittedStep> omitted_steps(
+    const pipestream::parse::v1::DocumentComplete& complete) {
+  std::vector<pipestream::parse::v1::StreamOmittedStep> steps;
+  for (const int step : complete.omitted_steps()) {
+    steps.push_back(static_cast<pipestream::parse::v1::StreamOmittedStep>(step));
+  }
+  return steps;
+}
+
+// What a client holds for a streamed PDF once the stream ends: the page
+// events folded, the complete event's heading levels applied, then every
+// repair event.
+docv1::Document rebuild_streamed_pdf(const StreamPdfRun& run, const std::string& label) {
+  require(!run.events.empty() && run.events.back().has_complete(),
+          label + ": the stream closes with the complete event");
+  grparse::PageFold fold;
+  for (const auto& event : run.events) {
+    if (event.has_page()) fold.fold(event.page());
+  }
+  const auto& complete = run.events.back().complete();
+  const std::map<std::string, int32_t> levels(complete.section_header_levels().begin(),
+                                              complete.section_header_levels().end());
+  docv1::Document rebuilt = fold.document();
+  grparse::apply_section_header_levels(levels, &rebuilt);
+  for (const auto& event : run.events) {
+    if (event.has_repair()) {
+      require(grparse::apply_repair_delta(event.repair(), &rebuilt),
+              label + ": the repair event applies to the fold");
+    }
+  }
+  return rebuilt;
+}
+
+// A Document's form subtree in one comparable string: every field region
+// and field item, and under each item the text its children name, so two
+// documents compare equal only when the fields, their keys and their values
+// agree.
+std::string form_subtree(const docv1::Document& document) {
+  const auto text_at = [&document](const std::string& ref) -> std::string {
+    constexpr std::string_view prefix = "#/texts/";
+    if (!ref.starts_with(prefix)) return ref;
+    const int index = std::atoi(ref.c_str() + prefix.size());
+    if (index < 0 || index >= document.texts_size()) return ref + " (no such text)";
+    return document.texts(index).ShortDebugString();
+  };
+  std::string out;
+  for (const auto& region : document.field_regions()) {
+    out += "region " + region.ShortDebugString() + "\n";
+  }
+  for (const auto& item : document.field_items()) {
+    out += "item " + item.ShortDebugString() + "\n";
+    for (const auto& child : item.children()) out += "  " + text_at(child.ref()) + "\n";
+  }
+  return out;
+}
+
+// One routed PDF through both surfaces: the inspector classifies it for the
+// CV path, and a PDF backend reads one AcroForm widget in it. What
+// ConvertSource puts on the Document beside the CV path's items (the
+// inspector's source metadata, the route's typed warning) must reach the
+// stream's reader as the same typed data on the complete event, and the
+// widget must reach it as the same field item, in the repair event that
+// brings the folded pages up to the whole document. Both routes are
+// covered: the one settled by the inspector's trailer, and the one the
+// info event settles while the inspector still reads.
+void verify_streamed_cv_route_carries_what_the_unary_route_does() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  grparse_test::FakePdfPage form_page = grparse_test::text_page({"Form"});
+  grparse_test::pdfv1::FormField field;
+  field.set_kind(grparse_test::pdfv1::FORM_FIELD_KIND_TEXT);
+  field.set_name("customer_name");
+  field.set_value("Jordan Example");
+  field.mutable_rect()->set_x0(300);
+  field.mutable_rect()->set_y0(300);
+  field.mutable_rect()->set_x1(450);
+  field.mutable_rect()->set_y1(320);
+  form_page.form_fields.push_back(field);
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {form_page, grparse_test::text_page({"Two"}), grparse_test::text_page({"Three"})});
+
+  for (const bool settled_on_info : {false, true}) {
+    const std::string route =
+        settled_on_info ? "route settled on the info event" : "route settled on the trailer";
+    FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+    // A recommendation that gives no reason covers the whole document, so
+    // the stream submits the CV run before the inspector's trailer.
+    if (settled_on_info) inspector.set_ocr_recommended(true);
+    PdfInspectorServer inspector_server(&inspector);
+    const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+    require(unary.status.ok(), route + ": unary parse failed: " + unary.status.error_message());
+    const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+    require(stream.status.ok(), route + ": stream failed: " + stream.status.error_message());
+    require_equal(stream.recognizer_calls, unary.recognizer_calls,
+                  route + ": both surfaces recognize the same pages");
+    require(!stream.events.empty() && stream.events.back().has_complete(),
+            route + ": the stream closes with the complete event");
+    for (const auto& event : stream.events) {
+      require(!event.has_collector_document(),
+              route + ": no collector document stands for the CV pages");
+    }
+    const docv1::Document& document = unary.response.response().document().doc();
+    const auto& complete = stream.events.back().complete();
+
+    require(document.source_meta().language() == "fr-FR",
+            route + ": the unary Document takes the inspector's source metadata");
+    require(complete.has_source_meta(),
+            route + ": the complete event carries the inspector's source metadata");
+    require_equal(complete.source_meta().ShortDebugString(),
+                  document.source_meta().ShortDebugString(),
+                  route + ": the stream's source metadata is the unary Document's");
+
+    require(std::ranges::any_of(document.warnings(),
+                                [](const docv1::CollectorWarning& warning) {
+                                  return warning.code() == docv1::WARNING_CODE_ROUTED_TO_CV;
+                                }),
+            route + ": the unary Document says the inspector routed it to the CV path");
+    require_equal(complete.typed_warnings_size(), document.warnings_size(),
+                  route + ": the complete event carries as many typed warnings as the unary "
+                          "Document");
+    require_equal(complete.warnings_size(), complete.typed_warnings_size(),
+                  route + ": the string list stays in step with the typed one");
+    for (int index = 0; index < document.warnings_size(); ++index) {
+      // The one field that differs by design is the source: the unary
+      // Document files a routed leg's warnings under the planned collector
+      // (pdf), the complete event files all of its warnings under the CV
+      // collector whose pages it closes.
+      docv1::CollectorWarning expected = document.warnings(index);
+      require_equal(expected.source().collector(), "pdf",
+                    route + ": the unary Document files the routed leg's warnings under pdf");
+      expected.mutable_source()->set_collector("grparse-cv");
+      require_equal(complete.typed_warnings(index).ShortDebugString(),
+                    expected.ShortDebugString(),
+                    route + ": typed warning " + std::to_string(index) +
+                        " is the unary Document's, code and message included");
+      require_equal(complete.warnings(index), document.warnings(index).message(),
+                    route + ": the string list carries the same message");
+    }
+
+    require_equal(document.field_items_size(), 1,
+                  route + ": the unary Document holds the AcroForm widget");
+    const docv1::Document streamed = rebuild_streamed_pdf(stream, route);
+    require_equal(streamed.field_items_size(), 1,
+                  route + ": the stream delivers the AcroForm widget as a field item");
+    require_equal(form_subtree(streamed), form_subtree(document),
+                  route + ": the streamed form subtree is the unary Document's");
+    require(std::ranges::any_of(streamed.body().children(),
+                                [&streamed](const docv1::RefItem& child) {
+                                  return child.ref() == streamed.field_regions(0).self_ref();
+                                }),
+            route + ": the field region sits in the streamed body");
+    require(omitted_steps(complete).empty(),
+            route + ": the stream ran the widget step, so it names no step it left out");
+
+    // A client that opts out of the repair event has nothing that could
+    // carry a field item, so for it the step is still named as left out.
+    const StreamPdfRun without_delta = run_stream_pdf(
+        inspector_server.target(), false, "%PDF-in-memory", {}, false, /*repair_delta=*/false);
+    require(without_delta.status.ok(),
+            route + ": stream without the repair event failed: " +
+                without_delta.status.error_message());
+    require(omitted_steps(without_delta.events.back().complete()) ==
+                std::vector{pipestream::parse::v1::STREAM_OMITTED_STEP_FORM_FIELDS},
+            route + ": without the repair event the widget step is named as left out");
+  }
+}
+
+// A PDF whose inspector is down is read by the CV path on both surfaces.
+// The unary Document says so with a typed warning. The stream must say it
+// too, in the same words, beside the failure entry it already carries: a
+// client that reads warnings to learn how a document was read does not
+// look in collector_failures.
+void verify_streamed_pdf_fallback_is_a_typed_warning() {
+  FailingPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "unary parse with a down inspector failed: " +
+                                 unary.status.error_message());
+  const auto& unary_warnings = unary.response.response().document().doc().warnings();
+  const auto fallback = [](const docv1::CollectorWarning& warning) {
+    return warning.code() == docv1::WARNING_CODE_COLLECTOR_FALLBACK;
+  };
+  const auto said = std::ranges::find_if(unary_warnings, fallback);
+  require(said != unary_warnings.end(), "the unary Document carries the typed fallback warning");
+
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "stream with a down inspector failed: " +
+                                  stream.status.error_message());
+  require(!stream.events.empty() && stream.events.back().has_complete(),
+          "the stream closes with the complete event");
+  const auto& complete = stream.events.back().complete();
+  require_equal(complete.collector_failures_size(), 1,
+                "the complete event still names the failed inspector");
+  const auto typed = std::ranges::find_if(complete.typed_warnings(), fallback);
+  require(typed != complete.typed_warnings().end(),
+          "the complete event carries the typed fallback warning");
+  require_equal(typed->message(), said->message(),
+                "the stream states the fallback in the unary Document's words");
+  require_equal(complete.warnings_size(), complete.typed_warnings_size(),
+                "the string list stays in step with the typed one");
+  require(std::ranges::find(complete.warnings(), said->message()) != complete.warnings().end(),
+          "the string list carries the same message");
+}
+
+// The stream starts the CV run on an info event that recommends OCR for
+// the whole document, before the inspector has finished. An inspector that
+// then fails is a failure entry, and it must be a typed warning too: the
+// pages were read without the inspector's result.
+void verify_inspector_failure_after_an_early_cv_start_is_a_typed_warning() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  inspector.set_ocr_recommended(true);
+  inspector.fail_after_info();
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "stream whose inspector died failed: " +
+                                  stream.status.error_message());
+  require(!stream.events.empty() && stream.events.back().has_complete(),
+          "the stream closes with the complete event");
+  const auto& complete = stream.events.back().complete();
+  require_equal(complete.collector_failures_size(), 1,
+                "the complete event names the failed inspector");
+  const auto typed = std::ranges::find_if(
+      complete.typed_warnings(), [](const docv1::CollectorWarning& warning) {
+        return warning.code() == docv1::WARNING_CODE_COLLECTOR_FALLBACK;
+      });
+  require(typed != complete.typed_warnings().end(),
+          "the complete event carries the typed fallback warning");
+  require(typed->message().contains("inspector died after its info event") &&
+              typed->message().contains("already reading the document"),
+          "it says what failed and that recognition had already started: " + typed->message());
+  require_equal(complete.warnings_size(), complete.typed_warnings_size(),
+                "the string list stays in step with the typed one");
+}
+
+// Document.claims is the unary merge's record of each collector's
+// document-level account, kept because the merge resolves between them.
+// The stream merges nothing, so it carries no claim list; what each claim
+// of a CV-read PDF holds is on the complete event under the same
+// attribution: the service's own origin, and the inspector's source
+// metadata with every field naming the collector the claim names.
+void verify_stream_carries_what_the_unary_claims_hold() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "unary parse failed: " + unary.status.error_message());
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "stream failed: " + stream.status.error_message());
+  require(!stream.events.empty() && stream.events.back().has_complete(),
+          "the stream closes with the complete event");
+  const docv1::Document& document = unary.response.response().document().doc();
+  const auto& complete = stream.events.back().complete();
+
+  int source_meta_claims = 0;
+  int origin_claims = 0;
+  for (const docv1::CollectorClaim& claim : document.claims()) {
+    const std::string who = claim.source().collector();
+    require(claim.page_styles_size() == 0 && !claim.has_email() && !claim.has_media(),
+            "a CV-read PDF's claims hold an origin or source metadata only: " + who);
+    if (claim.has_source_meta()) {
+      ++source_meta_claims;
+      docv1::DocumentMeta streamed = complete.source_meta();
+      require(streamed.field_sources_size() > 0,
+              "the stream attributes the source metadata field by field");
+      for (const docv1::FieldSource& field : streamed.field_sources()) {
+        require_equal(field.source().collector(), who,
+                      "source_meta." + field.field() + " names the collector the claim names");
+      }
+      streamed.clear_field_sources();
+      require_equal(streamed.ShortDebugString(), claim.source_meta().ShortDebugString(),
+                    "the complete event's source metadata is the claim's account");
+    }
+    if (claim.has_origin()) {
+      ++origin_claims;
+      require_equal(who, std::string("grparse"), "the only origin claim is the service's own");
+      require_equal(complete.origin().filename(), claim.origin().filename(),
+                    "the complete event's origin names the claim's file");
+      require(complete.origin().binary_hash() == claim.origin().binary_hash(),
+              "the complete event's origin carries the claim's content hash");
+    }
+  }
+  require_equal(source_meta_claims, 1, "the unary Document holds the inspector's one claim");
+  require_equal(origin_claims, 1, "the unary Document holds the service's one claim");
+}
+
+// The inspector's fast path: the PDF's collector Document carries the form
+// subtree ConvertSource builds, and a client that folds the pages gets the
+// same from the repair event.
+void verify_streamed_fast_path_carries_the_form_fields() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  grparse_test::FakePdfPage form_page = grparse_test::text_page({"Form"});
+  grparse_test::pdfv1::FormField field;
+  field.set_kind(grparse_test::pdfv1::FORM_FIELD_KIND_TEXT);
+  field.set_name("customer_name");
+  field.set_value("Jordan Example");
+  field.mutable_rect()->set_x0(300);
+  field.mutable_rect()->set_y0(300);
+  field.mutable_rect()->set_x1(450);
+  field.mutable_rect()->set_y1(320);
+  form_page.form_fields.push_back(field);
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {form_page, grparse_test::text_page({"Two"}), grparse_test::text_page({"Three"})});
+
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "fast path: unary parse failed: " + unary.status.error_message());
+  const docv1::Document& document = unary.response.response().document().doc();
+  require_equal(document.field_items_size(), 1,
+                "fast path: the unary Document holds the AcroForm widget");
+
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "fast path: stream failed: " + stream.status.error_message());
+  const docv1::Document* whole = nullptr;
+  for (const auto& event : stream.events) {
+    if (event.has_collector_document()) whole = &event.collector_document().document();
+  }
+  require(whole != nullptr, "fast path: the text PDF's collector Document streams");
+  require_equal(form_subtree(*whole), form_subtree(document),
+                "fast path: the collector Document's form subtree is the unary Document's");
+  const docv1::Document streamed = rebuild_streamed_pdf(stream, "fast path");
+  require_equal(form_subtree(streamed), form_subtree(document),
+                "fast path: the folded pages and the repair event rebuild the same form subtree");
+  require(omitted_steps(stream.events.back().complete()).empty(),
+          "fast path: the stream ran the widget step");
+
+  // Slimmed, the collector Document leaves the form subtree to the repair
+  // event with everything else the events rebuild.
+  const StreamPdfRun slim = run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory",
+                                           {}, /*slim_collector_documents=*/true);
+  require(slim.status.ok(), "fast path, slim: stream failed: " + slim.status.error_message());
+  require_equal(form_subtree(rebuild_streamed_pdf(slim, "fast path, slim")),
+                form_subtree(document),
+                "fast path, slim: the events alone rebuild the form subtree");
+}
+
+// A small real PNG: the pixels of the chart the enrichment tests send.
+std::string chart_png() {
+  std::vector<unsigned char> png;
+  require(cv::imencode(".png", cv::Mat(8, 8, CV_8UC3, cv::Scalar(40, 90, 200)), png),
+          "the chart fixture encodes");
+  return std::string(png.begin(), png.end());
+}
+
+// The enrichment peer: answers every picture it is sent with one chart
+// table, and counts its calls.
+class ChartTableEnrichService final : public ai::pipestream::enrich::v1::EnrichService::Service {
+ public:
+  grpc::Status EnrichDocument(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::enrich::v1::EnrichDocumentResponse,
+                               ai::pipestream::enrich::v1::EnrichDocumentRequest>* stream)
+      override {
+    calls_.fetch_add(1);
+    std::vector<std::string> refs;
+    ai::pipestream::enrich::v1::EnrichDocumentRequest request;
+    while (stream->Read(&request)) {
+      if (request.has_image()) refs.push_back(request.image().self_ref());
+    }
+    ai::pipestream::enrich::v1::EnrichDocumentResponse event;
+    event.mutable_started()->set_chart_extractions(static_cast<uint32_t>(refs.size()));
+    stream->Write(event);
+    for (const std::string& ref : refs) {
+      event.Clear();
+      auto* annotation = event.mutable_annotation();
+      annotation->set_self_ref(ref);
+      annotation->set_model("chart-vlm");
+      auto* chart = annotation->mutable_chart_table();
+      chart->set_title("Revenue by region");
+      const char* texts[2][2] = {{"Region", "Q1"}, {"North", "120"}};
+      for (int row = 0; row < 2; ++row) {
+        for (int column = 0; column < 2; ++column) {
+          auto* cell = chart->mutable_table()->add_table_cells();
+          cell->set_start_row_offset_idx(row);
+          cell->set_end_row_offset_idx(row + 1);
+          cell->set_start_col_offset_idx(column);
+          cell->set_end_col_offset_idx(column + 1);
+          cell->set_row_span(1);
+          cell->set_col_span(1);
+          cell->set_text(texts[row][column]);
+          if (row == 0) cell->set_column_header(true);
+        }
+      }
+      stream->Write(event);
+    }
+    event.Clear();
+    event.mutable_complete()->set_succeeded(static_cast<uint32_t>(refs.size()));
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+
+  int calls() const { return calls_.load(); }
+
+ private:
+  std::atomic<int> calls_{0};
+};
+
+class EnrichServer {
+ public:
+  explicit EnrichServer(grpc::Service* service) {
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port_);
+    builder.RegisterService(service);
+    server_ = builder.BuildAndStart();
+    if (!server_ || port_ == 0) throw std::runtime_error("fake enrichment peer failed to start");
+  }
+  ~EnrichServer() {
+    if (server_) server_->Shutdown();
+  }
+  std::string target() const { return "127.0.0.1:" + std::to_string(port_); }
+
+ private:
+  int port_ = 0;
+  std::unique_ptr<grpc::Server> server_;
+};
+
+// The one picture of `document` the enrichment leg gave a chart table, as a
+// comparable string of what the leg adds (the meta table and the wire
+// annotations); empty when no picture has one.
+std::string derendered_chart(const docv1::Document& document) {
+  for (const auto& picture : document.pictures()) {
+    if (!picture.meta().has_tabular_chart()) continue;
+    std::string out = "meta " + picture.meta().tabular_chart().ShortDebugString();
+    for (const auto& annotation : picture.annotations()) {
+      if (annotation.has_tabular_chart()) {
+        out += "\nannotation " + annotation.tabular_chart().ShortDebugString();
+      }
+    }
+    return out;
+  }
+  return {};
+}
+
+// The enrichment leg on the inspector's fast path: the chart table
+// ConvertSource folds into the picture is in the stream's collector
+// Document, and a client folding the pages gets it from the repair event.
+void verify_streamed_fast_path_runs_the_enrichment_leg() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  inspector.set_chart_picture(chart_png());
+  PdfInspectorServer inspector_server(&inspector);
+  ChartTableEnrichService enrich;
+  EnrichServer enrich_server(&enrich);
+
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                          enrich_server.target());
+  require(unary.status.ok(), "enriched unary parse failed: " + unary.status.error_message());
+  const std::string expected = derendered_chart(unary.response.response().document().doc());
+  require(!expected.empty() && enrich.calls() == 1,
+          "the unary Document's chart carries the table the enrichment peer answered");
+
+  const StreamPdfRun stream =
+      run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                     std::nullopt, enrich_server.target());
+  require(stream.status.ok(), "enriched stream failed: " + stream.status.error_message());
+  require_equal(enrich.calls(), 2, "the stream dials the enrichment peer once, as unary does");
+  const docv1::Document* whole = nullptr;
+  for (const auto& event : stream.events) {
+    if (event.has_collector_document()) whole = &event.collector_document().document();
+  }
+  require(whole != nullptr, "the text PDF's collector Document streams");
+  require_equal(derendered_chart(*whole), expected,
+                "the collector Document's chart carries the unary Document's table");
+  require_equal(derendered_chart(rebuild_streamed_pdf(stream, "enriched fast path")), expected,
+                "the folded pages and the repair event rebuild the chart with its table");
+  require(omitted_steps(stream.events.back().complete()).empty(),
+          "the stream ran the enrichment leg, so it names no step it left out");
+}
+
+// The enrichment leg on the CV route: the pages streamed before anything
+// whole-document ran, so the chart's table reaches the client in the
+// repair event, and it is the table ConvertSource folds in.
+void verify_streamed_cv_route_runs_the_enrichment_leg() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  PdfInspectorServer inspector_server(&inspector);
+  ChartTableEnrichService enrich;
+  EnrichServer enrich_server(&enrich);
+
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                          enrich_server.target(), true);
+  require(unary.status.ok(), "enriched unary CV parse failed: " + unary.status.error_message());
+  const std::string expected = derendered_chart(unary.response.response().document().doc());
+  require(!expected.empty() && enrich.calls() == 1,
+          "the unary Document's recognized chart carries the enrichment peer's table");
+
+  const StreamPdfRun stream =
+      run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                     std::nullopt, enrich_server.target(), true);
+  require(stream.status.ok(), "enriched CV stream failed: " + stream.status.error_message());
+  require_equal(enrich.calls(), 2, "the CV stream dials the enrichment peer once");
+  bool chart_streamed_bare = false;
+  for (const auto& event : stream.events) {
+    if (!event.has_page()) continue;
+    for (const auto& picture : event.page().pictures()) {
+      chart_streamed_bare = chart_streamed_bare || !picture.meta().has_tabular_chart();
+    }
+  }
+  require(chart_streamed_bare, "the chart's page went out before the enrichment leg ran");
+  require_equal(derendered_chart(rebuild_streamed_pdf(stream, "enriched CV route")), expected,
+                "the repair event brings the chart the table the unary Document has");
+  require(omitted_steps(stream.events.back().complete()).empty(),
+          "the CV stream ran the enrichment leg");
+
+  // No repair event, no way to deliver the table: the leg is not run for
+  // nobody, and the complete event says the step was left out.
+  const StreamPdfRun without_delta =
+      run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                     /*repair_delta=*/false, enrich_server.target(), true);
+  require(without_delta.status.ok(),
+          "CV stream without the repair event failed: " + without_delta.status.error_message());
+  require_equal(enrich.calls(), 2, "a stream that cannot deliver the table does not ask for it");
+  require(omitted_steps(without_delta.events.back().complete()) ==
+              std::vector{pipestream::parse::v1::STREAM_OMITTED_STEP_ENRICHMENT},
+          "without the repair event the enrichment leg is named as left out");
+}
+
+// An enrichment leg that fails is said, in the words and with the code the
+// unary Document carries, on the complete event: the step ran, so it is not
+// named as left out, and its failure does not pass for a chart without data.
+void verify_streamed_enrichment_failure_is_stated() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  PdfInspectorServer inspector_server(&inspector);
+  const std::string nobody = "127.0.0.1:1";
+
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                          nobody, true);
+  require(unary.status.ok(), "unary parse with a dead enrichment peer failed: " +
+                                 unary.status.error_message());
+  std::vector<std::string> expected;
+  for (const auto& warning : unary.response.response().document().doc().warnings()) {
+    if (warning.message().starts_with("document enrich")) {
+      expected.push_back(warning.ShortDebugString());
+    }
+  }
+  require(!expected.empty(), "the unary Document says the enrichment leg failed");
+
+  const StreamPdfRun stream =
+      run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                     std::nullopt, nobody, true);
+  require(stream.status.ok(), "stream with a dead enrichment peer failed: " +
+                                  stream.status.error_message());
+  const auto& complete = stream.events.back().complete();
+  std::vector<std::string> said;
+  for (const auto& warning : complete.typed_warnings()) {
+    if (warning.message().starts_with("document enrich")) {
+      docv1::CollectorWarning as_unary = warning;
+      // The complete event files its warnings under the CV collector, as
+      // the unary Document files this leg's.
+      said.push_back(as_unary.ShortDebugString());
+    }
+  }
+  require(said == expected,
+          "the complete event states the failed enrichment leg as the unary Document does, "
+          "got " + std::to_string(said.size()) + " statements for " +
+              std::to_string(expected.size()));
+  require(derendered_chart(rebuild_streamed_pdf(stream, "failed enrichment")).empty(),
+          "a failed leg leaves the chart without a table");
+  require(omitted_steps(complete).empty(), "a leg that ran and failed is not named as left out");
+}
+
+// omitted_steps names a step ConvertSource would have run for the same
+// document on the same deployment only when the stream did not run it:
+// nothing when neither a PDF backend nor the enrichment peer is configured,
+// nothing when the stream ran both (whatever they found), and each step
+// when the stream had no event to deliver it on.
+void verify_stream_names_the_unary_steps_it_does_not_run() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  PdfInspectorServer inspector_server(&inspector);
+  {
+    const StreamPdfRun run = run_stream_pdf(inspector_server.target());
+    require(run.status.ok(), "plain stream failed: " + run.status.error_message());
+    require(run.events.back().complete().omitted_steps_size() == 0,
+            "a deployment with neither peer has no step for the stream to leave out");
+  }
+  {
+    // The Document has no picture to send, so the leg runs and dials nobody.
+    const StreamPdfRun run =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                       std::nullopt, "127.0.0.1:1");
+    require(run.status.ok(), "enrich-configured stream failed: " + run.status.error_message());
+    require(omitted_steps(run.events.back().complete()).empty(),
+            "with the enrichment peer configured the stream runs the leg and names nothing");
+  }
+  {
+    grparse_test::ScopedPdfBackend pdf_backend;
+    const StreamPdfRun run =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                       std::nullopt, "127.0.0.1:1");
+    require(run.status.ok(), "fully configured stream failed: " + run.status.error_message());
+    require(run.events.front().has_collector_document(),
+            "the text PDF takes the inspector's fast path");
+    // The backend was asked for the widgets (it holds no such document, and
+    // the complete event says the form could not be read), and the
+    // enrichment leg ran over a Document with nothing to send.
+    const auto& complete = run.events.back().complete();
+    require(omitted_steps(complete).empty(), "a fast-path PDF had both steps run");
+    require(std::ranges::any_of(complete.typed_warnings(),
+                                [](const docv1::CollectorWarning& warning) {
+                                  return warning.code() ==
+                                         docv1::WARNING_CODE_FORM_FIELDS_UNREADABLE;
+                                }),
+            "a widget read that failed is said on the complete event, typed");
+  }
+  {
+    // Slimmed and without the repair event, nothing on the stream carries
+    // an item the steps would change, so neither runs and both are named.
+    grparse_test::ScopedPdfBackend pdf_backend;
+    const StreamPdfRun run =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                       /*slim_collector_documents=*/true, /*repair_delta=*/false, "127.0.0.1:1");
+    require(run.status.ok(), "slim stream without the repair event failed: " +
+                                 run.status.error_message());
+    require(omitted_steps(run.events.back().complete()) ==
+                std::vector{pipestream::parse::v1::STREAM_OMITTED_STEP_FORM_FIELDS,
+                            pipestream::parse::v1::STREAM_OMITTED_STEP_ENRICHMENT},
+            "a stream with no event to deliver them on names both steps");
+  }
+}
+
 // One real parse through the chunking RPCs: the same source ConvertSource
 // takes, chunked instead of exported.
 void verify_hierarchical_chunk_rpc_carries_digest_and_offsets(TestServer* server) {
@@ -3668,8 +7927,9 @@ void verify_hierarchical_chunk_rpc_carries_digest_and_offsets(TestServer* server
             "the chunk span is the parse's own offset entry");
     require(chunk.page_numbers_size() == 1 && chunk.page_numbers(0) == index + 1,
             "the chunk carries the page it came from");
-    require(chunk.metadata().at("text_source") == "ocr",
-            "the recognized-text source rides as metadata");
+    require(chunk.typed_metadata().at("text_source").string_value() == "ocr" &&
+                chunk.text_source() == ai::pipestream::parse::v1::CHUNK_TEXT_SOURCE_OCR,
+            "the recognized-text source rides typed");
     const std::string producer =
         std::string("grparse-") + GRPARSE_VERSION + "-" + GRPARSE_ORT_PACKAGE_NAME;
     require(chunk.producer() == producer, "every chunk names the build that produced it");
@@ -3680,12 +7940,17 @@ void verify_hierarchical_chunk_rpc_carries_digest_and_offsets(TestServer* server
   require(response.response().documents().empty(),
           "the converted document rides along only when it is asked for");
   require(response.response().processing_time() >= 0.0, "processing time is reported");
-  const auto& info = response.response().chunking_info();
-  require(info.contains("chunker") && info.at("chunker").string_value() == "hierarchical",
-          "chunking_info names the hierarchical chunker");
-  require(info.contains("use_markdown_tables") &&
-              !info.at("use_markdown_tables").bool_value(),
-          "chunking_info carries use_markdown_tables");
+  // The chunker and the options it ran with, typed, every default filled
+  // in, so a reader never looks a key up in a bag.
+  require(response.response().has_chunker_settings() &&
+              response.response().chunker_settings().has_hierarchical(),
+          "the response names the hierarchical chunker in a typed field");
+  const auto& ran_with = response.response().chunker_settings().hierarchical();
+  require(!ran_with.use_markdown_tables() && !ran_with.include_raw_text(),
+          "the typed settings carry the request's own choices");
+  require(ran_with.has_use_markdown_images() && !ran_with.use_markdown_images() &&
+              ran_with.image_placeholder() == "![IMAGE]",
+          "and state the defaults the request left unset");
 }
 
 void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server) {
@@ -3720,15 +7985,17 @@ void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server) {
               identity.settings_digest().size() == 64 && !identity.build().empty(),
           "the document names the build, settings and options that produced it");
   require(chunk.chunk_key().size() == 64, "the hybrid chunk carries its storage key");
-  const auto& info = response.response().chunking_info();
-  require(info.contains("chunker") && info.at("chunker").string_value() == "hybrid",
-          "chunking_info names the hybrid chunker");
-  require(info.contains("max_tokens") && info.at("max_tokens").int_value() == 8,
-          "chunking_info carries the request budget");
-  require(info.contains("merge_peers") && info.at("merge_peers").bool_value(),
-          "chunking_info defaults merge_peers to true");
-  require(info.contains("tokenizer") && info.at("tokenizer").string_value() == "wordish/1",
-          "chunking_info defaults the tokenizer to wordish/1");
+  require(response.response().chunker_settings().has_hybrid(),
+          "the response names the hybrid chunker in a typed field");
+  const auto& ran_with = response.response().chunker_settings().hybrid();
+  require(ran_with.max_tokens() == 8, "the typed settings carry the request budget");
+  require(ran_with.has_merge_peers() && ran_with.merge_peers() &&
+              ran_with.tokenizer() == "wordish/1" &&
+              ran_with.has_use_markdown_images() && !ran_with.use_markdown_images() &&
+              ran_with.image_placeholder() == "![IMAGE]",
+          "and state the defaults the request left unset");
+  require(!ran_with.has_tokenizer_path(),
+          "a tokenizer path nobody set is not invented");
 
   pipestream::parse::v1::ChunkHybridSourceRequest without_budget;
   *without_budget.mutable_request()->add_sources() = request.request().sources(0);
@@ -3772,6 +8039,32 @@ StreamedChunks read_stream_chunks(TestServer* server,
   return streamed;
 }
 
+// The two retired bags are off the wire, not merely unwritten: a chunk has
+// no string `metadata` map and a chunk response no `chunking_info` map. A
+// reader takes typed_metadata and chunker_settings, and neither number nor
+// name can come back meaning something else.
+void verify_the_retired_chunk_maps_are_off_the_wire() {
+  struct Retired {
+    const google::protobuf::Descriptor* message;
+    int number;
+    const char* name;
+  };
+  const Retired retired[] = {
+      {pipestream::parse::v1::Chunk::descriptor(), 10, "metadata"},
+      {pipestream::parse::v1::ChunkDocumentResponse::descriptor(), 4, "chunking_info"},
+      {pipestream::parse::v1::StreamChunksSummary::descriptor(), 4, "chunking_info"},
+  };
+  for (const Retired& field : retired) {
+    const std::string where = std::string(field.message->name()) + "." + field.name;
+    require(field.message->FindFieldByNumber(field.number) == nullptr &&
+                field.message->FindFieldByName(field.name) == nullptr,
+            where + " is no longer a field");
+    require(field.message->IsReservedNumber(field.number) &&
+                field.message->IsReservedName(field.name),
+            where + ": its number and name are reserved");
+  }
+}
+
 // The streamed chunker sends exactly the unary chunks, one per message in
 // order, then one summary; a refused request sends nothing.
 void verify_stream_chunks_matches_the_unary_chunkers(TestServer* server) {
@@ -3803,8 +8096,10 @@ void verify_stream_chunks_matches_the_unary_chunkers(TestServer* server) {
   require(summary.summary().chunk_count() == chunks.size(), "the summary counts the chunks");
   require(summary.summary().documents().empty(),
           "the converted document rides along only when it is asked for");
-  require(summary.summary().chunking_info().at("chunker").string_value() == "hierarchical",
-          "the summary carries chunking_info");
+  require(summary.summary().chunker_settings().has_hierarchical() &&
+              summary.summary().chunker_settings().hierarchical().image_placeholder() ==
+                  "![IMAGE]",
+          "the summary carries the typed chunker settings");
 
   pipestream::parse::v1::StreamChunksRequest hybrid;
   *hybrid.mutable_hybrid()->add_sources() = unary.request().sources(0);
@@ -3841,7 +8136,7 @@ void verify_stream_chunks_returns_its_charge_when_the_reader_cancels() {
   const auto inflight = std::make_shared<grparse::InflightBytes>(256ULL << 20U);
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
-                                   [](std::shared_ptr<const std::string>, bool, double) {
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
                                      return std::make_shared<FakeSource>();
                                    });
   grparse::DocumentParserService parser_service(
@@ -3958,7 +8253,7 @@ void verify_vlm_pipeline_document_carries_the_parse_identity() {
 
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
-                                   [](std::shared_ptr<const std::string>, bool, double) {
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
                                      return std::make_shared<FakeSource>();
                                    });
   grparse::CollectorTargets targets;
@@ -4005,6 +8300,163 @@ void verify_vlm_pipeline_document_carries_the_parse_identity() {
               response.response().chunks(0).producer() == identity.producer() &&
               response.response().chunks(0).chunk_key().size() == 64,
           "the VLM document's chunk carries its producer and storage key");
+}
+
+// Answers the page it is sent with a page Document whose table grid the peer
+// dropped at a cap, then closes with a trailer that counts one page document
+// more than it sent.
+class LossyVlmConvertService final
+    : public ai::pipestream::vlm::v1::VlmConvertService::Service {
+ public:
+  grpc::Status ConvertPages(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::vlm::v1::ConvertPagesResponse,
+                               ai::pipestream::vlm::v1::ConvertPagesRequest>* stream) override {
+    ai::pipestream::vlm::v1::ConvertPagesRequest request;
+    while (stream->Read(&request)) {
+    }
+    ai::pipestream::vlm::v1::ConvertPagesResponse event;
+    auto* page = event.mutable_page_document();
+    page->set_page_no(1);
+    auto* text = page->mutable_document()->add_texts()->mutable_text();
+    text->mutable_base()->set_self_ref("#/texts/0");
+    text->mutable_base()->set_text("vlm page");
+    (*page->mutable_document()->mutable_pages())[1].set_page_no(1);
+    auto* warning = page->add_warnings();
+    warning->set_code(ai::pipestream::vlm::v1::PAGE_WARNING_CODE_TABLE_GRID_OMITTED);
+    warning->set_message("grid above the cell budget");
+    stream->Write(event);
+    ai::pipestream::vlm::v1::ConvertPagesResponse done;
+    done.mutable_complete()->set_pages_started(1);
+    done.mutable_complete()->set_pages_ok(2);
+    stream->Write(done);
+    return grpc::Status::OK;
+  }
+};
+
+// What the VLM leg lost reaches the caller typed: the peer's page warning
+// and the leg's own trailer check arrive on Document.warnings with their
+// code, their page and the collector's name, not as words alone.
+void verify_vlm_pipeline_losses_reach_the_caller_typed() {
+  LossyVlmConvertService vlm;
+  grpc::ServerBuilder vlm_builder;
+  int vlm_port = 0;
+  vlm_builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &vlm_port);
+  vlm_builder.RegisterService(&vlm);
+  auto vlm_server = vlm_builder.BuildAndStart();
+  require(vlm_server && vlm_port != 0, "fake VLM convert peer failed to start");
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<FakeSource>();
+                                   });
+  grparse::CollectorTargets targets;
+  targets.vlm.target = "127.0.0.1:" + std::to_string(vlm_port);
+  grparse::DocumentParserService parser_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&parser_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "VLM pipeline test server failed to start");
+  auto client = pipestream::parse::v1::ParseService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  pipestream::parse::v1::ConvertSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("page.png");
+  // A 1x1 PNG: the VLM leg renders the image itself.
+  source->set_base64_string(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+  request.mutable_request()->mutable_options()->set_pipeline(
+      pipestream::parse::v1::PROCESSING_PIPELINE_VLM);
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  vlm_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  vlm_server->Wait();
+  require(status.ok(), "VLM pipeline conversion failed: " + status.error_message());
+
+  const docv1::CollectorWarning* grid = nullptr;
+  const docv1::CollectorWarning* counts = nullptr;
+  for (const auto& warning : response.response().document().doc().warnings()) {
+    if (warning.code() == docv1::WARNING_CODE_TABLE_GRID_OMITTED) grid = &warning;
+    if (warning.code() == docv1::WARNING_CODE_COLLECTOR_COUNT_MISMATCH) counts = &warning;
+  }
+  require(grid != nullptr && grid->source().collector() == "vlm-convert" &&
+              grid->has_page_no() && grid->page_no() == 1 && !grid->message().empty(),
+          "the peer's page warning arrives with its code and page");
+  require(counts != nullptr && counts->source().collector() == "vlm-convert" &&
+              !counts->has_page_no() && !counts->message().empty(),
+          "a trailer that miscounts the stream arrives as a typed count mismatch");
+}
+
+// The offset table is derived from the final Document, so a VLM-pipeline
+// conversion has one like every other path: ConvertSource returns its rows,
+// and the chunker, which reads the same table, gives each chunk its span.
+void verify_vlm_pipeline_response_carries_text_offsets() {
+  OneTextVlmConvertService vlm;
+  grpc::ServerBuilder vlm_builder;
+  int vlm_port = 0;
+  vlm_builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &vlm_port);
+  vlm_builder.RegisterService(&vlm);
+  auto vlm_server = vlm_builder.BuildAndStart();
+  require(vlm_server && vlm_port != 0, "fake VLM convert peer failed to start");
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<FakeSource>();
+                                   });
+  grparse::CollectorTargets targets;
+  targets.vlm.target = "127.0.0.1:" + std::to_string(vlm_port);
+  grparse::DocumentParserService parser_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&parser_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "VLM pipeline test server failed to start");
+  auto client = pipestream::parse::v1::ParseService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  pipestream::parse::v1::ConvertSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("page.png");
+  // A 1x1 PNG: the VLM leg renders the image itself.
+  source->set_base64_string(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+  auto* options = request.mutable_request()->mutable_options();
+  options->set_pipeline(pipestream::parse::v1::PROCESSING_PIPELINE_VLM);
+  options->add_to_formats(pipestream::parse::v1::OUTPUT_FORMAT_CHUNKS);
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  vlm_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  vlm_server->Wait();
+  require(status.ok(), "VLM pipeline conversion failed: " + status.error_message());
+  const auto& converted = response.response();
+  require_equal(converted.text_offsets_size(), 1,
+                "a VLM-pipeline response carries one offset row per text item");
+  const auto& row = converted.text_offsets(0);
+  require(row.self_ref() == "#/texts/0" && row.utf_start() == 0 &&
+              row.utf_end() == std::string_view("vlm page").size(),
+          "the row spans the VLM page's text: " + row.ShortDebugString());
+  require_equal(converted.chunks_size(), 1, "the VLM document chunks into its one text");
+  const auto& chunk = converted.chunks(0);
+  require(chunk.has_start_offset() && chunk.has_end_offset() && chunk.start_offset() == 0 &&
+              chunk.end_offset() == static_cast<std::int64_t>(row.utf_end()),
+          "the VLM document's chunk carries its span in the offset stream: " +
+              chunk.ShortDebugString());
 }
 
 // These RPC tests exercise orchestration, not model quality. Native model
@@ -4128,7 +8580,7 @@ void verify_chunk_embeddings_rpc() {
   require(engine->cancelled_seen.load(), "embedding engine did not observe RPC cancellation");
 }
 
-void verify_disabled_embeddings_and_unimplemented_chunk_rpcs(TestServer* server) {
+void verify_disabled_embeddings_on_every_chunk_rpc(TestServer* server) {
   namespace parsev1 = pipestream::parse::v1;
   auto client = server->unary_stub();
   const int parses = server->recognizer_calls();
@@ -4152,36 +8604,591 @@ void verify_disabled_embeddings_and_unimplemented_chunk_rpcs(TestServer* server)
   require(client->GetServiceInfo(&info_context, {}, &info).ok() && !info.has_embeddings(),
           "disabled service info must retain its old wire output");
 
+  // The async and watch variants refuse the same request at submission,
+  // before a task is registered.
   parsev1::ChunkHierarchicalSourceAsyncRequest async_request;
   *async_request.mutable_request() = request.request();
   parsev1::ChunkHierarchicalSourceAsyncResponse async_response;
   grpc::ClientContext async_context;
   require(client->ChunkHierarchicalSourceAsync(&async_context, async_request, &async_response).error_code() ==
-              grpc::StatusCode::UNIMPLEMENTED, "async hierarchical remains unimplemented");
+              grpc::StatusCode::FAILED_PRECONDITION, "async hierarchical refuses disabled embeddings");
   parsev1::ChunkHybridSourceAsyncRequest async_hybrid;
   *async_hybrid.mutable_request() = hybrid.request();
   parsev1::ChunkHybridSourceAsyncResponse async_hybrid_response;
   grpc::ClientContext async_hybrid_context;
   require(client->ChunkHybridSourceAsync(&async_hybrid_context, async_hybrid, &async_hybrid_response).error_code() ==
-              grpc::StatusCode::UNIMPLEMENTED, "async hybrid remains unimplemented");
+              grpc::StatusCode::FAILED_PRECONDITION, "async hybrid refuses disabled embeddings");
   parsev1::WatchChunkHierarchicalSourceRequest watch_request;
   *watch_request.mutable_request() = request.request();
   grpc::ClientContext watch_context;
   auto watch = client->WatchChunkHierarchicalSource(&watch_context, watch_request);
   parsev1::WatchChunkHierarchicalSourceResponse watch_response;
-  require(!watch->Read(&watch_response) && watch->Finish().error_code() == grpc::StatusCode::UNIMPLEMENTED,
-          "watch hierarchical remains unimplemented");
+  require(!watch->Read(&watch_response) && watch->Finish().error_code() == grpc::StatusCode::FAILED_PRECONDITION,
+          "watch hierarchical refuses disabled embeddings");
   parsev1::WatchChunkHybridSourceRequest watch_hybrid;
   *watch_hybrid.mutable_request() = hybrid.request();
   grpc::ClientContext watch_hybrid_context;
   auto hybrid_watch = client->WatchChunkHybridSource(&watch_hybrid_context, watch_hybrid);
   parsev1::WatchChunkHybridSourceResponse watch_hybrid_response;
   require(!hybrid_watch->Read(&watch_hybrid_response) &&
-              hybrid_watch->Finish().error_code() == grpc::StatusCode::UNIMPLEMENTED,
-          "watch hybrid remains unimplemented");
+              hybrid_watch->Finish().error_code() == grpc::StatusCode::FAILED_PRECONDITION,
+          "watch hybrid refuses disabled embeddings");
+  require(server->recognizer_calls() == parses, "no refused task parsed anything");
+}
+
+// ---------------------------------------------------------------------------
+// A model pass the deployment runs without (#410). Two pages that each hold
+// a paragraph, a table and a picture, so a warning raised per page would
+// arrive twice. Pixel (0, 0) of each raster is its page number.
+
+constexpr int kPassPages = 2;
+
+class PassSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return kPassPages; }
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(kSyntheticHeight, kSyntheticWidth, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+};
+
+class PassRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    const std::string page = std::to_string(image.at<unsigned char>(0, 0));
+    const auto line = [](std::string text, int left, int top, int right, int bottom) {
+      return grparse::OcrLine{
+          std::move(text), {{left, top}, {right, top}, {right, bottom}, {left, bottom}}, 0.9F};
+    };
+    return {kSyntheticWidth, kSyntheticHeight,
+            {line("Findings on page " + page, 40, 100, 400, 120),
+             line("Metric " + page, 40, 300, 240, 320), line("Value " + page, 320, 300, 520, 320),
+             line("Total " + page, 40, 360, 240, 380), line("Sum " + page, 320, 360, 520, 380)}};
+  }
+};
+
+class PassDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    std::vector<grparse::LayoutRegion> regions = {{"text", 0.9F, 36, 96, 564, 124}};
+    if (floats.load()) {
+      regions.push_back({"table", 0.9F, 36, 296, 564, 384});
+      regions.push_back({"picture", 0.9F, 36, 500, 300, 700});
+    }
+    return regions;
+  }
+  // False leaves the pages with their paragraph alone: nothing for the
+  // table or the figure pass to have worked on.
+  std::atomic<bool> floats{true};
+};
+
+class PassStructurer final : public grparse::TableStructurer {
+ public:
+  grparse::TableStructure recognize(const cv::Mat&) override {
+    grparse::TableStructure structure;
+    structure.rows = 1;
+    structure.cols = 1;
+    structure.cells = {grparse::StructuredCell{0, 0, 1, 1, false, 0, 0, 2, 2}};
+    return structure;
+  }
+};
+
+class PassClassifier final : public grparse::FigureClassifierBase {
+ public:
+  std::vector<grparse::FigureClass> classify(const cv::Mat&) override {
+    return {{"bar_chart", 0.9F}, {"other", 0.1F}};
+  }
+};
+
+// TestServer's shape with only the model passes the caller names installed,
+// which is how GRPARSE_LAYOUT, GRPARSE_TABLE_STRUCTURE and
+// GRPARSE_FIGURE_CLASSES=off leave a deployment's scheduler.
+class PassServer final {
+ public:
+  PassServer(bool layout, bool table_structure, bool figure_classes)
+      : scheduler_(recognizer_, {2, 3, 2, 3, 2, 2, 2},
+                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                     return std::make_shared<PassSource>();
+                   },
+                   layout ? &detector_ : nullptr, table_structure ? &structurer_ : nullptr,
+                   figure_classes ? &classifier_ : nullptr),
+        parser_service_(scheduler_,
+                        std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{})),
+        streaming_service_(scheduler_,
+                           std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{})) {
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port_);
+    builder.RegisterService(&parser_service_);
+    builder.RegisterService(&streaming_service_);
+    server_ = builder.BuildAndStart();
+    if (!server_ || port_ == 0) throw std::runtime_error("pass server failed to start");
+  }
+
+  ~PassServer() {
+    server_->Shutdown(std::chrono::system_clock::now() + 2s);
+    server_->Wait();
+  }
+
+  std::unique_ptr<pipestream::parse::v1::ParseStreamingService::Stub> stub() const {
+    return pipestream::parse::v1::ParseStreamingService::NewStub(
+        grpc::CreateChannel("127.0.0.1:" + std::to_string(port_), grpc::InsecureChannelCredentials()));
+  }
+
+  std::unique_ptr<pipestream::parse::v1::ParseService::Stub> unary_stub() const {
+    return pipestream::parse::v1::ParseService::NewStub(
+        grpc::CreateChannel("127.0.0.1:" + std::to_string(port_), grpc::InsecureChannelCredentials()));
+  }
+
+  void set_floats(bool floats) { detector_.floats.store(floats); }
+
+ private:
+  PassRecognizer recognizer_;
+  PassDetector detector_;
+  PassStructurer structurer_;
+  PassClassifier classifier_;
+  grparse::PageScheduler scheduler_;
+  grparse::DocumentParserService parser_service_;
+  grparse::DocumentStreamingService streaming_service_;
+  std::unique_ptr<grpc::Server> server_;
+  int port_ = 0;
+};
+
+// The pass-disabled codes among `warnings`, in the order they arrived, after
+// checking each is a whole-document warning from the CV path with words for
+// a person beside the code.
+template <typename Warnings>
+std::vector<docv1::WarningCode> disabled_pass_codes(const Warnings& warnings,
+                                                    const std::string& label) {
+  std::vector<docv1::WarningCode> codes;
+  for (const docv1::CollectorWarning& warning : warnings) {
+    if (warning.code() != docv1::WARNING_CODE_LAYOUT_PASS_DISABLED &&
+        warning.code() != docv1::WARNING_CODE_TABLE_STRUCTURE_PASS_DISABLED &&
+        warning.code() != docv1::WARNING_CODE_FIGURE_CLASSIFICATION_PASS_DISABLED) {
+      continue;
+    }
+    require(warning.source().collector() == "grparse-cv",
+            label + ": the CV path is the source; got " + warning.source().collector());
+    require(!warning.has_page_no() && !warning.has_item_ref(),
+            label + ": the warning is about the document, not one page or item: " +
+                warning.ShortDebugString());
+    require(warning.message().contains("this deployment runs without"),
+            label + ": the message says the deployment has no such model: " + warning.message());
+    codes.push_back(warning.code());
+  }
+  return codes;
+}
+
+std::string code_names(const std::vector<docv1::WarningCode>& codes) {
+  std::string names = "[";
+  for (const docv1::WarningCode code : codes) {
+    names += (names.size() > 1 ? ", " : "") + docv1::WarningCode_Name(code);
+  }
+  return names + "]";
+}
+
+// The unary ConvertSource and the page stream of one document must raise
+// exactly `expected`, each once.
+void require_disabled_pass_codes(const PassServer& server,
+                                 const pipestream::parse::v1::ConvertSourceRequest& request,
+                                 const std::vector<docv1::WarningCode>& expected,
+                                 const std::string& label) {
+  auto unary = server.unary_stub();
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = unary->ConvertSource(&context, request, &response);
+  require(status.ok(), label + ": unary conversion failed: " + status.error_message());
+  const docv1::Document& document = response.response().document().doc();
+  require(document.pages_size() == kPassPages, label + ": both pages were read");
+  const auto unary_codes = disabled_pass_codes(document.warnings(), label + " unary");
+  require(unary_codes == expected, label + ": Document.warnings carries " + code_names(expected) +
+                                       ", each once; got " + code_names(unary_codes));
+}
+
+void require_streamed_disabled_pass_codes(const PassServer& server,
+                                          const std::vector<docv1::WarningCode>& expected,
+                                          const std::string& label) {
+  auto client = server.stub();
+  const StreamRun run = run_chunks(client.get(), {chunk(true)});
+  require(run.status.ok(), label + ": stream failed: " + run.status.error_message());
+  require(!run.events.empty() && run.events.back().has_complete(),
+          label + ": the stream closes with the complete event");
+  const auto& complete = run.events.back().complete();
+  const auto codes = disabled_pass_codes(complete.typed_warnings(), label + " stream");
+  require(codes == expected, label + ": the complete event carries " + code_names(expected) +
+                                 ", each once; got " + code_names(codes));
+  require(complete.typed_warnings_size() == complete.warnings_size(),
+          label + ": every typed warning keeps its text twin");
+}
+
+// A pass that is off by deployment is said on every document it would have
+// worked on, once per document and typed, on the unary and the streamed
+// surface alike. Without layout nothing is told apart, which is one
+// warning, not three: there are no tables or pictures for the other two
+// passes to miss. With layout on, a document is told about the table or
+// figure pass only when it holds a table or a picture and the request did
+// not switch that pass off itself.
+void verify_a_disabled_model_pass_is_warned_once_per_document() {
+  const docv1::WarningCode layout = docv1::WARNING_CODE_LAYOUT_PASS_DISABLED;
+  const docv1::WarningCode tables = docv1::WARNING_CODE_TABLE_STRUCTURE_PASS_DISABLED;
+  const docv1::WarningCode figures = docv1::WARNING_CODE_FIGURE_CLASSIFICATION_PASS_DISABLED;
+  {
+    PassServer server(/*layout=*/false, /*table_structure=*/false, /*figure_classes=*/false);
+    require_disabled_pass_codes(server, unary_request(), {layout}, "no layout");
+    require_streamed_disabled_pass_codes(server, {layout}, "no layout");
+  }
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/false, /*figure_classes=*/false);
+    require_disabled_pass_codes(server, unary_request(), {tables, figures}, "layout only");
+    require_streamed_disabled_pass_codes(server, {tables, figures}, "layout only");
+
+    // The request's own false is the caller's choice, not the deployment's.
+    auto declined = unary_request();
+    declined.mutable_request()->mutable_options()->set_do_table_structure(false);
+    require_disabled_pass_codes(server, declined, {figures}, "tables declined");
+    declined.mutable_request()->mutable_options()->set_do_picture_classification(false);
+    require_disabled_pass_codes(server, declined, {}, "both declined");
+
+    // No table and no picture: neither pass had anything to work on.
+    server.set_floats(false);
+    require_disabled_pass_codes(server, unary_request(), {}, "paragraphs only");
+    require_streamed_disabled_pass_codes(server, {}, "paragraphs only");
+  }
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/true, /*figure_classes=*/false);
+    require_disabled_pass_codes(server, unary_request(), {figures}, "no figure classifier");
+  }
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/true, /*figure_classes=*/true);
+    auto asked = unary_request();
+    asked.mutable_request()->mutable_options()->set_do_table_structure(true);
+    asked.mutable_request()->mutable_options()->set_do_picture_classification(true);
+    require_disabled_pass_codes(server, asked, {}, "every pass on");
+    require_streamed_disabled_pass_codes(server, {}, "every pass on");
+  }
+}
+
+// A request that asks by name for a pass the deployment runs without is
+// turned down, typed, instead of answered OK without it: do_table_structure
+// and do_picture_classification set to true used to get the same document
+// as a request that set neither.
+void verify_an_explicit_request_for_a_disabled_pass_is_rejected() {
+  namespace parsev1 = pipestream::parse::v1;
+  const auto rejected = [](const PassServer& server, const parsev1::ConvertSourceRequest& request,
+                           const std::string& option, const std::string& label) {
+    auto client = server.unary_stub();
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 20s);
+    parsev1::ConvertSourceResponse response;
+    const grpc::Status status = client->ConvertSource(&context, request, &response);
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+            label + ": " + option + ": true must be rejected when the pass is off; got " +
+                (status.ok() ? std::string("OK") : status.error_message()));
+    require(status.error_message().contains(option),
+            label + ": the message names the option: " + status.error_message());
+    google::rpc::Status rich;
+    parsev1::OptionRejection rejection;
+    require(rich.ParseFromString(status.error_details()) && rich.details_size() == 1 &&
+                rich.details(0).UnpackTo(&rejection),
+            label + ": the refusal carries an OptionRejection");
+    require(rejection.option_path() == option &&
+                rejection.reason() == parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED &&
+                rejection.rejected_value_raw() == "true",
+            label + ": the OptionRejection names the option and its value; got " +
+                rejection.ShortDebugString());
+  };
+  const auto asking = [](bool tables, bool figures) {
+    auto request = unary_request();
+    if (tables) request.mutable_request()->mutable_options()->set_do_table_structure(true);
+    if (figures) request.mutable_request()->mutable_options()->set_do_picture_classification(true);
+    return request;
+  };
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/false, /*figure_classes=*/false);
+    rejected(server, asking(true, false), "do_table_structure", "layout only");
+    rejected(server, asking(false, true), "do_picture_classification", "layout only");
+  }
+  {
+    // Without layout there are no regions for either pass to run on.
+    PassServer server(/*layout=*/false, /*table_structure=*/false, /*figure_classes=*/false);
+    rejected(server, asking(true, false), "do_table_structure", "no layout");
+    rejected(server, asking(false, true), "do_picture_classification", "no layout");
+  }
+  {
+    PassServer server(/*layout=*/true, /*table_structure=*/true, /*figure_classes=*/false);
+    rejected(server, asking(true, true), "do_picture_classification", "no figure classifier");
+  }
 }
 
 }  // namespace
+
+// The digests the reactor feeds chunk by chunk equal the whole-upload
+// functions they replace, however the upload is cut: no chunk, one, two,
+// and a thousand of mixed sizes crossing the SHA-256 block boundary every
+// which way.
+void verify_incremental_digests_match_the_whole_upload() {
+  std::string upload;
+  for (int index = 0; index < 300'000; ++index) {
+    upload.push_back(static_cast<char>((index * 131 + index / 7) & 0xff));
+  }
+  const auto check = [](const std::vector<std::string_view>& pieces, const std::string& label) {
+    std::string whole;
+    grparse::ContentHash fnv;
+    grparse::targets::Sha256 sha;
+    for (const auto piece : pieces) {
+      whole.append(piece);
+      fnv.update(piece);
+      sha.update(piece);
+    }
+    require(fnv.value() == grparse::content_hash(whole),
+            label + ": the incremental FNV-1a equals content_hash");
+    require(sha.hex_digest() == grparse::targets::sha256_hex(whole),
+            label + ": the incremental SHA-256 equals sha256_hex");
+  };
+  const std::string_view view(upload);
+  check({}, "no chunk");
+  check({view.substr(0, 1)}, "one one-byte chunk");
+  check({view}, "one chunk");
+  check({view.substr(0, 63), view.substr(63, 1000)}, "two chunks");
+  std::vector<std::string_view> mixed;
+  size_t offset = 0;
+  for (size_t index = 0; index < 1000; ++index) {
+    // 0, 1, 63, 64, 65 and longer pieces, so pieces end inside, on, and
+    // past a block, and an empty piece lands mid-stream.
+    static constexpr std::array<size_t, 8> kSizes{0, 1, 63, 64, 65, 127, 200, 500};
+    const size_t size = std::min(kSizes[index % kSizes.size()] + index % 3, view.size() - offset);
+    mixed.push_back(view.substr(offset, size));
+    offset += size;
+  }
+  require(offset > 64 * 1000, "the thousand chunks cover many blocks");
+  check(mixed, "a thousand mixed chunks");
+  require(grparse::targets::Sha256().hex_digest() == grparse::targets::sha256_hex(""),
+          "an unfed context digests the empty string");
+}
+
+// Reads any raster, the fake backend's blank white pages included.
+class ConstantRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat&) override {
+    return {100, 200, {{"recognized", {{1, 2}, {20, 2}, {20, 12}, {1, 12}}, 0.9F}}};
+  }
+};
+
+// A PDF streamed in chunks is hashed as it lands: the source factory gets
+// the upload's SHA-256 (so no source reads the bytes again), the backend
+// sees the one upload addressed by it, and the origin's binary_hash is the
+// whole upload's FNV-1a. The unary CV leg hands its source the digest the
+// same way, computed once per request.
+void verify_stream_hands_the_chunk_digest_to_the_source() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  auto& backend = pdf_backend.backend();
+  const std::string streamed = "%PDF-1.7\n" + std::string(5000, 's') + "\n%%EOF streamed";
+  const std::string unary = "%PDF-1.7\n" + std::string(3000, 'u') + "\n%%EOF unary";
+  backend.add_document(streamed, {grparse_test::text_page({"Streamed"})});
+  backend.add_document(unary, {grparse_test::text_page({"Unary"})});
+  ConstantRecognizer recognizer;
+  std::mutex seen_mutex;
+  std::vector<std::string> seen;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [&seen_mutex, &seen](std::shared_ptr<const std::string> bytes, bool pdf, double render_dpi,
+                           const std::string& precomputed_sha256) {
+        {
+          std::lock_guard<std::mutex> lock(seen_mutex);
+          seen.push_back(precomputed_sha256);
+        }
+        return grparse::open_in_memory_document(std::move(bytes), pdf, render_dpi,
+                                                grparse::SourceOpening::kOnFirstUse,
+                                                precomputed_sha256);
+      });
+  const auto endpoints = std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{});
+  grparse::DocumentParserService parser_service(scheduler, endpoints);
+  grparse::DocumentStreamingService streaming_service(scheduler, endpoints);
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&parser_service);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "digest test server failed to start");
+  const auto channel =
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials());
+
+  auto stream_client = pipestream::parse::v1::ParseStreamingService::NewStub(channel);
+  std::vector<pipestream::parse::v1::DocumentChunk> chunks;
+  for (size_t offset = 0; offset < streamed.size(); offset += 1500) {
+    pipestream::parse::v1::DocumentChunk part;
+    part.set_document_id("digest-stream");
+    part.set_filename("digest.pdf");
+    part.set_data(streamed.substr(offset, 1500));
+    part.set_complete(offset + 1500 >= streamed.size());
+    chunks.push_back(std::move(part));
+  }
+  require(chunks.size() == 4, "the PDF streams in four chunks");
+  const StreamRun run = run_chunks(stream_client.get(), chunks);
+  require(run.status.ok(), "digest stream failed: " + run.status.error_message());
+  require(!run.events.empty() && run.events.back().has_complete() &&
+              run.events.back().complete().origin().binary_hash() ==
+                  grparse::content_hash(streamed),
+          "the origin's binary_hash is the whole upload's FNV-1a");
+  {
+    std::lock_guard<std::mutex> lock(seen_mutex);
+    require(seen.size() == 1 && seen.front() == grparse::targets::sha256_hex(streamed),
+            "the source factory gets the streamed upload's SHA-256, once");
+  }
+  require(backend.probes_with_bytes() == 1 &&
+              backend.probe_upload_hashes().front() == grparse::targets::sha256_hex(streamed),
+          "the backend sees exactly one upload of the streamed PDF, addressed by its digest");
+
+  auto unary_client = pipestream::parse::v1::ParseService::NewStub(channel);
+  pipestream::parse::v1::ConvertSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("digest.pdf");
+  source->set_base64_string(grparse::encode_base64(unary.data(), unary.size()));
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = unary_client->ConvertSource(&context, request, &response);
+  require(status.ok(), "digest unary parse failed: " + status.error_message());
+  {
+    std::lock_guard<std::mutex> lock(seen_mutex);
+    require(seen.size() == 2 && seen.back() == grparse::targets::sha256_hex(unary),
+            "the unary CV leg hands its source the request's SHA-256");
+  }
+  require(backend.probes_with_bytes() == 2 &&
+              backend.probe_upload_hashes().back() == grparse::targets::sha256_hex(unary),
+          "the backend sees exactly one upload of the unary PDF");
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+}
+
+// DocumentChunk.total_bytes: the declared size is checked against the size
+// limit and the in-flight budget before any data is accepted, charged once
+// up front, and binding: an upload that runs past it, or completes short of
+// it, fails INVALID_ARGUMENT naming the field.
+void verify_stream_total_bytes_hint() {
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<FakeSource>();
+      });
+  constexpr uint64_t kBudget = 4096;
+  const auto inflight = std::make_shared<grparse::InflightBytes>(kBudget);
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}),
+      grparse::RepairOptions{}, inflight);
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "total_bytes test server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+  const auto declared = [](uint64_t total, std::string data, bool complete) {
+    auto value = chunk(complete);
+    value.set_total_bytes(total);
+    value.set_data(std::move(data));
+    return value;
+  };
+  const auto wait_for_in_use = [&inflight](uint64_t expected) {
+    for (int attempt = 0; attempt < 500 && inflight->in_use() != expected; ++attempt) {
+      std::this_thread::sleep_for(10ms);
+    }
+    return inflight->in_use() == expected;
+  };
+  // A refusal that comes before the data: the client sends the declaring
+  // chunk and nothing else, and the server ends the call on it alone.
+  const auto refused_on_first_chunk = [&client](const pipestream::parse::v1::DocumentChunk& first) {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    stream->Write(first);
+    pipestream::parse::v1::DocumentStreamEvent ignored;
+    while (stream->Read(&ignored)) {
+    }
+    return stream->Finish();
+  };
+
+  {
+    const grpc::Status status =
+        refused_on_first_chunk(declared(501ULL * 1024U * 1024U, "", false));
+    require(status.error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED &&
+                status.error_message().contains("500 MiB") &&
+                status.error_message().contains("total_bytes"),
+            "a declared size over the streaming limit is refused before any data: " +
+                status.error_message());
+  }
+  {
+    const grpc::Status status = refused_on_first_chunk(declared(kBudget + 1, "abc", false));
+    require(status.error_code() == grpc::StatusCode::RESOURCE_EXHAUSTED &&
+                status.error_message().contains("GRPARSE_MAX_INFLIGHT_BYTES") &&
+                status.error_message().contains("total_bytes"),
+            "a declared size over the in-flight budget is refused before its data is accepted: " +
+                status.error_message());
+    require(wait_for_in_use(0), "a refused declaration charges nothing");
+  }
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    stream->Write(declared(8, std::string(16, 'x'), true));
+    stream->WritesDone();
+    pipestream::parse::v1::DocumentStreamEvent ignored;
+    while (stream->Read(&ignored)) {
+    }
+    const grpc::Status status = stream->Finish();
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                status.error_message().contains("total_bytes"),
+            "an upload past its declared total_bytes fails by name: " + status.error_message());
+  }
+  {
+    const StreamRun run =
+        run_chunks(client.get(), {declared(64, std::string(16, 'x'), false),
+                                  declared(64, std::string(16, 'y'), true)});
+    require(run.status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                run.status.error_message().contains("total_bytes"),
+            "an upload that completes short of total_bytes fails by name: " +
+                run.status.error_message());
+  }
+  {
+    auto later = chunk(true);
+    later.set_total_bytes(16);
+    const StreamRun run = run_chunks(client.get(), {declared(32, "first-half-bytes", false), later});
+    require(run.status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                run.status.error_message().contains("total_bytes"),
+            "a total_bytes that changes between chunks fails by name: " + run.status.error_message());
+  }
+  {
+    // The whole declared size is charged on the first chunk, before the
+    // rest of the data arrives, and returned when the parse is done.
+    const std::string payload = "in-memory-source";
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    require(stream->Write(declared(payload.size(), payload.substr(0, 4), false)),
+            "the declaring chunk goes out");
+    require(wait_for_in_use(payload.size()),
+            "the declared size is charged once, up front, got " +
+                std::to_string(inflight->in_use()));
+    auto rest = chunk(true);
+    rest.set_data(payload.substr(4));
+    require(stream->Write(rest), "the rest of the payload goes out");
+    stream->WritesDone();
+    std::vector<pipestream::parse::v1::DocumentStreamEvent> events;
+    pipestream::parse::v1::DocumentStreamEvent event;
+    while (stream->Read(&event)) events.push_back(event);
+    const grpc::Status status = stream->Finish();
+    require(status.ok(), "an upload matching its total_bytes parses: " + status.error_message());
+    require(events.size() == 4 && events.back().has_complete(),
+            "three pages and the complete event");
+    require(events.back().complete().origin().binary_hash() == grparse::content_hash(payload),
+            "the declared upload's origin hash is its bytes' FNV-1a");
+  }
+  require(wait_for_in_use(0), "every declared charge is returned");
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+}
 
 int main() {
   return grparse_test::run_test_main("streaming-service-test", {
@@ -4192,33 +9199,58 @@ int main() {
         verify_ordered_page_stream(&server);
         verify_data_after_complete_is_rejected(&server);
         verify_unary_uses_scheduler_and_shared_assembly(&server);
+        verify_stream_document_inline_sources(&server);
+        verify_stream_document_types_a_partial_conversion(&server);
+        verify_stream_document_refuses_requests(&server);
+        verify_stream_document_cancels_with_the_client();
         verify_unsupported_options_are_rejected(&server);
+        verify_a_calendar_input_is_not_implemented(&server);
         verify_parity_options_and_confidence(&server);
         verify_remote_services_are_opt_in();
         verify_recognition_options_steer_the_cv_leg(&server);
         verify_unary_multi_format_exports(&server);
         verify_unary_zip_target_delivers_an_archive(&server);
+        verify_unary_repository_target_is_refused_or_reported(&server);
         verify_unary_unimplemented_targets_are_refused(&server);
         verify_stream_resolves_recognition_options();
+        verify_stream_carries_source_warnings_typed();
+        verify_a_cut_off_table_structure_decode_reaches_the_caller_typed();
         verify_unary_digital_path_bypasses_ocr();
+        verify_a_failed_sharper_picture_render_reaches_the_caller_typed();
         verify_wide_page_window_streams_completely();
         verify_deadline_cancels_scheduler_work();
         verify_unary_storage_suffix_routes_in_process(&server);
+        verify_render_omissions_reach_the_caller(&server);
+        verify_stream_document_reports_render_omissions(&server);
         verify_stream_storage_content_type_routes_in_process(&server);
         verify_structure_validation_on_the_wire(&server);
         verify_table_cell_limits_on_the_wire(&server);
+        verify_stream_document_sends_the_whole_conversion(&server);
+        verify_ignored_options_are_noticed_on_every_surface(&server);
         verify_get_service_info(&server);
         verify_unary_callback_path_admits_concurrent_conversions();
         verify_unary_cancellation_finishes_without_wedging();
         verify_pdf_fast_path_skips_the_cv_pipeline();
+        verify_unary_parse_says_when_enrichment_crops_are_missing();
+        verify_stream_holds_a_collectors_data_uri_image_as_bytes();
         verify_pdf_searchable_scan_takes_the_cv_path();
         verify_pdf_classification_restricts_recognition();
         verify_pdf_ocr_recommendation_takes_the_cv_path();
         verify_streaming_pdf_ocr_recommendation_takes_the_cv_path();
+        verify_streaming_forced_ocr_starts_before_the_inspector_trailer();
         verify_pdf_mixed_recommendation_stays_on_named_pages();
         verify_pdf_template_form_recommendation_forces_every_page();
         verify_pdf_mixed_recommendation_without_reasons_forces_every_page();
         verify_streaming_pdf_mixed_recommendation_stays_on_named_pages();
+        verify_streamed_cv_route_carries_what_the_unary_route_does();
+        verify_streamed_pdf_fallback_is_a_typed_warning();
+        verify_inspector_failure_after_an_early_cv_start_is_a_typed_warning();
+        verify_stream_carries_what_the_unary_claims_hold();
+        verify_streamed_fast_path_carries_the_form_fields();
+        verify_streamed_fast_path_runs_the_enrichment_leg();
+        verify_streamed_cv_route_runs_the_enrichment_leg();
+        verify_streamed_enrichment_failure_is_stated();
+        verify_stream_names_the_unary_steps_it_does_not_run();
         verify_pdf_collector_failure_degrades_to_the_cv_path();
         verify_queued_then_cancelled_call_never_dials_a_collector();
         verify_remote_legs_get_a_per_call_document_id();
@@ -4230,16 +9262,34 @@ int main() {
         verify_stream_rejects_invalid_collectors(&server);
         verify_document_timeout_bounds_the_cv_leg();
         verify_inflight_byte_budget();
+        verify_incremental_digests_match_the_whole_upload();
+        verify_stream_hands_the_chunk_digest_to_the_source();
+        verify_stream_total_bytes_hint();
         verify_remote_source_is_charged_after_the_fetch();
         verify_remote_fetches_wait_for_a_slot();
+        verify_stream_document_fetches_remote_sources();
+        verify_convert_task_matches_the_unary_conversion(&server);
+        verify_watch_streams_the_task_to_its_end(&server);
+        verify_task_registry_bounds();
+        verify_finished_watch_frees_its_place_before_its_status_is_sent();
         verify_stream_chunks_holds_the_fetched_charge_until_written();
         verify_streaming_pdf_fast_path_emits_the_collector_document();
         verify_streaming_pdf_fast_path_projects_pages();
+        verify_collector_document_moves_into_its_event();
         verify_streaming_pdf_fast_path_streams_page_by_page();
         verify_streaming_pdf_hands_the_rest_to_the_cv_path();
+        verify_streaming_pdf_page_by_page_names_the_page_without_a_preview();
+        verify_streaming_pdf_handed_to_the_cv_path_keeps_the_preview_warning();
         verify_streamed_pages_plus_repair_rebuild_the_document();
+        verify_stream_is_invariant_under_worker_counts();
+        verify_repair_delta_opt_out_keeps_no_fold();
+        verify_structure_validation_reaches_cv_pages();
         verify_streaming_pdf_fast_path_renders_previews();
         verify_streaming_pdf_fast_path_skips_previews_when_off();
+        verify_unary_pdf_fast_path_names_the_page_without_a_preview();
+        verify_unary_pdf_fast_path_says_when_no_preview_could_be_rendered();
+        verify_unary_pdf_fast_path_renders_previews_of_an_encrypted_pdf();
+        verify_streaming_pdf_fast_path_names_the_page_without_a_preview();
         verify_pdf_without_backend_fails_precondition();
         verify_streaming_pdf_classification_restricts_recognition();
         verify_pages_stream_before_the_document_finishes();
@@ -4247,13 +9297,22 @@ int main() {
         verify_stream_charge_follows_the_bytes();
         verify_stream_chunks_returns_its_charge_when_the_reader_cancels();
         verify_streaming_pdf_router_cancels_with_the_client();
+        verify_stream_admission_cap();
+        verify_finished_stream_frees_its_slot_before_its_status_is_sent();
+        verify_refused_leg_is_a_capacity_failure();
+        verify_stream_threads_stay_bounded_under_load();
         verify_hierarchical_chunk_rpc_carries_digest_and_offsets(&server);
         verify_hybrid_chunk_rpc_merges_and_validates(&server);
         verify_stream_chunks_matches_the_unary_chunkers(&server);
+        verify_the_retired_chunk_maps_are_off_the_wire();
         verify_vlm_pipeline_document_carries_the_parse_identity();
+        verify_vlm_pipeline_losses_reach_the_caller_typed();
+        verify_vlm_pipeline_response_carries_text_offsets();
         verify_chunk_rpcs_refuse_targets_and_surface_failures(&server);
         verify_chunk_embeddings_rpc();
-        verify_disabled_embeddings_and_unimplemented_chunk_rpcs(&server);
+        verify_disabled_embeddings_on_every_chunk_rpc(&server);
+        verify_a_disabled_model_pass_is_warned_once_per_document();
+        verify_an_explicit_request_for_a_disabled_pass_is_rejected();
       },
   });
 }

@@ -17,9 +17,12 @@ const syncScript = path.join(demoDir, "sync-peer-protos.sh");
 
 test("every registry entry is complete and its proto sits under its include root", () => {
   for (const [name, known] of Object.entries(peers.KNOWN_UIS)) {
-    for (const key of ["repo", "proto", "include", "service", "method"]) {
+    for (const key of ["repo", "proto", "include", "service"]) {
       assert.ok(known[key], `${name}.${key} is set`);
     }
+    // The info RPC is optional: fastwarc's contract has none and its native
+    // tab probes grpc.health.v1 instead.
+    if (name !== "fastwarc") assert.ok(known.method, `${name}.method is set`);
     assert.ok(known.proto.startsWith(`${known.include}/`), `${name}: ${known.proto} is under ${known.include}`);
   }
 });
@@ -56,6 +59,28 @@ test("vendored document.proto copies are identical to each other", () => {
   }
   assert.ok(copies.length >= 8, "the Document-plane peers carry a copy");
   for (const copy of copies) assert.ok(copy.equals(copies[0]));
+});
+
+test("every collectors/PINS.tsv file for a demo-shell peer matches peer-protos byte-for-byte", () => {
+  const repoRoot = path.resolve(demoDir, "../..");
+  const pinsPath = path.join(repoRoot, "collectors/PINS.tsv");
+  const vendoredRepos = new Set(peers.includeTrees().map((tree) => tree.repo));
+  let checked = 0;
+  for (const line of fs.readFileSync(pinsPath, "utf8").split("\n")) {
+    if (!line || line.startsWith("#")) continue;
+    const [localFile, repo, remotePath] = line.split("\t");
+    if (!vendoredRepos.has(repo)) continue;
+    const localAbs = path.join(repoRoot, localFile);
+    const peerAbs = path.join(peers.PEER_PROTOS_DIR, repo, remotePath);
+    assert.ok(fs.existsSync(localAbs), `pinned local file exists: ${localFile}`);
+    assert.ok(fs.existsSync(peerAbs), `peer-protos mirror exists: ${repo}/${remotePath}`);
+    assert.ok(
+      fs.readFileSync(localAbs).equals(fs.readFileSync(peerAbs)),
+      `${localFile} matches peer-protos/${repo}/${remotePath} byte-for-byte`,
+    );
+    checked++;
+  }
+  assert.ok(checked >= 15, `checked ${checked} PINS.tsv rows against peer-protos/`);
 });
 
 test("peers.js --list prints repo and include per line", () => {

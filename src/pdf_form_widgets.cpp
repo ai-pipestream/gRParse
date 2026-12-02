@@ -11,9 +11,11 @@
 #include <grpcpp/grpcpp.h>
 
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_service.grpc.pb.h"
+#include "collectors/collector_support.h"
 #include "grparse/consensus_page_source.h"
 #include "grparse/document_assembly.h"
 #include "grparse/document_geometry.h"
+#include "grparse/pdf_backend_trailer.h"
 #include "grparse/pdf_page_frame.h"
 #include "grparse/remote_page_source.h"
 #include "targets/sha256.h"
@@ -387,7 +389,7 @@ namespace {
 PdfWidgetFetch fetch_pdf_form_widgets_with_sha256(
     const std::string& bytes, const std::string& target,
     std::chrono::system_clock::time_point deadline, bool handshake,
-    const std::string& sha256) {
+    const std::string& sha256, const CollectorCancelled& cancelled = {}) {
   PdfWidgetFetch fetch;
   try {
     auto stub = pdfv1::PdfBackendService::NewStub(pdf_backend_channel(target));
@@ -395,6 +397,8 @@ PdfWidgetFetch fetch_pdf_form_widgets_with_sha256(
     bool sent_bytes = !handshake;
     for (;;) {
       grpc::ClientContext context;
+      // The inbound call's cancel ends this call with it.
+      CancelWatch watch(context, cancelled);
       context.set_deadline(std::min(deadline, budget));
       pdfv1::ParseRequest request;
       if (handshake) request.mutable_document()->set_sha256(sha256);
@@ -408,7 +412,11 @@ PdfWidgetFetch fetch_pdf_form_widgets_with_sha256(
       std::optional<pdfv1::LoadStatus> load_status;
       std::string load_detail;
       bool skipped = false;
+      // The answer against its own trailer, so a form the engine read part
+      // of, or that lost fields on the way, is not handed on as the form.
+      PdfParseTally tally;
       while (reader->Read(&message)) {
+        tally.absorb(message);
         if (message.has_header()) {
           const auto& caps = message.header().capabilities();
           load_status = caps.load_status();
@@ -463,6 +471,9 @@ PdfWidgetFetch fetch_pdf_form_widgets_with_sha256(
         page.fields = std::move(list);
         fetch.pages.push_back(std::move(page));
       }
+      // The call covers every page, so a total that does not match names no
+      // page; what the engine skipped names the page the engine named.
+      fetch.warnings = tally.warnings(fetch.engine.empty() ? target : fetch.engine, std::nullopt);
       fetch.ok = true;
       return fetch;
     }
@@ -493,40 +504,93 @@ bool pdf_form_widget_backend_configured() {
   }
 }
 
-std::optional<std::string> fold_pdf_form_widgets_from_backend(
+PdfFormWidgetAnswer fetch_pdf_form_widgets_from_backend(
     const std::string& bytes, std::chrono::system_clock::time_point deadline,
-    docv1::Document* document) {
-  std::optional<std::string> configured;
+    const std::string& precomputed_sha256, CollectorCancelled cancelled) {
+  PdfFormWidgetAnswer answer;
   try {
-    configured = remote_pdf_backend_target();
-  } catch (const std::exception& error) {
-    return std::string("AcroForm widgets not read: ") + error.what();
-  }
-  if (!configured.has_value() || document == nullptr) return std::nullopt;
-  const std::vector<std::string> targets = split_backend_targets(*configured);
-  if (targets.empty()) return std::nullopt;
-  const char* handshake_env = std::getenv("GRPARSE_PDF_BACKEND_HANDSHAKE");
-  const bool handshake =
-      handshake_env == nullptr || std::string_view(handshake_env) != "off";
-  const std::string sha256 = handshake ? targets::sha256_hex(bytes) : std::string();
-  std::vector<std::string> failures;
-  for (const std::string& target : targets) {
-    PdfWidgetFetch fetch =
-        fetch_pdf_form_widgets_with_sha256(bytes, target, deadline, handshake, sha256);
-    if (!fetch.ok) {
-      failures.push_back(std::move(fetch.error));
-      continue;
+    std::optional<std::string> configured;
+    try {
+      configured = remote_pdf_backend_target();
+    } catch (const std::exception& error) {
+      answer.warnings.emplace_back(docv1::WARNING_CODE_FORM_FIELDS_UNREADABLE,
+                                   std::string("AcroForm widgets not read: ") + error.what());
+      return answer;
     }
-    // A backend without the family is no answer; the next one may have it.
-    if (fetch.unsupported) continue;
-    fold_pdf_form_widgets(fetch.pages, fetch.engine, document);
-    return std::nullopt;
+    if (!configured.has_value()) return answer;
+    const std::vector<std::string> targets = split_backend_targets(*configured);
+    if (targets.empty()) return answer;
+    const char* handshake_env = std::getenv("GRPARSE_PDF_BACKEND_HANDSHAKE");
+    const bool handshake =
+        handshake_env == nullptr || std::string_view(handshake_env) != "off";
+    const std::string sha256 =
+        handshake ? (precomputed_sha256.empty() ? targets::sha256_hex(bytes) : precomputed_sha256)
+                  : std::string();
+    std::vector<std::string> failures;
+    // The backends that answered and do not read the family, as "target
+    // (engine)".
+    std::vector<std::string> without_family;
+    for (const std::string& target : targets) {
+      if (cancelled && cancelled()) {
+        failures.push_back(target + ": not asked, the request was cancelled");
+        continue;
+      }
+      PdfWidgetFetch fetch = fetch_pdf_form_widgets_with_sha256(bytes, target, deadline,
+                                                                handshake, sha256, cancelled);
+      if (!fetch.ok) {
+        failures.push_back(std::move(fetch.error));
+        continue;
+      }
+      // A backend without the family is no answer; the next one may have it.
+      if (fetch.unsupported) {
+        without_family.push_back(fetch.engine.empty() ? target
+                                                      : target + " (" + fetch.engine + ")");
+        continue;
+      }
+      answer.answered = true;
+      answer.engine = std::move(fetch.engine);
+      answer.pages = std::move(fetch.pages);
+      answer.warnings = std::move(fetch.warnings);
+      return answer;
+    }
+    // Nobody answered for the family, so whether the PDF has a form is not
+    // known, and the caller must not take the document for one without. A
+    // backend that failed might have read it: that is a failed read, whatever
+    // the others lack. Only when every backend answered and none reads the
+    // family is it the deployment that cannot.
+    if (!failures.empty()) {
+      std::string message = "AcroForm widgets not read:";
+      for (const std::string& failure : failures) message += " " + failure + ";";
+      message.pop_back();
+      answer.warnings.emplace_back(docv1::WARNING_CODE_FORM_FIELDS_UNREADABLE,
+                                   std::move(message));
+      return answer;
+    }
+    std::string message =
+        "AcroForm widgets not read: no configured PDF backend reads form fields:";
+    for (const std::string& backend : without_family) message += " " + backend + ",";
+    message.pop_back();
+    answer.warnings.emplace_back(docv1::WARNING_CODE_FORM_FIELDS_UNSUPPORTED,
+                                 std::move(message));
+    return answer;
+  } catch (const std::exception& error) {
+    // Hashing the bytes or building a message ran out of memory: still a
+    // form nobody read, and said as one.
+    PdfFormWidgetAnswer unread;
+    unread.warnings.emplace_back(docv1::WARNING_CODE_FORM_FIELDS_UNREADABLE,
+                                 std::string("AcroForm widgets not read: ") + error.what());
+    return unread;
   }
-  if (failures.empty()) return std::nullopt;
-  std::string warning = "AcroForm widgets not read:";
-  for (const std::string& failure : failures) warning += " " + failure + ";";
-  warning.pop_back();
-  return warning;
+}
+
+std::vector<Warning> fold_pdf_form_widgets_from_backend(
+    const std::string& bytes, std::chrono::system_clock::time_point deadline,
+    docv1::Document* document, const std::string& precomputed_sha256) {
+  if (document == nullptr) return {};
+  PdfFormWidgetAnswer answer =
+      fetch_pdf_form_widgets_from_backend(bytes, deadline, precomputed_sha256);
+  if (answer.answered) fold_pdf_form_widgets(answer.pages, answer.engine, document);
+  return std::move(answer.warnings);
 }
 
 }  // namespace grparse

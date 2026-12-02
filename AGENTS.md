@@ -58,7 +58,7 @@ file under `collectors/` copied byte-identical from the sister repo.
 
 | Repo | Default branch | Language | Port | Vendored in `collectors/` | Routed by default for |
 |---|---|---|---|---|---|
-| `grpc-libreoffice` | `main` | C++ (CMake, LibreOfficeKit) | 50053 | none (contract in `office_service.proto` here; gRParse folds its typed events itself) | office formats |
+| `grpc-libreoffice` | `main` | C++ (CMake, LibreOfficeKit) | 50053 | `office_service.proto` at the repository root, pinned in `collectors/PINS.tsv` like the rest (gRParse folds its typed events itself) | office formats |
 | `grpc-pdf-inspector` | `main` | Rust (Cargo, buf) | 50067 | `pdf_types.proto`, `pdf_service.proto` | PDF routing oracle: classifies, and text PDFs take its fast path |
 | `grpc-email` | `main` | Java (Gradle, buf) | 50054 | `email_service.proto` | `.eml`, `.msg`, `message/rfc822` |
 | `grpc-xml` | `main` | Rust (Cargo, buf) | 50066 | `xml.proto`, `xml_service.proto` | `.xml`, `.nxml`, `.xbrl`, METS/GBS archives |
@@ -66,9 +66,10 @@ file under `collectors/` copied byte-identical from the sister repo.
 | `grpc-markup` | `main` | Rust (Cargo, buf) | 50065 | `markup.proto`, `markup_service.proto` | `.md`, `.html`, `.adoc`, `.tex`, `.vtt`, `.boxnote`, `.json` |
 | `grpc-ebcdic` | `main` | Rust (Cargo, buf) | 50063 | `ebcdic.proto`, `ebcdic_service.proto` | never by format; explicit `ebcdic_layout` only |
 | `grpc-lol-html` | `master` | Rust (Cargo, buf) | 50057 | `lolhtml_types.proto`, `lolhtml_service.proto` | never by format; explicit `lol_html_options` only |
-| `grpc-asr` | `main` | C++ (CMake, buf, whisper.cpp) | 50055 | `asr_service.proto` | audio and video (`GRPARSE_ASR_MODEL` required) |
-| `fastwarc-grpc` | `main` | Rust (Cargo) | 50060 | `warc.proto`, `warc_service.proto` | `.warc*`; see the fastwarc caveat below |
-| `grpc-calamine` | `main` on GitHub (`development` was the working branch; check) | Rust (Cargo, buf) | 50062 | `calamine_types.proto`, `calamine_service.proto` (package `calamine.v1`; vendored from GitHub `main`, which carries the fleet port, the UiInfo block, and the `row_gap` event that `development` lacks) | never routed by itself; a routed workbook plan (never CSV) fans a calamine leg out beside libreoffice when configured, folded client-side through the OpenWorkbook/StreamWorksheetRange/CloseWorkbook handle lifecycle (`src/collectors/calamine_collector.cpp`). Meant to be hosted by an external project, so nothing in that repo may mention gRParse or the shell |
+| `grpc-asr` | `main` | C++ (CMake, buf, whisper.cpp) | 50055 | `asr_service.proto` | audio and video (request-level ASR model or preset, with `GRPARSE_ASR_MODEL` as an optional fallback; unsupported selectors fail explicitly) |
+| `fastwarc-grpc` | `main` | Docker packaging of the crates.io `fastwarc-grpc` crate (pinned 2.0.1) | 50060 | `warc.proto`, `warc_service.proto` (the pinned crate's protos) | `.warc`, `.warc.gz/.zst/.lz4`, `application/warc`; the shell also keeps a native tab on it. See "fastwarc and the crate" below |
+| `grpc-lighton-ocr` | `main` | C++ (CMake, buf, native LightOnOCR-3 engine) | 50074 | `lighton_ocr.proto` | never by format; the VLM pipeline's LightOnOCR model when `GRPARSE_LIGHTON_TARGET` is set, in place of grpc-vlm-convert's preset (`src/collectors/lighton_collector.cpp`; experimental `lighton` compose profile, target exported by hand) |
+| `grpc-calamine` | `main` on GitHub (`development` was the working branch; check) | Rust (Cargo, buf) | 50062 | `calamine_types.proto`, `calamine_service.proto` (package `calamine.v1`; vendored from GitHub `main`, which carries the fleet port, the UiInfo block, and the `row_gap` event that `development` lacks) | never routed by itself; a routed workbook plan (never CSV) fans a calamine leg out beside libreoffice when configured, folded client-side from one bidi `ParseWorkbook` stream, falling back to the OpenWorkbook/StreamWorksheetRange/CloseWorkbook handle lifecycle (with a warning) only when the server answers UNIMPLEMENTED (`src/collectors/calamine_collector.cpp`). Meant to be hosted by an external project, so nothing in that repo may mention gRParse or the shell |
 
 Two collectors are compiled in and have no repo: the CV path
 (`COLLECTOR_GRPARSE_CV`) and the wiki storage XHTML handler
@@ -96,9 +97,9 @@ failure fails the parse.
 ### Adjacent, not family
 
 - `chatnoir-resiliparse` (upstream, branch `develop`) and the
-  `ai-pipestream/chatnoir-resiliparse` fork (branch `develop`, gRPC server on
-  its `fastwarc-grpc` branch, port 50061): the WARC parser `fastwarc-grpc`
-  wraps. Not run by the stack.
+  `ai-pipestream/chatnoir-resiliparse` fork (branch `develop`): home of the
+  `fastwarc` parser and, since upstream PR #58, of the `fastwarc-grpc`
+  server crate the stack's image installs. Not run by the stack directly.
 - `grpc-confluence`: a Confluence connector (Cloud sync, MCP runtime), not a
   parser. Not part of the family yet; no port, no tab, no collector.
 - The `calamine` library fork and `distributed-search`: libraries and
@@ -124,15 +125,19 @@ with identical bytes. Additive only, forever. This has nothing to do with
 contract there or pull their protos in (it briefly lived there and was
 reverted on 2026-09-04).
 
-### The fastwarc caveat
+### fastwarc and the crate
 
-fastwarc is a collector on paper and a shell peer in the stack. The
-`fastwarc.v1` dialect vendored here is not wire-compatible with the published
-`pipestreamai/fastwarc-grpc` image (same proto package, different field
-numbers), so `compose.stack.yaml` deliberately leaves
-`GRPARSE_FASTWARC_TARGET` unset and the shell dials `FASTWARC_TARGET` itself.
-Reconciling the two contracts is the fix; wiring the target without it fails
-every WARC upload.
+The WARC server is the `fastwarc-grpc` crate published to crates.io from
+chatnoir-resiliparse (1.1.0 since 2026-10-26, 2.0.1 since 2026-11-07; the
+wire contract has not changed between them). The `fastwarc-grpc` repo here
+holds no server code: its Dockerfile installs the crate at a pinned version
+(`ARG FASTWARC_GRPC_VERSION`, also set in `compose.stack.yaml`), and its
+`proto/` is that release's contract, checked by `scripts/check-proto-pin.sh`.
+`collectors/warc*.proto` and the shell's `peer-protos/fastwarc-grpc` copy are
+the same bytes, and `tests/warc_stub_wire_test.cpp` pins the field numbers.
+A crate bump moves all of them together: Dockerfile pin, compose pin, the
+three proto copies, and the wire test. The crate has no ARC (pre-WARC
+`.arc`) reader, so `.arc` is not routed to it.
 
 ## Setting up the workspace
 
@@ -154,26 +159,48 @@ contract in its image, see step 3):
   grpc-lol-html/  grpc-asr/  fastwarc-grpc/
   grpc-calamine/  grpc-enrich/  grpc-vlm-convert/
   grpc-pdfium/             the core stack's PDF backend
+  grpc-qparse/             consensus PDF backend (--full)
+  grpc-poppler/            differential PDF backend (--full)
+  parser-protos/           shared PDF backend contract (--full)
   worktrees/               feature worktrees, one per repo-feature
 ```
 
 The directory above is a plain directory, not a git repository. There is no
 top-level build; build and test inside each repo with its own toolchain.
 
+`compose/clone-siblings.sh` bootstraps or updates the entire workspace on any
+machine, either from an existing `gRParse` checkout or directly over `curl`
+on an empty host:
+
 ```bash
-WS=/work/main/grpc-services            # any path; the layout is what matters
-mkdir -p "$WS/worktrees" && cd "$WS"
-for repo in gRParse grpc-libreoffice grpc-pdf-inspector grpc-email grpc-xml \
-            grpc-epub grpc-markup grpc-ebcdic grpc-lol-html grpc-asr fastwarc-grpc \
-            grpc-calamine grpc-enrich grpc-vlm-convert grpc-pdfium; do
-  [ -d "$repo" ] || git clone "https://git.rokkon.com/ai-pipestream/$repo.git"
-  git -C "$repo" remote get-url github >/dev/null 2>&1 || \
-    git -C "$repo" remote add github "https://github.com/ai-pipestream/$repo.git"
-done
+# On a brand-new machine (clones gRParse + all 17 sibling repos into ./grpc-services):
+curl -fsSL https://raw.githubusercontent.com/ai-pipestream/gRParse/main/compose/clone-siblings.sh \
+  | sh -s -- --full --pull --dual-remotes /work/main/grpc-services
+
+# Or from an existing gRParse checkout:
+./compose/clone-siblings.sh --full --pull --dual-remotes
 ```
 
-Without Forgejo access, clone from GitHub and add the Forgejo URL as
-`origin` later; the names matter because the push rule below uses them.
+Flags:
+- *(no flags)*: clones the 14 compose-mounted sibling repos (`compose.stack.yaml`).
+- `--full`: also clones `grpc-qparse`, `grpc-poppler`, and `parser-protos` (all 17 siblings + `gRParse` = 18 repos), plus creates `<workspace>/worktrees/`.
+- `--pull`: fetches `origin` and fast-forwards every already-cloned repo that is clean and on its default branch (`main`, or `master` for `grpc-lol-html`), skipping dirty checkouts or feature branches.
+- `--dual-remotes`: sets `origin` = `https://git.rokkon.com/ai-pipestream/<repo>.git` (Forgejo primary) and `github` = `https://github.com/ai-pipestream/<repo>.git` (GitHub mirror) on every repo. Without Forgejo access, pass `GIT_BASE=https://github.com/ai-pipestream` and omit `--dual-remotes`.
+
+#### Ready-to-paste agent prompt for a new machine
+
+When starting an AI coding agent on a fresh machine that needs the full
+`grpc-services` workspace and `gRParse` stack set up from scratch, give it
+this prompt:
+
+```text
+Bootstrap the ai-pipestream gRParse workspace in /work/main/grpc-services (or my current workspace directory):
+1. Run the standalone bootstrap script from ai-pipestream/gRParse to clone gRParse and all 17 sibling repositories side by side, configure dual remotes (origin = git.rokkon.com/ai-pipestream, github = github.com/ai-pipestream, falling back to GitHub if Forgejo is unreachable), and create the worktrees/ directory:
+   curl -fsSL https://raw.githubusercontent.com/ai-pipestream/gRParse/main/compose/clone-siblings.sh | sh -s -- --full --pull --dual-remotes /work/main/grpc-services
+2. Read /work/main/grpc-services/gRParse/AGENTS.md in full and follow its rules.
+3. Verify that all 18 repositories are on their default branch (main everywhere except grpc-lol-html on master) and that all vendored copies of document.proto and examples/web-demo/peer-protos agree (`./examples/web-demo/sync-peer-protos.sh --check`).
+4. Fetch the gRParse ONNX models (`./scripts/fetch-models.sh`) and pull or build the stack images (`docker compose -f compose.stack.yaml --profile parsers --profile heavy --profile calamine --profile pdf-backends --profile poppler pull`).
+```
 
 ### 2. Check the branch before basing work
 
@@ -221,6 +248,13 @@ The container is the supported build environment (Ubuntu with CUDA, ONNX
 Runtime GPU, gRPC; see README "Development"). Three images exist:
 `Dockerfile` (CUDA, tag `latest`), `Dockerfile.cpu` (multi-arch,
 `latest-cpu`), `Dockerfile.openvino` (Intel GPUs, `latest-openvino`).
+The CUDA image runs every image model on native TensorRT (`src/tensorrt/`,
+README "NVIDIA GPUs (TensorRT)"); ONNX Runtime is the last resort on this
+project, never a fallback behind a native runtime. It has no GPU test in
+CI: `scripts/test/gpu-placement-cuda-test.sh <image> <models-dir>` on krick
+(RTX 4080, `--gpus all`) is its receipt, and a first start without
+`GRPARSE_TENSORRT_CACHE_DIR` builds the engines for several minutes before
+it listens.
 
 ```bash
 GRPARSE_REVISION=$(scripts/revision.sh) docker compose build   # CUDA image + tests, commit labelled
@@ -248,8 +282,9 @@ release runs. Two more gates sit next to it. The anti-drift battery (ctests
 `test_truth_integrity` and `test_fixture_generators` modules under
 `eval/scorecard/tests/`) pins what the passes must keep producing offline:
 the same canonical JSON across runs and input permutations, fixed points for
-repair, the chart and sheet shapes, the mimetype precedence, an exact
-allowlist for colon-keyed custom fields (`cell:?` only), a sha256 manifest
+repair, the chart and sheet shapes, the mimetype precedence, no
+colon-keyed custom field from the office fold (an unplaceable cell is a
+typed `TableData.unplaced_cells` entry, not `cell:?`), a sha256 manifest
 of the fixtures (`eval/scorecard/fixtures/write_manifest.py` updates it on
 purpose), truth files that validate and floors never above their baseline.
 The S3 corpus eval (`eval/s3/run.py`, `eval/s3/README.md`) is the third

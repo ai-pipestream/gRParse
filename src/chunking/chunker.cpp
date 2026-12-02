@@ -20,6 +20,7 @@
 #include "../render/canonical_json_writer.h"
 #include "../render/renderer_base.h"
 #include "../targets/sha256.h"
+#include "heading_content.h"
 #include "sentence_rules.h"
 #include "token_counter.h"
 
@@ -288,8 +289,13 @@ std::string serialize_table_markdown(const docv1::TableData& data,
 // How deep the walk follows nested groups and items. The recursion is one
 // frame per level, so a markup source nested tens of thousands deep would
 // otherwise overflow a worker's stack; a subtree past this depth is left
-// out with one log line per document.
+// out with one log line per document, and counted for the caller.
 constexpr int kMaximumNesting = 256;
+
+// The references the omission report names per kind, the bound the grid
+// budget lists its tables under: the counts cover everything, the lists
+// stay small on a document built to overflow them.
+constexpr std::size_t kMaximumListedRefs = render::GridBudget::kMaximumListedTables;
 
 class Chunker {
  public:
@@ -318,6 +324,23 @@ class Chunker {
     return std::move(chunks_);
   }
 
+  // What the walk left out of the chunks, for the caller (chunker.h): the
+  // tables its grid budget cut, the subtrees past kMaximumNesting, and the
+  // items text/1 has no form for. Leaves `out` untouched when run() chunked
+  // everything it serializes.
+  void report(parsev1::RenderOmissions* out) const {
+    if (out == nullptr) return;
+    render::report_omissions(grid_budget_, document_, out);
+    if (too_deep_ > 0) {
+      out->set_subtrees_too_deep(too_deep_);
+      for (const auto& ref : too_deep_refs_) out->add_too_deep_refs(ref);
+    }
+    if (not_serialized_ > 0) {
+      out->set_items_not_serialized(not_serialized_);
+      for (const auto& ref : not_serialized_refs_) out->add_not_serialized_refs(ref);
+    }
+  }
+
  private:
   const docv1::Document& document_;
   const OffsetTable& offsets_;
@@ -333,8 +356,39 @@ class Chunker {
   // recorded it.
   std::vector<std::pair<int, std::string>> trail_;
   std::vector<WorkChunk> chunks_;
-  // Subtrees the walk left out for nesting past kMaximumNesting.
+  // Subtrees the walk left out for nesting past kMaximumNesting, and the
+  // group or item each hangs from (the first kMaximumListedRefs).
   int too_deep_ = 0;
+  std::vector<std::string> too_deep_refs_;
+  // Key-value and form items the walk reached and could not serialize, and
+  // their references (the first kMaximumListedRefs).
+  int not_serialized_ = 0;
+  std::vector<std::string> not_serialized_refs_;
+
+  // Records that nothing below `ref` chunks: it sits past kMaximumNesting.
+  void leave_out(const std::string& ref) {
+    ++too_deep_;
+    if (too_deep_refs_.size() < kMaximumListedRefs) too_deep_refs_.push_back(ref);
+  }
+
+  // Counts `ref` when it names a key-value or form item of a layer that
+  // chunks. Anything else that reaches the end of the walk is a reference
+  // to no item, which is not content the chunks are missing.
+  void note_not_serialized(const std::string& ref) {
+    const ArenaRef parsed = parse_ref(ref);
+    docv1::ContentLayer layer = docv1::CONTENT_LAYER_UNSPECIFIED;
+    if (parsed.kind == ArenaRef::kKeyValue &&
+        parsed.index < document_.key_value_items_size()) {
+      layer = document_.key_value_items(parsed.index).content_layer();
+    } else if (parsed.kind == ArenaRef::kForm && parsed.index < document_.form_items_size()) {
+      layer = document_.form_items(parsed.index).content_layer();
+    } else {
+      return;
+    }
+    if (excluded(layer)) return;
+    ++not_serialized_;
+    if (not_serialized_refs_.size() < kMaximumListedRefs) not_serialized_refs_.push_back(ref);
+  }
 
   // Captions and footnotes both chunk through the floating item that names
   // them, never on their own.
@@ -345,6 +399,7 @@ class Chunker {
     };
     for (const auto& item : document_.tables()) claim(item);
     for (const auto& item : document_.pictures()) claim(item);
+    for (const auto& item : document_.tracks()) claim(item);
     for (const auto& item : document_.texts()) {
       if (item.item_case() == docv1::BaseTextItem::kCode) claim(item.code());
     }
@@ -384,6 +439,36 @@ class Chunker {
     return nullptr;
   }
 
+  const docv1::TrackItem* track_at(const std::string& ref) const {
+    const ArenaRef parsed = parse_ref(ref);
+    if (parsed.kind == ArenaRef::kTrack && parsed.index < document_.tracks_size()) {
+      return &document_.tracks(parsed.index);
+    }
+    return nullptr;
+  }
+
+  // A form's field region or one of its field items: containers that hold
+  // no text of their own. A region's children are field items, and a field
+  // item's children are the key and value text items (pdf_form_widgets.cpp,
+  // the office form fold).
+  struct FieldContainer {
+    const google::protobuf::RepeatedPtrField<docv1::RefItem>* children;
+    docv1::ContentLayer layer;
+  };
+
+  std::optional<FieldContainer> field_container_at(const std::string& ref) const {
+    const ArenaRef parsed = parse_ref(ref);
+    if (parsed.kind == ArenaRef::kFieldRegion && parsed.index < document_.field_regions_size()) {
+      const auto& region = document_.field_regions(parsed.index);
+      return FieldContainer{&region.children(), region.content_layer()};
+    }
+    if (parsed.kind == ArenaRef::kFieldItem && parsed.index < document_.field_items_size()) {
+      const auto& item = document_.field_items(parsed.index);
+      return FieldContainer{&item.children(), item.content_layer()};
+    }
+    return std::nullopt;
+  }
+
   // Only the body layer chunks. An unspecified layer is the producer default
   // and counts as body; every other layer is one the producer chose
   // deliberately, so its subtree is left out entirely.
@@ -403,6 +488,8 @@ class Chunker {
     }
     if (const auto* table = table_at(ref)) return table->content_layer();
     if (const auto* picture = picture_at(ref)) return picture->content_layer();
+    if (const auto* track = track_at(ref)) return track->content_layer();
+    if (const auto field = field_container_at(ref)) return field->layer;
     return docv1::CONTENT_LAYER_UNSPECIFIED;
   }
 
@@ -420,6 +507,9 @@ class Chunker {
     }
     if (const auto* picture = picture_at(ref)) {
       return ItemView{&picture->prov(), &picture->source(), false};
+    }
+    if (const auto* track = track_at(ref)) {
+      return ItemView{&track->prov(), &track->source(), false};
     }
     return std::nullopt;
   }
@@ -464,7 +554,6 @@ class Chunker {
     return headings;
   }
 
-  // A heading shadows every recorded heading at or below its own level.
   void record_heading(int level, const std::string& text) {
     while (!trail_.empty() && trail_.back().first >= level) trail_.pop_back();
     if (!trimmed(text).empty()) trail_.emplace_back(level, text);
@@ -549,7 +638,7 @@ class Chunker {
 
   void walk(const std::string& ref, int depth) {
     if (depth > kMaximumNesting) {
-      ++too_deep_;
+      leave_out(ref);
       return;
     }
     if (!visited_.insert(ref).second) return;
@@ -557,6 +646,10 @@ class Chunker {
     if (const auto* group = group_at(ref)) {
       if (list_group(*group)) {
         emit_list(ref, *group, depth);
+        return;
+      }
+      if (group->label() == docv1::GROUP_LABEL_INLINE) {
+        emit_inline_group(ref, depth);
         return;
       }
       // Every other group is structure, not content: it emits nothing of its
@@ -582,19 +675,55 @@ class Chunker {
       emit_picture(ref, *picture);
       return;
     }
-    // Key-value and form areas have no text/1 serialization; they contribute
-    // no chunk rather than a guessed one.
+    if (const auto* track = track_at(ref)) {
+      for (const auto& child : track->children()) walk(child.ref(), depth + 1);
+      return;
+    }
+    if (const auto field = field_container_at(ref)) {
+      // A field region and its field items are structure, like a group: the
+      // form's content is the key and value text items under them, and each
+      // of those chunks as the text item it is. Stopping here left every
+      // field name and value of a filled-in form out of the chunks.
+      for (const auto& child : *field->children) walk(child.ref(), depth + 1);
+      return;
+    }
+    // Key-value and form areas hold graph cells, not text items, and have no
+    // text/1 serialization; they contribute no chunk rather than a guessed
+    // one.
+    // They are counted, so that no chunk is not read as no content.
+    note_not_serialized(ref);
+  }
+
+  void emit_inline_group(const std::string& ref, int depth) {
+    std::vector<std::string> item_refs;
+    std::vector<std::string> overflow_refs;
+    collect_inline_group_runs(document_, ref, caption_refs_, &visited_, &item_refs, &overflow_refs);
+    WorkChunk chunk;
+    chunk.headings = trail_texts();
+    for (const auto& item_ref : item_refs) {
+      const auto* text = text_at(item_ref);
+      if (text == nullptr) continue;
+      absorb(&chunk, item_ref);
+      chunk.text.append(inline_run_text(*text));
+    }
+    if (!trimmed(chunk.text).empty()) {
+      mark_exact(&chunk);
+      chunks_.push_back(std::move(chunk));
+    }
+    for (const auto& other_ref : overflow_refs) walk(other_ref, depth + 1);
   }
 
   void emit_text(const std::string& ref, const docv1::BaseTextItem& item) {
     // A caption or footnote chunks through the item that claims it.
     if (caption_refs_.contains(ref)) return;
     if (item.item_case() == docv1::BaseTextItem::kTitle) {
-      record_heading(0, item.title().base().text());
+      record_heading(0, resolve_rich_heading_text(document_, item.title().base(), &visited_));
       return;
     }
     if (item.item_case() == docv1::BaseTextItem::kSectionHeader) {
-      record_heading(item.section_header().level(), item.section_header().base().text());
+      const auto& header = item.section_header();
+      record_heading(header.level(),
+                     resolve_rich_heading_text(document_, header.base(), &visited_));
       return;
     }
     WorkChunk chunk;
@@ -616,12 +745,12 @@ class Chunker {
 
   // A list's entries, depth first: each item's line, then whatever the item
   // holds. Tables and pictures inside the list go to `floating` and chunk on
-  // their own once the list has.
-  void collect_list_entries(const docv1::GroupItem& group, WorkChunk* chunk,
-                            std::vector<std::string>* lines,
+  // their own once the list has. `group_ref` is the group's own reference.
+  void collect_list_entries(const std::string& group_ref, const docv1::GroupItem& group,
+                            WorkChunk* chunk, std::vector<std::string>* lines,
                             std::vector<std::string>* floating, int depth) {
     if (depth > kMaximumNesting) {
-      ++too_deep_;
+      leave_out(group_ref);
       return;
     }
     const bool ordered = group.label() == docv1::GROUP_LABEL_ORDERED_LIST;
@@ -634,7 +763,7 @@ class Chunker {
         chunk->doc_items.push_back(ref);
         // A nested list flattens into the same chunk; its own numbering
         // restarts, matching how it reads on the page.
-        collect_list_entries(*nested, chunk, lines, floating, depth + 1);
+        collect_list_entries(ref, *nested, chunk, lines, floating, depth + 1);
         continue;
       }
       const auto* text = text_at(ref);
@@ -649,18 +778,19 @@ class Chunker {
         lines->push_back((ordered ? std::to_string(position) + ". " : std::string("- ")) +
                          body);
       }
-      collect_item_children(*text, chunk, lines, floating, depth + 1);
+      collect_item_children(ref, *text, chunk, lines, floating, depth + 1);
     }
   }
 
   // What a list item holds rides inside its list, the way docling-core
   // nests a sub-list under its ListItem: a nested group flattens in place
-  // and any other text item takes a line of its own.
-  void collect_item_children(const docv1::BaseTextItem& item, WorkChunk* chunk,
-                             std::vector<std::string>* lines,
+  // and any other text item takes a line of its own. `item_ref` is the
+  // item's own reference.
+  void collect_item_children(const std::string& item_ref, const docv1::BaseTextItem& item,
+                             WorkChunk* chunk, std::vector<std::string>* lines,
                              std::vector<std::string>* floating, int depth) {
     if (depth > kMaximumNesting) {
-      ++too_deep_;
+      leave_out(item_ref);
       return;
     }
     const auto* base =
@@ -672,7 +802,7 @@ class Chunker {
       if (const auto* nested = group_at(ref)) {
         visited_.insert(ref);
         chunk->doc_items.push_back(ref);
-        collect_list_entries(*nested, chunk, lines, floating, depth + 1);
+        collect_list_entries(ref, *nested, chunk, lines, floating, depth + 1);
         continue;
       }
       const auto* text = text_at(ref);
@@ -683,7 +813,7 @@ class Chunker {
       absorb(chunk, ref);
       const std::string body = text_of(*text);
       if (!trimmed(body).empty()) lines->push_back(body);
-      collect_item_children(*text, chunk, lines, floating, depth + 1);
+      collect_item_children(ref, *text, chunk, lines, floating, depth + 1);
     }
   }
 
@@ -693,7 +823,7 @@ class Chunker {
     chunk.doc_items.push_back(ref);
     std::vector<std::string> lines;
     std::vector<std::string> floating;
-    collect_list_entries(group, &chunk, &lines, &floating, depth + 1);
+    collect_list_entries(ref, group, &chunk, &lines, &floating, depth + 1);
     chunk.text = join(lines, "\n");
     if (!trimmed(chunk.text).empty()) chunks_.push_back(std::move(chunk));
     for (const auto& item : floating) walk(item, depth + 1);
@@ -754,18 +884,35 @@ std::optional<std::string> chunk_language(const WorkChunk& work) {
   return *work.languages.begin();
 }
 
-// The typed twin of `metadata`: the same keys with their types, plus the
-// source document's identity (origin hash and mimetype), which the reference
-// chunker carries on every chunk's meta.
+// Where the chunk's text came from, by its items' offset table sources.
+parsev1::ChunkTextSource chunk_text_source(const WorkChunk& work) {
+  if (work.saw_digital && work.saw_ocr) return parsev1::CHUNK_TEXT_SOURCE_MIXED;
+  if (work.saw_digital) return parsev1::CHUNK_TEXT_SOURCE_DIGITAL;
+  if (work.saw_ocr) return parsev1::CHUNK_TEXT_SOURCE_OCR;
+  return parsev1::CHUNK_TEXT_SOURCE_UNSPECIFIED;
+}
+
+// The typed_metadata spelling of a text source; empty for UNSPECIFIED.
+std::string_view text_source_name(parsev1::ChunkTextSource source) {
+  switch (source) {
+    case parsev1::CHUNK_TEXT_SOURCE_DIGITAL: return "digital";
+    case parsev1::CHUNK_TEXT_SOURCE_OCR: return "ocr";
+    case parsev1::CHUNK_TEXT_SOURCE_MIXED: return "mixed";
+    default: return {};
+  }
+}
+
+// The chunk's typed metadata, plus the source document's identity (origin hash and mimetype),
+// which the reference chunker carries on every chunk's meta.
 void stamp_typed_metadata(const WorkChunk& work, const docv1::DocumentOrigin& origin,
                           parsev1::Chunk* chunk) {
   auto& typed = *chunk->mutable_typed_metadata();
   if (work.min_confidence.has_value()) {
     typed["min_confidence"].set_double_value(*work.min_confidence);
   }
-  if (work.saw_digital || work.saw_ocr) {
-    typed["text_source"].set_string_value(
-        work.saw_digital && work.saw_ocr ? "mixed" : (work.saw_digital ? "digital" : "ocr"));
+  if (const std::string_view source = text_source_name(chunk_text_source(work));
+      !source.empty()) {
+    typed["text_source"].set_string_value(std::string(source));
   }
   if (const auto language = chunk_language(work)) typed["language"].set_string_value(*language);
   if (origin.binary_hash() != 0) typed["binary_hash"].set_uint_value(origin.binary_hash());
@@ -808,17 +955,7 @@ parsev1::Chunk to_proto(const WorkChunk& work, int index, std::string_view filen
   for (const auto& caption : work.captions) chunk.add_captions(caption);
   for (const auto& item : work.doc_items) chunk.add_doc_items(item);
   for (const int page : work.pages) chunk.add_page_numbers(page);
-  if (work.min_confidence.has_value()) {
-    (*chunk.mutable_metadata())["min_confidence"] =
-        render::canonical_double(*work.min_confidence);
-  }
-  if (work.saw_digital || work.saw_ocr) {
-    (*chunk.mutable_metadata())["text_source"] =
-        work.saw_digital && work.saw_ocr ? "mixed" : (work.saw_digital ? "digital" : "ocr");
-  }
-  if (const auto language = chunk_language(work)) {
-    (*chunk.mutable_metadata())["language"] = *language;
-  }
+  chunk.set_text_source(chunk_text_source(work));
   if (work.offsets_known && work.offsets_complete) {
     chunk.set_start_offset(static_cast<std::int64_t>(work.start));
     chunk.set_end_offset(static_cast<std::int64_t>(work.end));
@@ -1119,60 +1256,27 @@ ChunkOptions chunk_options_from(const parsev1::HybridChunkerOptions& options) {
   return out;
 }
 
-namespace {
-
-void put_string(google::protobuf::Map<std::string, parsev1::ScalarValue>* out,
-                const std::string& key, const std::string& value) {
-  (*out)[key].set_string_value(value);
-}
-
-void put_bool(google::protobuf::Map<std::string, parsev1::ScalarValue>* out,
-              const std::string& key, bool value) {
-  (*out)[key].set_bool_value(value);
-}
-
-void put_int(google::protobuf::Map<std::string, parsev1::ScalarValue>* out,
-             const std::string& key, std::int64_t value) {
-  (*out)[key].set_int_value(value);
-}
-
-}  // namespace
-
-void fill_chunking_info(
-    const parsev1::HierarchicalChunkerOptions& options,
-    google::protobuf::Map<std::string, parsev1::ScalarValue>* out) {
+void fill_chunker_settings(const parsev1::HierarchicalChunkerOptions& options,
+                           parsev1::ChunkerSettings* out) {
   if (out == nullptr) return;
-  put_string(out, "chunker", "hierarchical");
-  put_bool(out, "use_markdown_tables", options.use_markdown_tables());
-  put_bool(out, "include_raw_text", options.include_raw_text());
-  // Match jobkit model_dump defaults when the optional wire fields are unset.
-  put_bool(out, "use_markdown_images",
-           options.has_use_markdown_images() ? options.use_markdown_images() : false);
-  put_string(out, "image_placeholder",
-             options.has_image_placeholder() ? options.image_placeholder() : "![IMAGE]");
+  parsev1::HierarchicalChunkerOptions* ran_with = out->mutable_hierarchical();
+  *ran_with = options;
+  // The jobkit model_dump defaults for what the request left unset.
+  if (!ran_with->has_use_markdown_images()) ran_with->set_use_markdown_images(false);
+  if (!ran_with->has_image_placeholder()) ran_with->set_image_placeholder("![IMAGE]");
 }
 
-void fill_chunking_info(const parsev1::HybridChunkerOptions& options,
-                        google::protobuf::Map<std::string, parsev1::ScalarValue>* out) {
+void fill_chunker_settings(const parsev1::HybridChunkerOptions& options,
+                           parsev1::ChunkerSettings* out) {
   if (out == nullptr) return;
-  put_string(out, "chunker", "hybrid");
-  put_bool(out, "use_markdown_tables", options.use_markdown_tables());
-  put_bool(out, "include_raw_text", options.include_raw_text());
-  put_bool(out, "use_markdown_images",
-           options.has_use_markdown_images() ? options.use_markdown_images() : false);
-  put_string(out, "image_placeholder",
-             options.has_image_placeholder() ? options.image_placeholder() : "![IMAGE]");
-  if (options.has_max_tokens()) {
-    put_int(out, "max_tokens", options.max_tokens());
-  }
-  // jobkit default tokenizer when unset; gRParse defaults the counter to wordish/1.
-  put_string(out, "tokenizer",
-             options.has_tokenizer() ? options.tokenizer() : "wordish/1");
-  put_bool(out, "merge_peers",
-           options.has_merge_peers() ? options.merge_peers() : true);
-  if (options.has_tokenizer_path()) {
-    put_string(out, "tokenizer_path", options.tokenizer_path());
-  }
+  parsev1::HybridChunkerOptions* ran_with = out->mutable_hybrid();
+  *ran_with = options;
+  if (!ran_with->has_use_markdown_images()) ran_with->set_use_markdown_images(false);
+  if (!ran_with->has_image_placeholder()) ran_with->set_image_placeholder("![IMAGE]");
+  // jobkit's default tokenizer is a model name; gRParse counts with
+  // wordish/1 unless told otherwise.
+  if (!ran_with->has_tokenizer()) ran_with->set_tokenizer("wordish/1");
+  if (!ran_with->has_merge_peers()) ran_with->set_merge_peers(true);
 }
 
 void add_offsets(const google::protobuf::RepeatedPtrField<parsev1::TextOffset>& rows,
@@ -1271,12 +1375,15 @@ std::string hybrid_rules_digest(int max_tokens, bool merge_peers, std::string_vi
 std::vector<parsev1::Chunk> chunk_hierarchical(const docv1::Document& document,
                                                const OffsetTable& offsets,
                                                const ChunkOptions& options,
-                                               std::string_view filename) {
+                                               std::string_view filename,
+                                               parsev1::RenderOmissions* omissions) {
   Chunker chunker(document, offsets, options);
+  const std::vector<WorkChunk> work = chunker.run();
+  chunker.report(omissions);
   // The hierarchical chunker has no tokenizer option; its informational
   // num_tokens is always the wordish/1 count.
   const TokenCounter counter;
-  return materialize(chunker.run(), filename, options, std::string(kHierarchicalRules), counter,
+  return materialize(work, filename, options, std::string(kHierarchicalRules), counter,
                      document);
 }
 
@@ -1341,7 +1448,8 @@ grpc::Status validate_hybrid_options(const parsev1::HybridChunkerOptions& option
 
 grpc::Status chunk_hybrid(const docv1::Document& document, const OffsetTable& offsets,
                           const parsev1::HybridChunkerOptions& options,
-                          std::string_view filename, std::vector<parsev1::Chunk>* out) {
+                          std::string_view filename, std::vector<parsev1::Chunk>* out,
+                          parsev1::RenderOmissions* omissions) {
   const ChunkOptions serialization = chunk_options_from(options);
   const int max_tokens = options.max_tokens();
   // The wire default of an unset merge_peers is on: peers merge unless the
@@ -1369,6 +1477,7 @@ grpc::Status chunk_hybrid(const docv1::Document& document, const OffsetTable& of
   }
   Chunker chunker(document, offsets, serialization);
   std::vector<WorkChunk> work = chunker.run();
+  chunker.report(omissions);
   if (peers) work = merge_peers(std::move(work), max_tokens, counter);
   work = split_oversized(std::move(work), max_tokens, counter);
   *out = materialize(work, filename, serialization,

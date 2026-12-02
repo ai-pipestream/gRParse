@@ -121,6 +121,7 @@ std::vector<Node> all_nodes(docv1::Document* document) {
   add_arena(document->mutable_form_items(), "#/form_items/", &nodes);
   add_arena(document->mutable_field_regions(), "#/field_regions/", &nodes);
   add_arena(document->mutable_field_items(), "#/field_items/", &nodes);
+  add_arena(document->mutable_tracks(), "#/tracks/", &nodes);
   return nodes;
 }
 

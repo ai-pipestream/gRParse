@@ -6,9 +6,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <print>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -17,8 +19,11 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include "grparse/page_scheduler.h"
+#include "grparse/document_assembly.h"
+#include "ai/pipestream/parse/v1/parse_stream.pb.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
+#include "../src/targets/sha256.h"
 
 namespace {
 
@@ -75,6 +80,7 @@ struct Result {
   std::condition_variable changed;
   int total_pages = 0;
   std::vector<int> completed_pages;
+  std::map<int, std::shared_ptr<const grparse::OcrPage>> pages;
   std::exception_ptr failure;
   bool finished = false;
   int finish_calls = 0;
@@ -86,9 +92,10 @@ grparse::PageScheduler::Callbacks callbacks_for(Result* result) {
             result->total_pages = total_pages;
             result->changed.notify_all();
           },
-          [result](int page_number, std::shared_ptr<const grparse::OcrPage>) {
+          [result](int page_number, std::shared_ptr<const grparse::OcrPage> page) {
             std::lock_guard<std::mutex> lock(result->mutex);
             result->completed_pages.push_back(page_number);
+            result->pages.emplace(page_number, std::move(page));
             return grparse::PageScheduler::DeliveryResult::kAcceptedAndRelease;
           },
           [result](std::exception_ptr failure) {
@@ -109,7 +116,7 @@ void verify_pipeline_and_metrics() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {2, 3, 2, 3, 2, 2, 2},
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<FakeSource>(6); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<FakeSource>(6); });
   Result result;
   const auto ticket = scheduler.submit(std::make_shared<const std::string>("memory"), false,
                                        callbacks_for(&result));
@@ -130,11 +137,71 @@ void verify_pipeline_and_metrics() {
   require(delivered == 6, "every completed page must land in one latency bucket");
 }
 
+// Whether two recognized pages are the same page: every field assembly
+// reads.
+bool same_page(const grparse::OcrPage& a, const grparse::OcrPage& b) {
+  const auto same_line = [](const grparse::OcrLine& x, const grparse::OcrLine& y) {
+    return x.text == y.text && x.polygon == y.polygon && x.confidence == y.confidence &&
+           x.origin == y.origin && x.font_name == y.font_name &&
+           x.font_size_pt == y.font_size_pt && x.flipped == y.flipped;
+  };
+  const auto same_region = [](const grparse::LayoutRegion& x, const grparse::LayoutRegion& y) {
+    return x.label == y.label && x.confidence == y.confidence && x.left == y.left &&
+           x.top == y.top && x.right == y.right && x.bottom == y.bottom;
+  };
+  return a.width == b.width && a.height == b.height && a.source == b.source &&
+         a.skip_ocr == b.skip_ocr && a.rotation_degrees == b.rotation_degrees &&
+         a.layout_model == b.layout_model && a.preview_png == b.preview_png &&
+         a.text_layer_replaced == b.text_layer_replaced &&
+         std::ranges::equal(a.lines, b.lines, same_line) &&
+         std::ranges::equal(a.regions, b.regions, same_region);
+}
+
+// The page sequence a document produces does not depend on the worker
+// counts that produced it: one worker per stage and four per stage, with
+// the jittered recognizer finishing pages out of order, deliver the same
+// OcrPage for every page number.
+void verify_worker_count_does_not_change_pages() {
+  static constexpr int kPages = 24;
+  const auto run_with = [](size_t workers) {
+    FakeRecognizer recognizer;
+    grparse::PageScheduler scheduler(
+        recognizer,
+        grparse::PageScheduler::Options{
+            .render_workers = workers,
+            .inference_workers = workers,
+            .assembly_workers = workers,
+            .page_window = 8,
+        },
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+          return std::make_shared<FakeSource>(kPages);
+        });
+    auto result = std::make_unique<Result>();
+    scheduler.submit(std::make_shared<const std::string>("memory"), false,
+                     callbacks_for(result.get()));
+    wait_until_finished(result.get());
+    std::lock_guard<std::mutex> lock(result->mutex);
+    require(!result->failure, "worker-count scheduler returned a failure");
+    require(result->total_pages == kPages && result->pages.size() == static_cast<size_t>(kPages),
+            "every page is delivered once");
+    return std::move(result->pages);
+  };
+  const auto one = run_with(1);
+  const auto four = run_with(4);
+  for (int page_number = 1; page_number <= kPages; ++page_number) {
+    require(one.contains(page_number) && four.contains(page_number),
+            "page " + std::to_string(page_number) + " is delivered under both worker counts");
+    require(same_page(*one.at(page_number), *four.at(page_number)),
+            "page " + std::to_string(page_number) +
+                " differs between one worker and four per stage");
+  }
+}
+
 void verify_cancellation_drains_bounded_work() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {1, 2, 1, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<FakeSource>(20); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<FakeSource>(20); });
   Result result;
   const auto ticket = scheduler.submit(std::make_shared<const std::string>("memory"), false,
                                        callbacks_for(&result));
@@ -154,7 +221,7 @@ void verify_digital_pages_bypass_render_and_inference() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {1, 2, 1, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<DigitalSource>(); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<DigitalSource>(); });
   Result result;
   scheduler.submit(std::make_shared<const std::string>("memory"), true, callbacks_for(&result));
   wait_until_finished(&result);
@@ -201,7 +268,7 @@ void verify_layout_labels_digital_pages_without_ocr() {
   FakeDetector detector;
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RenderableDigitalSource>();
       },
       &detector);
@@ -240,6 +307,165 @@ void verify_layout_labels_digital_pages_without_ocr() {
   require(metrics.pages_recognized == 0, "OCR remains selective under layout");
 }
 
+// One text-layer PDF page with a chart on it: the embedded layer settles the
+// page, so only its image areas are recognized. The detector below finds the
+// chart as a picture; the PDF also places an image no region covers, large
+// enough to be read on its own.
+class ChartPageSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+
+  std::optional<grparse::OcrPage> extract_digital_page(int) const override {
+    grparse::OcrPage page{200, 200,
+                          {{"digital text", {{0, 0}, {40, 0}, {40, 8}, {0, 8}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    page.skip_ocr = true;
+    page.image_placements = {cv::Rect(130, 150, 60, 40)};
+    return page;
+  }
+
+  cv::Mat render_page(int) const override { return cv::Mat(200, 200, CV_8UC3, cv::Scalar(255)); }
+};
+
+// The same document at the OCR DPI (300 over 200): a raster half again as
+// large, or a backend that refuses the render.
+class SharperChartSource final : public grparse::PageSource {
+ public:
+  explicit SharperChartSource(bool fails) : fails_(fails) {}
+  int page_count() const override { return 1; }
+  cv::Mat render_page(int) const override {
+    if (fails_) throw std::runtime_error("sharper render refused");
+    return cv::Mat(300, 300, CV_8UC3, cv::Scalar(255));
+  }
+
+ private:
+  bool fails_;
+};
+
+// Reads one label out of every crop and remembers how large the crop was,
+// which is how the tests tell a read of the sharper raster from a read of
+// the page raster.
+class CropRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    {
+      const std::lock_guard<std::mutex> lock(mutex);
+      crops.push_back(image.size());
+    }
+    return grparse::OcrPage{image.cols, image.rows,
+                            {{"label", {{6, 6}, {24, 6}, {24, 14}, {6, 14}}, 0.9F}}};
+  }
+
+  std::mutex mutex;
+  std::vector<cv::Size> crops;
+};
+
+struct ChartRun {
+  std::shared_ptr<const grparse::OcrPage> page;
+  std::vector<cv::Size> crops;
+  uint64_t pages_at_page_resolution = 0;
+  // What assembly says about the page, the form the caller receives.
+  std::vector<grparse::Warning> warnings;
+  std::string picture_ref;
+};
+
+ChartRun read_chart_page(bool pdf, double ocr_image_dpi, bool sharper_render_fails) {
+  CropRecognizer recognizer;
+  FakeDetector detector;
+  detector.regions = {grparse::LayoutRegion{"picture", 0.9F, 20, 40, 120, 140}};
+  grparse::PageScheduler::Options options{2, 2, 2, 2, 1, 1, 1};
+  options.ocr_image_dpi = ocr_image_dpi;
+  grparse::PageScheduler scheduler(
+      recognizer, options,
+      [sharper_render_fails](std::shared_ptr<const std::string>, bool, double render_dpi,
+                             const std::string&) -> std::shared_ptr<grparse::PageSource> {
+        if (render_dpi > grparse::kDefaultRenderDpi) {
+          return std::make_shared<SharperChartSource>(sharper_render_fails);
+        }
+        return std::make_shared<ChartPageSource>();
+      },
+      &detector);
+  Result result;
+  scheduler.submit(std::make_shared<const std::string>("memory"), pdf, callbacks_for(&result));
+  wait_until_finished(&result);
+  require(!result.failure, "a chart page is read whether or not its sharper render works");
+  require(result.pages.size() == 1, "the chart page is delivered");
+
+  ChartRun run;
+  run.page = result.pages.at(1);
+  run.crops = recognizer.crops;
+  run.pages_at_page_resolution = scheduler.metrics().pages_picture_ocr_at_page_resolution;
+  grparse::AssemblyCursor cursor;
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(*run.page, 1, &cursor, &data, &run.warnings);
+  require(data.pictures_size() == 1, "the chart is the page's one picture item");
+  run.picture_ref = data.pictures(0).self_ref();
+  return run;
+}
+
+// Text-layer PDF pages read their image areas from a second, sharper render
+// (Options::ocr_image_dpi). When that render fails the areas are still
+// read, from the page raster, where small text in a chart reads worse or
+// not at all. That weaker read must not pass for the configured one: the
+// page carries the failure and its cause, the picture read that way is
+// marked, the fallback is counted, and assembly turns both into typed
+// warnings. A source with nothing sharper to render (a raster input, or no
+// OCR DPI above the render DPI) reads the page raster by design and says
+// nothing.
+void verify_a_failed_sharper_render_is_kept_on_the_page() {
+  namespace docv1 = ai::pipestream::document::v1;
+  const std::vector<cv::Size> page_raster_crops = {cv::Size(100, 100), cv::Size(60, 40)};
+
+  const ChartRun failed = read_chart_page(/*pdf=*/true, 300.0, /*sharper_render_fails=*/true);
+  require(failed.crops == page_raster_crops,
+          "with the sharper render gone both image areas are read from the page raster");
+  require(failed.page->sharper_render_failure.has_value(),
+          "the page must say its sharper render failed");
+  require(failed.page->sharper_render_failure->cause.contains("sharper render refused") &&
+              failed.page->sharper_render_failure->reads == 2,
+          "with the backend's reason and how many reads fell back: '" +
+              failed.page->sharper_render_failure->cause + "', " +
+              std::to_string(failed.page->sharper_render_failure->reads));
+  require(failed.page->regions.size() == 1 && failed.page->regions[0].read_at_page_resolution,
+          "the picture read from the page raster is marked");
+  require(failed.pages_at_page_resolution == 1, "the fallback is counted, once for the page");
+  require(failed.warnings.size() == 2,
+          "one warning for the picture, one for the placement no item stands for: " +
+              std::to_string(failed.warnings.size()));
+  bool picture_named = false;
+  bool page_named = false;
+  for (const grparse::Warning& warning : failed.warnings) {
+    require(warning.code == docv1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION &&
+                warning.page_no == 1,
+            "each warning is typed and names the page: " + warning.message);
+    if (warning.item_ref == failed.picture_ref) picture_named = true;
+    if (warning.item_ref.empty()) page_named = true;
+  }
+  require(picture_named && page_named, "the picture item is named, and the page for the rest");
+
+  const ChartRun sharp = read_chart_page(/*pdf=*/true, 300.0, /*sharper_render_fails=*/false);
+  require(sharp.crops == std::vector<cv::Size>{cv::Size(150, 150), cv::Size(90, 60)},
+          "a sharper render that works is what the image areas are read from");
+  require(!sharp.page->sharper_render_failure.has_value() &&
+              !sharp.page->regions[0].read_at_page_resolution &&
+              sharp.pages_at_page_resolution == 0 && sharp.warnings.empty(),
+          "and nothing is reported");
+
+  const ChartRun raster = read_chart_page(/*pdf=*/false, 300.0, /*sharper_render_fails=*/true);
+  require(raster.crops == page_raster_crops, "a raster input has only its own pixels to read");
+  require(!raster.page->sharper_render_failure.has_value() &&
+              !raster.page->regions[0].read_at_page_resolution &&
+              raster.pages_at_page_resolution == 0 && raster.warnings.empty(),
+          "which is no failure: nothing sharper was there to render");
+
+  const ChartRun unconfigured = read_chart_page(/*pdf=*/true, 0.0, /*sharper_render_fails=*/true);
+  require(unconfigured.crops == page_raster_crops &&
+              !unconfigured.page->sharper_render_failure.has_value() &&
+              unconfigured.pages_at_page_resolution == 0 && unconfigured.warnings.empty(),
+          "a deployment that asks for no sharper render reads the page raster and reports nothing");
+}
+
 class FakeStructurer final : public grparse::TableStructurer {
  public:
   grparse::TableStructure recognize(const cv::Mat& crop) override {
@@ -269,7 +495,7 @@ void verify_table_structure_runs_on_crops() {
   FakeStructurer structurer;
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RenderableDigitalSource>();
       },
       &detector, &structurer);
@@ -318,7 +544,7 @@ void verify_do_table_structure_false_skips_structure() {
   FakeStructurer structurer;
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RenderableDigitalSource>();
       },
       &detector, &structurer);
@@ -358,7 +584,7 @@ void verify_figure_classification_runs_on_crops() {
   FakeClassifier classifier;
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RenderableDigitalSource>();
       },
       &detector, nullptr, &classifier);
@@ -395,6 +621,40 @@ void verify_figure_classification_runs_on_crops() {
           "classification metric must count figure crops");
 }
 
+// The scheduler says which optional model passes it runs, which is what the
+// parse surfaces read to tell a caller what a document went without (#410).
+// Table structure and figure classification work on layout's regions, so an
+// engine installed without a detector is not a pass that runs.
+void verify_model_passes_name_the_engines_that_run() {
+  FakeRecognizer recognizer;
+  FakeDetector detector;
+  FakeStructurer structurer;
+  FakeClassifier classifier;
+  const auto passes_of = [&](grparse::RegionDetector* layout, grparse::TableStructurer* tables,
+                             grparse::FigureClassifierBase* figures) {
+    grparse::PageScheduler scheduler(
+        recognizer, {2, 2, 2, 2, 1, 1, 1},
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+          return std::make_shared<FakeSource>(1);
+        },
+        layout, tables, figures);
+    return scheduler.model_passes();
+  };
+  const auto none = passes_of(nullptr, nullptr, nullptr);
+  require(!none.layout && !none.table_structure && !none.figure_classification,
+          "a scheduler with no engine installed runs none of the passes");
+  const auto all = passes_of(&detector, &structurer, &classifier);
+  require(all.layout && all.table_structure && all.figure_classification,
+          "every installed engine is a pass that runs");
+  const auto layout_only = passes_of(&detector, nullptr, nullptr);
+  require(layout_only.layout && !layout_only.table_structure &&
+              !layout_only.figure_classification,
+          "layout alone runs neither pass that works on its regions");
+  const auto no_layout = passes_of(nullptr, &structurer, &classifier);
+  require(!no_layout.layout && !no_layout.table_structure && !no_layout.figure_classification,
+          "without layout there are no regions, so neither dependent pass runs");
+}
+
 // Docling do_picture_classification=false skips the classifier even when one
 // is installed on the scheduler.
 void verify_do_picture_classification_false_skips() {
@@ -404,7 +664,7 @@ void verify_do_picture_classification_false_skips() {
   FakeClassifier classifier;
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RenderableDigitalSource>();
       },
       &detector, nullptr, &classifier);
@@ -433,7 +693,7 @@ void verify_picture_capture_encodes_figure_crops() {
   options.capture_picture_images = true;
   grparse::PageScheduler scheduler(
       recognizer, options,
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RenderableDigitalSource>();
       },
       &detector);
@@ -477,7 +737,7 @@ void verify_page_capture_encodes_previews() {
   options.capture_page_images = true;
   grparse::PageScheduler scheduler(
       recognizer, options,
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RenderableDigitalSource>();
       });
   Result result;
@@ -583,7 +843,7 @@ void verify_barcode_decode_triggers_on_class() {
   options.barcode_mode = grparse::PageScheduler::BarcodeMode::kClassTriggered;
   grparse::PageScheduler scheduler(
       recognizer, options,
-      [&](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<QrPageSource>(page); },
+      [&](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<QrPageSource>(page); },
       &detector, nullptr, &classifier);
   std::vector<std::shared_ptr<const grparse::OcrPage>> delivered;
   run_qr_document(scheduler, &delivered);
@@ -613,7 +873,7 @@ void verify_barcode_gate_and_forced_mode() {
     options.barcode_mode = grparse::PageScheduler::BarcodeMode::kClassTriggered;
     grparse::PageScheduler scheduler(
         recognizer, options,
-        [&](std::shared_ptr<const std::string>, bool, double) {
+        [&](std::shared_ptr<const std::string>, bool, double, const std::string&) {
           return std::make_shared<QrPageSource>(page);
         },
         &detector, nullptr, &classifier);
@@ -630,7 +890,7 @@ void verify_barcode_gate_and_forced_mode() {
     options.barcode_mode = grparse::PageScheduler::BarcodeMode::kAll;
     grparse::PageScheduler scheduler(
         recognizer, options,
-        [&](std::shared_ptr<const std::string>, bool, double) {
+        [&](std::shared_ptr<const std::string>, bool, double, const std::string&) {
           return std::make_shared<QrPageSource>(page);
         },
         &detector);
@@ -649,7 +909,7 @@ void verify_delivery_cancellation_drains_queued_work() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {1, 4, 2, 2, 2, 2, 1},
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<FakeSource>(20); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<FakeSource>(20); });
   Result result;
   auto callbacks = callbacks_for(&result);
   callbacks.on_page = [](int, std::shared_ptr<const grparse::OcrPage>) {
@@ -668,7 +928,7 @@ void verify_page_credits_bound_a_document() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {1, 4, 2, 2, 2, 2, 1, 2, 4},
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<FakeSource>(8); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<FakeSource>(8); });
   Result result;
   auto callbacks = callbacks_for(&result);
   callbacks.on_page = [&result](int page_number, std::shared_ptr<const grparse::OcrPage>) {
@@ -723,7 +983,7 @@ void verify_uncredited_document_survives_later_submissions() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {4, 4, 2, 2, 2, 2, 1, 2, 4},
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<FakeSource>(6); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<FakeSource>(6); });
 
   Result first;
   auto first_callbacks = callbacks_for(&first);
@@ -810,7 +1070,7 @@ void verify_partial_digital_merges_with_ocr() {
   BodyRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {1, 2, 1, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<PartialDigitalSource>(); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<PartialDigitalSource>(); });
 
   struct Capture {
     std::mutex mutex;
@@ -856,6 +1116,135 @@ void verify_partial_digital_merges_with_ocr() {
   require(metrics.pages_rendered == 1, "render metric");
 }
 
+// Three pages, each read a different way, and a source that has something
+// to say about its read of every one of them: page 1's text layer settles
+// the page, page 2's is weak and merges with recognition, page 3 has none
+// and is recognized from its raster. Like a PDF backend's trailer, the
+// warning for a page exists only once the page's text layer was asked for.
+class WarnedSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 3; }
+
+  std::optional<grparse::OcrPage> extract_digital_page(int page_number) const override {
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      asked_.insert(page_number);
+    }
+    if (page_number == 3) return std::nullopt;
+    grparse::OcrPage page{100, 100,
+                          {{"digital-" + std::to_string(page_number),
+                            {{0, 0}, {40, 0}, {40, 10}, {0, 10}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    page.skip_ocr = page_number == 1;
+    return page;
+  }
+
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(1, 1, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+
+  std::vector<grparse::Warning> page_warnings(int page_number) const override {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!asked_.contains(page_number)) return {};
+    return {grparse::Warning(
+                ai::pipestream::document::v1::WARNING_CODE_BACKEND_CONTENT_SKIPPED,
+                "backend skipped content on page " + std::to_string(page_number))
+                .on_page(page_number)};
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  mutable std::set<int> asked_;
+};
+
+// What a source says about its read of a page rides on the page the
+// scheduler delivers, whichever of the three ways the page was read.
+void verify_source_warnings_ride_on_every_delivered_page() {
+  BodyRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {1, 2, 1, 2, 1, 1, 1},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<WarnedSource>();
+      });
+  Result result;
+  scheduler.submit(std::make_shared<const std::string>("memory"), true, callbacks_for(&result));
+  wait_until_finished(&result);
+  require(!result.failure && result.pages.size() == 3, "all three pages delivered");
+  const char* const how[] = {"settled by its text layer", "merged with recognition",
+                             "recognized from its raster"};
+  for (int page_number = 1; page_number <= 3; ++page_number) {
+    const auto& warnings = result.pages.at(page_number)->source_warnings;
+    const std::string what = "page " + std::to_string(page_number) + ", " + how[page_number - 1];
+    require(warnings.size() == 1, what + ": the source's warning is on the delivered page");
+    require(warnings[0].code ==
+                    ai::pipestream::document::v1::WARNING_CODE_BACKEND_CONTENT_SKIPPED &&
+                warnings[0].page_no == page_number,
+            what + ": typed, and about that page");
+  }
+}
+
+// A source with two things to say that no text-layer read brings on: one it
+// knows from the moment it opened (a consensus backend that could not open
+// the document), and one it learns while rendering the page (a backend
+// taken out of the document after its renders kept failing).
+class LateWarnedSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+
+  std::optional<grparse::OcrPage> extract_digital_page(int) const override {
+    return std::nullopt;
+  }
+
+  cv::Mat render_page(int page_number) const override {
+    rendered_.store(true);
+    return cv::Mat(1, 1, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+
+  std::vector<grparse::Warning> page_warnings(int) const override {
+    namespace docv1 = ai::pipestream::document::v1;
+    std::vector<grparse::Warning> warnings = {grparse::Warning(
+        docv1::WARNING_CODE_CONSENSUS_BACKEND_FAILED, "backend a could not open the document")};
+    if (rendered_.load()) {
+      warnings.emplace_back(docv1::WARNING_CODE_CONSENSUS_BACKEND_FAILED,
+                            "backend b was taken out after its renders failed");
+    }
+    return warnings;
+  }
+
+ private:
+  mutable std::atomic<bool> rendered_{false};
+};
+
+// The scheduler asks a source what it has to say about a page once it has
+// finished reading the page from it, raster included, and asks whether or
+// not the page's text layer was read: forced recognition never reads the
+// text layer, and a document read that way still has to hear which backends
+// its source went without.
+void verify_source_warnings_are_asked_after_the_last_read() {
+  for (const bool forced : {false, true}) {
+    const std::string what = forced ? "forced recognition" : "selective recognition";
+    BodyRecognizer recognizer;
+    grparse::PageScheduler scheduler(
+        recognizer, {1, 2, 1, 2, 1, 1, 1},
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+          return std::make_shared<LateWarnedSource>();
+        });
+    grparse::PageScheduler::OcrTuning tuning;
+    if (forced) tuning.mode = grparse::PageScheduler::OcrTuning::Mode::kForce;
+    Result result;
+    scheduler.submit(std::make_shared<const std::string>("memory"), true, tuning,
+                     callbacks_for(&result));
+    wait_until_finished(&result);
+    require(!result.failure && result.pages.size() == 1, what + ": the page is delivered");
+    const auto& warnings = result.pages.at(1)->source_warnings;
+    require(!warnings.empty() && warnings[0].message.contains("could not open"),
+            what + ": what the source knew from its open is on the delivered page");
+    require(warnings.size() == 2 && warnings[1].message.contains("renders failed"),
+            what + ": and so is what it learned while rendering the page");
+  }
+}
+
 // Collects each delivered page alongside the shared Result bookkeeping.
 grparse::PageScheduler::Callbacks capturing_callbacks_for(
     Result* result, std::mutex* pages_mutex,
@@ -883,7 +1272,7 @@ void verify_ocr_off_reads_only_the_embedded_layer() {
     BodyRecognizer recognizer;
     grparse::PageScheduler scheduler(
         recognizer, {1, 2, 1, 2, 1, 1, 1},
-        [](std::shared_ptr<const std::string>, bool, double) {
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
           return std::make_shared<PartialDigitalSource>();
         });
     grparse::PageScheduler::OcrTuning tuning;
@@ -910,7 +1299,7 @@ void verify_ocr_off_reads_only_the_embedded_layer() {
     BodyRecognizer recognizer;
     grparse::PageScheduler scheduler(
         recognizer, {1, 2, 1, 2, 1, 1, 1},
-        [](std::shared_ptr<const std::string>, bool, double) {
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
           return std::make_shared<FakeSource>(1);
         });
     grparse::PageScheduler::OcrTuning tuning;
@@ -940,7 +1329,7 @@ void verify_ocr_off_still_runs_layout() {
   FakeDetector detector;
   grparse::PageScheduler scheduler(
       recognizer, {1, 2, 1, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<PartialDigitalSource>();
       },
       &detector);
@@ -966,13 +1355,74 @@ void verify_ocr_off_still_runs_layout() {
           "layout keeps the recognition-off page on the raster path");
 }
 
+// Replace only weak embedded layers, and carry that fact onto the page wire.
+void verify_replace_broken_text_layer_replaces_only_weak_pages() {
+  // Two pages: page 1 dense (skip_ocr true), page 2 weak (skip_ocr false).
+  class MixedSource final : public grparse::PageSource {
+   public:
+    int page_count() const override { return 2; }
+    std::optional<grparse::OcrPage> extract_digital_page(int page_number) const override {
+      grparse::OcrPage page{100, 100,
+                            {{"digital-" + std::to_string(page_number),
+                              {{0, 50}, {40, 50}, {40, 58}, {0, 58}}, std::nullopt,
+                              grparse::TextOrigin::kDigitalPdf}}};
+      page.source = grparse::OcrPage::Source::kDigitalPdf;
+      page.skip_ocr = (page_number == 1);
+      return page;
+    }
+    cv::Mat render_page(int page_number) const override {
+      return cv::Mat(1, 1, CV_8UC1, cv::Scalar(page_number)).clone();
+    }
+  };
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 2, 2, 2, 1, 1, 1},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<MixedSource>();
+      });
+  grparse::PageScheduler::OcrTuning tuning;
+  tuning.replace_broken_text_layer = true;
+  Result result;
+  std::mutex pages_mutex;
+  std::vector<std::shared_ptr<const grparse::OcrPage>> delivered;
+  scheduler.submit(std::make_shared<const std::string>("memory"), true, tuning,
+                   capturing_callbacks_for(&result, &pages_mutex, &delivered));
+  wait_until_finished(&result);
+
+  require(!result.failure, "replace_broken document failed");
+  {
+    std::lock_guard<std::mutex> lock(pages_mutex);
+    require(delivered.size() == 2, "both pages delivered");
+    // Delivery order is page order.
+    require(delivered[0]->source == grparse::OcrPage::Source::kDigitalPdf &&
+                !delivered[0]->text_layer_replaced &&
+                delivered[0]->lines[0].text.starts_with("digital-"),
+            "complete page keeps embedded layer and no replace flag");
+    require(delivered[1]->text_layer_replaced &&
+                delivered[1]->source == grparse::OcrPage::Source::kOcr &&
+                delivered[1]->lines[0].text.starts_with("page-"),
+            "weak page is OCR-only with text_layer_replaced");
+    grparse::AssemblyCursor cursor;
+    ai::pipestream::parse::v1::PageData complete_page;
+    ai::pipestream::parse::v1::PageData replaced_page;
+    grparse::append_page_data(*delivered[0], 1, &cursor, &complete_page);
+    grparse::append_page_data(*delivered[1], 2, &cursor, &replaced_page);
+    require(!complete_page.page_meta().quality().has_text_layer_replaced(),
+            "complete page must not claim text replacement on the wire");
+    require(replaced_page.page_meta().quality().has_text_layer_replaced() &&
+                replaced_page.page_meta().quality().text_layer_replaced(),
+            "weak page replacement must reach PageQuality on the wire");
+  }
+  require(recognizer.calls.load() == 1, "only the weak page is recognized");
+}
+
 // kForce recognizes every page, full-digital ones included, and the
 // recognized text replaces the embedded layer instead of merging with it.
 void verify_force_ocr_replaces_the_embedded_layer() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<RenderableDigitalSource>();
       });
   grparse::PageScheduler::OcrTuning tuning;
@@ -1036,7 +1486,7 @@ void verify_inspector_page_set_restricts_ocr() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {2, 3, 2, 3, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<WeakDigitalSource>();
       });
   grparse::PageScheduler::OcrTuning tuning;
@@ -1089,7 +1539,7 @@ void verify_recognition_modes_outrank_the_page_set() {
     FakeRecognizer recognizer;
     grparse::PageScheduler scheduler(
         recognizer, {2, 2, 2, 2, 1, 1, 1},
-        [](std::shared_ptr<const std::string>, bool, double) {
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
           return std::make_shared<RenderableDigitalSource>();
         });
     grparse::PageScheduler::OcrTuning tuning;
@@ -1106,7 +1556,7 @@ void verify_recognition_modes_outrank_the_page_set() {
     FakeRecognizer recognizer;
     grparse::PageScheduler scheduler(
         recognizer, {2, 2, 2, 2, 1, 1, 1},
-        [](std::shared_ptr<const std::string>, bool, double) {
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
           return std::make_shared<RenderableDigitalSource>();
         });
     grparse::PageScheduler::OcrTuning tuning;
@@ -1176,7 +1626,7 @@ void verify_cancel_and_deadline_reach_the_source() {
   const auto source = std::make_shared<BlockingSource>();
   grparse::PageScheduler scheduler(
       recognizer, {2, 3, 2, 3, 2, 2, 2},
-      [source](std::shared_ptr<const std::string>, bool, double) { return source; });
+      [source](std::shared_ptr<const std::string>, bool, double, const std::string&) { return source; });
   grparse::PageScheduler::OcrTuning tuning;
   tuning.deadline = std::chrono::system_clock::now() + 1h;
   Result result;
@@ -1278,7 +1728,7 @@ void verify_render_dpi_reaches_source_factory() {
   std::atomic<double> factory_dpi{0.0};
   grparse::PageScheduler scheduler(
       recognizer, {2, 3, 2, 3, 2, 2, 2},
-      [&factory_dpi](std::shared_ptr<const std::string>, bool, double render_dpi) {
+      [&factory_dpi](std::shared_ptr<const std::string>, bool, double render_dpi, const std::string&) {
         factory_dpi.store(render_dpi);
         return std::make_shared<FakeSource>(1);
       });
@@ -1299,6 +1749,81 @@ void verify_render_dpi_reaches_source_factory() {
   wait_until_finished(&tuned);
   require(!tuned.failure, "tuned-DPI document failed");
   require(factory_dpi.load() == 300.0, "a tuned render DPI must reach the source factory");
+}
+
+// The digest a caller computed rides OcrTuning::sha256_hex to the source
+// factory and on to the PDF source, which addresses the backend by it
+// instead of hashing the bytes again. The proof that it did not re-hash: a
+// digest that is not the bytes' own is the one the backend receives beside
+// the single upload. Without one the source hashes the bytes itself.
+void verify_precomputed_digest_reaches_the_backend() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  auto& backend = pdf_backend.backend();
+  const std::string handed = "%PDF-digest-handed";
+  const std::string unhashed = "%PDF-digest-unhashed";
+  const std::string defaulted = "%PDF-digest-default-factory";
+  for (const auto* bytes : {&handed, &unhashed, &defaulted}) {
+    backend.add_document(*bytes, {grparse_test::text_page({"Digest"})});
+  }
+  FakeRecognizer recognizer;
+  std::mutex seen_mutex;
+  std::vector<std::string> seen;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [&seen_mutex, &seen](std::shared_ptr<const std::string> bytes, bool pdf, double render_dpi,
+                           const std::string& precomputed_sha256) {
+        {
+          std::lock_guard<std::mutex> lock(seen_mutex);
+          seen.push_back(precomputed_sha256);
+        }
+        return grparse::open_in_memory_document(std::move(bytes), pdf, render_dpi,
+                                                grparse::SourceOpening::kOnFirstUse,
+                                                precomputed_sha256);
+      });
+  const std::string foreign = grparse::targets::sha256_hex("not the submitted bytes");
+
+  grparse::PageScheduler::OcrTuning tuning;
+  tuning.sha256_hex = foreign;
+  Result handed_result;
+  scheduler.submit(std::make_shared<const std::string>(handed), true, tuning,
+                   callbacks_for(&handed_result));
+  wait_until_finished(&handed_result);
+  require(!handed_result.failure && handed_result.completed_pages.size() == 1,
+          "a document with a precomputed digest reads");
+  {
+    std::lock_guard<std::mutex> lock(seen_mutex);
+    require(seen.size() == 1 && seen.front() == foreign,
+            "the tuning's digest reaches the source factory, once per document");
+  }
+  require(backend.probes_with_bytes() == 1 && backend.probe_upload_hashes().back() == foreign,
+          "the source uploads once, addressed by the digest it was handed");
+
+  Result unhashed_result;
+  scheduler.submit(std::make_shared<const std::string>(unhashed), true,
+                   callbacks_for(&unhashed_result));
+  wait_until_finished(&unhashed_result);
+  require(!unhashed_result.failure, "a document without a digest reads");
+  {
+    std::lock_guard<std::mutex> lock(seen_mutex);
+    require(seen.size() == 2 && seen.back().empty(), "no digest reaches the factory as empty");
+  }
+  require(backend.probes_with_bytes() == 2 &&
+              backend.probe_upload_hashes().back() == grparse::targets::sha256_hex(unhashed),
+          "without a digest the source hashes the bytes itself");
+
+  // The scheduler's own factory hands the digest on the same way. A digest
+  // of its own, since the backend now holds the first one's document.
+  const std::string other_foreign = grparse::targets::sha256_hex("nor are these the bytes");
+  tuning.sha256_hex = other_foreign;
+  grparse::PageScheduler default_scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2});
+  Result default_result;
+  default_scheduler.submit(std::make_shared<const std::string>(defaulted), true, tuning,
+                           callbacks_for(&default_result));
+  wait_until_finished(&default_result);
+  require(!default_result.failure, "the default factory reads a digested document");
+  require(backend.probes_with_bytes() == 3 &&
+              backend.probe_upload_hashes().back() == other_foreign,
+          "the default factory's source is addressed by the handed digest");
 }
 
 // A one-page source that records the passwords it was handed and refuses
@@ -1325,7 +1850,7 @@ void verify_passwords_reach_the_source_before_it_opens() {
   const auto seen = std::make_shared<std::vector<std::string>>();
   grparse::PageScheduler scheduler(
       recognizer, {2, 3, 2, 3, 2, 2, 2},
-      [seen](std::shared_ptr<const std::string>, bool, double) {
+      [seen](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<PasswordRecordingSource>(seen);
       });
   grparse::PageScheduler::OcrTuning tuning;
@@ -1432,7 +1957,7 @@ void verify_turned_scan_is_rerecognized_upright() {
   options.capture_page_images = true;
   grparse::PageScheduler scheduler(
       recognizer, options,
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<TurnedSource>(90); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<TurnedSource>(90); });
   Result result;
   DeliveredPage delivered;
   scheduler.submit(std::make_shared<const std::string>("memory"), false,
@@ -1464,7 +1989,7 @@ void verify_upside_down_scan_takes_one_extra_pass() {
   MarkerRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<TurnedSource>(180); });
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<TurnedSource>(180); });
   Result result;
   DeliveredPage delivered;
   scheduler.submit(std::make_shared<const std::string>("memory"), false,
@@ -1488,7 +2013,7 @@ void verify_digital_layer_and_disabled_recovery_never_rerecognize() {
     MarkerRecognizer recognizer;
     grparse::PageScheduler scheduler(
         recognizer, {2, 2, 2, 2, 1, 1, 1},
-        [](std::shared_ptr<const std::string>, bool, double) {
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
           return std::make_shared<TurnedSource>(90, true);
         });
     Result result;
@@ -1509,7 +2034,7 @@ void verify_digital_layer_and_disabled_recovery_never_rerecognize() {
     options.orientation.enabled = false;
     grparse::PageScheduler scheduler(
         recognizer, options,
-        [](std::shared_ptr<const std::string>, bool, double) { return std::make_shared<TurnedSource>(90); });
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) { return std::make_shared<TurnedSource>(90); });
     Result result;
     DeliveredPage delivered;
     scheduler.submit(std::make_shared<const std::string>("memory"), false,
@@ -1523,13 +2048,35 @@ void verify_digital_layer_and_disabled_recovery_never_rerecognize() {
   }
 }
 
+void verify_request_orientation_overrides_server_default() {
+  for (const bool enabled : {false, true}) {
+    MarkerRecognizer recognizer;
+    grparse::PageScheduler::Options options{2, 2, 2, 2, 1, 1, 1};
+    options.orientation.enabled = !enabled;
+    grparse::PageScheduler scheduler(recognizer, options,
+        [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+          return std::make_shared<TurnedSource>(90);
+        });
+    grparse::PageScheduler::OcrTuning tuning;
+    tuning.detect_orientation = enabled;
+    Result result;
+    DeliveredPage delivered;
+    scheduler.submit(std::make_shared<const std::string>("memory"), false, tuning,
+                     capturing_callbacks(&result, &delivered));
+    wait_until_finished(&result);
+    require(!result.failure, "request orientation override succeeds");
+    require(recognizer.calls.load() == (enabled ? 2 : 1),
+            "explicit orientation controls recovery regardless of server default");
+  }
+}
+
 // Docling page_range: only the inclusive span is scheduled; original page
 // numbers are preserved on the delivered pages.
 void verify_page_range_restricts_scheduled_pages() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
       recognizer, {2, 3, 2, 3, 1, 1, 1},
-      [](std::shared_ptr<const std::string>, bool, double) {
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
         return std::make_shared<FakeSource>(5);
       });
   grparse::PageScheduler::OcrTuning tuning;
@@ -1552,24 +2099,31 @@ void verify_page_range_restricts_scheduled_pages() {
 int main() {
   return grparse_test::run_test_main("page-scheduler-test", {
       verify_pipeline_and_metrics,
+      verify_worker_count_does_not_change_pages,
       verify_cancellation_drains_bounded_work,
       verify_digital_pages_bypass_render_and_inference,
       verify_layout_labels_digital_pages_without_ocr,
+      verify_a_failed_sharper_render_is_kept_on_the_page,
       verify_table_structure_runs_on_crops,
       verify_do_table_structure_false_skips_structure,
       verify_figure_classification_runs_on_crops,
       verify_do_picture_classification_false_skips,
+      verify_model_passes_name_the_engines_that_run,
       verify_picture_capture_encodes_figure_crops,
       verify_page_capture_encodes_previews,
       verify_barcode_decode_triggers_on_class,
       verify_barcode_gate_and_forced_mode,
       verify_partial_digital_merges_with_ocr,
+      verify_source_warnings_ride_on_every_delivered_page,
+      verify_source_warnings_are_asked_after_the_last_read,
       verify_inspector_page_set_restricts_ocr,
       verify_recognition_modes_outrank_the_page_set,
       verify_ocr_off_reads_only_the_embedded_layer,
       verify_ocr_off_still_runs_layout,
+      verify_replace_broken_text_layer_replaces_only_weak_pages,
       verify_force_ocr_replaces_the_embedded_layer,
       verify_render_dpi_reaches_source_factory,
+      verify_precomputed_digest_reaches_the_backend,
       verify_passwords_reach_the_source_before_it_opens,
       verify_cancel_and_deadline_reach_the_source,
     verify_blocked_open_does_not_stall_scheduling,
@@ -1578,6 +2132,7 @@ int main() {
       verify_uncredited_document_survives_later_submissions,
       verify_turned_scan_is_rerecognized_upright,
       verify_upside_down_scan_takes_one_extra_pass,
+      verify_request_orientation_overrides_server_default,
       verify_digital_layer_and_disabled_recovery_never_rerecognize,
       verify_page_range_restricts_scheduled_pages,
   });

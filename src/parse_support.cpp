@@ -1,3 +1,4 @@
+#include "grparse_inference_model.h"
 #include "parse_support.h"
 
 #include <algorithm>
@@ -58,12 +59,9 @@ const char* collector_target_env(pipestream::parse::v1::Collector collector) {
 }  // namespace
 
 uint64_t content_hash(const std::string& document) {
-  uint64_t hash = 14695981039346656037ULL;
-  for (const unsigned char byte : document) {
-    hash ^= byte;
-    hash *= 1099511628211ULL;
-  }
-  return hash;
+  ContentHash hash;
+  hash.update(document);
+  return hash.value();
 }
 
 bool is_pdf(const std::string& content, const fs::path& filename) {
@@ -134,13 +132,18 @@ CollectorOutcome run_remote_collector(
                                      inbound_deadline, cancelled, rules.passwords);
     }
     case pipestream::parse::v1::COLLECTOR_ASR:
-      if (endpoints->asr_model().empty()) {
+      if (endpoints->asr_model().empty() &&
+          !(rules.asr_options &&
+            ((!rules.asr_options->model().empty()) ||
+             rules.asr_options->model_type() != pipestream::parse::v1::ASR_MODEL_TYPE_UNSPECIFIED ||
+             !rules.asr_options->model_type_raw().empty() ||
+             rules.asr_options->has_remote()))) {
         outcome.error = "asr collector has no model configured (GRPARSE_ASR_MODEL)";
         outcome.code = grpc::StatusCode::FAILED_PRECONDITION;
         return outcome;
       }
       return collect_asr_document(endpoints->channel(id), endpoints->asr_model(), filename, bytes,
-                                  inbound_deadline, cancelled);
+                                  rules.asr_options, inbound_deadline, cancelled);
     case pipestream::parse::v1::COLLECTOR_EMAIL:
       // An HTML-only message's body folds through the markup collector
       // when one is configured, and the leg says so when not.
@@ -167,12 +170,18 @@ CollectorOutcome run_remote_collector(
     case pipestream::parse::v1::COLLECTOR_MARKUP: {
       CollectorOutcome outcome = collect_markup_document(
           endpoints->channel(id), filename, content_type, bytes, inbound_deadline, cancelled);
-      // An HTML page's <title> is the document's title; the collector
-      // records it as metadata only. Whole pages only: an epub chapter's
-      // title is the chapter's, and the book folds those on its own.
-      if (outcome.success &&
-          markup_format_for(filename, content_type) == pipestream::markup::v1::MARKUP_FORMAT_HTML) {
-        promote_source_title(&outcome.document);
+      // An HTML page's <title> and a WebVTT file's WEBVTT header description
+      // are the document's title (Docling WebVTTDocumentBackend adds vtt.title
+      // as a body TitleItem); the collector records them on source_meta.title.
+      // Whole documents only: an epub chapter's title is the chapter's, and
+      // the book folds those on its own.
+      if (outcome.success) {
+        const auto fmt = markup_format_for(filename, content_type);
+        if (fmt == pipestream::markup::v1::MARKUP_FORMAT_HTML ||
+            fmt == pipestream::markup::v1::MARKUP_FORMAT_VTT ||
+            outcome.document.origin().mimetype() == "text/vtt") {
+          promote_source_title(&outcome.document);
+        }
       }
       return outcome;
     }
@@ -225,6 +234,125 @@ PageScheduler::OcrTuning ocr_tuning(bool has_do_ocr, bool do_ocr, bool force_ocr
 
 namespace {
 
+const ai::pipestream::parse::v1::OcrOptionsBase* ocr_options_base(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options) {
+  using C = ai::pipestream::parse::v1::ConvertDocumentOptions;
+  switch (options.ocr_options_case()) {
+    case C::kOcrAuto:
+      return &options.ocr_auto().base();
+    case C::kEasyocr:
+      return &options.easyocr().base();
+    case C::kTesseract:
+      return &options.tesseract().base();
+    case C::kTesseractCli:
+      return &options.tesseract_cli().base();
+    case C::kRapidocr:
+      return &options.rapidocr().base();
+    case C::kOcrmac:
+      return &options.ocrmac().base();
+    case C::kNemotronOcr:
+      return &options.nemotron_ocr().base();
+    case C::kKserveV2Ocr:
+      return &options.kserve_v2_ocr().base();
+    case C::OCR_OPTIONS_NOT_SET:
+      return nullptr;
+  }
+  return nullptr;
+}
+
+bool ocr_options_engine_unimplemented(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options) {
+  using C = ai::pipestream::parse::v1::ConvertDocumentOptions;
+  switch (options.ocr_options_case()) {
+    case C::kOcrAuto:
+    case C::kRapidocr:
+    case C::OCR_OPTIONS_NOT_SET:
+      return false;
+    case C::kEasyocr:
+    case C::kTesseract:
+    case C::kTesseractCli:
+    case C::kOcrmac:
+    case C::kNemotronOcr:
+    case C::kKserveV2Ocr:
+      return true;
+  }
+  return false;
+}
+
+// Names the arm, and docling's embed_render_dpi when a tesseract_cli
+// request sets it, so the caller sees which field this server cannot apply.
+grpc::Status unimplemented_ocr_engine(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options) {
+  if (options.has_tesseract_cli() && options.tesseract_cli().has_embed_render_dpi()) {
+    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                        std::string("option 'ocr_options.tesseract_cli.embed_render_dpi' (") +
+                            (options.tesseract_cli().embed_render_dpi() ? "true" : "false") +
+                            ") is not implemented: this server does not run the tesseract "
+                            "CLI (only ocr_auto and rapidocr are served)");
+  }
+  return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                      "option 'ocr_options' names an OCR engine this server "
+                      "does not run (only ocr_auto and rapidocr are served)");
+}
+
+}  // namespace
+
+grpc::Status resolve_replace_broken_text_layer(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
+    std::optional<bool>* out) {
+  if (ocr_options_engine_unimplemented(options)) return unimplemented_ocr_engine(options);
+  // These messages also describe engines/configuration this implementation
+  // cannot apply. Reject every explicitly present unsupported field, including
+  // explicit defaults, rather than silently accepting a different request.
+  if (options.has_rapidocr()) {
+    std::vector<const google::protobuf::FieldDescriptor*> fields;
+    options.rapidocr().GetReflection()->ListFields(options.rapidocr(), &fields);
+    for (const auto* field : fields) {
+      if (field->name() != "base" && field->name() != "detect_orientation") {
+        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                            "option 'rapidocr." + std::string(field->name()) + "' is not implemented");
+      }
+    }
+  }
+  std::optional<bool> nested;
+  if (const auto* base = ocr_options_base(options)) {
+    std::vector<const google::protobuf::FieldDescriptor*> fields;
+    base->GetReflection()->ListFields(*base, &fields);
+    for (const auto* field : fields) {
+      if (field->name() != "replace_broken_text_layer") {
+        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                            "option 'ocr_options.base." + std::string(field->name()) + "' is not implemented");
+      }
+    }
+    if (base->has_replace_broken_text_layer()) {
+      nested = base->replace_broken_text_layer();
+    }
+  }
+  if (options.has_force_ocr() && options.force_ocr() && nested && *nested) {
+    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                        "option 'force_ocr' true contradicts "
+                        "ocr_options.*.base.replace_broken_text_layer true");
+  }
+  *out = nested;
+  return grpc::Status::OK;
+}
+
+grpc::Status resolve_rapidocr_detect_orientation(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
+    std::optional<bool>* out) {
+  if (ocr_options_engine_unimplemented(options)) return unimplemented_ocr_engine(options);
+  std::optional<bool> nested;
+  if (options.has_rapidocr() && options.rapidocr().has_detect_orientation()) {
+    nested = options.rapidocr().detect_orientation();
+  }
+  *out = nested;
+  return grpc::Status::OK;
+}
+
+
+
+namespace {
+
 grpc::StatusCode status_code_for(PdfBackendFailure reason) {
   switch (reason) {
     case PdfBackendFailure::kDeadlineExceeded:
@@ -241,6 +369,34 @@ grpc::StatusCode status_code_for(PdfBackendFailure reason) {
 
 }  // namespace
 
+ai::pipestream::parse::v1::PublicFailureInfo public_failure(
+    const grpc::Status& status, ai::pipestream::parse::v1::FailurePhase phase) {
+  ai::pipestream::parse::v1::PublicFailureInfo failure;
+  switch (status.error_code()) {
+    case grpc::StatusCode::INVALID_ARGUMENT:
+    case grpc::StatusCode::PERMISSION_DENIED:
+    case grpc::StatusCode::UNIMPLEMENTED:
+      failure.set_category(ai::pipestream::parse::v1::FAILURE_CATEGORY_POLICY);
+      break;
+    default:
+      failure.set_category(failure_category_for(status.error_code()));
+      break;
+  }
+  switch (status.error_code()) {
+    case grpc::StatusCode::DEADLINE_EXCEEDED:
+    case grpc::StatusCode::RESOURCE_EXHAUSTED:
+    case grpc::StatusCode::UNAVAILABLE:
+    case grpc::StatusCode::ABORTED:
+      failure.set_retryable(true);
+      break;
+    default:
+      break;
+  }
+  failure.set_message(status.error_message());
+  failure.set_phase(phase);
+  return failure;
+}
+
 grpc::Status status_from_exception(std::exception_ptr failure) {
   try {
     if (failure) std::rethrow_exception(failure);
@@ -253,6 +409,10 @@ grpc::Status status_from_exception(std::exception_ptr failure) {
   } catch (const SchedulerSaturated& error) {
     return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, error.what());
   } catch (const SchedulerShuttingDown& error) {
+    return grpc::Status(grpc::StatusCode::UNAVAILABLE, error.what());
+  } catch (const InferenceDeviceError& error) {
+    // The accelerator failed an inference (a lost CUDA context): retryable
+    // once the service is back on its device.
     return grpc::Status(grpc::StatusCode::UNAVAILABLE, error.what());
   } catch (const std::bad_alloc& error) {
     return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, error.what());

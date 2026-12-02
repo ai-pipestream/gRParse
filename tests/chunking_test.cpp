@@ -2,10 +2,12 @@
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <initializer_list>
 #include <print>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <google/protobuf/io/coded_stream.h>
@@ -17,6 +19,8 @@
 #include "../src/render/renderer_base.h"
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
+#include "ai/protomolt/parse/pdf/v1/pdf_backend_types.pb.h"
+#include "grparse/pdf_form_widgets.h"
 #include "support/check.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -111,6 +115,22 @@ std::string add_section(docv1::Document* document, const std::string& text, int 
   fill_base(header->mutable_base(), ref, text, 0);
   document->mutable_body()->add_children()->set_ref(ref);
   return ref;
+}
+
+
+std::string add_empty_section_with_text_child(docv1::Document* document,
+                                              const std::string& child_text, int level) {
+  const std::string header_ref = next_text_ref(*document);
+  auto* header = document->add_texts()->mutable_section_header();
+  header->set_level(level);
+  fill_base(header->mutable_base(), header_ref, "", 0);
+  document->mutable_body()->add_children()->set_ref(header_ref);
+  const std::string child_ref = next_text_ref(*document);
+  fill_base(document->add_texts()->mutable_text()->mutable_base(), child_ref, child_text, 0);
+  header->mutable_base()->add_children()->set_ref(child_ref);
+  // The child is owned by the heading, not the body: #924 folds it into the
+  // heading context and the hierarchical walk must not emit it twice.
+  return header_ref;
 }
 
 // A list group plus its items. The items are the group's children only, never
@@ -243,6 +263,8 @@ std::vector<parsev1::Chunk> run_hybrid(const docv1::Document& document,
                                        const parsev1::HybridChunkerOptions& options,
                                        const std::string& filename);
 
+parsev1::HybridChunkerOptions hybrid_options(int max_tokens);
+
 // -- the fixture ------------------------------------------------------------
 
 // A document with every shape the walk has a rule for: a title, two heading
@@ -315,6 +337,41 @@ void verify_chunking_is_byte_identical_across_runs_and_threads() {
 }
 
 // -- hierarchical shape -----------------------------------------------------
+
+
+void verify_rich_heading_text_from_single_child() {
+  docv1::Document document = new_document();
+  add_title(&document, "Guide");
+  add_empty_section_with_text_child(&document, "Birds of the field", 1);
+  add_paragraph(&document, "Sparrows are small.", 1);
+  const auto chunks = chunk_hierarchical(document, {}, {}, "guide.pdf");
+  const auto* sparrows = find_chunk(chunks, "Sparrows are small");
+  require(sparrows != nullptr, "the paragraph must chunk");
+  require(headings_of(*sparrows) == std::vector<std::string>({"Guide", "Birds of the field"}),
+          "an empty heading with one text child uses that child as heading context (#924)");
+  for (const auto& chunk : chunks) {
+    require(chunk.text() != "Birds of the field",
+            "the rich-heading child must not emit a chunk of its own");
+  }
+
+  // Own text wins over a child.
+  docv1::Document own = new_document();
+  add_title(&own, "Guide");
+  add_section(&own, "Mammals", 1);
+  // Attach a child that would otherwise be used; own text must win.
+  {
+    auto* header = own.mutable_texts(1)->mutable_section_header();
+    const std::string child_ref = next_text_ref(own);
+    fill_base(own.add_texts()->mutable_text()->mutable_base(), child_ref, "Ignored child", 0);
+    header->mutable_base()->add_children()->set_ref(child_ref);
+  }
+  add_paragraph(&own, "Bears hibernate.", 1);
+  const auto own_chunks = chunk_hierarchical(own, {}, {}, "guide.pdf");
+  const auto* bears = find_chunk(own_chunks, "Bears hibernate");
+  require(bears != nullptr, "own-text paragraph must chunk");
+  require(headings_of(*bears) == std::vector<std::string>({"Guide", "Mammals"}),
+          "a heading with its own text keeps that text even with a child");
+}
 
 void verify_heading_trail_shadows_and_pops() {
   const docv1::Document document = field_guide();
@@ -558,12 +615,19 @@ void verify_pages_items_and_offsets_propagate() {
               static_cast<std::uint64_t>(sparrows->end_offset()) == entry.end,
           "the span is the item's own entry");
   require_eq(sparrows->page_numbers(0), 1, "the chunk carries the item's page");
-  require_eq(sparrows->metadata().at("min_confidence"), "0.94",
-             "the lowest collector confidence rides as metadata");
-  require_eq(sparrows->metadata().at("text_source"), "digital",
-             "the offset table's source rides as metadata");
-  // The typed twin carries the same keys with their types, plus the source
+  // The typed map carries the keys with their types, plus the source
   // document's identity when the origin states it.
+  require(sparrows->typed_metadata().at("min_confidence").kind_case() ==
+                  parsev1::ScalarValue::kDoubleValue &&
+              std::abs(sparrows->typed_metadata().at("min_confidence").double_value() - 0.94) <
+                  1e-6,
+          "the lowest collector confidence rides typed, as a double");
+  require(sparrows->typed_metadata().at("text_source").kind_case() ==
+                  parsev1::ScalarValue::kStringValue &&
+              sparrows->typed_metadata().at("text_source").string_value() == "digital",
+          "the offset table's source rides typed, as a string");
+  require(sparrows->text_source() == parsev1::CHUNK_TEXT_SOURCE_DIGITAL,
+          "the offset table's source rides as the enum field too");
   require(!sparrows->typed_metadata().contains("binary_hash") &&
               !sparrows->typed_metadata().contains("mimetype"),
           "an origin without a hash or mimetype stamps neither");
@@ -575,9 +639,9 @@ void verify_pages_items_and_offsets_propagate() {
   require(stamped != nullptr, "the paragraph must chunk with an origin too");
   const auto& typed = stamped->typed_metadata();
   require(std::abs(typed.at("min_confidence").double_value() - 0.94) < 1e-6,
-          "typed min_confidence is the double the string spells");
+          "typed min_confidence is the item's confidence as a double");
   require_eq(typed.at("text_source").string_value(), "digital",
-             "typed text_source matches the string form");
+             "typed text_source names the source");
   require(typed.at("binary_hash").uint_value() == 0xFFFFFFFFFFFFFFF0ULL,
           "the chunk names its document's origin hash, above int64 range intact");
   require_eq(typed.at("mimetype").string_value(), "application/pdf",
@@ -591,8 +655,8 @@ void verify_pages_items_and_offsets_propagate() {
           static_cast<std::uint64_t>(list->end_offset()) ==
               offsets.at(list->doc_items(2)).end,
           "the list span is the union of its items' entries");
-  require_eq(list->metadata().at("min_confidence"), "0.62",
-             "the list reports the lowest confidence of its items");
+  require(std::abs(list->typed_metadata().at("min_confidence").double_value() - 0.62) < 1e-6,
+          "the list reports the lowest confidence of its items");
 
   // A single missing entry withdraws the whole span rather than reporting a
   // partial one.
@@ -608,7 +672,8 @@ void verify_pages_items_and_offsets_propagate() {
   for (const auto& chunk : no_offsets) {
     require(!chunk.has_start_offset() && !chunk.has_end_offset(),
             "a document with no offset table yields no invented spans");
-    require(!chunk.metadata().contains("text_source"),
+    require(!chunk.typed_metadata().contains("text_source") &&
+                chunk.text_source() == parsev1::CHUNK_TEXT_SOURCE_UNSPECIFIED,
             "text_source is reported only when the offset table provides it");
   }
 }
@@ -626,12 +691,19 @@ void verify_mixed_text_source_is_reported() {
   offsets[items.at(1)] = OffsetEntry{10, 11, parsev1::TEXT_SOURCE_OCR};
   const auto chunks = chunk_hierarchical(document, offsets, {}, "mix.pdf");
   require(chunks.size() == 3, "one chunk per paragraph plus the list");
-  require_eq(find_chunk(chunks, "one")->metadata().at("text_source"), "digital",
-             "a digital-only chunk");
-  require_eq(find_chunk(chunks, "two")->metadata().at("text_source"), "ocr",
-             "an OCR-only chunk");
-  require_eq(find_chunk(chunks, "- a")->metadata().at("text_source"), "mixed",
-             "a chunk spanning both sources");
+  const auto source_of = [&chunks](const std::string& text) {
+    const auto* chunk = find_chunk(chunks, text);
+    require(chunk != nullptr, "the chunk must exist: " + text);
+    return std::pair{chunk->typed_metadata().at("text_source").string_value(),
+                     chunk->text_source()};
+  };
+  require(source_of("one") == std::pair{std::string("digital"),
+                                        parsev1::CHUNK_TEXT_SOURCE_DIGITAL},
+          "a digital-only chunk");
+  require(source_of("two") == std::pair{std::string("ocr"), parsev1::CHUNK_TEXT_SOURCE_OCR},
+          "an OCR-only chunk");
+  require(source_of("- a") == std::pair{std::string("mixed"), parsev1::CHUNK_TEXT_SOURCE_MIXED},
+          "a chunk spanning both sources");
 }
 
 void verify_non_body_layers_are_skipped() {
@@ -774,9 +846,113 @@ void verify_deep_nesting_is_bounded() {
   const std::string deep = next_text_ref(document);
   fill_base(document.add_texts()->mutable_text()->mutable_base(), deep, "deep", 0);
   document.mutable_groups(document.groups_size() - 1)->add_children()->set_ref(deep);
-  const auto chunks = chunk_hierarchical(document, {}, {}, "deep.html");
+  parsev1::RenderOmissions omissions;
+  const auto chunks = chunk_hierarchical(document, {}, {}, "deep.html", &omissions);
   require(find_chunk(chunks, "shallow") != nullptr, "the shallow paragraph chunks");
   require(find_chunk(chunks, "deep") == nullptr, "the subtree past the cap is left out");
+  // The caller is told, with the group the missing subtree hangs from: the
+  // walk follows 256 levels, and group k sits k + 2 levels down.
+  require_eq(omissions.subtrees_too_deep(), 1, "the subtree left out is counted");
+  require_eq(omissions.too_deep_refs_size(), 1, "and named");
+  require_eq(omissions.too_deep_refs(0), "#/groups/255",
+             "by the group at which the walk stopped");
+
+  parsev1::RenderOmissions hybrid_omissions;
+  std::vector<parsev1::Chunk> hybrid_chunks;
+  require(chunk_hybrid(document, {}, hybrid_options(64), "deep.html", &hybrid_chunks,
+                       &hybrid_omissions)
+              .ok(),
+          "the hybrid chunker runs");
+  require_eq(hybrid_omissions.SerializeAsString(), omissions.SerializeAsString(),
+             "the hybrid chunker reports what its walk left out the same way");
+}
+
+// A table over the grid budget chunks its leading rows and columns only,
+// and the chunk list says so: which table, the grid it declares and the
+// grid its chunk holds. The sheet is the common case, a few hundred rows
+// and one stray cell in the last of 16,384 columns.
+void verify_a_cut_table_is_reported_with_the_chunks() {
+  docv1::Document document = new_document();
+  add_paragraph(&document, "before");
+  auto* table = document.add_tables();
+  table->set_self_ref("#/tables/0");
+  table->set_label(docv1::DOC_ITEM_LABEL_TABLE);
+  table->mutable_parent()->set_ref("#/body");
+  document.mutable_body()->add_children()->set_ref("#/tables/0");
+  auto* data = table->mutable_data();
+  data->set_num_rows(300);
+  data->set_num_cols(16384);
+  const auto place = [data](const std::string& text, int row, int column) {
+    auto* cell = data->add_table_cells();
+    cell->set_text(text);
+    cell->set_start_row_offset_idx(row);
+    cell->set_end_row_offset_idx(row + 1);
+    cell->set_start_col_offset_idx(column);
+    cell->set_end_col_offset_idx(column + 1);
+  };
+  place("first", 0, 0);
+  place("kept", 255, 0);
+  place("lost", 256, 0);
+  place("stray", 299, 16383);
+
+  parsev1::RenderOmissions omissions;
+  const auto chunks = chunk_hierarchical(document, {}, {}, "sheet.xlsx", &omissions);
+  const auto* chunk = find_chunk(chunks, "first");
+  require(chunk != nullptr, "the table chunks");
+  require(chunk->text().contains("kept") && !chunk->text().contains("lost") &&
+              !chunk->text().contains("stray"),
+          "the chunk holds the 256 leading rows: " + chunk->text());
+  require_eq(omissions.tables_cut(), 1, "the cut table is counted");
+  require(omissions.rows_dropped() == 44 && omissions.columns_dropped() == 0,
+          "with the rows it lost: " + omissions.ShortDebugString());
+  require_eq(omissions.tables_size(), 1, "the cut table is listed");
+  require_eq(omissions.tables(0).item_ref(), "#/tables/0", "by its self_ref");
+  require(omissions.tables(0).declared_rows() == 300 &&
+              omissions.tables(0).declared_cols() == 16384 &&
+              omissions.tables(0).kept_rows() == 256 &&
+              omissions.tables(0).kept_cols() == 16384,
+          "with the declared and the kept grid: " + omissions.ShortDebugString());
+  require(omissions.subtrees_too_deep() == 0 && omissions.items_not_serialized() == 0,
+          "nothing else was left out");
+
+  parsev1::RenderOmissions none;
+  chunk_hierarchical(field_guide(), {}, {}, "guide.pdf", &none);
+  require(none.ByteSizeLong() == 0, "chunks that hold the whole document report nothing: " +
+                                        none.ShortDebugString());
+}
+
+// Key-value and form items hold graph cells, which text/1 has no form for:
+// they contribute no chunk, and the chunk list counts and names them so
+// that no chunk is not mistaken for no content. One on a layer the chunker
+// leaves out anyway is not counted, and neither is a reference that names
+// no item.
+void verify_items_without_a_chunk_form_are_counted() {
+  docv1::Document document = new_document();
+  add_paragraph(&document, "before");
+  auto* key_value = document.add_key_value_items();
+  key_value->set_self_ref("#/key_value_items/0");
+  key_value->mutable_graph()->add_cells()->set_text("Name");
+  document.mutable_body()->add_children()->set_ref("#/key_value_items/0");
+  auto* furniture = document.add_key_value_items();
+  furniture->set_self_ref("#/key_value_items/1");
+  furniture->set_content_layer(docv1::CONTENT_LAYER_FURNITURE);
+  document.mutable_body()->add_children()->set_ref("#/key_value_items/1");
+  auto* form = document.add_form_items();
+  form->set_self_ref("#/form_items/0");
+  form->mutable_graph()->add_cells()->set_text("Signature");
+  document.mutable_body()->add_children()->set_ref("#/form_items/0");
+  document.mutable_body()->add_children()->set_ref("#/form_items/7");
+  add_paragraph(&document, "after");
+
+  parsev1::RenderOmissions omissions;
+  const auto chunks = chunk_hierarchical(document, {}, {}, "form.pdf", &omissions);
+  require_eq(static_cast<int>(chunks.size()), 2, "only the two paragraphs chunk");
+  require_eq(omissions.items_not_serialized(), 2, "the key-value and the form item are counted");
+  require_eq(omissions.not_serialized_refs_size(), 2, "and named");
+  require_eq(omissions.not_serialized_refs(0), "#/key_value_items/0", "the key-value item");
+  require_eq(omissions.not_serialized_refs(1), "#/form_items/0", "the form item");
+  require(omissions.tables_cut() == 0 && omissions.subtrees_too_deep() == 0,
+          "nothing else was left out");
 }
 
 // -- hybrid -----------------------------------------------------------------
@@ -1090,13 +1266,46 @@ void set_language(docv1::Document* document, const std::string& ref, const std::
 
 std::string language_key(const parsev1::Chunk& chunk) {
   const auto typed = chunk.typed_metadata().find("language");
-  const auto plain = chunk.metadata().find("language");
-  require((typed == chunk.typed_metadata().end()) == (plain == chunk.metadata().end()),
-          "metadata and typed_metadata agree on whether a language is reported");
   if (typed == chunk.typed_metadata().end()) return {};
-  require(typed->second.string_value() == plain->second,
-          "metadata and typed_metadata report the same language");
-  return plain->second;
+  require(typed->second.kind_case() == parsev1::ScalarValue::kStringValue,
+          "typed_metadata reports the language as a string");
+  return typed->second.string_value();
+}
+
+// Both chunkers write the chunk's metadata typed: typed_metadata carries
+// min_confidence as a double, text_source and language as strings, beside
+// the text_source enum field.
+void verify_chunk_metadata_is_typed_only() {
+  docv1::Document document = new_document();
+  document.mutable_source_meta()->set_language("en");
+  const std::string scanned = add_paragraph(&document, "scanned words", 1);
+  set_confidence(&document, scanned, 0.5);
+  OffsetTable offsets;
+  offsets[scanned] = OffsetEntry{0, 13, parsev1::TEXT_SOURCE_OCR};
+  std::vector<parsev1::Chunk> hybrid;
+  require(chunk_hybrid(document, offsets, hybrid_options(64), "scan.pdf", &hybrid).ok(),
+          "hybrid chunking succeeds");
+  const auto hierarchical = chunk_hierarchical(document, offsets, {}, "scan.pdf");
+  for (const std::vector<parsev1::Chunk>* chunks :
+       std::initializer_list<const std::vector<parsev1::Chunk>*>{&hierarchical, &hybrid}) {
+    require(chunks->size() == 1, "one paragraph, one chunk");
+    const parsev1::Chunk& chunk = chunks->front();
+    const auto& typed = chunk.typed_metadata();
+    require(typed.contains("min_confidence") &&
+                typed.at("min_confidence").kind_case() == parsev1::ScalarValue::kDoubleValue &&
+                std::abs(typed.at("min_confidence").double_value() - 0.5) < 1e-9,
+            "min_confidence is a double");
+    require(typed.contains("text_source") &&
+                typed.at("text_source").kind_case() == parsev1::ScalarValue::kStringValue &&
+                typed.at("text_source").string_value() == "ocr",
+            "text_source is a string");
+    require(typed.contains("language") &&
+                typed.at("language").kind_case() == parsev1::ScalarValue::kStringValue &&
+                typed.at("language").string_value() == "en",
+            "language is a string");
+    require(chunk.text_source() == parsev1::CHUNK_TEXT_SOURCE_OCR,
+            "the enum field names the same source");
+  }
 }
 
 void verify_chunk_language_is_the_declared_one() {
@@ -1185,6 +1394,81 @@ std::string slice_code_points(const std::string& text, std::uint64_t start, std:
   const auto points = grparse::chunking::decode_utf8(text);
   require(end <= points.size() && start <= end, "a row stays inside the stream");
   return grparse::chunking::encode_utf8(points.data() + start, points.data() + end);
+}
+
+// -- form fields --------------------------------------------------------------
+
+// One AcroForm page as the PDF backend reports it: a filled text field and a
+// ticked check box, folded by the same code the parse path runs
+// (fold_pdf_form_widgets), so the tree is the one a real form produces:
+// body -> field region -> field item -> key text, value text.
+docv1::Document form_document() {
+  namespace pdfv1 = ai::protomolt::parse::pdf::v1;
+  docv1::Document document = new_document();
+  auto& page = (*document.mutable_pages())[1];
+  page.set_page_no(1);
+  page.mutable_size()->set_width(612);
+  page.mutable_size()->set_height(792);
+  add_paragraph(&document, "Please complete the form.", 1);
+
+  grparse::PdfPageWidgets widgets;
+  widgets.page_number = 1;
+  widgets.page_info.set_width_pts(612);
+  widgets.page_info.set_height_pts(792);
+  pdfv1::FormField name;
+  name.set_kind(pdfv1::FORM_FIELD_KIND_TEXT);
+  name.set_name("customer_name");
+  name.set_alternate_name("Customer name");
+  name.set_value("Jordan Example");
+  name.mutable_rect()->set_x0(300);
+  name.mutable_rect()->set_y0(300);
+  name.mutable_rect()->set_x1(450);
+  name.mutable_rect()->set_y1(320);
+  pdfv1::FormField agree;
+  agree.set_kind(pdfv1::FORM_FIELD_KIND_CHECK_BOX);
+  agree.set_name("agree");
+  agree.set_alternate_name("I agree to the terms");
+  agree.set_value("Yes");
+  agree.set_appearance_state("/Yes");
+  agree.mutable_rect()->set_x0(300);
+  agree.mutable_rect()->set_y0(250);
+  agree.mutable_rect()->set_x1(315);
+  agree.mutable_rect()->set_y1(265);
+  widgets.fields = {name, agree};
+  grparse::fold_pdf_form_widgets({widgets}, "grpc-pdfium", &document);
+  return document;
+}
+
+// A filled-in form's field names and values are body text: every one of
+// them must land in a chunk, or the form's content is never embedded.
+void verify_form_fields_chunk_their_keys_and_values() {
+  const docv1::Document document = form_document();
+  require(document.field_regions_size() == 1 && document.field_items_size() == 2,
+          "the fold must produce one region with two field items");
+  const auto chunks = chunk_hierarchical(document, {}, {}, "form.pdf");
+  for (const std::string expected :
+       {"Please complete the form.", "Customer name", "Jordan Example", "I agree to the terms",
+        "Yes"}) {
+    require(find_chunk(chunks, expected) != nullptr,
+            "no chunk carries the form text \"" + expected + "\"");
+  }
+  // Each field text is its own item, so the chunk points back at it.
+  const auto* value = find_chunk(chunks, "Jordan Example");
+  require(value->doc_items_size() == 1 && value->doc_items(0).starts_with("#/texts/"),
+          "a field value's chunk references the value's text item");
+}
+
+// A field region the producer put on another layer stays out, like any
+// other subtree: descending into fields must not bypass the layer rule.
+void verify_form_fields_outside_the_body_layer_do_not_chunk() {
+  docv1::Document document = form_document();
+  document.mutable_field_regions(0)->set_content_layer(docv1::CONTENT_LAYER_FURNITURE);
+  const auto chunks = chunk_hierarchical(document, {}, {}, "form.pdf");
+  require(find_chunk(chunks, "Jordan Example") == nullptr &&
+              find_chunk(chunks, "Customer name") == nullptr,
+          "a field region outside the body layer contributes no chunk");
+  require(find_chunk(chunks, "Please complete the form.") != nullptr,
+          "the body text beside it still chunks");
 }
 
 void verify_derived_offsets_index_the_text_export() {
@@ -1300,10 +1584,13 @@ struct Case {
 
 const Case kCases[] = {
     {"determinism across runs and threads", verify_chunking_is_byte_identical_across_runs_and_threads},
+    {"rich heading text from single child", verify_rich_heading_text_from_single_child},
     {"heading trail shadowing", verify_heading_trail_shadows_and_pops},
     {"list group consumption", verify_list_group_consumes_its_items},
     {"list item children", verify_list_items_carry_their_children},
     {"nesting depth cap", verify_deep_nesting_is_bounded},
+    {"cut table reported with the chunks", verify_a_cut_table_is_reported_with_the_chunks},
+    {"items without a chunk form", verify_items_without_a_chunk_form_are_counted},
     {"table serialization", verify_table_serialization_and_its_degradations},
     {"picture captions", verify_picture_chunks_carry_captions_only},
     {"footnotes chunk with their item", verify_footnotes_chunk_with_their_item},
@@ -1311,6 +1598,7 @@ const Case kCases[] = {
     {"shared caption claiming", verify_a_shared_caption_is_claimed_once},
     {"pages, items and offsets", verify_pages_items_and_offsets_propagate},
     {"text source metadata", verify_mixed_text_source_is_reported},
+    {"chunk metadata is typed only", verify_chunk_metadata_is_typed_only},
     {"content layers", verify_non_body_layers_are_skipped},
     {"span contiguity", verify_chunk_spans_are_ordered_and_disjoint},
     {"wordish/1 counts", verify_wordish_token_counts},
@@ -1328,6 +1616,9 @@ const Case kCases[] = {
     {"hybrid digest", verify_hybrid_digest_reports_the_budget},
     {"chunk key", verify_chunk_key_names_bytes_options_build_rules_and_position},
     {"declared chunk language", verify_chunk_language_is_the_declared_one},
+    {"form fields chunk their keys and values", verify_form_fields_chunk_their_keys_and_values},
+    {"form fields outside the body layer do not chunk",
+     verify_form_fields_outside_the_body_layer_do_not_chunk},
     {"derived offsets index the text export", verify_derived_offsets_index_the_text_export},
     {"overlay labels only matching rows", verify_overlay_labels_only_matching_rows},
     {"derived offsets key by arena position", verify_derived_offsets_key_by_arena_position},

@@ -11,7 +11,6 @@
 #include <string>
 #include <vector>
 
-#include "grparse/base64.h"
 #include "grparse/epub_book.h"
 #include "support/check.h"
 
@@ -149,7 +148,7 @@ void verify_chapters_plug_into_their_groups() {
   std::vector<grparse::ParsedChapter> chapters;
   chapters.push_back({"OPS/ch01.xhtml", chapter_document("One", "")});
   chapters.push_back({"OPS/ch02.xhtml", chapter_document("Two", "")});
-  std::vector<std::string> warnings;
+  std::vector<grparse::Warning> warnings;
   grparse::fold_epub_book(std::move(chapters), {}, &book, &warnings);
 
   require(warnings.empty(), "a clean fold reports nothing");
@@ -187,7 +186,7 @@ void verify_oversized_chapter_reference_is_left_unresolved() {
   docv1::Document chapter = chapter_document("One", "");
   *chapter.mutable_body()->add_children() = ref("#/texts/99999999999999999999");
   chapters.push_back({"OPS/ch01.xhtml", std::move(chapter)});
-  std::vector<std::string> warnings;
+  std::vector<grparse::Warning> warnings;
   grparse::fold_epub_book(std::move(chapters), {}, &book, &warnings);
 
   require(book.texts_size() == 2, "the chapter's real items landed in the book");
@@ -205,7 +204,7 @@ void verify_images_are_placed_and_inlined() {
       {"OPS/images/a.jpg", "image/jpeg", "JPEGBYTES"},
       {"OPS/cover.png", "image/png", "PNGBYTES"},
   };
-  std::vector<std::string> warnings;
+  std::vector<grparse::Warning> warnings;
   grparse::fold_epub_book(std::move(chapters), resources, &book, &warnings);
 
   require(warnings.empty(), "a fold with every image present reports nothing");
@@ -216,8 +215,9 @@ void verify_images_are_placed_and_inlined() {
   const auto& cover = book.pictures(0);
   require(cover.parent().ref() == "#/body" && cover.self_ref() == "#/pictures/0",
           "the unplaced cover stays at the body as picture 0");
-  require(cover.image().uri() == "data:image/png;base64," + grparse::encode_base64("PNGBYTES", 8),
-          "the cover's bytes are inlined under its manifest media type");
+  require(cover.image().data() == "PNGBYTES" && cover.image().mimetype() == "image/png" &&
+              cover.image().uri().empty(),
+          "the cover's bytes are held under its manifest media type, with no URI");
 
   // The chapter's picture carries the bytes and the manifest facts.
   const auto& chapter = *group_named(book, "OPS/ch01.xhtml");
@@ -225,11 +225,14 @@ void verify_images_are_placed_and_inlined() {
           "the chapter's picture is its third child, renumbered after the cover");
   const auto& placed = book.pictures(1);
   require(placed.parent().ref() == "#/groups/0", "the placed picture's parent is the chapter");
-  require(placed.image().uri() == "data:image/jpeg;base64," + grparse::encode_base64("JPEGBYTES", 9),
-          "the placed picture's bytes are inlined");
+  require(placed.image().data() == "JPEGBYTES" && placed.image().mimetype() == "image/jpeg" &&
+              placed.image().uri().empty(),
+          "the placed picture holds its bytes, with no URI");
   const auto& fields = placed.meta().custom_fields();
-  require(fields.contains("html.src") && fields.at("html.src").string_value() == "images/a.jpg",
-          "the author's relative src survives as a custom field");
+  require(placed.image().source_ref() == "images/a.jpg",
+          "the author's relative src is the image's source_ref, got '" +
+              placed.image().source_ref() + "'");
+  require(!fields.contains("html.src"), "the src rides no custom field");
   require(fields.contains("epub.manifest_id") &&
               fields.at("epub.manifest_id").string_value() == "img-OPS/images/a.jpg",
           "the retired skeleton picture's manifest facts moved onto the chapter picture");
@@ -263,7 +266,7 @@ void verify_degradations_are_reported() {
   absent->mutable_image()->set_uri("epub:OPS/images/missing.jpg");
   *book.mutable_body()->add_children() = ref("#/pictures/1");
 
-  std::vector<std::string> warnings;
+  std::vector<grparse::Warning> warnings;
   grparse::fold_epub_book(std::move(chapters), resources, &book, &warnings);
 
   require(group_named(book, "OPS/ch01.xhtml")->children_size() == 3,
@@ -274,23 +277,24 @@ void verify_degradations_are_reported() {
   bool remote_untouched = false;
   for (const auto& picture : book.pictures()) {
     if (picture.image().uri() == "https://example.org/x.png") remote_untouched = true;
-    require(!picture.image().uri().starts_with("data:") ||
-                picture.image().uri().find("huge") == std::string::npos,
-            "an oversized image is never inlined");
+    require(!picture.image().uri().starts_with("data:"),
+            "no picture spells its bytes as a data URI");
   }
   require(remote_untouched, "a remote image keeps its URL");
-  require(book.pictures(0).image().uri() == "epub:OPS/images/huge.jpg",
-          "the oversized image keeps its reference");
-  require(book.pictures(1).image().uri() == "epub:OPS/images/missing.jpg",
+  require(book.pictures(0).image().uri() == "epub:OPS/images/huge.jpg" &&
+              !book.pictures(0).image().has_data(),
+          "the oversized image keeps its reference and holds no bytes");
+  require(book.pictures(1).image().uri() == "epub:OPS/images/missing.jpg" &&
+              !book.pictures(1).image().has_data(),
           "an image whose bytes never arrived keeps its reference");
 
   int stray = 0;
   int huge = 0;
   int missing = 0;
   for (const auto& warning : warnings) {
-    if (warning.contains("OPS/stray.xhtml") && warning.contains("no chapter group")) stray++;
-    if (warning.contains("huge.jpg") && warning.contains("inline cap")) huge++;
-    if (warning.contains("missing.jpg") && warning.contains("not in the stream")) missing++;
+    if (warning.message.contains("OPS/stray.xhtml") && warning.message.contains("no chapter group")) stray++;
+    if (warning.message.contains("huge.jpg") && warning.message.contains("inline cap")) huge++;
+    if (warning.message.contains("missing.jpg") && warning.message.contains("not in the stream")) missing++;
   }
   require(stray == 1 && huge == 1 && missing == 1,
           "each degradation is reported exactly once");
@@ -308,17 +312,19 @@ void verify_inlining_is_once_per_image_and_budgeted() {
   for (const char* big : {"OPS/b1.jpg", "OPS/b2.jpg", "OPS/b3.jpg", "OPS/b4.jpg", "OPS/b5.jpg"}) {
     resources.push_back({big, "image/jpeg", std::string(kImage, 'x')});
   }
-  std::vector<std::string> warnings;
+  std::vector<grparse::Warning> warnings;
   grparse::fold_epub_book({}, resources, &book, &warnings);
 
-  require(book.pictures(0).image().uri().starts_with("data:image/png;base64,") &&
+  require(book.pictures(0).image().data() == "LOGO" && book.pictures(0).image().uri().empty() &&
               book.pictures(1).image().uri() == "epub:OPS/logo.png" &&
-              book.pictures(2).image().uri() == "epub:OPS/logo.png",
-          "a repeated image is inlined on its first picture only");
+              !book.pictures(1).image().has_data() &&
+              book.pictures(2).image().uri() == "epub:OPS/logo.png" &&
+              !book.pictures(2).image().has_data(),
+          "a repeated image is held on its first picture only");
   size_t inlined = 0;
   size_t kept = 0;
   for (int index = 3; index < book.pictures_size(); ++index) {
-    if (book.pictures(index).image().uri().starts_with("data:")) ++inlined;
+    if (book.pictures(index).image().data().size() == kImage) ++inlined;
     if (book.pictures(index).image().uri().starts_with("epub:")) ++kept;
   }
   require(inlined * kImage <= grparse::kEpubInlineTotalCap && inlined + kept == 5 && kept >= 1,
@@ -326,8 +332,8 @@ void verify_inlining_is_once_per_image_and_budgeted() {
   int repeated = 0;
   int budget = 0;
   for (const auto& warning : warnings) {
-    if (warning.contains("logo.png") && warning.contains("inlined once")) ++repeated;
-    if (warning.contains("inline budget")) ++budget;
+    if (warning.message.contains("logo.png") && warning.message.contains("inlined once")) ++repeated;
+    if (warning.message.contains("inline budget")) ++budget;
   }
   require(repeated == 1 && budget == static_cast<int>(kept),
           "the repeat is reported once and each image past the budget once");

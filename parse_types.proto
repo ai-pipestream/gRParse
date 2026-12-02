@@ -3,8 +3,10 @@ syntax = "proto3";
 package ai.pipestream.parse.v1;
 
 import "ai/pipestream/document/v1/document.proto";
+import "ai/pipestream/asr/v1/asr_service.proto";
 import "ai/pipestream/ebcdic/v1/ebcdic.proto";
 import "google/protobuf/any.proto";
+import "google/protobuf/timestamp.proto";
 import "lolhtml/v1/lolhtml_service.proto";
 
 option java_multiple_files = true;
@@ -61,6 +63,10 @@ enum InputFormat {
   // Routed to the libreoffice collector, whose Calc import reads the
   // workbook, so each sheet arrives as a typed table.
   INPUT_FORMAT_IWORK_NUMBERS = 36;
+  // iCalendar / ICS (Docling InputFormat.CALENDAR; serve tag 37).
+  // No collector reads it. A detected calendar input is NOT_IMPLEMENTED.
+  // Naming it in from_formats does not reject other formats.
+  INPUT_FORMAT_CALENDAR = 37;
 }
 
 // Output format types for converted documents.
@@ -238,9 +244,9 @@ enum ChartExtractionOutputFormat {
   CHART_EXTRACTION_OUTPUT_FORMAT_GRANITE_VISION_CHART2CSV = 2;
 }
 
-// Code/formula enrichment presets, typed. The Docling preset ids are the
-// string field ConvertDocumentOptions.code_formula_preset; the server maps
-// that string onto this enum and rejects a name it does not know.
+// Legacy typed code/formula enrichment presets retained for wire compatibility.
+// ConvertDocumentOptions.code_formula_preset_enum (field 79) uses
+// CodeFormulaPreset with the same member numbers.
 enum CodeFormulaPresetId {
   CODE_FORMULA_PRESET_ID_UNSPECIFIED = 0;
   // Docling preset "codeformulav2" (docling-project/CodeFormulaV2), the
@@ -328,6 +334,14 @@ enum ResponseFormat {
   RESPONSE_FORMAT_NEMOTRON_PARSE_V3_5 = 12;
   // "mineru2"
   RESPONSE_FORMAT_MINERU2 = 13;
+  // "surya_html" (docling-core schema 1.11 / slim 2.150, #5141). Not yet
+  // served by the VLM convert collector, so a VLM leg that names it is
+  // refused NOT_IMPLEMENTED rather than sent.
+  RESPONSE_FORMAT_SURYA_HTML = 14;
+  // "lightonocr_markdown"
+  RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN = 15;
+  // "unlimited_ocr2"
+  RESPONSE_FORMAT_UNLIMITED_OCR2 = 16;
 }
 
 // Inference framework for local VLM models.
@@ -499,7 +513,7 @@ enum Collector {
   COLLECTOR_XML = 7;
   // The grpc-ebcdic collector. Never routed by format: raw EBCDIC has no
   // extension or magic worth trusting, and a parse needs a layout. Select
-  // it explicitly and supply ebcdic_layout_json.
+  // it explicitly and supply ebcdic_layout.
   COLLECTOR_EBCDIC = 8;
   // The grpc-epub collector. The default for .epub inputs; requires a
   // configured endpoint.
@@ -512,7 +526,7 @@ enum Collector {
   // The grpc-lol-html selector-extraction collector. Never routed by
   // format: it reports what its CSS selector rules match and nothing else,
   // so a parse needs rules. Select it explicitly and supply
-  // lol_html_options_json; HTML with no selection routes to
+  // lol_html_options; HTML with no selection routes to
   // COLLECTOR_MARKUP for whole-document conversion instead.
   COLLECTOR_LOL_HTML = 11;
   // The fastwarc-grpc WARC archive collector. The default for .warc and its
@@ -707,6 +721,7 @@ message Target {
     GoogleCloudStorageTarget google_cloud_storage = 7;
     GoogleDriveTarget google_drive = 8;
     PluginTarget plugin = 9;
+    RepositoryTarget repository = 10;
   }
 }
 
@@ -758,6 +773,95 @@ message PluginTarget {
   google.protobuf.Any config = 2;
 }
 
+// RepositoryTarget saves the result in a document repository over gRPC: the
+// parts-based store that serves ai.protomolt.proto.repo.v2.DocumentService.
+//
+// It is an add-on. The server dials the repository only when a request
+// names this target, at the address its deployment set in
+// GRPARSE_REPOSITORY_TARGET. The request names neither an address nor a
+// credential. A server with no address configured refuses the target before
+// any fetch or conversion, as INVALID_ARGUMENT with an OptionRejection for
+// "target.repository"; nothing falls back to another target.
+//
+// The save stores two members of the result bundle (see TargetResult), each
+// with the bundle's own bytes:
+//   the Document     typed, as the document's parser result "grparse":
+//                    parser_results["grparse"].document.shape is an Any of
+//                    ai.pipestream.document.v1.Document whose value is
+//                    document.pb. Beside it the result carries the parser
+//                    name, this server's version, and how the conversion
+//                    went: OK for SUCCESS, PARTIAL for PARTIAL_SUCCESS and
+//                    FAILED for FAILURE, with the conversion's error
+//                    messages as its error text when it is not OK. It
+//                    carries no parse time, so the same conversion is the
+//                    same bytes.
+//   response.pb      the ConvertDocumentResponse that says how the
+//                    conversion went, as the raw file "grparse:response.pb"
+//                    of the document's blob bag: filename response.pb, media
+//                    type application/x-protobuf, schema subject
+//                    "ai/pipestream/parse/v1/parse_types.proto", with its
+//                    length and SHA-256 declared, which the repository
+//                    verifies.
+// The bundle's other members are not stored: page and picture images are
+// already inside the Document, and exports return in the response body.
+//
+// The repository decodes a typed parser result and stores it only when it
+// has the schema of the Document as this server serves it; one that does
+// not refuses the save (RepositoryFailure, rejection_raw
+// "REJECTION_REASON_SCHEMA_MISSING"), and nothing is stored as an untyped
+// file instead. The repository also bounds a typed part's size and its
+// number of values; a Document beyond its bound is refused the same loud
+// way. This server serves the Document's descriptor over gRPC server
+// reflection, which is where a repository can read it.
+//
+// The parser result is streamed as the document's PARSED part.
+// response.pb rides the same call, so the save is one accession, unless it
+// is larger than 4 MiB: then a second accession, recorded under the
+// operation id followed by "/response", streams it onto the revision the
+// first one committed.
+//
+// The document is stored at the intake address the repository derives from
+// the fields below: (doc_id, datasource_id, account_id, "intake:" followed
+// by account_id). The repository's own rules decide whether the server's
+// credential may write there.
+message RepositoryTarget {
+  // The account (tenant root) that owns the document.
+  string account_id = 1;
+  // The intake datasource the document is stored under, and the writer the
+  // save is attributed to.
+  string datasource_id = 2;
+  // The document's id in the repository.
+  string doc_id = 3;
+  // The connector the datasource binds, when the caller knows it. Recorded
+  // on a document this save creates; left as stored on an existing one.
+  optional string connector_id = 4;
+  // What the caller believes the document's current revision is. Required:
+  // the repository has no unconditional save, and this server does not look
+  // the revision up on the caller's behalf.
+  oneof expected {
+    // The document must not exist yet. The save creates it. Only true is
+    // accepted.
+    bool create = 5;
+    // The document's current revision must be exactly this one. The save
+    // replaces what an earlier RepositoryTarget save wrote (the parser
+    // result "grparse" and every blob whose id starts with "grparse:") and
+    // keeps every other parser's result and every other blob of that
+    // revision as it is. To keep them it reads them first: the revision's
+    // blob list and, when the revision has parser results, all of them.
+    int64 revision = 6;
+  }
+  // The repository drive new objects are written to. Unset uses the
+  // repository's default for the account.
+  optional string drive = 7;
+  // The save's idempotency key, unique per account and at most 180
+  // characters: a retry with the same id and the same content replays the
+  // recorded outcome instead of writing again. Unset derives one from the
+  // address, the expectation and the SHA-256 of document.pb and of
+  // response.pb, so the same conversion saved twice to the same place
+  // replays.
+  optional string operation_id = 8;
+}
+
 // ZipTarget returns results as a ZIP archive.
 message ZipTarget {}
 
@@ -781,15 +885,190 @@ message StoredObject {
   string store_id = 4;
 }
 
+// BundleImageIssueReason says why an image the Document carries has no
+// member in the result bundle, or has one whose type the bundle could not
+// name.
+enum BundleImageIssueReason {
+  BUNDLE_IMAGE_ISSUE_REASON_UNSPECIFIED = 0;
+  // The ImageRef's uri is not a data: URI (a path, an http or epub:
+  // reference, or empty), so the Document holds no bytes to write. No
+  // member is written.
+  BUNDLE_IMAGE_ISSUE_REASON_NOT_EMBEDDED = 1;
+  // The uri is a data: URI whose payload the bundle could not read: not
+  // base64, malformed base64, or empty. No member is written.
+  BUNDLE_IMAGE_ISSUE_REASON_UNDECODABLE = 2;
+  // The bytes are written, but neither their signature nor a declared media
+  // type names an image type the bundle knows, so the member carries the
+  // extension ".bin" instead of a guessed one.
+  BUNDLE_IMAGE_ISSUE_REASON_UNKNOWN_TYPE = 3;
+}
+
+// BundleImageIssue names one page or picture image of the Document that the
+// result bundle does not hold as an image member of a known type.
+message BundleImageIssue {
+  BundleImageIssueReason reason = 1;
+  oneof image {
+    // The key in Document.pages of the page whose image this is.
+    int32 page_no = 2;
+    // The 0-based index in Document.pictures of the picture whose image
+    // this is (its member, when one is written, is numbered index + 1).
+    int32 picture_index = 3;
+  }
+  // The media type the Document declares for the image: the data URI's own,
+  // else ImageRef.mimetype. Empty when it declares none.
+  string declared_mimetype = 4;
+  // The bundle member the bytes were written to. Set only for
+  // BUNDLE_IMAGE_ISSUE_REASON_UNKNOWN_TYPE; the other reasons write none.
+  optional string path = 5;
+}
+
+// BundleMember is one member of a result bundle as its manifest lists it.
+message BundleMember {
+  // The member's relative slash-separated path: its name in the archive and
+  // the suffix appended to an object key prefix.
+  string path = 1;
+  // The SHA-256 of the member's bytes: 64 lowercase hexadecimal characters.
+  string sha256 = 2;
+  // The member's length in bytes.
+  uint64 size_bytes = 3;
+}
+
+// BundleManifest is the index of a result bundle: the member manifest.pb,
+// deterministically serialized. It lists every member of the bundle except
+// its own two forms, manifest.pb and manifest.json, which cannot carry
+// their own digests. manifest.json is this message in protobuf's JSON
+// mapping with proto field names, for people; it is rendered from the
+// message and holds nothing the message does not.
+message BundleManifest {
+  // Every other member, in the bundle's own sorted path order.
+  repeated BundleMember files = 1;
+  // What built the bundle: "grparse/" and the server's version.
+  string generator = 2;
+  // The manifest's own shape. It changes when this message's meaning does,
+  // never for a change in which members a conversion happens to produce.
+  uint32 schema_version = 3;
+}
+
 // TargetResult carries what a non-inbody Target produced. Targets are an
 // additive delivery of the same conversion, never a replacement: a response
 // that carries a TargetResult still carries its DocumentResponse in full.
+//
+// The bundle a target delivers holds the conversion's own account of itself
+// as its member response.pb, a ConvertDocumentResponse: status, errors,
+// chunks, structure_findings, confidence, text_offsets, option_notices,
+// document.filename and target_result.image_issues as the response carries
+// them when the bundle is built. document.doc and document.exports are left out of it
+// (they are the members document.pb and exports/*), and so are the clock
+// (processing_time, timings, profiling) and target_result's archive and
+// objects, which do not exist until the bundle is delivered. A delivery
+// that fails afterwards is reported on the RPC response alone.
 message TargetResult {
   // The ZIP archive of the result bundle, set only by ZipTarget.
   optional bytes archive = 1;
   // The objects written, in the bundle's own sorted path order. Set only by
   // the store-writing targets.
   repeated StoredObject objects = 2;
+  // The page and picture images of the Document that the bundle does not
+  // hold as an image member of a known type: pages first in page order, then
+  // pictures in arena order. Empty when every image the Document carries
+  // was written under its own type.
+  repeated BundleImageIssue image_issues = 3;
+  // The accession a RepositoryTarget committed. Set only by
+  // RepositoryTarget, and only when the repository answered with a
+  // committed save for the parser result and for response.pb; `objects`
+  // then lists the one blob, response.pb (key: the blob id, size_bytes: the
+  // blob's length; the repository returns no entity tag). The Document is
+  // not an object: it is the parser result "grparse" of that revision.
+  optional RepositorySave repository = 4;
+  // Why a RepositoryTarget save did not commit. Set only by
+  // RepositoryTarget, and never together with `repository`.
+  optional RepositoryFailure repository_failure = 5;
+}
+
+// RepositorySave is the accession a RepositoryTarget committed.
+message RepositorySave {
+  // The address the document is stored at, as the repository reported it.
+  string doc_id = 1;
+  string graph_address_id = 2;
+  string account_id = 3;
+  string graph_id = 4;
+  // The revision that holds the parser result and response.pb: the last
+  // one this save committed.
+  int64 revision = 5;
+  // The revision it replaced. Unset when the save created the document.
+  optional int64 previous_revision = 6;
+  // The operation id the save was recorded under.
+  string operation_id = 7;
+  // The repository returned an outcome it had already recorded for this
+  // operation id: an earlier attempt committed, and nothing was written
+  // again.
+  bool replayed = 8;
+  // When the repository committed the revision.
+  google.protobuf.Timestamp committed_at = 9;
+}
+
+// RepositoryFailureReason classifies a RepositoryTarget save that did not
+// commit.
+enum RepositoryFailureReason {
+  REPOSITORY_FAILURE_REASON_UNSPECIFIED = 0;
+  // The repository could not be reached, or the call broke before it
+  // answered. Whether the save committed is unknown; the repository's
+  // GetOperationOutcome for operation_id says.
+  REPOSITORY_FAILURE_REASON_UNREACHABLE = 1;
+  // The call's deadline ran out. Whether the save committed is unknown, as
+  // for UNREACHABLE.
+  REPOSITORY_FAILURE_REASON_DEADLINE_EXCEEDED = 2;
+  // The repository refused the server's credential, or the credential may
+  // not write the document.
+  REPOSITORY_FAILURE_REASON_NOT_AUTHORIZED = 3;
+  // The document's current revision is not the one the request expected;
+  // current_revision carries the one the repository reported.
+  REPOSITORY_FAILURE_REASON_REVISION_CONFLICT = 4;
+  // The operation id is already recorded for a different save.
+  REPOSITORY_FAILURE_REASON_OPERATION_REUSED = 5;
+  // The repository refused the save's content or shape; rejection_raw names
+  // its own reason.
+  REPOSITORY_FAILURE_REASON_REJECTED = 6;
+  // The repository had no room for the save.
+  REPOSITORY_FAILURE_REASON_RESOURCE_EXHAUSTED = 7;
+  // The repository answered something the contract does not allow: no
+  // answer, an answer out of order, or a committed save that names another
+  // operation.
+  REPOSITORY_FAILURE_REASON_PROTOCOL = 8;
+  // The document or the expected revision does not exist, or the server's
+  // credential may not read it (the repository answers both the same way).
+  REPOSITORY_FAILURE_REASON_NOT_FOUND = 9;
+  // Any other status the repository answered with.
+  REPOSITORY_FAILURE_REASON_OTHER = 10;
+}
+
+// RepositoryFailure is the typed account of a RepositoryTarget save that
+// did not commit. The conversion's own response is unaffected: it keeps its
+// DocumentResponse, reports partial success, and carries an error item of
+// category TARGET_UNAVAILABLE beside this.
+message RepositoryFailure {
+  RepositoryFailureReason reason = 1;
+  // The gRPC status code the repository call ended with (google.rpc.Code,
+  // 1 to 16). 0 only for REPOSITORY_FAILURE_REASON_PROTOCOL on a call that
+  // ended OK.
+  int32 grpc_status_code = 2;
+  // The repository's status message, verbatim.
+  string message = 3;
+  // The operation id the save was sent under, for an outcome lookup.
+  string operation_id = 4;
+  // REVISION_CONFLICT: the document's current revision as the repository
+  // reported it (0 when the document does not exist), and whether that
+  // revision is a tombstone.
+  optional int64 current_revision = 5;
+  optional bool current_is_tombstone = 6;
+  // REJECTED: the repository's own rejection reason by its enum value name
+  // (for example "REJECTION_REASON_UPLOAD_MISMATCH"), kept as text so a
+  // reason this contract does not list is not lost.
+  optional string rejection_raw = 7;
+  // Set when the save needed a second accession for response.pb and only
+  // the first committed: the revision that holds the Document as its parser
+  // result. TargetResult.objects is then empty, because no blob is stored.
+  optional int64 committed_revision = 8;
 }
 
 // ============================================================================
@@ -886,11 +1165,52 @@ message BaseVlmEngineOptions {
   optional bool trust_remote_code = 2;
 }
 
+// Closed dtypes named on a VLM engine. Any other string stays in the
+// published torch_dtype string and this enum stays unset.
+enum TorchDtype {
+  TORCH_DTYPE_UNSPECIFIED = 0;
+  TORCH_DTYPE_FLOAT32 = 1;
+  TORCH_DTYPE_FLOAT16 = 2;
+  TORCH_DTYPE_BFLOAT16 = 3;
+}
+
 message EngineModelConfig {
   optional string repo_id = 1;
   optional string revision = 2;
+  // Raw dtype string. Same tag and type as serve's torch_dtype_raw.
+  // The published name stays torch_dtype: buf breaking rejects a rename.
+  // A known value also sets torch_dtype_enum. An unknown value stays here
+  // and the enum stays unset.
   optional string torch_dtype = 3;
   map<string, ScalarValue> extra_config = 4;
+  // Serve's torch_dtype enum, same tag and wire type. The proto name is
+  // torch_dtype_enum because torch_dtype is the published string.
+  optional TorchDtype torch_dtype_enum = 5;
+}
+
+// Closed pass counts for NemotronParseOptions.passes.
+enum NemotronParsePasses {
+  NEMOTRON_PARSE_PASSES_UNSPECIFIED = 0;
+  NEMOTRON_PARSE_PASSES_SINGLE = 1;
+  NEMOTRON_PARSE_PASSES_DOUBLE = 2;
+  NEMOTRON_PARSE_PASSES_TRIPLE = 3;
+}
+
+// Closed region modes for NemotronParseOptions.triple_regions.
+enum NemotronParseTripleRegions {
+  NEMOTRON_PARSE_TRIPLE_REGIONS_UNSPECIFIED = 0;
+  NEMOTRON_PARSE_TRIPLE_REGIONS_DETECTOR = 1;
+  NEMOTRON_PARSE_TRIPLE_REGIONS_UNION = 2;
+}
+
+// Multi-pass options for the nemotron_parse_v3_5 response format.
+// Tags match docling-serve 16713d5. Both fields are closed enums.
+message NemotronParseOptions {
+  reserved 2, 4;
+  reserved "passes_raw", "triple_regions_raw";
+  optional NemotronParsePasses passes = 1;
+  optional NemotronParseTripleRegions triple_regions = 3;
+  optional int32 crop_batch_size = 5;
 }
 
 message ApiModelConfig {
@@ -934,6 +1254,172 @@ message VlmConvertOptions {
   optional int32 max_size = 4;
   optional int32 batch_size = 5;
   optional bool force_backend_text = 6;
+  // Multi-pass options for nemotron_parse_v3_5, forwarded to the VLM convert
+  // collector, which runs docling's page, detection and crop calls. Omitted
+  // fields keep the model defaults (single pass).
+  optional NemotronParseOptions nemotron_parse = 7;
+  // docling VlmConvertOptions.doclang (slim 2.155.0, serve tag 8): the page
+  // tasks for a model with the doclang response format (Granite Docling
+  // v2). Unset, or set without doclang_tasks, converts the full page.
+  optional DocLangOptions doclang = 8;
+}
+
+// docling DocLangTask (slim 2.155.0): a task Granite Docling v2 does on a
+// page, prompted as "<doclang> [<task>, ...]". Value numbers match serve.
+enum DocLangTask {
+  DOCLANG_TASK_UNSPECIFIED = 0;
+  DOCLANG_TASK_OCR = 1;
+  DOCLANG_TASK_LAYOUT = 2;
+  DOCLANG_TASK_TABLE = 3;
+  DOCLANG_TASK_PICTURE = 4;
+  DOCLANG_TASK_DETAILED = 5;
+  DOCLANG_TASK_FORMULA = 6;
+  DOCLANG_TASK_CODE = 7;
+  DOCLANG_TASK_CAPTION = 8;
+  DOCLANG_TASK_SECTION_HEADER = 9;
+  DOCLANG_TASK_LIST = 10;
+  DOCLANG_TASK_FOOTNOTE = 11;
+  DOCLANG_TASK_PAGE_HEADER = 12;
+  DOCLANG_TASK_PAGE_FOOTER = 13;
+  DOCLANG_TASK_SMILES = 14;
+  DOCLANG_TASK_CLASSIFICATION = 15;
+  DOCLANG_TASK_DESCRIPTION = 16;
+}
+
+// docling DocLangOptions.tasks (list[DocLangTask] | None). The message is
+// the list: present means a list, absent means None. values and values_raw
+// are mutually exclusive, and a present selection with neither is the
+// empty list docling rejects. values_raw holds docling's task names
+// ("section_header") for a client that forwards them verbatim; a name this
+// enum does not have is kept here and rejected, never dropped. Order has no
+// effect and duplicates collapse.
+message DocLangTaskSelection {
+  repeated DocLangTask values = 1;
+  repeated string values_raw = 2;
+}
+
+// docling DocLangOptions (slim 2.155.0).
+message DocLangOptions {
+  // Unset is docling's None: the full page.
+  DocLangTaskSelection doclang_tasks = 1;
+}
+
+// VlmPipelinePreset is docling VlmConvertOptions.list_preset_ids() on slim
+// 2.155.0. Value numbers match serve's VlmPipelinePreset. A preset id this
+// enum does not have travels in ConvertDocumentOptions.vlm_pipeline_preset
+// (field 30), the raw id.
+enum VlmPipelinePreset {
+  VLM_PIPELINE_PRESET_UNSPECIFIED = 0;
+  VLM_PIPELINE_PRESET_SMOLDOCLING = 1;
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING = 2;
+  VLM_PIPELINE_PRESET_DEEPSEEK_OCR = 3;
+  VLM_PIPELINE_PRESET_GRANITE_VISION = 4;
+  VLM_PIPELINE_PRESET_PIXTRAL = 5;
+  VLM_PIPELINE_PRESET_GOT_OCR = 6;
+  VLM_PIPELINE_PRESET_PHI4 = 7;
+  VLM_PIPELINE_PRESET_QWEN = 8;
+  VLM_PIPELINE_PRESET_NANONETS_OCR2 = 9;
+  VLM_PIPELINE_PRESET_NEMOTRON_PARSE_V2 = 10;
+  VLM_PIPELINE_PRESET_NEMOTRON_PARSE_V3_5 = 11;
+  VLM_PIPELINE_PRESET_MINERU2_PRO = 12;
+  VLM_PIPELINE_PRESET_GEMMA_12B = 13;
+  VLM_PIPELINE_PRESET_GEMMA_27B = 14;
+  VLM_PIPELINE_PRESET_DOLPHIN = 15;
+  VLM_PIPELINE_PRESET_GLM_OCR = 16;
+  VLM_PIPELINE_PRESET_MINICPM_OCR = 17;
+  VLM_PIPELINE_PRESET_LIGHTONOCR = 18;
+  VLM_PIPELINE_PRESET_LIGHTONOCR3_08B = 19;
+  VLM_PIPELINE_PRESET_LIGHTONOCR3_4B = 20;
+  VLM_PIPELINE_PRESET_FALCON_OCR = 21;
+  VLM_PIPELINE_PRESET_CHANDRA_OCR2 = 22;
+  VLM_PIPELINE_PRESET_SURYA_OCR2_5 = 23;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR = 24;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR2 = 25;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR2_MLX = 26;
+  VLM_PIPELINE_PRESET_DOTS_OCR = 27;
+  VLM_PIPELINE_PRESET_DOTS_MOCR = 28;
+  // ibm-granite/granite-docling-v2-500m, doclang output (slim 2.155.0).
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M = 29;
+  // ibm-granite/granite-docling-v2-2b, doclang output (slim 2.155.0).
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B = 30;
+}
+
+// Built-in picture description presets (docling stage_model_specs).
+// Value numbers match serve's PictureDescriptionPreset.
+enum PictureDescriptionPreset {
+  PICTURE_DESCRIPTION_PRESET_UNSPECIFIED = 0;
+  PICTURE_DESCRIPTION_PRESET_SMOLVLM = 1;
+  PICTURE_DESCRIPTION_PRESET_GRANITE_VISION = 2;
+  PICTURE_DESCRIPTION_PRESET_PIXTRAL = 3;
+  PICTURE_DESCRIPTION_PRESET_QWEN = 4;
+}
+
+// Built-in code/formula enrichment presets (docling stage_model_specs).
+// Value numbers match serve's CodeFormulaPreset.
+enum CodeFormulaPreset {
+  CODE_FORMULA_PRESET_UNSPECIFIED = 0;
+  CODE_FORMULA_PRESET_CODEFORMULAV2 = 1;
+  CODE_FORMULA_PRESET_GRANITE_DOCLING = 2;
+}
+
+// Built-in OCR presets (docling factory kinds + "auto"). Value numbers match
+// serve's OcrPreset. Custom preset ids travel on ConvertDocumentOptions.ocr_preset.
+enum OcrPreset {
+  OCR_PRESET_UNSPECIFIED = 0;
+  OCR_PRESET_AUTO = 1;
+  OCR_PRESET_EASYOCR = 2;
+  OCR_PRESET_KSERVE_V2_OCR = 3;
+  OCR_PRESET_NEMOTRON_OCR = 4;
+  OCR_PRESET_OCRMAC = 5;
+  OCR_PRESET_RAPIDOCR = 6;
+  OCR_PRESET_TESSEROCR = 7;
+  OCR_PRESET_TESSERACT = 8;
+}
+
+// Built-in table structure presets (docling TableFormer mode presets).
+// Value numbers match serve's TableStructurePreset.
+enum TableStructurePreset {
+  TABLE_STRUCTURE_PRESET_UNSPECIFIED = 0;
+  TABLE_STRUCTURE_PRESET_TABLEFORMER_V1_ACCURATE = 1;
+  TABLE_STRUCTURE_PRESET_TABLEFORMER_V1_FAST = 2;
+  TABLE_STRUCTURE_PRESET_TABLEFORMER_V2 = 3;
+}
+
+// Built-in layout presets (docling LayoutObjectDetectionOptions.list_preset_ids).
+// Value numbers match serve's LayoutPreset.
+enum LayoutPreset {
+  LAYOUT_PRESET_UNSPECIFIED = 0;
+  LAYOUT_PRESET_LAYOUT_HERON_DEFAULT = 1;
+  LAYOUT_PRESET_LAYOUT_HERON_101 = 2;
+  LAYOUT_PRESET_LAYOUT_EGRET_MEDIUM = 3;
+  LAYOUT_PRESET_LAYOUT_EGRET_LARGE = 4;
+  LAYOUT_PRESET_LAYOUT_EGRET_XLARGE = 5;
+}
+
+// Built-in picture classification presets (docling stage_model_specs).
+// Value numbers match serve's PictureClassificationPreset.
+enum PictureClassificationPreset {
+  PICTURE_CLASSIFICATION_PRESET_UNSPECIFIED = 0;
+  PICTURE_CLASSIFICATION_PRESET_DOCUMENT_FIGURE_CLASSIFIER_V2 = 1;
+}
+
+// Built-in chunking presets (docling-jobkit CHUNKING_PRESETS). Value numbers
+// match serve's ChunkingPreset.
+enum ChunkingPreset {
+  CHUNKING_PRESET_UNSPECIFIED = 0;
+  CHUNKING_PRESET_GRANITE_EMBEDDING_278M = 1;
+  CHUNKING_PRESET_MULTILINGUAL_E5_LARGE = 2;
+  CHUNKING_PRESET_MINILM_L6 = 3;
+  CHUNKING_PRESET_HIERARCHICAL = 4;
+}
+
+// Built-in chart extraction presets (docling ChartExtractionVlmEngineOptions).
+// Value numbers match serve's ChartExtractionPreset.
+enum ChartExtractionPreset {
+  CHART_EXTRACTION_PRESET_UNSPECIFIED = 0;
+  CHART_EXTRACTION_PRESET_GRANITE_VISION_V3_3 = 1;
+  CHART_EXTRACTION_PRESET_GRANITE_VISION_V4 = 2;
+  CHART_EXTRACTION_PRESET_GRANITE_VISION_V4_MLX = 3;
 }
 
 message PictureDescriptionVlmEngineOptions {
@@ -989,6 +1475,8 @@ message ChartExtractionPresetSpec {
   // Natural-language prompts instead of the Granite Vision tokens. Unset
   // means false.
   optional bool use_natural_language_prompts = 7;
+  // Render scale for chart crops (1.0 = 72 dpi); gt 0, unset means 2.0.
+  optional double scale = 8;
 }
 
 // The admin chart-extraction presets by id.
@@ -1028,7 +1516,8 @@ message OcrPresetRegistry {
 }
 
 // A list-valued server setting (allowed presets, allowed engines) in its
-// JSON array form, read as {"names": [...]}.
+// protobuf text format form, such as names: "a" names: "b". The same
+// settings also take a comma-separated list.
 message ServerSettingNameList {
   repeated string names = 1;
 }
@@ -1044,6 +1533,8 @@ message ChartExtractionVlmEngineOptions {
   optional ChartExtractionOutputFormat output_format = 6;
   optional string output_format_raw = 7;
   optional bool use_natural_language_prompts = 8;
+  // Render scale for chart crops (1.0 = 72 dpi); gt 0, unset means 2.0.
+  optional double scale = 9;
 }
 
 // One rule a converted Document breaks, at one item.
@@ -1082,6 +1573,318 @@ message StructureRepairs {
 }
 
 // ConvertDocumentOptions mirrors all conversion settings from the REST API.
+// ASR model family (docling slim AsrModelFamily).
+enum AsrModelFamily {
+  ASR_MODEL_FAMILY_UNSPECIFIED = 0;
+  ASR_MODEL_FAMILY_WHISPER = 1;
+  ASR_MODEL_FAMILY_GRANITE = 2;
+  ASR_MODEL_FAMILY_GRANITE_CTC = 3;
+  ASR_MODEL_FAMILY_PARAKEET = 4;
+  ASR_MODEL_FAMILY_NEMOTRON = 5;
+}
+
+// ASR decode task. Mirrors grpc-asr Task and docling's transcribe/translate.
+enum AsrTask {
+  ASR_TASK_UNSPECIFIED = 0;
+  ASR_TASK_TRANSCRIBE = 1;
+  ASR_TASK_TRANSLATE = 2;
+}
+
+// Closed preset enum matching docling slim AsrModelType (2.145.0). Values
+// this deployment cannot run stay on the wire and grpc-asr answers
+// UNIMPLEMENTED with a typed reason; gRParse forwards them unchanged.
+enum AsrModelType {
+  ASR_MODEL_TYPE_UNSPECIFIED = 0;
+  ASR_MODEL_TYPE_WHISPER_TINY = 1;
+  ASR_MODEL_TYPE_WHISPER_SMALL = 2;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM = 3;
+  ASR_MODEL_TYPE_WHISPER_BASE = 4;
+  ASR_MODEL_TYPE_WHISPER_LARGE = 5;
+  ASR_MODEL_TYPE_WHISPER_TURBO = 6;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX = 7;
+  ASR_MODEL_TYPE_WHISPER_SMALL_MLX = 8;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_MLX = 9;
+  ASR_MODEL_TYPE_WHISPER_BASE_MLX = 10;
+  ASR_MODEL_TYPE_WHISPER_LARGE_MLX = 11;
+  ASR_MODEL_TYPE_WHISPER_TURBO_MLX = 12;
+  ASR_MODEL_TYPE_WHISPER_NATIVE = 13;
+  ASR_MODEL_TYPE_WHISPER_S2T = 14;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B = 15;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC = 16;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_NC = 17;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B = 18;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS = 19;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B = 20;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B = 21;
+  ASR_MODEL_TYPE_GRANITE_4_0_1B_SPEECH = 22;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING = 23;
+  ASR_MODEL_TYPE_WHISPER_TINY_TRANSFORMERS = 24;
+  ASR_MODEL_TYPE_WHISPER_BASE_TRANSFORMERS = 25;
+  ASR_MODEL_TYPE_WHISPER_SMALL_TRANSFORMERS = 26;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_TRANSFORMERS = 27;
+  ASR_MODEL_TYPE_WHISPER_LARGE_TRANSFORMERS = 28;
+  ASR_MODEL_TYPE_WHISPER_TURBO_TRANSFORMERS = 29;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX_WHISPER = 30;
+  ASR_MODEL_TYPE_WHISPER_SMALL_MLX_WHISPER = 31;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_MLX_WHISPER = 32;
+  ASR_MODEL_TYPE_WHISPER_BASE_MLX_WHISPER = 33;
+  ASR_MODEL_TYPE_WHISPER_LARGE_MLX_WHISPER = 34;
+  ASR_MODEL_TYPE_WHISPER_TURBO_MLX_WHISPER = 35;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX_AUDIO = 36;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS_MLX_AUDIO = 37;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B_MLX_AUDIO = 38;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_MLX_AUDIO = 39;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_MLX_AUDIO = 40;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_MLX_AUDIO = 41;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_MLX_AUDIO = 42;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS_TRANSFORMERS = 43;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B_TRANSFORMERS = 44;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_TRANSFORMERS = 45;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_TRANSFORMERS = 46;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_TRANSFORMERS = 47;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_TRANSFORMERS = 48;
+}
+
+// Engine arm for ASR (docling AsrEngineConfig / inline vs API).
+enum AsrEngineKind {
+  ASR_ENGINE_KIND_UNSPECIFIED = 0;
+  ASR_ENGINE_KIND_WHISPER_CPP = 1;       // grpc-asr local whisper.cpp
+  ASR_ENGINE_KIND_TRANSFORMERS = 2;     // not served: UNIMPLEMENTED
+  ASR_ENGINE_KIND_MLX_WHISPER = 3;      // not served: UNIMPLEMENTED
+  ASR_ENGINE_KIND_NATIVE_WHISPER = 4;   // not served: UNIMPLEMENTED
+  ASR_ENGINE_KIND_REMOTE = 5;           // OpenAI-compatible remote (typed on grpc-asr)
+  ASR_ENGINE_KIND_MLX_AUDIO = 6;        // not served: UNIMPLEMENTED
+}
+
+message InlineAsrTransformersOptions {
+  optional string revision = 1;
+  optional AsrModelFamily model_family = 2;
+  optional string model_family_raw = 3;
+  optional string prompt = 4;
+  optional string language = 5;
+  optional AsrTask task = 6;
+  optional string task_raw = 7;
+}
+
+message InlineAsrMlxWhisperOptions {
+  // Unset leaves the mlx-whisper default (true); explicit false is distinct.
+  optional bool condition_on_previous_text = 1;
+  optional double hallucination_silence_threshold = 2;
+  optional string initial_prompt = 3;
+}
+
+message InlineAsrNativeWhisperOptions {
+  optional bool condition_on_previous_text = 1;
+}
+
+message InlineAsrMlxAudioOptions {
+  optional string language = 1;
+  optional int32 max_new_tokens = 2;  // default 1024
+  optional string prompt = 3;
+  optional string revision = 4;       // default "main"
+  repeated string supported_devices = 5;  // device names, open
+  optional AsrTask task = 6;
+  optional string task_raw = 7;
+  optional bool transformers_fallback = 8;
+  optional bool trust_remote_code = 9;
+}
+
+// Options gRParse forwards to grpc-asr for audio/video. Fields the peer
+// cannot run stay typed and return UNIMPLEMENTED from that peer.
+message AsrPipelineOptions {
+  optional AsrModelType model_type = 1;
+  optional string model_type_raw = 2;
+  optional AsrEngineKind engine = 3;
+  optional string language = 4;
+  optional AsrTask task = 5;
+  optional string task_raw = 6;
+  optional bool word_timestamps = 7;
+  optional bool emit_keyframes = 8;
+  optional uint32 keyframe_interval_seconds = 9;
+  optional bool diarize = 10;
+  optional string model = 11;  // whisper.cpp model id when engine is whisper_cpp
+  optional InlineAsrTransformersOptions transformers = 12;
+  optional InlineAsrMlxWhisperOptions mlx_whisper = 13;
+  optional InlineAsrNativeWhisperOptions native_whisper = 14;
+  // Remote OpenAI-compatible transcription (docling ApiAsrOptions); forwarded
+  // as grpc-asr RemoteTranscriptionOptions.
+  optional ai.pipestream.asr.v1.RemoteTranscriptionOptions remote = 15;
+  // Per-request streaming window duration in seconds (clamped by grpc-asr to
+  // its configured [min_window_seconds, window_seconds] bounds; 0 or unset
+  // uses the server default).
+  optional uint32 window_seconds = 16;
+  // Whisper decoding quality controls (sampling strategy, beam size,
+  // temperature, initial prompt, and suppression thresholds).
+  optional ai.pipestream.asr.v1.DecodingOptions decoding = 17;
+  // Multi-channel handling (downmix to mono vs independent per-channel
+  // transcription with C1, C2, ... speaker attribution).
+  optional ai.pipestream.asr.v1.ChannelMode channel_mode = 18;
+  // Keep a reference to the input media on the transcript track (Docling
+  // AsrPipelineOptions.keep_media). Unset or false keeps Docling's default
+  // of not keeping media; forwarded to grpc-asr.
+  optional bool keep_media = 19;
+  // MLX Audio inline options (docling InlineAsrMlxAudioOptions), forwarded
+  // to grpc-asr TranscribeOptions.mlx_audio = 22.
+  optional InlineAsrMlxAudioOptions mlx_audio = 20;
+}
+
+// OcrMode mirrors docling slim OcrOptions.mode / serve OcrMode.
+enum OcrMode {
+  OCR_MODE_UNSPECIFIED = 0;
+  OCR_MODE_FULL_PAGE = 1;
+  OCR_MODE_LAYOUT_REGIONS = 2;
+  OCR_MODE_PDF_AWARE_LAYOUT_REGIONS = 3;
+  OCR_MODE_DEFAULT = 4;
+}
+
+enum RapidOcrBackend {
+  RAPID_OCR_BACKEND_UNSPECIFIED = 0;
+  RAPID_OCR_BACKEND_ONNXRUNTIME = 1;
+  RAPID_OCR_BACKEND_OPENVINO = 2;
+  RAPID_OCR_BACKEND_PADDLE = 3;
+  RAPID_OCR_BACKEND_TORCH = 4;
+}
+
+enum RapidOcrModelSize {
+  RAPID_OCR_MODEL_SIZE_UNSPECIFIED = 0;
+  RAPID_OCR_MODEL_SIZE_TINY = 1;
+  RAPID_OCR_MODEL_SIZE_SMALL = 2;
+  RAPID_OCR_MODEL_SIZE_MEDIUM = 3;
+}
+
+enum NemotronOcrMergeLevel {
+  NEMOTRON_OCR_MERGE_LEVEL_UNSPECIFIED = 0;
+  NEMOTRON_OCR_MERGE_LEVEL_WORD = 1;
+  NEMOTRON_OCR_MERGE_LEVEL_SENTENCE = 2;
+  NEMOTRON_OCR_MERGE_LEVEL_PARAGRAPH = 3;
+}
+
+enum KserveV2Transport {
+  KSERVE_V2_TRANSPORT_UNSPECIFIED = 0;
+  KSERVE_V2_TRANSPORT_GRPC = 1;
+  KSERVE_V2_TRANSPORT_HTTP = 2;
+}
+
+// Presence wrapper: omitted lang leaves the engine default; empty values is
+// explicit empty (same as serve OcrLang).
+message OcrLang {
+  repeated string values = 1;
+}
+
+message KserveGrpcChannelArg {
+  optional string key = 1;
+  ScalarValue value = 2;
+}
+
+// Shared OCR fields (docling-serve 3fc831e OcrOptionsBase / slim 2.145.0).
+message OcrOptionsBase {
+  optional OcrMode mode = 1;
+  optional string mode_raw = 2;
+  OcrLang lang = 3;
+  optional double scale = 4;
+  // When true, a page whose embedded text layer is incomplete is recognized
+  // at full-page scope and the recognized text replaces that layer; complete
+  // pages keep their embedded text. Unset keeps today's selective merge.
+  // Distinct from force_ocr / force_full_page_ocr, which replace every page.
+  optional bool replace_broken_text_layer = 5;
+  // Deprecated alias of mode = FULL_PAGE. Kept for serve parity.
+  optional bool force_full_page_ocr = 6;
+}
+
+message OcrAutoOptions {
+  OcrOptionsBase base = 1;
+}
+
+message EasyOcrOptions {
+  OcrOptionsBase base = 1;
+  optional bool use_gpu = 2;
+  optional double confidence_threshold = 3;
+  optional string model_storage_directory = 4;
+  optional string recog_network = 5;
+  optional bool download_enabled = 6;
+  optional bool suppress_mps_warnings = 7;
+}
+
+message TesseractOcrOptions {
+  OcrOptionsBase base = 1;
+  optional string path = 2;
+  optional int32 psm = 3;
+}
+
+message TesseractCliOcrOptions {
+  OcrOptionsBase base = 1;
+  optional string tesseract_cmd = 2;
+  optional string path = 3;
+  optional int32 psm = 4;
+  // docling TesseractCliOcrOptions.embed_render_dpi (slim 2.154.0, serve tag
+  // 5). Unset keeps docling's default of true (the rendered 72 * scale DPI
+  // is written into the image sent to the CLI); false writes none. This
+  // server does not run the tesseract CLI, so a request that names the arm
+  // is UNIMPLEMENTED and the rejection names this field when it is set.
+  optional bool embed_render_dpi = 5;
+}
+
+message RapidOcrOptions {
+  OcrOptionsBase base = 1;
+  optional RapidOcrBackend backend = 2;
+  optional string backend_raw = 3;
+  optional RapidOcrModelSize model_size = 4;
+  optional string model_size_raw = 5;
+  optional double text_score = 6;
+  optional bool use_det = 7;
+  optional bool use_cls = 8;
+  // Detect page orientation before recognition (slim 2.145.0). Unset keeps
+  // the engine default (false). Distinct from use_cls.
+  optional bool detect_orientation = 9;
+  optional bool use_rec = 10;
+  optional bool print_verbose = 11;
+  optional string det_model_path = 12;
+  optional string cls_model_path = 13;
+  optional string rec_model_path = 14;
+  optional string rec_keys_path = 15;
+  optional string rec_font_path = 16;
+  optional string font_path = 17;
+  map<string, ScalarValue> rapidocr_params = 18;
+}
+
+message OcrMacOptions {
+  OcrOptionsBase base = 1;
+  optional string recognition = 2;
+  optional string framework = 3;
+}
+
+message NemotronOcrOptions {
+  OcrOptionsBase base = 1;
+  optional NemotronOcrMergeLevel merge_level = 2;
+  optional string merge_level_raw = 3;
+  optional int32 batch_size = 4;
+}
+
+message KserveV2OcrOptions {
+  OcrOptionsBase base = 1;
+  optional string url = 2;
+  optional string model_name = 3;
+  optional string model_version = 4;
+  optional KserveV2Transport transport = 5;
+  optional string transport_raw = 6;
+  map<string, string> headers = 7;
+  map<string, string> grpc_metadata = 8;
+  optional bool grpc_use_tls = 9;
+  optional int64 grpc_max_message_bytes = 10;
+  repeated KserveGrpcChannelArg grpc_channel_args = 11;
+  optional bool use_binary_data = 12;
+  optional double timeout = 13;
+  map<string, ScalarValue> request_parameters = 14;
+}
+
+// Markdown has no marker for underline, subscript, or superscript.
+// NONE (and unset) drops the marker and keeps the text. HTML wraps it.
+enum FormattingFallbackMode {
+  FORMATTING_FALLBACK_MODE_UNSPECIFIED = 0;
+  FORMATTING_FALLBACK_MODE_NONE = 1;
+  FORMATTING_FALLBACK_MODE_HTML = 2;
+}
+
 message ConvertDocumentOptions {
   // Input format(s) to convert from
   repeated InputFormat from_formats = 1;
@@ -1158,11 +1961,18 @@ message ConvertDocumentOptions {
   optional VlmModelApi vlm_pipeline_model_api = 28;
   // Enable chart extraction
   optional bool do_chart_extraction = 29;
-  // Preset for VLM pipeline configuration
+  // Preset for VLM pipeline configuration: docling's preset id, the raw
+  // value (serve's vlm_pipeline_preset_raw, same tag). An id that
+  // VlmPipelinePreset names must agree with vlm_pipeline_preset_enum when
+  // both are set; any other id is forwarded as the model name.
   optional string vlm_pipeline_preset = 30;
-  // Preset for picture description configuration
+  // Raw preset id for picture description (serve's
+  // picture_description_preset_raw, same tag). Must agree with
+  // picture_description_preset_enum when both are set.
   optional string picture_description_preset = 31;
-  // Preset for code/formula enrichment configuration
+  // Raw preset id for code/formula enrichment (serve's
+  // code_formula_preset_raw, same tag). Must agree with
+  // code_formula_preset_enum when both are set.
   optional string code_formula_preset = 32;
   // Custom VLM pipeline configuration (typed; serve parity)
   optional VlmConvertOptions vlm_pipeline_custom_config = 33;
@@ -1174,15 +1984,22 @@ message ConvertDocumentOptions {
   map<string, ScalarValue> table_structure_custom_config = 36;
   // Custom layout configuration (open scalar map)
   map<string, ScalarValue> layout_custom_config = 37;
-  // Preset for OCR configuration
+  // Raw preset id for OCR configuration (serve's ocr_preset_raw, same tag).
+  // Must agree with ocr_preset_enum when both are set; custom or "default"
+  // ids travel here.
   optional string ocr_preset = 38;
   // Custom OCR configuration (open scalar map)
   map<string, ScalarValue> ocr_custom_config = 39;
-  // Preset for table structure extraction configuration
+  // Raw preset id for table structure extraction (serve's
+  // table_structure_preset_raw, same tag). Must agree with
+  // table_structure_preset_enum when both are set.
   optional string table_structure_preset = 40;
-  // Preset for layout configuration
+  // Raw preset id for layout configuration (serve's layout_preset_raw, same
+  // tag). Must agree with layout_preset_enum when both are set.
   optional string layout_preset = 41;
-  // Preset for picture classification configuration
+  // Raw preset id for picture classification (serve's
+  // picture_classification_preset_raw, same tag). Must agree with
+  // picture_classification_preset_enum when both are set.
   optional string picture_classification_preset = 42;
   // Custom picture classification configuration (open scalar map)
   map<string, ScalarValue> picture_classification_custom_config = 43;
@@ -1198,16 +2015,12 @@ message ConvertDocumentOptions {
   // a failed collector degrades to an error entry instead of failing the
   // parse while any collector succeeds.
   repeated Collector collectors = 44;
-  // Deprecated: use ebcdic_layout. Parsing rules for COLLECTOR_EBCDIC as
-  // the JSON serialization of that collector's EbcdicLayout model,
-  // forwarded verbatim to the collector's ParseOptions.layout_json. Setting
-  // it together with ebcdic_layout is rejected.
-  optional bytes ebcdic_layout_json = 45;
-  // Deprecated: use lol_html_options. Extraction rules for
-  // COLLECTOR_LOL_HTML as the protobuf JSON serialization of
-  // lolhtml.v1.ExtractOptions. Setting it together with lol_html_options is
-  // rejected, and so is JSON that does not parse as that message.
-  optional bytes lol_html_options_json = 46;
+  // 45 and 46 were ebcdic_layout_json and lol_html_options_json, the JSON
+  // spellings of ebcdic_layout (63) and lol_html_options (64). They are
+  // retired: a request that still carries either tag is rejected with
+  // INVALID_ARGUMENT naming the typed field to use instead.
+  reserved 45, 46;
+  reserved "ebcdic_layout_json", "lol_html_options_json";
   // The CV path's rasterization scale, in multiples of 72 DPI (1.0 renders
   // pages at 72 DPI). Unset keeps the server default of 200 DPI (about
   // 2.78). The accepted range is [1.0, 8.0]; values outside it are rejected
@@ -1227,9 +2040,9 @@ message ConvertDocumentOptions {
   optional bool do_pdf_heading_hierarchy = 50;
   // Tunables for the pass do_pdf_heading_hierarchy turns on.
   optional HeadingHierarchyOptions pdf_heading_hierarchy_options = 51;
-  // Preset id when OUTPUT_FORMAT_CHUNKS is requested (mutually exclusive with
-  // chunking_options). gRParse field tags start at 52 because 44–51 are fleet
-  // collectors / render / heading fields; serve places these at 48–50.
+  // Raw preset id when OUTPUT_FORMAT_CHUNKS is requested (mutually exclusive
+  // with chunking_options; serve's chunking_preset_raw at tag 48). Must agree
+  // with chunking_preset_enum when both are set.
   optional string chunking_preset = 52;
   // Chunker configuration for OUTPUT_FORMAT_CHUNKS; mutually exclusive with
   // chunking_preset.
@@ -1240,8 +2053,9 @@ message ConvertDocumentOptions {
   // Markdown caption order (docling-core CaptionPlacement). Unset keeps the
   // per-type standard order.
   optional CaptionPlacement caption_placement = 55;
-  // Preset id for chart extraction. Mutually exclusive with
-  // chart_extraction_custom_config.
+  // Raw preset id for chart extraction (mutually exclusive with
+  // chart_extraction_custom_config; serve's chart_extraction_preset_raw at
+  // tag 52). Must agree with chart_extraction_preset_enum when both are set.
   optional string chart_extraction_preset = 56;
   optional ChartExtractionVlmEngineOptions chart_extraction_custom_config = 57;
   // Declare the DocLang namespace on the root element of the DocLang exports
@@ -1262,15 +2076,13 @@ message ConvertDocumentOptions {
   // Opt-in structural repairs, applied before structure_validation runs.
   optional StructureRepairs structure_repairs = 62;
   // Parsing rules for COLLECTOR_EBCDIC: that collector's own typed layout,
-  // forwarded as its ParseOptions.layout. Required (this or the deprecated
-  // ebcdic_layout_json) when COLLECTOR_EBCDIC is selected: that collector
-  // cannot decode a byte without a layout, and raw EBCDIC is never routed by
-  // format.
+  // forwarded as its ParseOptions.layout. Required when COLLECTOR_EBCDIC is
+  // selected: that collector cannot decode a byte without a layout, and raw
+  // EBCDIC is never routed by format.
   optional ai.pipestream.ebcdic.v1.EbcdicLayout ebcdic_layout = 63;
   // Extraction rules for COLLECTOR_LOL_HTML: that collector's own typed
   // ExtractOptions (rules, document_rule, encoding, limits, and so on),
-  // forwarded as is. Required (this or the deprecated
-  // lol_html_options_json) when COLLECTOR_LOL_HTML is selected: that
+  // forwarded as is. Required when COLLECTOR_LOL_HTML is selected: that
   // collector extracts what its CSS selector rules name, and this client
   // never invents rules.
   optional lolhtml.v1.ExtractOptions lol_html_options = 64;
@@ -1285,6 +2097,69 @@ message ConvertDocumentOptions {
   // are docling-core's defaults. Setting it while structure_validation is
   // OFF is rejected as contradictory.
   optional StructureTableCellLimits structure_table_cell_limits = 66;
+  // Typed OCR engine options (mirror docling-serve 3fc831e / slim 2.145).
+  // Field numbers differ from serve (54-61) because those numbers are already
+  // used here by chunking/structure. The arm is the factory kind. RapidOCR is
+  // the only engine this server runs; other arms validate as UNIMPLEMENTED.
+  // ocr_custom_config remains the fallback for keys the selected message does
+  // not define.
+  oneof ocr_options {
+    OcrAutoOptions ocr_auto = 67;
+    EasyOcrOptions easyocr = 68;
+    // kind "tesserocr"
+    TesseractOcrOptions tesseract = 69;
+    // kind "tesseract"
+    TesseractCliOcrOptions tesseract_cli = 70;
+    RapidOcrOptions rapidocr = 71;
+    OcrMacOptions ocrmac = 72;
+    NemotronOcrOptions nemotron_ocr = 73;
+    KserveV2OcrOptions kserve_v2_ocr = 74;
+  }
+  // Typed ASR options forwarded to grpc-asr when COLLECTOR_ASR runs (or when
+  // audio/video routes there by format). Unset keeps today's whisper.cpp
+  // defaults (model from GRPARSE_ASR_MODEL, diarize from GRPARSE_ASR_DIARIZE).
+  optional AsrPipelineOptions asr_options = 75;
+  // How Markdown renders underline, subscript, and superscript. Unset and
+  // NONE leave the text with no marker. HTML emits <u>, <sub>, and <sup>
+  // around the already escaped text. Not a docling-serve convert field;
+  // gRParse field 76 is reserved for it (serve's 62-70 are preset enums
+  // that this message cannot use).
+  optional FormattingFallbackMode formatting_fallback_mode = 76;
+  // Serve's typed vlm_pipeline_preset (serve tag 62, which is
+  // structure_repairs here). Field 30 stays the raw id.
+  optional VlmPipelinePreset vlm_pipeline_preset_enum = 77;
+  // Serve's typed picture_description_preset (serve tag 63). Field 31 stays
+  // the raw id.
+  optional PictureDescriptionPreset picture_description_preset_enum = 78;
+  // Serve's typed code_formula_preset (serve tag 64). Field 32 stays the
+  // raw id.
+  optional CodeFormulaPreset code_formula_preset_enum = 79;
+  // Serve's typed ocr_preset (serve tag 65). Field 38 stays the raw id.
+  optional OcrPreset ocr_preset_enum = 80;
+  // Serve's typed table_structure_preset (serve tag 66). Field 40 stays the
+  // raw id.
+  optional TableStructurePreset table_structure_preset_enum = 81;
+  // Serve's typed layout_preset (serve tag 67). Field 41 stays the raw id.
+  optional LayoutPreset layout_preset_enum = 82;
+  // Serve's typed picture_classification_preset (serve tag 68). Field 42
+  // stays the raw id.
+  optional PictureClassificationPreset picture_classification_preset_enum = 83;
+  // Serve's typed chunking_preset (serve tag 69). Field 52 stays the raw id.
+  optional ChunkingPreset chunking_preset_enum = 84;
+  // Serve's typed chart_extraction_preset (serve tag 70). Field 56 stays
+  // the raw id.
+  optional ChartExtractionPreset chart_extraction_preset_enum = 85;
+}
+
+// Extra keyword markers for one heading-numbering family (Docling
+// HeadingHierarchyOptions.numbering_keywords).
+message HeadingNumberingKeywords {
+  // Built-in keyword family ("part", "chapter", "division", "subdivision",
+  // "article") or a custom family listed in numbering_schemes_raw.
+  string family = 1;
+  // Case-insensitive keyword spellings for that family (include abbreviation
+  // dots as part of the word, e.g. "art.").
+  repeated string words = 2;
 }
 
 // HeadingHierarchyOptions mirrors the upstream PdfHeadingHierarchyOptions.
@@ -1327,6 +2202,14 @@ message HeadingHierarchyOptions {
   // built-in vocabulary (dotted decimals, letters, roman, Appendix).
   // Unspecified or unknown values are rejected.
   repeated HeadingNumberingScheme numbering_schemes = 10;
+  // Extra keyword markers per family for non-English headings (Docling
+  // HeadingHierarchyOptions.numbering_keywords). Each family must be one of
+  // the five built-in keyword families or a custom family also listed in
+  // numbering_schemes_raw.
+  repeated HeadingNumberingKeywords numbering_keywords = 11;
+  // Extra number words accepted as the enumerator after a keyword marker
+  // (Docling HeadingHierarchyOptions.numbering_number_words, case-insensitive).
+  repeated string numbering_number_words = 12;
 }
 
 // ============================================================================
@@ -1367,6 +2250,44 @@ message OptionRejection {
   // The rejected value exactly as the request carried it, rendered as text
   // (raw caller data, kept only for display).
   string rejected_value_raw = 3;
+}
+
+// Why an option the request set was accepted and still did not do what its
+// name says.
+enum OptionNoticeReason {
+  OPTION_NOTICE_REASON_UNSPECIFIED = 0;
+  // The server hosts one implementation of what the option selects, so
+  // every valid value gets the same one: table_mode (one table-structure
+  // model serves ACCURATE and FAST), pdf_backend (the deployment's
+  // GRPARSE_PDF_BACKEND reads every PDF) and ocr_preset when the preset it
+  // resolves to names languages (the one installed OCR model set reads
+  // Chinese and English whatever the preset's lang lists).
+  OPTION_NOTICE_REASON_IGNORED_SINGLE_IMPLEMENTATION = 1;
+  // The option is accepted for Docling clients, and the peer that would act
+  // on it is not sent it: picture_description_local.prompt and
+  // picture_description_local.generation_config.
+  OPTION_NOTICE_REASON_IGNORED_NOT_FORWARDED = 2;
+  // The stage the option names never reads it; a different stage does.
+  // picture_classification_custom_config.threshold does not reach the
+  // figure classifier: it is the picture-description confidence gate when
+  // no picture_description option sets one, and is not read otherwise.
+  OPTION_NOTICE_REASON_READ_BY_ANOTHER_STAGE = 3;
+}
+
+// OptionNotice names one option the request set that passed validation and
+// that the conversion did not apply as named. It is the accepted
+// counterpart of OptionRejection: the request is served, and the response
+// says which of its options changed nothing. A notice states how this
+// server treats the option, whatever the document: it is reported even
+// when the stage the option belongs to had nothing to do for this source.
+message OptionNotice {
+  // The option's field path from ConvertDocumentOptions, spelled as
+  // OptionRejection.option_path spells it, for example "table_mode" or
+  // "picture_description_local.prompt".
+  string option_path = 1;
+  OptionNoticeReason reason = 2;
+  // The same statement for people. The reason is what a program reads.
+  string message = 3;
 }
 
 // ConversionStatus mirrors the upstream ConversionStatus enum.
@@ -1412,14 +2333,17 @@ message ErrorItem {
 
 // PublicFailureInfo is the client-facing account of a failed task or stream:
 // classified, with whether a retry can help and where in the task's life it
-// happened. `details` is free-form producer detail (a collector name, a
-// deadline), never a stringified structure.
+// happened. Producer detail is typed: a producer that needs to name a
+// collector or a deadline adds a typed field for it (a Collector, a
+// google.protobuf.Timestamp), never an open string map.
 message PublicFailureInfo {
   FailureCategory category = 1;
   string message = 2;
   bool retryable = 3;
   FailurePhase phase = 4;
-  map<string, string> details = 5;
+  // 5 was `map<string, string> details`, an open bag no producer wrote.
+  reserved 5;
+  reserved "details";
   optional string category_raw = 6;
   optional string phase_raw = 7;
 }
@@ -1481,6 +2405,72 @@ message ProfilingItem {
 // Document response types
 // ============================================================================
 
+// One table a rendering did not carry whole (RenderOmissions.tables).
+message TruncatedTable {
+  // The self_ref of the item the table belongs to: the table item itself
+  // ("#/tables/3"), or the picture whose chart data the table is
+  // ("#/pictures/0"). Empty when the table belongs to no item of the
+  // rendered document.
+  string item_ref = 1;
+  // The grid the table declares: num_rows x num_cols, or, for a rendering
+  // that reads the table's wire grid, its row count and its widest row.
+  int32 declared_rows = 2;
+  int32 declared_cols = 3;
+  // The leading rows and columns the rendering kept. Equal to the declared
+  // grid when only spanned cells were affected, and 0 x 0 when the
+  // document's tables had already spent its budget, so this one rendered
+  // no cell at all.
+  int32 kept_rows = 4;
+  int32 kept_cols = 5;
+  // This table's share of RenderOmissions.spans_not_repeated.
+  int64 spans_not_repeated = 6;
+}
+
+// What one rendering of a Document (one export, or one chunk list) left
+// out because it reached a fixed budget, or because the rendering has no
+// form for an item. The budgets bound what a hostile or malformed document
+// can make the service allocate and are not configurable; this message is
+// how a caller learns one was reached. A rendering that carries no
+// RenderOmissions holds everything its format serializes. One that carries
+// it is incomplete in exactly the ways counted here, while the Document
+// itself is untouched: the items named still hold their whole content.
+// Every count covers the whole rendering; each list names the first 64
+// affected items in the order the rendering reached them, so a count
+// above its list's length means more were affected than are named.
+message RenderOmissions {
+  // Tables that rendered only their leading rows and columns, because the
+  // grid they declare is over the budget of positions one table may take,
+  // or over what the document's budget across all its tables had left.
+  int32 tables_cut = 1;
+  // The declared rows and columns those tables did not render, summed.
+  int64 rows_dropped = 2;
+  int64 columns_dropped = 3;
+  // Spanned cells whose text does not repeat at every position the cell
+  // covers, because the document's budget for repeated cell text was
+  // spent. The text still appears at the cell's first position.
+  int64 spans_not_repeated = 4;
+  // The tables counted above.
+  repeated TruncatedTable tables = 5;
+  // Chunk lists only: subtrees no chunk holds, because they are nested
+  // deeper than the chunker follows the body tree.
+  int32 subtrees_too_deep = 6;
+  // The self_ref of the group or item each of those subtrees hangs from.
+  // Nothing below it is in any chunk.
+  repeated string too_deep_refs = 7;
+  // Chunk lists only: key-value and form items of the body tree. They hold
+  // graph cells, which the chunk text serialization has no form for, so
+  // they contribute no chunk.
+  int32 items_not_serialized = 8;
+  // The self_refs of those items.
+  repeated string not_serialized_refs = 9;
+}
+
+// What one export format left out (DocumentExports.omissions).
+message ExportOmissions {
+  OutputFormat format = 1;
+  RenderOmissions omissions = 2;
+}
+
 // DocumentExports contains optional serialized output formats.
 message DocumentExports {
   // Canonical JSON form of the document (same serialization as upstream REST).
@@ -1505,6 +2495,13 @@ message DocumentExports {
   optional string latex = 12;
   // DocLang OPC archive bytes (see OUTPUT_FORMAT_DCLX). Binary ZIP, not text.
   optional bytes dclx = 13;
+  // What the exports above left out of the document: one entry per format
+  // whose rendering reached a budget. A format with no entry rendered
+  // everything it serializes. The formats read a table differently (the
+  // wire grid, or the grid computed from the cell list), so the same
+  // document can be cut in one export and whole in another. json, yaml,
+  // text and vtt build no table grid and never have an entry.
+  repeated ExportOmissions omissions = 14;
 }
 
 // DocumentResponse contains the converted document and optional exports.
@@ -1616,10 +2613,19 @@ message ConvertDocumentResponse {
   // for the CV path's own pages and `confidence` is left unset (the page
   // events carry it). Empty when the document has no text items.
   repeated TextOffset text_offsets = 12;
+  // What `chunks` left out of the document: tables cut to a budget,
+  // subtrees nested too deep, items with no chunk serialization. Absent
+  // when the chunks hold everything the chunker serializes, and when no
+  // chunks were asked for.
+  optional RenderOmissions chunk_omissions = 13;
+  // The options this request set that were accepted and not applied as
+  // named, in the order of their field numbers in ConvertDocumentOptions.
+  // Empty when every option the request set was applied.
+  repeated OptionNotice option_notices = 14;
 }
 
-// Embeddings are opt-in on the two implemented synchronous chunk RPCs.
-// Async/watch RPCs remain UNIMPLEMENTED, including for embedding requests.
+// Embeddings are opt-in on the chunk RPCs: the two synchronous ones,
+// StreamChunks, and their async and watch tasks.
 enum EmbeddingTextMode {
   EMBEDDING_TEXT_MODE_UNSPECIFIED = 0; // Same as TEXT.
   EMBEDDING_TEXT_MODE_TEXT = 1;        // Chunk.text verbatim.
@@ -1637,15 +2643,33 @@ message EmbeddingOptions {
   // With enabled=false, all other options must be absent/default.
 }
 
+// Local embedding runtime backend.
+enum EmbeddingBackend {
+  EMBEDDING_BACKEND_UNSPECIFIED = 0;
+  EMBEDDING_BACKEND_CPU = 1;
+  EMBEDDING_BACKEND_OPENVINO = 2;
+  EMBEDDING_BACKEND_TENSORRT = 3;
+}
+
+// Local embedding pooling strategy. Only attention-mask-mean is supported.
+enum EmbeddingPooling {
+  EMBEDDING_POOLING_UNSPECIFIED = 0;
+  EMBEDDING_POOLING_ATTENTION_MASK_MEAN = 1;
+}
+
 message EmbeddingModel {
+  reserved 5;
+  reserved "pooling";
   string model_id = 1;
   // Immutable artifact revision covering weights and tokenizer.
   string revision = 2;
+  // Raw backend spelling (cpu, openvino, tensorrt); prefer `backend_enum` when set.
   string backend = 3; // cpu (ORT), openvino (native), tensorrt (native).
   uint32 dimensions = 4; // 384 for all-MiniLM-L6-v2.
-  string pooling = 5; // attention-mask-mean
   bool normalized = 6; // L2 normalization, always true for the supported model.
   uint32 max_input_tokens = 7; // 256, including CLS/SEP.
+  optional EmbeddingBackend backend_enum = 8;
+  optional EmbeddingPooling pooling_mode = 9;
 }
 
 message ChunkEmbedding {
@@ -1736,9 +2760,11 @@ message Chunk {
   repeated string captions = 7;
   repeated string doc_items = 8;
   repeated int32 page_numbers = 9;
-  // Chunk metadata, stringified. Kept for existing readers; `typed_metadata`
-  // carries the same keys with their types.
-  map<string, string> metadata = 10;
+  // Was `map<string, string> metadata`: the stringified twin of
+  // `typed_metadata`, which carries the same keys with their types. Read
+  // that (and `text_source`).
+  reserved 10;
+  reserved "metadata";
   // Half-open [start_offset, end_offset) span of the chunk in the document's
   // concatenated text stream (furniture included), counted in UTF-8 CODE
   // POINTS, not bytes.
@@ -1758,10 +2784,11 @@ message Chunk {
   //                 (one line on the wire, T "wordish/1" or "hf/1",
   //                  N decimal, B "true" or "false")
   string rules_digest = 13;
-  // The same metadata as `metadata`, typed:
+  // The chunk's metadata, typed:
   //   "min_confidence"  double, the weakest OCR confidence among the chunk's
   //                     items (absent when no item carried one)
-  //   "text_source"     string, "digital" | "ocr" | "mixed"
+  //   "text_source"     string, "digital" | "ocr" | "mixed" (the same
+  //                     reading as the `text_source` enum field)
   //   "language"        string, the language tag every text item of the
   //                     chunk carries (each item's own meta.language, else
   //                     the document's source_meta.language), in canonical
@@ -1786,17 +2813,52 @@ message Chunk {
   // its binary_hash or parse identity. A stored vector whose key a fresh
   // chunking no longer produces is stale.
   string chunk_key = 17;
+  // Where the chunk's text came from, by the offset table's per-item source:
+  // DIGITAL or OCR when every item with a source agrees, MIXED when they
+  // differ, UNSPECIFIED when the offset table gives no item of the chunk a
+  // source.
+  ChunkTextSource text_source = 18;
+}
+
+// ChunkTextSource is where one chunk's text came from (Chunk.text_source).
+enum ChunkTextSource {
+  CHUNK_TEXT_SOURCE_UNSPECIFIED = 0;
+  // Every item read from a digital text layer.
+  CHUNK_TEXT_SOURCE_DIGITAL = 1;
+  // Every item recognized by OCR.
+  CHUNK_TEXT_SOURCE_OCR = 2;
+  // Items of both kinds.
+  CHUNK_TEXT_SOURCE_MIXED = 3;
+}
+
+// The chunker a chunk response was produced by and the options it ran
+// with, every default the request left unset filled in.
+message ChunkerSettings {
+  oneof chunker {
+    HierarchicalChunkerOptions hierarchical = 1;
+    HybridChunkerOptions hybrid = 2;
+  }
 }
 
 // ChunkDocumentResponse mirrors the REST chunk response body.
-// chunking_info is the jobkit ChunkedDocumentResult dump of the active
-// chunker options (Optional[dict] on the Python side). REST omits it;
-// ScalarValue leaves match docling-serve.
 message ChunkDocumentResponse {
   repeated Chunk chunks = 1;
   repeated Document documents = 2;
   double processing_time = 3;
-  map<string, ScalarValue> chunking_info = 4;
+  // Was `map<string, ScalarValue> chunking_info`: the jobkit
+  // ChunkedDocumentResult dump of the active chunker options as a bag.
+  // `chunker_settings` states the same, typed.
+  reserved 4;
+  reserved "chunking_info";
+  // What `chunks` left out of the document (see
+  // ConvertDocumentResponse.chunk_omissions). Absent when the chunks hold
+  // everything the chunker serializes.
+  optional RenderOmissions chunk_omissions = 5;
+  // The convert_options this request set that were accepted and not applied
+  // as named (see ConvertDocumentResponse.option_notices).
+  repeated OptionNotice option_notices = 6;
+  // The chunker that produced `chunks` and the options it ran with.
+  optional ChunkerSettings chunker_settings = 7;
 }
 
 // TaskStatusPollRequest mirrors GET /v1/status/poll/{taskId}

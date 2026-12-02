@@ -25,9 +25,10 @@ option java_package = "ai.pipestream.xml.v1";
 // One process serves all of them; the dialect decides which mapper runs, and
 // it is either stated on the request or sniffed. Archive dialects are sniffed
 // from their magic bytes before any XML is read; XML dialects are sniffed
-// from the prolog and root element. Dialects outside this list are refused
-// with `UNIMPLEMENTED`: this service is not a generic XML-to-Document
-// converter.
+// from the prolog and root element. A well-formed document that none of the
+// specific families claims is not refused: an unstated dialect resolves to
+// `XML_DIALECT_GENERIC`, which maps every element's own text without
+// interpreting the vocabulary.
 enum XmlDialect {
   // Not stated. On a request this means "sniff"; the server never reports
   // it back on a successful parse.
@@ -59,6 +60,19 @@ enum XmlDialect {
   // manifest with `PROFILE="gbs"` plus per-page hOCR files. Pages map in
   // manifest order, one text item per OCR line.
   XML_DIALECT_METS_GBS = 6;
+
+  // Any other well-formed XML, mapped with vocabulary-blind rules: every
+  // element whose own character data is not blank becomes one paragraph
+  // `TextItem` with `role` set to the element's local name and `path` to its
+  // position, and a `title` child of the root becomes the title. An element
+  // with attributes but no text of its own becomes one paragraph whose text
+  // is its attributes as `name="value"` pairs in document order, separated
+  // by single spaces, namespace declarations excluded. Element names are not
+  // interpreted beyond that; on an element that has text, attributes reach
+  // the wire only through `ParseOptions.include_attributes`. Sniffing
+  // resolves to this dialect, with `DIALECT_EVIDENCE_GENERIC_FALLBACK`, when
+  // no specific dialect matched; a caller may also request it explicitly.
+  XML_DIALECT_GENERIC = 7;
 }
 
 // XmlItemLabel classifies one streamed text item.
@@ -106,6 +120,15 @@ enum XmlItemLabel {
   // A picture or figure placeholder. XML dialects carry a reference rather
   // than pixels, so the item's text is the alt text or figure label.
   XML_ITEM_LABEL_PICTURE = 11;
+
+  // A running header repeated at the top of a page: page chrome rather than
+  // body content. The Document projection places it in the furniture layer.
+  XML_ITEM_LABEL_PAGE_HEADER = 12;
+
+  // A running footer or page number at the bottom of a page: page chrome
+  // rather than body content. The Document projection places it in the
+  // furniture layer.
+  XML_ITEM_LABEL_PAGE_FOOTER = 13;
 }
 
 // CollectorSource attributes an item to the collector that produced it.
@@ -243,6 +266,11 @@ enum DialectEvidence {
   // read before any XML sniffing because an archived document is not XML at
   // byte 0.
   DIALECT_EVIDENCE_ARCHIVE_MAGIC = 5;
+
+  // No specific dialect matched on namespace, public identifier or root
+  // element name, so the document was mapped with the generic rules of
+  // `XML_DIALECT_GENERIC`. This is the absence of a signal, not a match.
+  DIALECT_EVIDENCE_GENERIC_FALLBACK = 6;
 }
 
 // Attribute is one source attribute carried through verbatim.
@@ -623,9 +651,10 @@ message TextItem {
   // consumed, which is the source itself for a UTF-8 document and the
   // decoded form of it for any other, so a document in another encoding
   // gives a faithful position in the decoded stream rather than a wrong one
-  // in the source. Absent for the archive dialects, whose items come from
-  // many member documents and have no offset into the payload the caller
-  // uploaded.
+  // in the source. With `ParseOptions.repair_unescaped_text` set they count
+  // bytes of the repaired stream. Absent for the archive dialects, whose
+  // items come from many member documents and have no offset into the
+  // payload the caller uploaded.
   optional uint64 byte_start = 16;
 
   // One past the last byte of the item's element. Set with `byte_start`.
@@ -934,6 +963,54 @@ message XbrlNote {
   CollectorSource source = 8;
 }
 
+// MetaDateKind classifies well-known publication and history date roles.
+enum MetaDateKind {
+  // Date kind unspecified or not in the closed set; see `kind` for raw spelling.
+  META_DATE_KIND_UNSPECIFIED = 0;
+  // General publication date (`pub`).
+  META_DATE_KIND_PUB = 1;
+  // Electronic publication date (`epub`).
+  META_DATE_KIND_EPUB = 2;
+  // Print publication date (`ppub`).
+  META_DATE_KIND_PPUB = 3;
+  // Collection date (`collection`).
+  META_DATE_KIND_COLLECTION = 4;
+  // Combined electronic/print publication date (`epub-ppub`).
+  META_DATE_KIND_EPUB_PPUB = 5;
+  // Manuscript received date (`received`).
+  META_DATE_KIND_RECEIVED = 6;
+  // Manuscript accepted date (`accepted`).
+  META_DATE_KIND_ACCEPTED = 7;
+  // Revised manuscript received date (`rev-recd`).
+  META_DATE_KIND_REV_RECD = 8;
+  // Revised date (`revised`).
+  META_DATE_KIND_REVISED = 9;
+  // Corrected date (`corrected`).
+  META_DATE_KIND_CORRECTED = 10;
+  // Updated date (`updated`).
+  META_DATE_KIND_UPDATED = 11;
+}
+
+// MetaIdentifierKind classifies well-known bibliographic identifier schemes.
+enum MetaIdentifierKind {
+  // Identifier scheme unspecified or not in the closed set; see `kind` for raw spelling.
+  META_IDENTIFIER_KIND_UNSPECIFIED = 0;
+  // Digital Object Identifier (`doi`).
+  META_IDENTIFIER_KIND_DOI = 1;
+  // PubMed identifier (`pmid`).
+  META_IDENTIFIER_KIND_PMID = 2;
+  // International Standard Serial Number (`issn`).
+  META_IDENTIFIER_KIND_ISSN = 3;
+  // Publisher-assigned identifier (`publisher-id`).
+  META_IDENTIFIER_KIND_PUBLISHER_ID = 4;
+  // NLM Title Abbreviation (`nlm-ta`).
+  META_IDENTIFIER_KIND_NLM_TA = 5;
+  // PubMed Central identifier (`pmc`).
+  META_IDENTIFIER_KIND_PMC = 6;
+  // International Standard Book Number (`isbn`).
+  META_IDENTIFIER_KIND_ISBN = 7;
+}
+
 // MetaDate is one date the document declares about itself.
 //
 // The parts are kept as the source wrote them, because a JATS `pub-date`
@@ -942,7 +1019,8 @@ message XbrlNote {
 message MetaDate {
   // The source's own name for the date, lower-cased: `epub`, `ppub`,
   // `collection` from a JATS `pub-date/@pub-type`, `received` or
-  // `accepted` from a `history/date/@date-type`.
+  // `accepted` from a `history/date/@date-type`. Raw companion; prefer
+  // `kind_enum` when set.
   string kind = 1;
 
   // Calendar year.
@@ -957,13 +1035,16 @@ message MetaDate {
   // The date as an ISO 8601 calendar date, set only when the source states
   // all three parts or writes the date out itself (`@iso-8601-date`).
   optional string iso_date = 5;
+
+  // Typed date kind when known; unset when unknown (`kind` holds raw).
+  optional MetaDateKind kind_enum = 6;
 }
 
 // MetaIdentifier is one identifier of the document or of the work that
 // contains it.
 message MetaIdentifier {
   // The identifier scheme, as the source names it: `doi`, `pmid`, `issn`,
-  // `publisher-id`, `nlm-ta`.
+  // `publisher-id`, `nlm-ta`. Raw companion; prefer `kind_enum` when set.
   string kind = 1;
 
   // The identifier itself.
@@ -972,6 +1053,9 @@ message MetaIdentifier {
   // What the identifier identifies, when the source distinguishes: `ppub`
   // or `epub` for an ISSN, `journal` for a journal identifier.
   optional string scope = 3;
+
+  // Typed identifier scheme when known; unset when unknown (`kind` holds raw).
+  optional MetaIdentifierKind kind_enum = 4;
 }
 
 // MetaClassification is one classification code assigned to the document.
@@ -996,7 +1080,9 @@ message MetaLicense {
   // URI naming the licence, from a JATS `license/@xlink:href`.
   optional string type_uri = 1;
 
-  // The licence text as written.
+  // The licence text as written: every paragraph in `paragraphs`, separated
+  // by a blank line, or a `license-statement` when the source writes no
+  // paragraphs.
   optional string statement = 2;
 
   // The copyright line as written.
@@ -1007,19 +1093,33 @@ message MetaLicense {
 
   // Copyright holder, as written.
   optional string copyright_holder = 5;
+
+  // Every licence paragraph, in document order, each with the text inside
+  // its inline markup.
+  repeated string paragraphs = 6;
 }
 
 // MetaFunding is one funding award or funding statement.
 message MetaFunding {
-  // Name of the funding source.
+  // Name of the first funding source: the first of `funders`, kept for
+  // readers that predate the repeated field.
   optional string funder = 1;
 
-  // Award, grant or contract identifier.
+  // The first award, grant or contract identifier: the first of
+  // `award_ids`, kept for readers that predate the repeated field.
   optional string award_id = 2;
 
   // The funding statement as written, when the source gives prose instead
-  // of, or as well as, the structured parts.
+  // of, or as well as, the structured parts. A statement that names its
+  // funder in markup keeps the whole sentence.
   optional string statement = 3;
+
+  // Every funding source the record names, in document order.
+  repeated string funders = 4;
+
+  // Every award, grant or contract identifier the record names, in
+  // document order.
+  repeated string award_ids = 5;
 }
 
 // MetaCitation is one entry of a cited-reference list that is metadata
@@ -1050,11 +1150,19 @@ message MetaCitation {
 message MetaDescriptive {
   // The statement's field name, lower-cased and unprefixed: `title`,
   // `creator`, `contributor`, `subject`, `publisher`, `description`,
-  // `language`, `rights`.
+  // `language`, `rights`, `date`, and the Dublin Core elements `type`,
+  // `source`, `format`, `coverage` and `relation`.
   string field = 1;
 
   // The statement, flattened and whitespace-collapsed.
   string value = 2;
+
+  // The encoding scheme the element names for its value (a `type` or
+  // `xsi:type` attribute such as `dcterms:DCMIType`), as written.
+  optional string scheme = 3;
+
+  // The element's `xml:lang`, as written.
+  optional string language = 4;
 }
 
 // MetaItem is one piece of the document's declaration about itself,
@@ -1180,6 +1288,25 @@ enum WarningCode {
   // contain, or a page without OCR. The member still counts against the
   // decompressed byte cap.
   WARNING_CODE_ARCHIVE_MEMBER_IGNORED = 7;
+
+  // The document was not well-formed XML and was repaired before parsing,
+  // because the request set `ParseOptions.repair_unescaped_text`: a bare `&`
+  // or a `<` that cannot start markup was read as text, or a control
+  // character XML 1.0 forbids was dropped. `count` is the number of repairs.
+  // Never reported for a request that did not opt in.
+  WARNING_CODE_TEXT_REPAIRED = 8;
+
+  // A value the format defines was present but could not be read, so the
+  // field it would have filled was left unset rather than guessed: an hOCR
+  // `x_wconf` that is not a number from 0 to 100, for one. `count` is how
+  // many times.
+  WARNING_CODE_MALFORMED_VALUE = 9;
+
+  // A structure held more than this server reads of it, and the rest of it
+  // was skipped: an XBRL footnote or label link past its element cap, for
+  // one. `message` names the structure and the cap, and `count` is how many
+  // elements were not read, so what is missing is never silent.
+  WARNING_CODE_LIMIT_REACHED = 10;
 }
 
 // ParseWarning is one non-fatal finding, carried on the trailer.
@@ -1241,8 +1368,8 @@ message ParseCounts {
 //
 // A parse that fails does not send `ParseStatus`; it ends the stream with a
 // gRPC status instead (`INVALID_ARGUMENT` for malformed or truncated input,
-// `RESOURCE_EXHAUSTED` past the byte cap, `UNIMPLEMENTED` for an
-// unrecognized dialect, `INTERNAL` for a parser fault).
+// `RESOURCE_EXHAUSTED` past the byte cap, `UNIMPLEMENTED` for an archive
+// that is not one of the mapped formats, `INTERNAL` for a parser fault).
 message ParseStatus {
   // The dialect the document was mapped with. Never
   // `XML_DIALECT_UNSPECIFIED`.

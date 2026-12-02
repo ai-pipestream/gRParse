@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <unordered_set>
 #include <utility>
 
@@ -60,6 +61,10 @@ class PageScheduler final {
     // Forces rasterization of full-digital pages (like layout does).  Off by
     // default: previews add bytes to every page event.
     bool capture_page_images = false;
+    // DPI the image rectangles of a text-layer page are OCRed at
+    // (ocr_rect_render.h); the page raster and layout stay at the render DPI.
+    // At or below the render DPI the rectangles are read from the page raster.
+    double ocr_image_dpi = 0.0;
     // Decode barcode/QR payloads from figure crops in the inference stage.
     BarcodeMode barcode_mode = BarcodeMode::kOff;
     // Orientation recovery for recognized pages (orientation_recovery.h):
@@ -95,6 +100,15 @@ class PageScheduler final {
     // layer.  kForce and kOff ignore it: an explicit recognition override
     // outranks the classification.
     std::unordered_set<int> ocr_pages;
+    // When true, a page whose embedded layer is incomplete (skip_ocr false)
+    // is recognized and the OCR text replaces that layer instead of merging
+    // with it. Complete pages (skip_ocr true) keep their embedded text.
+    // Unset/false keeps the selective merge. Distinct from Mode::kForce.
+    bool replace_broken_text_layer = false;
+    // RapidOCR detect_orientation (slim 2.145.0). Unset keeps today's
+    // orientation recovery policy; false skips recovery; true forces it on
+    // layerless pages (same as today's on behaviour).
+    std::optional<bool> detect_orientation;
     // Inclusive 1-indexed page span to process (Docling page_range). Unset
     // means every page. Original PDF page numbers are preserved on emitted
     // pages; only which pages run changes.
@@ -126,6 +140,23 @@ class PageScheduler final {
     // The call's candidate passwords for an encrypted PDF, handed to the
     // document's source before its opening backend call. Empty means none.
     DocumentPasswords passwords;
+    // The lowercase hex SHA-256 of the submitted bytes when the caller
+    // already computed it, handed to the source factory so the PDF source
+    // does not read the whole document again to address its backend.
+    // Empty means the source hashes the bytes itself.
+    std::string sha256_hex;
+  };
+
+  // The optional model passes this scheduler runs, each true when its engine
+  // was installed. A served deployment leaves one false only by its setting
+  // (GRPARSE_LAYOUT, GRPARSE_TABLE_STRUCTURE or GRPARSE_FIGURE_CLASSES=off):
+  // a model file that is missing stops startup. The parse surfaces read
+  // this to say on each document which pass it went without, and to turn
+  // down a request that asks for one by name (src/model_pass_report.h).
+  struct ModelPasses {
+    bool layout = false;
+    bool table_structure = false;
+    bool figure_classification = false;
   };
 
   enum class DeliveryResult { kAccepted, kAcceptedAndRelease, kCancelled };
@@ -183,6 +214,10 @@ class PageScheduler final {
     uint64_t pages_rerecognized = 0;
     uint64_t rerecognition_passes = 0;
     std::array<uint64_t, kRotationDegrees.size()> rotations_applied = {};
+    // Pages whose image areas were read from the page raster because the
+    // sharper render at Options::ocr_image_dpi failed. Each is also a typed
+    // warning on its document; this is the same loss, seen across documents.
+    uint64_t pages_picture_ocr_at_page_resolution = 0;
   };
 
   class Ticket {
@@ -227,6 +262,9 @@ class PageScheduler final {
   // Whether page previews are captured: the CV path paints them off its
   // rasters, and a collector-folded PDF gets them rendered on purpose.
   bool captures_page_images() const;
+  // Which optional model passes run. Table structure and figure
+  // classification work on layout's regions, so neither runs without it.
+  ModelPasses model_passes() const;
 
  private:
   class Impl;

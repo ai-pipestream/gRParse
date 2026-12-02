@@ -52,6 +52,15 @@ struct HeadingOptions {
   // + 1), plus its dotted sub-groups; any other heading is unnumbered and
   // left to the style pass.
   std::vector<ai::pipestream::parse::v1::HeadingNumberingScheme> numbering_schemes;
+  // Ordered scheme names when numbering_schemes_raw names custom keyword
+  // families defined in numbering_keywords. Empty when numbering_schemes or
+  // the built-in vocabulary applies.
+  std::vector<std::string> numbering_scheme_names;
+  // Extra keyword markers per family for non-English headings (Docling
+  // numbering_keywords).
+  std::map<std::string, std::vector<std::string>> numbering_keywords;
+  // Extra enumerator number words (Docling numbering_number_words).
+  std::vector<std::string> numbering_number_words;
   // Refine the style pass with font weight, slant and letter case: among
   // headings of one size, bold ranks above regular, upright above italic,
   // all-caps above mixed case (Docling use_font_style, default true).

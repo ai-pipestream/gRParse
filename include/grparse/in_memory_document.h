@@ -7,11 +7,13 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <opencv2/core.hpp>
 
 #include "grparse/document_passwords.h"
 #include "grparse/ocr_types.h"
+#include "grparse/warning.h"
 
 namespace grparse {
 
@@ -71,6 +73,18 @@ class PageSource {
   // without one. Like the request ties above, set before the source's first
   // use. Sources that open nothing encrypted ignore them.
   virtual void set_passwords(const DocumentPasswords&) {}
+  // What the source learned about its own read of `page_number` that the
+  // caller must hear: a PDF backend that said it skipped or repaired
+  // content, a backend answer whose trailer totals do not match what
+  // arrived, a consensus vote that ran without one of its backends. Each
+  // warning names the page it is about where the source knows one; one
+  // about the whole document names none and comes back for every page.
+  // Asked after the caller's last read of the page (extract_digital_page()
+  // and render_page(), whichever it makes), because a page that came back
+  // with no text layer at all (nullopt) can still have been reported on,
+  // and a source can learn something on the render. Empty for sources that
+  // read nothing remotely.
+  virtual std::vector<Warning> page_warnings(int) const { return {}; }
 };
 
 // The largest raster page, in pixels, an image input may decode to:
@@ -112,17 +126,25 @@ enum class SourceOpening {
 // threads, ties the source to the request, and only then asks for the page
 // count; a factory that returns a SourceOpening::kOnFirstUse source lets
 // the request's deadline and cancel reach the opening Probe.
+// precomputed_sha256 is the lowercase hex SHA-256 of `*bytes` when the
+// caller already has it (the streaming surface hashes each chunk as it
+// lands; OcrTuning::sha256_hex carries it here), or empty. A PDF source
+// addresses its backend by it instead of reading the whole upload again.
 using PageSourceFactory = std::function<std::shared_ptr<PageSource>(
-    std::shared_ptr<const std::string> bytes, bool pdf, double render_dpi)>;
+    std::shared_ptr<const std::string> bytes, bool pdf, double render_dpi,
+    const std::string& precomputed_sha256)>;
 
 // Rasters (PNG, JPEG, TIFF) decode in process. PDFs are read through the
 // PdfBackendService targets GRPARSE_PDF_BACKEND names: one target dials that
 // backend, a comma-separated list runs the consensus vote across all of
 // them. With the variable unset or empty a PDF raises
 // PdfBackendNotConfigured. `opening` says when a PDF source makes its first
-// backend call; rasters decode here either way.
+// backend call; rasters decode here either way. `precomputed_sha256`, when
+// non-empty, is the hex SHA-256 of `*bytes`, handed to the PDF source so it
+// does not hash the document itself; rasters ignore it.
 std::shared_ptr<PageSource> open_in_memory_document(std::shared_ptr<const std::string> bytes, bool pdf,
                                                     double render_dpi = kDefaultRenderDpi,
-                                                    SourceOpening opening = SourceOpening::kNow);
+                                                    SourceOpening opening = SourceOpening::kNow,
+                                                    std::string precomputed_sha256 = {});
 
 }  // namespace grparse
