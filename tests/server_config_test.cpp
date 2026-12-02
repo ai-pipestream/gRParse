@@ -207,6 +207,55 @@ void verify_collector_keepalive_settings() {
   ::unsetenv("GRPARSE_COLLECTOR_KEEPALIVE_TIMEOUT_MS");
 }
 
+// The VLM leg's time (issue #539): unset, two minutes a page and one hour a
+// document; set, a page budget of up to one hour and a document ceiling of
+// up to one day, both in the startup report; anything else refuses startup
+// naming the variable.
+void verify_vlm_convert_timeout_settings() {
+  ::unsetenv("GRPARSE_VLM_CONVERT_TIMEOUT_MS");
+  ::unsetenv("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS");
+  ::setenv("GRPARSE_VLM_CONVERT_TARGET", "vlm-convert:50058", 1);
+  const grparse::CollectorTargets defaults = grparse::read_collector_targets();
+  require(defaults.vlm.page_timeout == std::chrono::milliseconds{120000},
+          "unset, a page gets 120 s");
+  require(defaults.vlm.timeout == std::chrono::milliseconds{3600000},
+          "unset, a document gets at most one hour");
+
+  ::setenv("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS", "300000", 1);
+  ::setenv("GRPARSE_VLM_CONVERT_TIMEOUT_MS", "7200000", 1);
+  const grparse::CollectorTargets set = grparse::read_collector_targets();
+  require(set.vlm.page_timeout == std::chrono::milliseconds{300000} &&
+              set.vlm.timeout == std::chrono::milliseconds{7200000},
+          "the settings are the leg's page budget and ceiling");
+  const std::string out =
+      captured_stdout([&] { grparse::report_collector_targets(set, false, false); });
+  require(out.contains("gRParse vlm convert: vlm-convert:50058 (300000 ms a page "
+                       "(GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS), at most 7200000 ms a document "
+                       "(GRPARSE_VLM_CONVERT_TIMEOUT_MS))"),
+          "the startup report shows both settings:\n" + out);
+
+  const auto refused = [](const char* name, const char* value) {
+    ::setenv(name, value, 1);
+    bool threw = false;
+    try {
+      grparse::read_collector_targets();
+    } catch (const std::invalid_argument& error) {
+      threw = std::string(error.what()).contains(name);
+    }
+    require(threw, std::string(name) + "='" + value + "' is refused, naming the variable");
+  };
+  ::unsetenv("GRPARSE_VLM_CONVERT_TIMEOUT_MS");
+  for (const char* value : {"0", "-1", "120s", "", "3600001"}) {
+    refused("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS", value);
+  }
+  ::unsetenv("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS");
+  for (const char* value : {"0", "-1", "1h", "", "86400001"}) {
+    refused("GRPARSE_VLM_CONVERT_TIMEOUT_MS", value);
+  }
+  ::unsetenv("GRPARSE_VLM_CONVERT_TIMEOUT_MS");
+  ::unsetenv("GRPARSE_VLM_CONVERT_TARGET");
+}
+
 // One device, never a list that lets OpenVINO move work to its CPU plugin.
 void verify_openvino_device_setting() {
   ::unsetenv("GRPARSE_OPENVINO_DEVICE");
@@ -502,6 +551,7 @@ int main() {
       verify_remote_fetch_concurrency_setting,
       verify_collector_channels_setting,
       verify_collector_keepalive_settings,
+      verify_vlm_convert_timeout_settings,
       verify_openvino_device_setting,
       verify_model_placements_are_reported,
       verify_placement_line_names_the_card,
