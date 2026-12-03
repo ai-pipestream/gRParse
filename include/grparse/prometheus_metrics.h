@@ -184,12 +184,19 @@ std::string_view classify_doctype(ai::pipestream::parse::v1::InputFormat format,
                                   std::string_view mime_type = {},
                                   std::string_view content = {});
 
-// grparse_ort_sessions{model,requested,actual,device,pin}: how many
-// sessions each model has, by the provider it asked for and the backend it
-// got (ort_placements).  The name predates native TensorRT: actual="TensorRT"
-// counts handles on a TensorRT engine, not ONNX Runtime sessions.  Pure in
-// its input.
+// grparse_ort_sessions{model,requested,actual,device,name,pci,pin}: how many
+// instances of each model are alive, by the provider it asked for, the
+// backend it got, the device the configuration named, and the device the
+// runtime reports (name and PCI address, src/placement_metrics.cpp; empty
+// for ONNX Runtime sessions).  The name predates the native runtimes:
+// actual="TensorRT" or "LevelZero" counts models on those, not ONNX Runtime
+// sessions.  Pure in its input.
 std::string render_ort_session_placements(const std::vector<OrtPlacement>& placements);
+
+// grparse_model_runs_total{model}: calls each model has run (model_runs()),
+// so a receipt can require every placed model to have run.  Pure in its
+// input.
+std::string render_model_runs(const std::vector<std::pair<std::string, uint64_t>>& runs);
 
 // One Prometheus text-format exposition (version 0.0.4) of the pipeline
 // counters the stdout metrics line already reports.  Counters and gauges map
@@ -215,7 +222,8 @@ std::string render_ort_session_placements(const std::vector<OrtPlacement>& place
 // each of which failed instead of running on CPU, and
 // grparse_ort_ep_build_retries_total counts the session builds retried
 // after a transient OpenVINO provider failure.  The overloads that read live
-// process state also append render_ort_session_placements.  Per-doctype completions and
+// process state also append render_ort_session_placements and
+// render_model_runs.  Per-doctype completions and
 // latency export as grparse_documents_completed_total and
 // grparse_document_duration_seconds; per-collector calls, latency, and
 // warnings export as grparse_collector_calls_total,

@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -47,7 +48,18 @@ struct GraphOptions {
   // slack between them, the rows a block read takes past a tensor) returns
   // NaN, where the previous call's leftovers would have hidden it.
   bool poison_arena = false;
+  // Float only, for the large models (the layout detector, the figure
+  // classifier): a dense convolution that keeps its input's size
+  // or halves its width, and a MatMul by a constant, has its terms cut into
+  // segments summed side by side and added at the end (kernels_split.cl),
+  // where one sub-group walking every term in turn
+  // leaves most of the GPU idle.  The sum's order differs from the default
+  // kernels', so a model checked against a reference with one setting is
+  // checked again with the other.
+  bool split_sums = false;
 };
+
+struct ConvArgs;  // graph_runtime_internal.h
 
 class GraphModel {
  public:
@@ -55,6 +67,8 @@ class GraphModel {
   // cause (an op the lowering does not know, a kernel the driver will not
   // build).
   GraphModel(Device& device, const std::filesystem::path& model, GraphOptions options = {});
+  // The same for a graph already lowered; `what` names it in errors.
+  GraphModel(Device& device, IrGraph graph, const std::string& what, const GraphOptions& options = {});
   ~GraphModel();
   GraphModel(const GraphModel&) = delete;
   GraphModel& operator=(const GraphModel&) = delete;
@@ -84,7 +98,9 @@ class GraphModel {
 
  private:
   struct Kernels;
+  struct MoreKernels;
   struct Value;
+  struct Recording;
 
   // The launches of one input shape, recorded once into a closed command
   // list and executed again on every later call of that shape: kernel
@@ -106,6 +122,12 @@ class GraphModel {
 
   Plan& plan_for(const std::vector<int64_t>& shape, const std::optional<ImageScale>& image = std::nullopt);
   void record(const std::vector<int64_t>& shape, Plan* plan);
+  // The operations of graph_runtime_more.cpp, recorded into `recording`.
+  void record_more(Recording& recording, size_t index);
+  void append_launch(ze_kernel_handle_t kernel, ze_group_count_t groups);
+  // A value's device address: constants read as activations come from the
+  // `real` copy of the weight block.
+  char* address(const Value& value, char* arena) const;
   void drop_plans();
   // `input` is the plan's floats, or its image's bytes with each image's
   // valid width (none given: every image is full width).
@@ -113,14 +135,22 @@ class GraphModel {
   void build_fp16_weights();
   void build_plane_weights();
   void build_pointwise_weights();
+  void build_split_weights();
+  // The launches of one such convolution, and of a MatMul of `tokens` rows by
+  // a constant; `c` is the convolution's conv_t, `out` already placed.
+  std::function<void(char*)> record_split_convolution(Recording& recording, size_t index, const ConvArgs& c, Value& in,
+                                                      Value& out);
+  std::function<void(char*)> record_split_matmul(Recording& recording, size_t index, int tokens, Value& in, Value& out);
 
   Device& device_;
   IrGraph ir_;
   std::vector<size_t> last_use_;  // per value, the last node index that reads it
   std::unique_ptr<Kernels> kernels_;
+  std::unique_ptr<MoreKernels> more_;
   bool fp16_ = false;
   bool reduce_rows_ = false;
   bool poison_arena_ = false;
+  bool split_sums_ = false;
   size_t esize_ = 4;               // bytes per activation element
   float* weights_ = nullptr;       // the IR's weight block, float
   void* weights_real_ = nullptr;   // FP16: the same block as half, index for index
@@ -130,6 +160,8 @@ class GraphModel {
   std::vector<size_t> planes_offsets_;  // per node, halves into planes_, or SIZE_MAX
   float* pointwise_ = nullptr;     // FP32: pointwise weights laid out for conv_pointwise
   std::vector<size_t> pointwise_offsets_;  // per node, floats into pointwise_, or SIZE_MAX
+  float* split_ = nullptr;         // split_sums: weights laid out for conv_planes
+  std::vector<size_t> split_offsets_;      // per node, floats into split_, or SIZE_MAX
   char* arena_ = nullptr;
   size_t arena_elements_ = 0;
   char* io_in_ = nullptr;          // float staging for the input and the outputs, host memory

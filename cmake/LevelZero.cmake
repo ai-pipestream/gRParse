@@ -8,7 +8,7 @@ option(GRPARSE_TABLE_LEVEL_ZERO "Build native Level Zero table structure" OFF)
 # The ONNX reader and the graph lowering have no device in them: they build
 # everywhere, so their tests run in every flavor, on a host with no GPU.
 target_sources(grparse_ort_ep PRIVATE src/levelzero/onnx_initializers.cpp src/levelzero/graph_ir.cpp
-  src/levelzero/graph_fuse.cpp)
+  src/levelzero/graph_ir_ops.cpp src/levelzero/graph_fold.cpp src/levelzero/graph_fuse.cpp)
 target_include_directories(grparse_ort_ep PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(grparse_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
@@ -76,6 +76,7 @@ if(GRPARSE_TABLE_LEVEL_ZERO)
   # under make_rapidocr_model (src/inference_model.cpp); table structure in
   # the core library uses the same device.
   target_sources(grparse_ort_ep PRIVATE src/levelzero/device.cpp src/levelzero/graph_runtime.cpp
+    src/levelzero/graph_runtime_more.cpp src/level_zero_model.cpp
     ${embedded_graph_kernels})
   target_compile_definitions(grparse_ort_ep PRIVATE GRPARSE_TABLE_LEVEL_ZERO=1)
   target_include_directories(grparse_ort_ep SYSTEM PRIVATE "${GRPARSE_LEVEL_ZERO_INCLUDE}")
@@ -102,6 +103,14 @@ if(BUILD_TESTING)
   add_test(NAME graph-ir-test COMMAND graph-ir-test)
   set_tests_properties(graph-ir-test PROPERTIES LABELS grparse TIMEOUT ${GRPARSE_TEST_TIMEOUT})
   add_dependencies(grparse-tests graph-ir-test)
+  # Constant folding and the detector's operators, the same way.
+  add_executable(graph-fold-test tests/graph_fold_test.cpp)
+  target_include_directories(graph-fold-test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(graph-fold-test PRIVATE grparse_core grparse_ort_ep grparse_flags)
+  add_test(NAME graph-fold-test COMMAND graph-fold-test)
+  set_tests_properties(graph-fold-test PROPERTIES LABELS grparse TIMEOUT ${GRPARSE_TEST_TIMEOUT})
+  add_dependencies(grparse-tests graph-fold-test)
   # What the lowering produces for the real models, pinned.  Needs the model
   # files and nothing else; skips (77) without them.
   add_executable(graph-lowering-model-test tests/graph_lowering_model_test.cpp)
@@ -139,5 +148,25 @@ if(BUILD_TESTING)
       ENVIRONMENT
         "GRPARSE_TEST_MODELS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/models;GRPARSE_TEST_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     add_dependencies(grparse-tests level-zero-ocr-test)
+    # Development utility: a model's time per call and per operation on the GPU.
+    add_executable(grparse-graph-profile tests/level_zero_profile_tool.cpp)
+    target_include_directories(grparse-graph-profile PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(grparse-graph-profile SYSTEM PRIVATE "${GRPARSE_LEVEL_ZERO_INCLUDE}")
+    target_link_libraries(grparse-graph-profile PRIVATE grparse_core grparse_ort_ep grparse_flags)
+    add_dependencies(grparse-tests grparse-graph-profile)
+    # The layout detector and the figure classifier likewise.
+    foreach(check IN ITEMS layout figure)
+      add_executable(level-zero-${check}-test tests/level_zero_${check}_test.cpp)
+      target_include_directories(level-zero-${check}-test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+      target_include_directories(level-zero-${check}-test SYSTEM PRIVATE "${GRPARSE_LEVEL_ZERO_INCLUDE}")
+      target_link_libraries(level-zero-${check}-test PRIVATE grparse_core grparse_ort_ep grparse_flags)
+      add_test(NAME level-zero-${check}-test COMMAND level-zero-${check}-test)
+      set_tests_properties(level-zero-${check}-test PROPERTIES
+        LABELS "grparse;models" TIMEOUT ${GRPARSE_TEST_TIMEOUT} SKIP_RETURN_CODE 77
+        ENVIRONMENT
+          "GRPARSE_TEST_MODELS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/models;GRPARSE_TEST_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+      add_dependencies(grparse-tests level-zero-${check}-test)
+    endforeach()
   endif()
 endif()

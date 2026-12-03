@@ -168,6 +168,14 @@ class LatexRenderer : RendererBase {
     return nullptr;
   }
 
+  const docv1::TrackItem* track_at(const std::string& ref) const {
+    const ArenaRef parsed = parse_ref(ref);
+    if (parsed.kind == ArenaRef::kTrack && parsed.index < document_.tracks_size()) {
+      return &document_.tracks(parsed.index);
+    }
+    return nullptr;
+  }
+
   // The child references of any node, in document order.
   std::vector<std::string> children_of(const std::string& ref) const {
     std::vector<std::string> refs;
@@ -192,6 +200,10 @@ class LatexRenderer : RendererBase {
     }
     if (const auto* picture = picture_at(ref)) {
       collect(picture->children());
+      return refs;
+    }
+    if (const auto* track = track_at(ref)) {
+      collect(track->children());
       return refs;
     }
     const ArenaRef parsed = parse_ref(ref);
@@ -232,6 +244,7 @@ class LatexRenderer : RendererBase {
     }
     if (const auto* table = table_at(ref)) return table->content_layer();
     if (const auto* picture = picture_at(ref)) return picture->content_layer();
+    if (const auto* track = track_at(ref)) return track->content_layer();
     const ArenaRef parsed = parse_ref(ref);
     switch (parsed.kind) {
       case ArenaRef::kKeyValue:
@@ -283,6 +296,9 @@ class LatexRenderer : RendererBase {
     if (const auto* picture = picture_at(ref)) {
       return effective_label(picture->label(), docv1::DOC_ITEM_LABEL_PICTURE);
     }
+    if (const auto* track = track_at(ref)) {
+      return effective_label(track->label(), docv1::DOC_ITEM_LABEL_TRACK);
+    }
     const ArenaRef parsed = parse_ref(ref);
     switch (parsed.kind) {
       case ArenaRef::kKeyValue:
@@ -321,6 +337,10 @@ class LatexRenderer : RendererBase {
     for (const auto& picture : document_.pictures()) {
       claim_captions(picture.captions());
       claim_footnotes(picture.footnotes());
+    }
+    for (const auto& track : document_.tracks()) {
+      claim_captions(track.captions());
+      claim_footnotes(track.footnotes());
     }
     for (const auto& item : document_.texts()) {
       if (item.item_case() == docv1::BaseTextItem::kCode) claim_captions(item.code().captions());
@@ -378,6 +398,7 @@ class LatexRenderer : RendererBase {
     if (const auto* text = text_at(ref)) return serialize_text(ref, *text, inline_scope);
     if (const auto* table = table_at(ref)) return serialize_table(*table);
     if (const auto* picture = picture_at(ref)) return serialize_picture(*picture);
+    if (const auto* track = track_at(ref)) return serialize_track(*track);
     const ArenaRef parsed = parse_ref(ref);
     if (parsed.kind == ArenaRef::kKeyValue &&
         parsed.index < document_.key_value_items_size()) {
@@ -799,6 +820,19 @@ class LatexRenderer : RendererBase {
       const std::string chart_table = table_block(*chart, std::string(), std::string());
       if (!chart_table.empty()) parts.push_back(chart_table);
     }
+    return join(parts, "\n\n");
+  }
+
+  std::string serialize_track(const docv1::TrackItem& track) {
+    std::vector<std::string> parts;
+    const std::string captions = serialized_captions(track.captions());
+    if (!captions.empty()) parts.push_back(captions);
+    for (const auto& child : track.children()) {
+      std::string piece = serialize(child.ref(), 0, false);
+      if (!piece.empty()) parts.push_back(std::move(piece));
+    }
+    const std::string footnotes = serialized_footnotes(track.footnotes());
+    if (!footnotes.empty()) parts.push_back(footnotes);
     return join(parts, "\n\n");
   }
 

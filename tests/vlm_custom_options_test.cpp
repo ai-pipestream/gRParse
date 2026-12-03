@@ -1,7 +1,6 @@
-// The VLM custom-config fields docling-serve sends as an enum beside its raw
-// string: NemotronParseOptions passes and triple_regions, and an engine
-// override's torch dtype. Checked through validate_options and directly,
-// along with how the Nemotron Parse options reach the convert collector.
+// NemotronParseOptions closed enum validation and forwarding, plus engine
+// override torch_dtype raw/enum checks. Checked through validate_options and
+// directly, along with how the Nemotron Parse options reach the convert collector.
 
 #include <string>
 
@@ -46,9 +45,7 @@ void verify_nemotron_parse_and_torch_dtype() {
     auto options = vlm_custom_base();
     auto* nemotron = options.mutable_vlm_pipeline_custom_config()->mutable_nemotron_parse();
     nemotron->set_passes(parsev1::NEMOTRON_PARSE_PASSES_SINGLE);
-    nemotron->set_passes_raw("single");
     nemotron->set_triple_regions(parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION);
-    nemotron->set_triple_regions_raw("union");
     nemotron->set_crop_batch_size(8);
     const auto status = grparse::validate_options(options, kSurface);
     require(status.ok(), "a single-pass nemotron_parse is accepted: " + status.error_message());
@@ -69,27 +66,15 @@ void verify_nemotron_parse_and_torch_dtype() {
   }
   {
     auto options = vlm_custom_base();
-    options.mutable_vlm_pipeline_custom_config()->mutable_nemotron_parse()->set_passes_raw(
-        "quadruple");
+    options.mutable_vlm_pipeline_custom_config()->mutable_nemotron_parse()->set_passes(
+        parsev1::NEMOTRON_PARSE_PASSES_UNSPECIFIED);
     const auto rejection = rejection_of(grparse::validate_options(options, kSurface));
     require(rejection.reason() == parsev1::OPTION_REJECTION_REASON_UNKNOWN_VALUE &&
-                rejection.option_path() ==
-                    "vlm_pipeline_custom_config.nemotron_parse.passes_raw",
-            "a pass name docling does not define is unknown");
+                rejection.option_path() == "vlm_pipeline_custom_config.nemotron_parse.passes",
+            "an explicitly unset passes enum value is rejected");
   }
   require(grparse::validate_options(vlm_custom_base(), kSurface).ok(),
           "the base custom config without nemotron_parse is accepted");
-  {
-    auto options = vlm_custom_base();
-    auto* nemotron = options.mutable_vlm_pipeline_custom_config()->mutable_nemotron_parse();
-    nemotron->set_passes(parsev1::NEMOTRON_PARSE_PASSES_SINGLE);
-    nemotron->set_passes_raw("double");
-    const auto rejection = rejection_of(grparse::validate_options(options, kSurface));
-    require(rejection.reason() == parsev1::OPTION_REJECTION_REASON_CONFLICT &&
-                rejection.option_path() ==
-                    "vlm_pipeline_custom_config.nemotron_parse.passes_raw",
-            "a known passes value must agree with passes_raw");
-  }
   {
     auto options = vlm_custom_base();
     options.mutable_vlm_pipeline_custom_config()->mutable_nemotron_parse()->set_crop_batch_size(0);
@@ -129,57 +114,43 @@ void verify_nemotron_parse_and_torch_dtype() {
 void verify_validate_nemotron_parse_directly() {
   const std::string path = "nemotron_parse";
   {
+    const auto* desc = parsev1::NemotronParseOptions::descriptor();
+    require(desc->FindFieldByName("passes_raw") == nullptr &&
+                desc->FindFieldByName("triple_regions_raw") == nullptr,
+            "NemotronParseOptions omits passes_raw and triple_regions_raw");
+    require(desc->IsReservedNumber(2) && desc->IsReservedNumber(4) &&
+                desc->IsReservedName("passes_raw") && desc->IsReservedName("triple_regions_raw"),
+            "removed raw tags 2 and 4 and field names stay reserved");
+    const auto* batch_field = desc->FindFieldByNumber(5);
+    require(batch_field != nullptr && batch_field->name() == "crop_batch_size",
+            "crop_batch_size stays at tag 5");
+  }
+  {
     parsev1::NemotronParseOptions options;
     options.set_passes(parsev1::NEMOTRON_PARSE_PASSES_SINGLE);
     options.set_triple_regions(parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION);
     options.set_crop_batch_size(8);
     require(grparse::validate_nemotron_parse(options, path, kSurface).ok(),
-            "validate_nemotron_parse accepts a known enum with no raw");
+            "validate_nemotron_parse accepts closed enum values");
     require(options.passes() == parsev1::NEMOTRON_PARSE_PASSES_SINGLE &&
                 options.triple_regions() == parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION,
-            "the set enums stand when raw is absent");
+            "the set enums stand");
   }
   {
     parsev1::NemotronParseOptions options;
-    options.set_passes_raw("quadruple");
+    options.set_passes(parsev1::NEMOTRON_PARSE_PASSES_UNSPECIFIED);
     const auto rejection = rejection_of(grparse::validate_nemotron_parse(options, path, kSurface));
     require(rejection.reason() == parsev1::OPTION_REJECTION_REASON_UNKNOWN_VALUE &&
-                rejection.option_path() == "nemotron_parse.passes_raw" &&
-                rejection.rejected_value_raw() == "quadruple",
-            "validate_nemotron_parse rejects a passes_raw docling does not define");
+                rejection.option_path() == "nemotron_parse.passes",
+            "validate_nemotron_parse rejects explicit UNSPECIFIED passes");
   }
   {
     parsev1::NemotronParseOptions options;
-    options.set_triple_regions_raw("both");
+    options.set_triple_regions(parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNSPECIFIED);
     const auto rejection = rejection_of(grparse::validate_nemotron_parse(options, path, kSurface));
     require(rejection.reason() == parsev1::OPTION_REJECTION_REASON_UNKNOWN_VALUE &&
-                rejection.option_path() == "nemotron_parse.triple_regions_raw",
-            "validate_nemotron_parse rejects a triple_regions_raw docling does not define");
-  }
-  {
-    parsev1::NemotronParseOptions options;
-    options.set_passes_raw("triple");
-    require(grparse::validate_nemotron_parse(options, path, kSurface).ok(),
-            "validate_nemotron_parse accepts a known passes_raw alone");
-  }
-  {
-    parsev1::NemotronParseOptions options;
-    options.set_passes(parsev1::NEMOTRON_PARSE_PASSES_SINGLE);
-    options.set_passes_raw("double");
-    const auto rejection = rejection_of(grparse::validate_nemotron_parse(options, path, kSurface));
-    require(rejection.reason() == parsev1::OPTION_REJECTION_REASON_CONFLICT &&
-                rejection.option_path() == "nemotron_parse.passes_raw" &&
-                rejection.rejected_value_raw() == "double",
-            "validate_nemotron_parse rejects a passes raw that disagrees with the enum");
-  }
-  {
-    parsev1::NemotronParseOptions options;
-    options.set_triple_regions(parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_DETECTOR);
-    options.set_triple_regions_raw("union");
-    const auto rejection = rejection_of(grparse::validate_nemotron_parse(options, path, kSurface));
-    require(rejection.reason() == parsev1::OPTION_REJECTION_REASON_CONFLICT &&
-                rejection.option_path() == "nemotron_parse.triple_regions_raw",
-            "validate_nemotron_parse rejects a triple_regions raw that disagrees");
+                rejection.option_path() == "nemotron_parse.triple_regions",
+            "validate_nemotron_parse rejects explicit UNSPECIFIED triple_regions");
   }
   {
     parsev1::NemotronParseOptions options;
@@ -231,14 +202,14 @@ void verify_the_collector_gets_the_named_passes() {
               from_typed.crop_batch_size() == 2,
           "typed passes, regions and batch size are forwarded");
 
-  parsev1::NemotronParseOptions raw;
-  raw.set_passes_raw("double");
-  raw.set_triple_regions_raw("union");
-  const auto from_raw = forwarded(raw);
-  require(from_raw.passes() == vlmv1::NEMOTRON_PARSE_PASSES_DOUBLE &&
-              from_raw.triple_regions() == vlmv1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION &&
-              from_raw.crop_batch_size() == 0,
-          "raw names alone pick the members; an unset batch size stays unset");
+  parsev1::NemotronParseOptions dual;
+  dual.set_passes(parsev1::NEMOTRON_PARSE_PASSES_DOUBLE);
+  dual.set_triple_regions(parsev1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION);
+  const auto from_dual = forwarded(dual);
+  require(from_dual.passes() == vlmv1::NEMOTRON_PARSE_PASSES_DOUBLE &&
+              from_dual.triple_regions() == vlmv1::NEMOTRON_PARSE_TRIPLE_REGIONS_UNION &&
+              from_dual.crop_batch_size() == 0,
+          "double/union passes forward cleanly and an unset batch size stays unset");
 
   const auto empty = forwarded(parsev1::NemotronParseOptions());
   require(empty.passes() == vlmv1::NEMOTRON_PARSE_PASSES_UNSPECIFIED &&
@@ -300,17 +271,6 @@ void verify_validate_engine_overrides_directly() {
 }
 
 void verify_an_unknown_raw_beside_a_set_enum_conflicts() {
-  {
-    parsev1::NemotronParseOptions options;
-    options.set_passes(parsev1::NEMOTRON_PARSE_PASSES_SINGLE);
-    options.set_passes_raw("quadruple");
-    const auto rejection =
-        rejection_of(grparse::validate_nemotron_parse(options, "nemotron_parse", kSurface));
-    require(rejection.reason() == parsev1::OPTION_REJECTION_REASON_CONFLICT &&
-                rejection.option_path() == "nemotron_parse.passes_raw" &&
-                rejection.rejected_value_raw() == "quadruple",
-            "an unknown passes_raw is refused once passes is set");
-  }
   {
     parsev1::VlmModelSpec spec;
     auto* config = spec.add_engine_overrides()->mutable_config();

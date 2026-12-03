@@ -21,6 +21,7 @@
 #include "grparse/image_ref.h"
 #include "grparse/data_totals.h"
 #include "grparse/prometheus_metrics.h"
+#include "grparse/table_cell_offsets.h"
 
 namespace grparse {
 
@@ -273,7 +274,8 @@ docv1::Document chart_derender_request_document(
 
 bool fold_chart_table(const enrichv1::ItemAnnotation& annotation, const std::string& endpoint,
                       docv1::Document* document) {
-  if (!annotation.has_chart_table() || empty_table(annotation.chart_table().table())) {
+  if (!annotation.has_chart_table() || empty_table(annotation.chart_table().table()) ||
+      table_data_offset_error(annotation.chart_table().table()).has_value()) {
     return false;
   }
   docv1::PictureItem* target = picture_for(annotation.self_ref(), document);
@@ -285,7 +287,6 @@ bool fold_chart_table(const enrichv1::ItemAnnotation& annotation, const std::str
 
   docv1::PictureTabularChartData* tabular =
       target->add_annotations()->mutable_tabular_chart();
-  tabular->set_kind("tabular_chart_data");
   tabular->set_title(chart.title());
   *tabular->mutable_chart_data() = data;
 
@@ -316,7 +317,6 @@ bool fold_chart_summary(const enrichv1::ItemAnnotation& annotation, const std::s
   meta->set_text(annotation.chart_summary().text());
   if (!annotation.model().empty()) meta->set_created_by(annotation.model());
   auto* note = target->add_annotations()->mutable_description();
-  note->set_kind("description");
   note->set_text(annotation.chart_summary().text());
   if (!annotation.model().empty()) note->set_provenance(annotation.model());
   add_generation_source(annotation.model(), endpoint, target);
@@ -355,7 +355,6 @@ bool fold_picture_description(const enrichv1::ItemAnnotation& annotation,
   meta->set_text(annotation.description().text());
   if (!annotation.model().empty()) meta->set_created_by(annotation.model());
   auto* note = target->add_annotations()->mutable_description();
-  note->set_kind("description");
   note->set_text(annotation.description().text());
   add_generation_source(annotation.model(), endpoint, target);
   return true;
@@ -729,6 +728,11 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
         if (answered.contains(annotation.self_ref() + "#chart")) {
           not_applied(annotation.self_ref(), "chart derender: " + annotation.self_ref() +
                                                  " returned a duplicate table, ignored");
+        } else if (auto error = table_data_offset_error(annotation.chart_table().table())) {
+          ++chart_unfolded;
+          not_applied(annotation.self_ref(),
+                      "chart derender: " + annotation.self_ref() +
+                          " returned an invalid TableCell: " + *error);
         } else if (fold_chart_table(annotation, chart_endpoint, document)) {
           ++report.chart_tables;
           answered.insert(annotation.self_ref() + "#chart");

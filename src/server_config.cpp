@@ -20,6 +20,7 @@
 #include "grparse/vlm_convert.h"
 #include "grparse_inference_model.h"
 #include "grparse_session_ep.h"
+#include "model_placement.h"
 
 namespace grparse {
 namespace {
@@ -637,17 +638,22 @@ EngineInventory read_engine_inventory(const BuiltEngines& built,
 
 std::string openvino_device_setting() { return configured_openvino_device(); }
 
+std::string placement_runtimes() {
+  std::vector<std::string> runtimes;
+  for (const grparse::OrtPlacement& placement : grparse::ort_placements()) {
+    const std::string name(grparse::ort_ep_name(placement.actual));
+    if (std::ranges::find(runtimes, name) == runtimes.end()) runtimes.push_back(name);
+  }
+  if (runtimes.empty()) return "no image models";
+  std::string text;
+  for (const std::string& name : runtimes) text += (text.empty() ? "" : ", ") + name;
+  return text;
+}
+
 void report_model_placements() {
   for (const grparse::OrtPlacement& placement : grparse::ort_placements()) {
-    const std::string device = placement.device.empty() ? "" : " (" + placement.device + ")";
-    const std::string pin = placement.pin_reason.empty()
-                                ? ""
-                                : std::format(", pinned to CPU under {}: {}",
-                                              grparse::ort_ep_name(placement.requested),
-                                              placement.pin_reason);
-    std::println("gRParse model placement: {} on {}{}, {} session{}{}", placement.model,
-                 grparse::ort_ep_name(placement.actual), device, placement.sessions,
-                 placement.sessions == 1 ? "" : "s", pin);
+    std::println("gRParse model placement: {} on {}", placement.model,
+                 grparse::describe_placement(placement));
   }
 }
 
@@ -740,47 +746,14 @@ std::unique_ptr<OcrEnginePool> build_engine_pool(const std::filesystem::path& mo
     return pool;
   }
   if (ep == "auto") {
-    if (tensorrt) {
-      // auto looks for a device, not for a runtime that happens to work: with
-      // a CUDA device present the models build on TensorRT or startup fails,
-      // exactly as under GRPARSE_ORT_EP=cuda.  Only a host with no such
-      // device moves on.
-      std::string detail;
-      if (grparse::tensorrt_device_present(gpu_index, &detail)) {
-        auto pool = build_pool_with(grparse::OrtEp::kCuda, models, worker_count, gpu_index);
-        std::println(
-            "gRParse OCR execution provider: TensorRT on CUDA (device {}, selected by "
-            "GRPARSE_ORT_EP=auto)",
-            gpu_index);
-        return pool;
-      }
-      std::println(stderr, "GRPARSE_ORT_EP=auto: no CUDA device for TensorRT ({})", detail);
-    } else if (provider_available("CUDAExecutionProvider")) {
-      try {
-        auto pool = build_pool_with(grparse::OrtEp::kCuda, models, worker_count, gpu_index);
-        std::println("gRParse OCR execution provider: CUDA (device {}, selected by GRPARSE_ORT_EP=auto)",
-                     gpu_index);
-        return pool;
-      } catch (const std::exception& error) {
-        std::println(stderr, "GRPARSE_ORT_EP=auto: CUDA initialization failed ({})", error.what());
-      }
-    }
-    if (provider_available("OpenVINOExecutionProvider")) {
-      try {
-        auto pool = build_pool_with(grparse::OrtEp::kOpenVino, models, worker_count, gpu_index);
-        std::println("gRParse OCR execution provider: OpenVINO ({}, selected by GRPARSE_ORT_EP=auto)",
-                     configured_openvino_device());
-        return pool;
-      } catch (const std::exception& error) {
-        std::println(stderr, "GRPARSE_ORT_EP=auto: OpenVINO initialization failed ({})",
-                     error.what());
-      }
-    }
-    auto pool = build_pool_with(grparse::OrtEp::kCpu, models, worker_count, gpu_index);
-    std::println("gRParse OCR execution provider: CPU (selected by GRPARSE_ORT_EP=auto)");
-    return pool;
+    // Refused by name, like the passes' auto (#410): it started on the CPU
+    // when a GPU failed to initialize, and the same host could come up on a
+    // GPU one start and on the CPU the next (#409).
+    throw std::invalid_argument(
+        "GRPARSE_ORT_EP=auto is no longer accepted: it started on the CPU when a GPU failed to "
+        "initialize. Name the device: cuda, openvino or cpu");
   }
-  throw std::invalid_argument("GRPARSE_ORT_EP must be cuda, openvino, cpu, or auto");
+  throw std::invalid_argument("GRPARSE_ORT_EP must be cuda, openvino or cpu");
 }
 
 std::unique_ptr<LayoutEngine> build_layout_engine(const std::filesystem::path& models_dir) {

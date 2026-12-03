@@ -110,6 +110,19 @@ void verify_a_nested_title_keeps_its_groups() {
                             "\n\\end{document}",
                 "a nested title group is hoisted whole and leaves the body");
 
+  docv1::Document escaped_brace = base_document("escaped-brace-title.tex");
+  add_text(&escaped_brace, "#/body", docv1::BaseTextItem::kFormula,
+           docv1::DOC_ITEM_LABEL_FORMULA, "\\title{A \\{ B}");
+  add_paragraph(&escaped_brace, "#/body", "Kept.");
+  require_equal(grparse::render_latex(escaped_brace),
+                kPreamble + "\\title{A \\{ B}\n"
+                            "\n\\begin{document}\n"
+                            "\n\\maketitle\n"
+                            "\n$$$$\n"
+                            "\nKept.\n"
+                            "\n\\end{document}",
+                "an escaped opening brace does not truncate the hoisted title");
+
   docv1::Document second = base_document("two-titles.tex");
   add_text(&second, "#/body", docv1::BaseTextItem::kTitle, docv1::DOC_ITEM_LABEL_TITLE, "First");
   add_text(&second, "#/body", docv1::BaseTextItem::kTitle, docv1::DOC_ITEM_LABEL_TITLE, "Second");
@@ -312,17 +325,21 @@ void verify_formulas_wrap_in_math_delimiters() {
 
 void verify_code_uses_verbatim_blocks_and_inline_texttt() {
   docv1::Document document = base_document("code.tex");
-  add_code(&document, "#/body", "if (a & b) { return \"x\"; }",
+  add_code(&document, "#/body", "if (a & b) { return \"x\"; } // a#b",
            docv1::CODE_LANGUAGE_LABEL_C_PLUS_PLUS);
   const std::string group = add_group(&document, "#/body", docv1::GROUP_LABEL_INLINE);
   add_paragraph(&document, group, "call");
   add_code(&document, group, "#define X 1", docv1::CODE_LANGUAGE_LABEL_C);
+  add_code(&document, group, "a#b", docv1::CODE_LANGUAGE_LABEL_C);
 
-  require_equal(grparse::render_latex(document),
-                wrapped("\\begin{verbatim}\nif (a & b) { return \"x\"; }\n\\end{verbatim}\n\n"
-                        "call \\texttt{\\#define X 1}"),
+  const std::string rendered = grparse::render_latex(document);
+  require_equal(rendered,
+                wrapped("\\begin{verbatim}\nif (a & b) { return \"x\"; } // a#b\n\\end{verbatim}\n\n"
+                        "call \\texttt{\\#define X 1} \\texttt{a\\#b}"),
                 "block code is verbatim and unescaped; inline code is \\texttt with "
-                "only the macro parameter character escaped");
+                "only the macro parameter character escaped by a single backslash");
+  require(rendered.find("\\\\#") == std::string::npos,
+          "inline code does not emit two backslashes before #");
 }
 
 void verify_a_float_keeps_its_footnote() {

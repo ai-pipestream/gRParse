@@ -610,6 +610,25 @@ void verify_sha256_matches_the_published_vectors() {
           "SHA-256 of a million 'a' characters");
 }
 
+// Pieces fed one at a time hash as the whole does, and an empty piece (a
+// default string_view, whose data() is null) adds nothing: with a block
+// partly filled it reached memcpy as a null source, which the sanitizer
+// battery reports as undefined.
+void verify_sha256_takes_pieces_including_empty_ones() {
+  targets::Sha256 pieces;
+  pieces.update("a");
+  pieces.update(std::string_view());
+  pieces.update("bc");
+  pieces.update(std::string_view());
+  require(pieces.hex_digest() ==
+              "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          "'a', nothing, 'bc' and nothing hash as 'abc'");
+  targets::Sha256 empty_only;
+  empty_only.update(std::string_view());
+  require(empty_only.hex_digest() == targets::sha256_hex(""),
+          "a hash fed only an empty piece is the hash of the empty input");
+}
+
 // The AWS "get-vanilla" signature test vector, end to end: canonical request,
 // string to sign, and Authorization header.
 void verify_sigv4_matches_the_published_vector() {
@@ -1200,6 +1219,7 @@ int main() {
   ::setenv("GRPARSE_STORAGE_ALLOW_PRIVATE_ENDPOINTS", "1", 1);
   return grparse_test::run_test_main("targets-test", {
       verify_sha256_matches_the_published_vectors,
+      verify_sha256_takes_pieces_including_empty_ones,
       verify_bundles_are_reproducible,
       verify_bundle_carries_the_canonical_file_set,
       verify_document_json_is_written_only_on_request,

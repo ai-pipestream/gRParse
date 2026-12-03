@@ -169,6 +169,10 @@ message Document {
   // collectors never collide because each names its source. Extension
   // beyond the upstream dialect.
   repeated GenerationTrace generation_traces = 32;
+
+  // Time-aligned audio/video transcript tracks (schema 1.12; fields 16..32
+  // are pipestream extensions).
+  repeated TrackItem tracks = 33;
 }
 
 // CollectorWarning is one warning a collector raised while reading the
@@ -602,10 +606,9 @@ message FineRef {
 
 // TrackSource identifies a cue in a media track (audio, video, subtitles).
 //
-// The Pydantic model carries a `kind: Literal["track"]` discriminator field.
-// On the wire, that role is played by the parent `SourceType` oneof tag:
-// selecting `track` already identifies the variant. We deliberately omit a
-// redundant `kind` string field here.
+// `end_time == start_time` represents a documented instant; `end_time < start_time`
+// is invalid. The Pydantic model carries a `kind: Literal["track"]` discriminator
+// field; on the wire that role is played by the parent `SourceType` oneof tag.
 message TrackSource {
   double start_time = 1;
   double end_time = 2;
@@ -839,6 +842,10 @@ enum DocItemLabel {
   DOC_ITEM_LABEL_ALGORITHM = 33;
   // A block quotation; carried on a TextItem, rendered as "text".
   DOC_ITEM_LABEL_QUOTE = 34;
+  // Time-aligned media transcript (schema 1.12, upstream tag 31; deviated
+  // to 35 here because 31..34 are occupied by SEAL..QUOTE). Set label_raw
+  // = "track".
+  DOC_ITEM_LABEL_TRACK = 35;
 }
 
 // Script defines the vertical positioning of text.
@@ -1177,7 +1184,8 @@ message TextItemBase {
   repeated InlineSpan spans = 14;
 
   // Admonition kind for callout blocks (info, warning, note, tip), when the
-  // source marks one (extension beyond the upstream dialect).
+  // source marks one (extension beyond the upstream dialect). Raw fallback;
+  // prefer admonition_kind_enum when set.
   optional string admonition_kind = 15;
 
   // Raw label fallback for forward-compatibility with newer label vocabularies.
@@ -1228,6 +1236,21 @@ message TextItemBase {
   // The source's named page style this item belongs to, for header and
   // footer text that repeats on every page of that style.
   optional string page_style_name = 27;
+
+  // Typed admonition kind for callout blocks when known; unset when unknown
+  // (admonition_kind holds the raw spelling).
+  optional AdmonitionKind admonition_kind_enum = 28;
+}
+
+// AdmonitionKind classifies callout blocks across Confluence and markup inputs.
+enum AdmonitionKind {
+  ADMONITION_KIND_UNSPECIFIED = 0;
+  ADMONITION_KIND_INFO = 1;
+  ADMONITION_KIND_WARNING = 2;
+  ADMONITION_KIND_NOTE = 3;
+  ADMONITION_KIND_TIP = 4;
+  ADMONITION_KIND_IMPORTANT = 5;
+  ADMONITION_KIND_CAUTION = 6;
 }
 
 // A markup attribute's decoded value and source spelling. Presence distinguishes
@@ -1404,7 +1427,9 @@ message Size {
 
 // DescriptionAnnotation is a text description annotation on a picture or table.
 message DescriptionAnnotation {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation/TableAnnotation oneof types this
+  // arm; reserve field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string text = 2;
   string provenance = 3;
 }
@@ -1428,14 +1453,18 @@ message PictureClassificationClass {
 
 // PictureClassificationData contains classification results for a picture.
 message PictureClassificationData {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation/TableAnnotation oneof types this
+  // arm; reserve field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string provenance = 2;
   repeated PictureClassificationClass predicted_classes = 3;
 }
 
 // PictureMoleculeData contains chemical structure information for a picture.
 message PictureMoleculeData {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation oneof types this arm; reserve
+  // field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string smi = 2;
   double confidence = 3;
   string class_name = 4;
@@ -1445,7 +1474,9 @@ message PictureMoleculeData {
 
 // PictureTabularChartData contains tabular chart data extracted from a picture.
 message PictureTabularChartData {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation oneof types this arm; reserve
+  // field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string title = 2;
   TableData chart_data = 3;
 }
@@ -1459,7 +1490,9 @@ message ChartLine {
 
 // PictureLineChartData contains line chart data extracted from a picture.
 message PictureLineChartData {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation oneof types this arm; reserve
+  // field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string title = 2;
   string x_axis_label = 3;
   string y_axis_label = 4;
@@ -1474,7 +1507,9 @@ message ChartBar {
 
 // PictureBarChartData contains bar chart data extracted from a picture.
 message PictureBarChartData {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation oneof types this arm; reserve
+  // field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string title = 2;
   string x_axis_label = 3;
   string y_axis_label = 4;
@@ -1494,7 +1529,9 @@ message ChartStackedBar {
 
 // PictureStackedBarChartData contains stacked bar chart data.
 message PictureStackedBarChartData {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation oneof types this arm; reserve
+  // field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string title = 2;
   string x_axis_label = 3;
   string y_axis_label = 4;
@@ -1509,7 +1546,9 @@ message ChartSlice {
 
 // PicturePieChartData contains pie chart data extracted from a picture.
 message PicturePieChartData {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation oneof types this arm; reserve
+  // field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string title = 2;
   repeated ChartSlice slices = 3;
   // The name of the series these slices belong to, as on
@@ -1528,7 +1567,9 @@ message ChartPoint {
 
 // PictureScatterChartData contains scatter chart data extracted from a picture.
 message PictureScatterChartData {
-  string kind = 1;
+  // Deprecated: the enclosing PictureAnnotation oneof types this arm; reserve
+  // field 1 on the next breaking pass.
+  string kind = 1 [deprecated = true];
   string title = 2;
   string x_axis_label = 3;
   string y_axis_label = 4;
@@ -1643,6 +1684,59 @@ message PictureMeta {
   // manifest item id, an office relationship id).
   optional string source_id = 14;
   map<string, google.protobuf.Value> custom_fields = 100;
+}
+
+// Closed MIME types accepted by docling-core MediaRef (MEDIA_EXTENSIONS).
+enum MediaMimeType {
+  MEDIA_MIME_TYPE_UNSPECIFIED = 0;
+  MEDIA_MIME_TYPE_MP3 = 1;    // audio/mpeg
+  MEDIA_MIME_TYPE_M4A = 2;    // audio/mp4
+  MEDIA_MIME_TYPE_AAC = 3;    // audio/aac
+  MEDIA_MIME_TYPE_OGG = 4;    // audio/ogg
+  MEDIA_MIME_TYPE_WAV = 5;    // audio/wav
+  MEDIA_MIME_TYPE_FLAC = 6;   // audio/flac
+  MEDIA_MIME_TYPE_WMA = 7;    // audio/x-ms-wma
+  MEDIA_MIME_TYPE_AIFF = 8;   // audio/x-aiff
+  MEDIA_MIME_TYPE_MP4 = 9;    // video/mp4
+  MEDIA_MIME_TYPE_WEBM = 10;  // video/webm
+  MEDIA_MIME_TYPE_MKV = 11;   // video/x-matroska
+  MEDIA_MIME_TYPE_MOV = 12;   // video/quicktime
+  MEDIA_MIME_TYPE_M4V = 13;   // video/x-m4v
+  MEDIA_MIME_TYPE_WMV = 14;   // video/x-ms-wmv
+  MEDIA_MIME_TYPE_ASF = 15;   // video/x-ms-asf
+  MEDIA_MIME_TYPE_AVI = 16;   // video/x-msvideo
+  MEDIA_MIME_TYPE_MPG = 17;   // video/mpeg
+  MEDIA_MIME_TYPE_FLV = 18;   // video/x-flv
+}
+
+// MediaRef references an audio or video recording (data: URIs are rejected;
+// remote URLs are stored and never fetched).
+message MediaRef {
+  MediaMimeType mimetype = 1;
+  oneof uri {
+    string url = 2;
+    string file_path = 3;
+  }
+}
+
+// TrackItem represents a time-aligned audio/video transcript track (schema 1.12).
+message TrackItem {
+  string self_ref = 1;
+  optional RefItem parent = 2;
+  repeated RefItem children = 3;
+  ContentLayer content_layer = 4;
+  optional FloatingMeta meta = 5;
+  DocItemLabel label = 6;
+  repeated ProvenanceItem prov = 7;
+  repeated RefItem captions = 8;
+  repeated RefItem references = 9;
+  repeated RefItem footnotes = 10;
+  optional ImageRef image = 11;
+  repeated SourceType source = 12;
+  repeated FineRef comments = 13;
+  optional string label_raw = 14;
+  optional MediaRef audio = 15;
+  optional MediaRef video = 16;
 }
 
 // DescriptionMetaField contains an AI-generated detailed description.
@@ -2383,9 +2477,19 @@ message XmlDocumentMeta {
   optional string root_namespace = 2;
 }
 
+// IdentifierScheme names the closed identifier schemes on Identifier.
+enum IdentifierScheme {
+  IDENTIFIER_SCHEME_UNSPECIFIED = 0;
+  IDENTIFIER_SCHEME_DOI = 1;
+  IDENTIFIER_SCHEME_PMID = 2;
+  IDENTIFIER_SCHEME_ISSN = 3;
+  IDENTIFIER_SCHEME_PUBLISHER_ID = 4;
+}
+
 // Identifier is one source-scoped identifier.
 message Identifier {
-  // The identifier scheme (doi, pmid, issn, publisher-id).
+  // Raw identifier scheme spelling (doi, pmid, issn, publisher-id, or unknown);
+  // prefer `scheme` when set.
   string kind = 1;
   string value = 2;
   // The scope the source attaches (electronic vs print ISSN).
@@ -2394,6 +2498,8 @@ message Identifier {
   // dc:identifier), when it has one, so another field can name this
   // identifier.
   optional string id = 4;
+  // Typed identifier scheme when known; unset when unknown (`kind` holds raw).
+  optional IdentifierScheme scheme = 5;
 }
 
 // Classification is one classification code the source declares.
@@ -2788,12 +2894,20 @@ message OutlineEntry {
   optional FineRef target = 4;
 }
 
+// ChangeKind classifies a tracked revision record.
+enum ChangeKind {
+  CHANGE_KIND_UNSPECIFIED = 0;
+  CHANGE_KIND_INSERT = 1;
+  CHANGE_KIND_DELETE = 2;
+  CHANGE_KIND_FORMAT = 3;
+}
+
 // ChangeRecord is one tracked change the source records.
 message ChangeRecord {
   // Stable id within the document, as the source names it.
   string id = 1;
   // The change kind in the source's own vocabulary (insert, delete,
-  // format), lower-cased.
+  // format), lower-cased; prefer `kind_enum` when set.
   string kind = 2;
   string author = 3;
   // The change instant; the _raw twin keeps the source's spelling and is
@@ -2810,6 +2924,8 @@ message ChangeRecord {
   optional ChangeRecord successor = 8;
   // The author's comment on the change.
   optional string comment = 9;
+  // Typed change kind when known; unset when unknown (`kind` holds raw).
+  optional ChangeKind kind_enum = 10;
 }
 
 // NamedAnchor is one named position the source declares.
@@ -3002,13 +3118,20 @@ message GridSpan {
   GridCell end = 2;
 }
 
+// NamedRangeKind distinguishes spreadsheet named ranges from database ranges.
+enum NamedRangeKind {
+  NAMED_RANGE_KIND_UNSPECIFIED = 0;
+  NAMED_RANGE_KIND_NAMED = 1;
+  NAMED_RANGE_KIND_DATABASE = 2;
+}
+
 // NamedRange is one named or database range a spreadsheet declares.
 message NamedRange {
   string name = 1;
   GridSpan range = 2;
   bool has_headers = 3;
   bool has_totals = 4;
-  // named or database.
+  // named or database (raw string companion; prefer `kind_enum` when set).
   optional string kind = 5;
   // The defining expression when the range is a formula rather than a
   // rectangle; `range` stays unset then.
@@ -3024,6 +3147,8 @@ message NamedRange {
   bool hidden = 11;
   // True when a database range keeps an auto filter on its header row.
   bool auto_filter = 12;
+  // Typed range kind when known; unset when unknown (`kind` holds raw).
+  optional NamedRangeKind kind_enum = 13;
 }
 
 // PivotSpec is one pivot table definition.

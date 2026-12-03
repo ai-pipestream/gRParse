@@ -145,32 +145,47 @@ void verify_render_counters_and_gauges() {
 void verify_render_ort_session_placements() {
   const std::vector<grparse::OrtPlacement> placements{
       {.model = "layout", .requested = grparse::OrtEp::kOpenVino,
-       .actual = grparse::OrtEp::kOpenVino, .device = "GPU", .pin_reason = "", .sessions = 1},
+       .actual = grparse::OrtEp::kOpenVino, .device = "GPU", .identity = {}, .pin_reason = "",
+       .sessions = 1},
       {.model = "table structure", .requested = grparse::OrtEp::kOpenVino,
-       .actual = grparse::OrtEp::kCpu, .device = "", .pin_reason = "say \"why\"",
+       .actual = grparse::OrtEp::kCpu, .device = "", .identity = {}, .pin_reason = "say \"why\"",
        .sessions = 2},
       {.model = "OCR detection", .requested = grparse::OrtEp::kCuda,
-       .actual = grparse::OrtEp::kTensorRt, .device = "0", .pin_reason = "", .sessions = 2},
+       .actual = grparse::OrtEp::kTensorRt, .device = "0",
+       .identity = {"NVIDIA GeForce RTX 4080", "0000:01:00.0"}, .pin_reason = "", .sessions = 2},
   };
   const std::string text = grparse::render_ort_session_placements(placements);
   require_contains(text, "# TYPE grparse_ort_sessions gauge\n", "placement type line");
   require_contains(text,
                    "grparse_ort_sessions{model=\"layout\",requested=\"OpenVINO\","
-                   "actual=\"OpenVINO\",device=\"GPU\",pin=\"\"} 1\n",
+                   "actual=\"OpenVINO\",device=\"GPU\",name=\"\",pci=\"\",pin=\"\"} 1\n",
                    "a GPU placement");
   require_contains(text,
                    "grparse_ort_sessions{model=\"table structure\",requested=\"OpenVINO\","
-                   "actual=\"CPU\",device=\"\",pin=\"say \\\"why\\\"\"} 2\n",
+                   "actual=\"CPU\",device=\"\",name=\"\",pci=\"\",pin=\"say \\\"why\\\"\"} 2\n",
                    "a pinned CPU placement, label value escaped");
   require_contains(text,
                    "grparse_ort_sessions{model=\"OCR detection\",requested=\"CUDA\","
-                   "actual=\"TensorRT\",device=\"0\",pin=\"\"} 2\n",
-                   "a model native TensorRT runs under a CUDA selection");
+                   "actual=\"TensorRT\",device=\"0\",name=\"NVIDIA GeForce RTX 4080\","
+                   "pci=\"0000:01:00.0\",pin=\"\"} 2\n",
+                   "a model native TensorRT runs under a CUDA selection, on the card it names");
   const std::string live = grparse::render_prometheus_metrics(
       grparse::PageScheduler::Metrics{}, grparse::OcrEnginePool::Stats{},
       grparse::PageScheduler::Options{});
   require_contains(live, "# TYPE grparse_ort_sessions gauge\n",
                    "the live exposition carries the placement gauge");
+  require_contains(live, "# TYPE grparse_model_runs_total counter\n",
+                   "the live exposition carries the run counters");
+}
+
+// Calls per model (#413), escaped like the placement labels.
+void verify_render_model_runs() {
+  const std::string text =
+      grparse::render_model_runs({{"layout", 4}, {"table \"structure\"", 0}});
+  require_contains(text, "# TYPE grparse_model_runs_total counter\n", "run counter type line");
+  require_contains(text, "grparse_model_runs_total{model=\"layout\"} 4\n", "a model that ran");
+  require_contains(text, "grparse_model_runs_total{model=\"table \\\"structure\\\"\"} 0\n",
+                   "a model that has not run, label value escaped");
 }
 
 void verify_render_ep_fallback_counter() {
@@ -718,6 +733,7 @@ int main() {
       verify_render_histogram_is_cumulative,
       verify_render_ep_fallback_counter,
       verify_render_ort_session_placements,
+      verify_render_model_runs,
       verify_render_doctype_and_collector_families,
       verify_render_embedding_failure_family,
       verify_live_embedding_failures_are_counted,

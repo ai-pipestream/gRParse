@@ -91,4 +91,10 @@ struct GpuIdentity {
 // CUDA's own error text: the message a container started without a GPU gets.
 GpuIdentity gpu_identity(int device);
 
+// The PCI address CUDA reports for the device, lowercase, as
+// "domain:bus:device.function" with a four-digit domain ("0000:01:00.0"),
+// the form sysfs and nvidia-smi's last twelve characters use.  Throws like
+// gpu_identity.
+std::string pci_address(int device);
+
 }  // namespace grparse::trt

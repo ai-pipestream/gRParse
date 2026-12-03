@@ -85,6 +85,9 @@ Sha256::Sha256()
              0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u} {}
 
 void Sha256::update(std::string_view data) {
+  // An empty piece adds nothing, and its data() may be null: memcpy from a
+  // null pointer is undefined even for zero bytes (the sanitizer battery).
+  if (data.empty()) return;
   const auto* bytes = reinterpret_cast<const unsigned char*>(data.data());
   size_t offset = 0;
   total_bytes_ += data.size();

@@ -163,7 +163,6 @@ std::string append_figure(const LayoutRegion& region, int page_number, double sc
 
   if (!region.figure_classes.empty()) {
     auto* classification = picture->add_annotations()->mutable_classification();
-    classification->set_kind("classification");
     classification->set_provenance("figure-classifier");
     for (const auto& figure_class : region.figure_classes) {
       auto* predicted = classification->add_predicted_classes();

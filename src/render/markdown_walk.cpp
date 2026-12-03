@@ -58,6 +58,15 @@ const docv1::PictureItem* MarkdownWalk::picture_at(const std::string& ref) const
   return nullptr;
 }
 
+const docv1::TrackItem* MarkdownWalk::track_at(const std::string& ref) const {
+  const ArenaRef parsed = parse_ref(ref);
+  if (parsed.kind == ArenaRef::kTrack &&
+      parsed.index < document_.tracks_size()) {
+    return &document_.tracks(parsed.index);
+  }
+  return nullptr;
+}
+
 std::vector<std::string> MarkdownWalk::children_of(const std::string& ref) const {
   std::vector<std::string> refs;
   const auto collect = [&refs](const auto& children) {
@@ -81,6 +90,10 @@ std::vector<std::string> MarkdownWalk::children_of(const std::string& ref) const
   }
   if (const auto* picture = picture_at(ref)) {
     collect(picture->children());
+    return refs;
+  }
+  if (const auto* track = track_at(ref)) {
+    collect(track->children());
     return refs;
   }
   const ArenaRef parsed = parse_ref(ref);
@@ -121,6 +134,7 @@ docv1::ContentLayer MarkdownWalk::layer_of(const std::string& ref) const {
   }
   if (const auto* table = table_at(ref)) return table->content_layer();
   if (const auto* picture = picture_at(ref)) return picture->content_layer();
+  if (const auto* track = track_at(ref)) return track->content_layer();
   const ArenaRef parsed = parse_ref(ref);
   switch (parsed.kind) {
     case ArenaRef::kKeyValue:
@@ -171,6 +185,9 @@ docv1::DocItemLabel MarkdownWalk::label_of(const std::string& ref) const {
   if (const auto* picture = picture_at(ref)) {
     return effective_label(picture->label(), docv1::DOC_ITEM_LABEL_PICTURE);
   }
+  if (const auto* track = track_at(ref)) {
+    return effective_label(track->label(), docv1::DOC_ITEM_LABEL_TRACK);
+  }
   const ArenaRef parsed = parse_ref(ref);
   switch (parsed.kind) {
     case ArenaRef::kKeyValue:
@@ -200,6 +217,7 @@ void MarkdownWalk::collect_reference_sets() {
   };
   for (const auto& item : document_.tables()) claim(item);
   for (const auto& item : document_.pictures()) claim(item);
+  for (const auto& item : document_.tracks()) claim(item);
   for (const auto& item : document_.key_value_items()) claim(item);
   for (const auto& item : document_.form_items()) claim(item);
   for (const auto& item : document_.texts()) {
@@ -299,6 +317,7 @@ std::optional<int> MarkdownWalk::first_prov_page(const std::string& ref) const {
   }
   if (const auto* table = table_at(ref)) return page_of(*table);
   if (const auto* picture = picture_at(ref)) return page_of(*picture);
+  if (const auto* track = track_at(ref)) return page_of(*track);
   const ArenaRef parsed = parse_ref(ref);
   switch (parsed.kind) {
     case ArenaRef::kKeyValue:
@@ -351,6 +370,7 @@ std::string MarkdownWalk::parent_of(const std::string& ref) const {
   }
   if (const auto* table = table_at(ref)) return parent(*table);
   if (const auto* picture = picture_at(ref)) return parent(*picture);
+  if (const auto* track = track_at(ref)) return parent(*track);
   const ArenaRef parsed = parse_ref(ref);
   switch (parsed.kind) {
     case ArenaRef::kKeyValue:
@@ -425,36 +445,77 @@ std::string MarkdownWalk::serialize_group_content(const std::string& ref,
   return join(part_texts(parts), "\n\n");
 }
 
-bool MarkdownWalk::span_sits_in_inline_group(const std::string& span) const {
-  return !span.empty() && is_inline_group(parent_of(span));
+std::string MarkdownWalk::sublist_child_of_part(const std::string& span,
+                                                const std::string& list_ref) const {
+  if (span.empty()) return std::string();
+  std::set<std::string> seen;
+  std::string node = span;
+  while (seen.insert(node).second) {
+    const std::string parent = parent_of(node);
+    if (parent.empty()) break;
+    if (parent == list_ref) return is_list_group(node) ? node : std::string();
+    node = parent;
+  }
+  return std::string();
+}
+
+std::string MarkdownWalk::orphan_sublist_marker(const std::string& sublist_ref,
+                                                const std::string& list_ref) const {
+  if (first_item_is_enumerated(list_ref)) {
+    const auto siblings = children_of(list_ref);
+    for (std::size_t pos = 0; pos < siblings.size(); ++pos) {
+      if (siblings[pos] == sublist_ref) return std::to_string(pos + 1) + ".";
+    }
+  }
+  return "-";
+}
+
+std::string MarkdownWalk::fold_orphan_sublist(const std::string& text,
+                                              const std::string& marker,
+                                              const std::string& indent_str) {
+  const std::size_t nl = text.find('\n');
+  std::string first = nl == std::string::npos ? text : text.substr(0, nl);
+  const std::string rest = nl == std::string::npos ? std::string() : text.substr(nl);
+  const std::size_t non_space = first.find_first_not_of(' ');
+  first = non_space == std::string::npos ? std::string() : first.substr(non_space);
+  const int spaces = std::min(
+      std::max(static_cast<int>(kListIndent) - static_cast<int>(marker.size()), 1), 4);
+  return indent_str + marker + std::string(static_cast<std::size_t>(spaces), ' ') + first +
+         rest;
 }
 
 std::string MarkdownWalk::serialize_list(const std::string& ref, int list_level,
                                          bool inline_scope,
                                          std::string* first_span) {
-  std::vector<Part> parts = get_parts(ref, list_level + 1, inline_scope);
+  const std::vector<Part> parts = get_parts(ref, list_level + 1, inline_scope);
   if (first_span != nullptr) *first_span = first_part_span(parts);
-  std::vector<Part> merged;
-  for (auto& part : parts) {
-    if (!merged.empty() && span_sits_in_inline_group(part.first_span)) {
-      merged.back().text.append(part.text);
-    } else {
-      merged.push_back(std::move(part));
-    }
-  }
   const std::string indent(static_cast<std::size_t>(list_level) * kListIndent, ' ');
-  std::string out;
-  for (std::size_t i = 0; i < merged.size(); ++i) {
-    if (i != 0) out.push_back('\n');
-    // A part that already starts with a space is an evaluated sublist and
-    // carries its own indent.
-    if (!merged[i].text.empty() && merged[i].text.front() == ' ') {
-      out.append(merged[i].text);
+  std::vector<std::string> texts;
+  texts.reserve(parts.size());
+  bool item_seen = false;
+  for (const auto& part : parts) {
+    const std::string sublist = sublist_child_of_part(part.first_span, ref);
+    if (!sublist.empty() && !item_seen) {
+      texts.push_back(
+          fold_orphan_sublist(part.text, orphan_sublist_marker(sublist, ref), indent));
+    } else if (!part.text.empty() && part.text.front() == ' ') {
+      texts.push_back(part.text);
     } else {
-      out.append(indent);
-      out.append(merged[i].text);
+      texts.push_back(indent_lines(part.text, indent));
     }
+    if (!part.first_span.empty()) item_seen = true;
   }
+  std::string out;
+  for (std::size_t i = 0; i < texts.size(); ++i) {
+    if (i > 0) {
+      const bool page_break_adjacent =
+          page_break_placeholder_.has_value() &&
+          (parts[i].first_span.empty() || parts[i - 1].first_span.empty());
+      out.append(page_break_adjacent && (out.empty() || out.back() != '\n') ? "\n\n" : "\n");
+    }
+    out.append(texts[i]);
+  }
+  while (!out.empty() && out.back() == '\n') out.pop_back();
   return out;
 }
 

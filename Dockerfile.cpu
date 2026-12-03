@@ -156,7 +156,8 @@ RUN --mount=type=cache,id=grparse-cpu-ubuntu26-grpc1.84.1-ort1.30.0-cxx23-sessio
  && cp /build/embedding-reference-test /out/grparse-embedding-reference \
  && mkdir -p /out/e2e \
  && cp /build/storage-connectors-e2e-test /build/remote-sources-e2e-test \
-      /build/chart-outputs-e2e-test /out/e2e/ \
+      /build/chart-outputs-e2e-test /build/webvtt-parity-test \
+      /build/dclx-archive-parity-test /out/e2e/ \
  && cp -a /build/_deps/onnxruntime-src/lib /out/ort-libs
 
 # Stage the runtime library closure. The runtime base is minimal (no shell

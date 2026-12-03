@@ -96,6 +96,28 @@ void verify_latest_selection_wins() {
           "the replaced selection still routes through the counting hook");
 }
 
+// Where the image models run on Level Zero (the Intel image under an
+// OpenVINO GPU selection), the patched nets' hook must not load the OpenVINO
+// provider: it counts and appends nothing.  Appending would throw here, on a
+// host with no GPU, and on a host with one it would load the plugin for a
+// session nobody builds.
+void verify_level_zero_hook_loads_no_provider() {
+  const grparse::OrtEpSelection kept = grparse::ort_ep_selection();
+  grparse::OrtEpSelection selection;
+  selection.ep = grparse::OrtEp::kOpenVino;
+  selection.openvino_device = "GPU";
+  grparse::set_ort_ep_selection(selection);
+  if (grparse::level_zero_ocr()) {
+    const uint64_t before = grparse::ep_hook_invocations();
+    const uint64_t refused = grparse::ep_fallback_count();
+    Ort::SessionOptions options;
+    grparse::append_execution_provider(options, -1);
+    require_equal(grparse::ep_hook_invocations(), before + 1, "the hook still counts under Level Zero");
+    require_equal(grparse::ep_fallback_count(), refused, "and refuses nothing");
+  }
+  grparse::set_ort_ep_selection(kept);
+}
+
 // With GRPARSE_OCR_BATCH unset, line crops go 16 to a call under CUDA and
 // one at a time under CPU and OpenVINO.
 void verify_ocr_batch_size_follows_provider() {
@@ -265,16 +287,19 @@ void verify_native_tensorrt_placement_and_refusal() {
   selection.cuda_device = 1;
   grparse::set_ort_ep_selection(selection);
   grparse::reset_ort_placements();
-  grparse::record_native_placement("layout");
-  grparse::record_native_placement("layout");
-  grparse::record_native_placement("OCR detection");
+  const grparse::DeviceIdentity card{"NVIDIA GeForce RTX 4080", "0000:01:00.0"};
+  std::vector<grparse::PlacementHandle> held;
+  held.push_back(grparse::record_native_placement("layout", card));
+  held.push_back(grparse::record_native_placement("layout", card));
+  held.push_back(grparse::record_native_placement("OCR detection", card));
   const auto placements = grparse::ort_placements();
   require_equal(placements.size(), size_t{2}, "one entry per model");
   require(placements[0].model == "layout" && placements[0].sessions == 2 &&
               placements[0].requested == grparse::OrtEp::kCuda &&
               placements[0].actual == grparse::OrtEp::kTensorRt && placements[0].device == "1" &&
+              placements[0].identity.name == card.name && placements[0].identity.pci == card.pci &&
               placements[0].pin_reason.empty(),
-          "CUDA was asked for, TensorRT runs it, on the selected device");
+          "CUDA was asked for, TensorRT runs it, on the selected device as CUDA names it");
 
   const uint64_t before = grparse::ep_fallback_count();
   const std::string message =
@@ -302,6 +327,79 @@ void verify_native_tensorrt_placement_and_refusal() {
   }
   grparse::reset_ort_placements();
   grparse::set_ort_ep_selection(grparse::OrtEpSelection{});
+}
+
+// A model gives its session back when it is destroyed (#413): a pool that
+// discards an engine after a device error and builds another must not count
+// both.  keep() holds a session for the life of the process, and a handle
+// that outlives reset_ort_placements touches nothing.
+void verify_placement_handles_give_sessions_back() {
+  grparse::OrtEpSelection selection;
+  selection.ep = grparse::OrtEp::kOpenVino;
+  grparse::set_ort_ep_selection(selection);
+  grparse::reset_ort_placements();
+  const grparse::DeviceIdentity card{"Intel(R) Graphics [0xe223]", "0000:03:00.0"};
+  const auto sessions_of = [](std::string_view model) {
+    const auto placements = grparse::ort_placements();
+    const grparse::OrtPlacement* found = find_placement(placements, model);
+    return found == nullptr ? uint64_t{999} : found->sessions;
+  };
+  {
+    grparse::PlacementHandle first = grparse::record_level_zero_placement("OCR detection", card);
+    grparse::PlacementHandle second = grparse::record_level_zero_placement("OCR detection", card);
+    require_equal(sessions_of("OCR detection"), uint64_t{2}, "two live models, two sessions");
+    first = std::move(second);
+    require_equal(sessions_of("OCR detection"), uint64_t{1},
+                  "a handle replaced by another gives its session back");
+  }
+  require_equal(sessions_of("OCR detection"), uint64_t{0}, "a destroyed model counts no more");
+  grparse::record_level_zero_placement("layout", card).keep();
+  require_equal(sessions_of("layout"), uint64_t{1}, "a kept placement stays counted");
+  const auto entries = grparse::ort_placements();
+  require(entries.back().actual == grparse::OrtEp::kLevelZero && entries.back().device == "GPU" &&
+              entries.back().identity.pci == card.pci,
+          "the configured device and the read-back identity are both recorded");
+
+  grparse::PlacementHandle stale = grparse::record_level_zero_placement("figure classes", card);
+  grparse::reset_ort_placements();
+  grparse::PlacementHandle fresh = grparse::record_level_zero_placement("figure classes", card);
+  stale = grparse::PlacementHandle();
+  require_equal(sessions_of("figure classes"), uint64_t{1},
+                "a handle from before the reset leaves the new entry alone");
+  fresh = grparse::PlacementHandle();
+  grparse::reset_ort_placements();
+  grparse::set_ort_ep_selection(grparse::OrtEpSelection{});
+}
+
+// A different device is a different entry, so two cards never merge.
+void verify_identity_separates_entries() {
+  grparse::OrtEpSelection selection;
+  selection.ep = grparse::OrtEp::kCuda;
+  grparse::set_ort_ep_selection(selection);
+  grparse::reset_ort_placements();
+  grparse::record_native_placement("layout", {"card A", "0000:01:00.0"}).keep();
+  grparse::record_native_placement("layout", {"card A", "0000:02:00.0"}).keep();
+  require_equal(grparse::ort_placements().size(), size_t{2}, "one entry per card");
+  grparse::reset_ort_placements();
+  grparse::set_ort_ep_selection(grparse::OrtEpSelection{});
+}
+
+// Every counter asked for under one name is the same counter, listed once.
+void verify_model_run_counters() {
+  std::atomic<uint64_t>& first = grparse::model_run_counter("run counter test model");
+  std::atomic<uint64_t>& again = grparse::model_run_counter("run counter test model");
+  require(&first == &again, "one counter per model name");
+  const uint64_t before = first.load();
+  again.fetch_add(3);
+  uint64_t listed = 0;
+  size_t entries = 0;
+  for (const auto& [model, runs] : grparse::model_runs()) {
+    if (model != "run counter test model") continue;
+    listed = runs;
+    ++entries;
+  }
+  require_equal(entries, size_t{1}, "the model is listed once");
+  require_equal(listed, before + 3, "the list reads the counter");
 }
 
 void verify_pinned_cpu_session_is_declared() {
@@ -446,6 +544,7 @@ int main() {
       verify_selection_round_trips_and_copies,
       verify_explicit_cpu_overrides_legacy_gpu_index,
       verify_latest_selection_wins,
+      verify_level_zero_hook_loads_no_provider,
       verify_ocr_batch_size_follows_provider,
       verify_direction_batch_follows_line_batch,
       verify_make_session_refuses_and_counts,
@@ -454,6 +553,9 @@ int main() {
       verify_strict_placement_options,
       verify_cpu_builds_record_placement,
       verify_native_tensorrt_placement_and_refusal,
+      verify_placement_handles_give_sessions_back,
+      verify_identity_separates_entries,
+      verify_model_run_counters,
       verify_pinned_cpu_session_is_declared,
       verify_make_session_retries_then_succeeds,
       verify_injected_failures_exhaust_and_throw_on_cpu,

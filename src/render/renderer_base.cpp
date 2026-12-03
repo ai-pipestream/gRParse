@@ -32,6 +32,7 @@ ArenaRef parse_ref(const std::string& ref) {
       {"#/form_items/", ArenaRef::kForm},
       {"#/field_regions/", ArenaRef::kFieldRegion},
       {"#/field_items/", ArenaRef::kFieldItem},
+      {"#/tracks/", ArenaRef::kTrack},
   };
   for (const auto& [prefix, kind] : kArenas) {
     if (!ref.starts_with(prefix)) continue;
@@ -90,6 +91,23 @@ std::string code_fence_language(const docv1::CodeItem& code) {
   std::ranges::transform(name, name.begin(),
                          [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return name;
+}
+
+std::string code_export_language(const docv1::CodeItem& code) {
+  std::string raw;
+  if (code.has_code_language_raw()) {
+    raw = code.code_language_raw();
+  } else if (code.code_language() == docv1::CODE_LANGUAGE_LABEL_UNSPECIFIED ||
+             code.code_language() == docv1::CODE_LANGUAGE_LABEL_UNKNOWN) {
+    return std::string();
+  } else if (const auto canonical = code_language_string(code.code_language())) {
+    raw.assign(*canonical);
+  } else {
+    return std::string();
+  }
+  std::ranges::transform(raw, raw.begin(),
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return raw == "unknown" ? std::string() : raw;
 }
 
 GridBudget::Table* GridBudget::listed(const docv1::TableData& data, int rows, int cols) {

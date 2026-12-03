@@ -92,6 +92,22 @@ void apply_asr_pipeline_options(const parsev1::AsrPipelineOptions& in,
   if (in.has_window_seconds()) out->set_window_seconds(in.window_seconds());
   if (in.has_decoding()) *out->mutable_decoding() = in.decoding();
   if (in.has_channel_mode()) out->set_channel_mode(in.channel_mode());
+  if (in.has_keep_media()) out->set_keep_media(in.keep_media());
+  if (in.has_mlx_audio()) {
+    const auto& src = in.mlx_audio();
+    auto* dst = out->mutable_mlx_audio();
+    if (src.has_language()) dst->set_language(src.language());
+    if (src.has_max_new_tokens()) dst->set_max_new_tokens(src.max_new_tokens());
+    if (src.has_prompt()) dst->set_prompt(src.prompt());
+    if (src.has_revision()) dst->set_revision(src.revision());
+    for (const std::string& dev : src.supported_devices()) dst->add_supported_devices(dev);
+    if (src.has_task()) dst->set_task(map_task(src.task()));
+    if (src.has_task_raw()) dst->set_task_raw(src.task_raw());
+    if (src.has_transformers_fallback()) {
+      dst->set_transformers_fallback(src.transformers_fallback());
+    }
+    if (src.has_trust_remote_code()) dst->set_trust_remote_code(src.trust_remote_code());
+  }
 }
 
 // One finding of grpc-asr's decoder, from the transcript's trailer, as a
@@ -150,7 +166,8 @@ CollectorOutcome collect_asr_document(
       ((asr_options->has_model() && !asr_options->model().empty()) ||
        asr_options->model_type() != parsev1::ASR_MODEL_TYPE_UNSPECIFIED ||
        !asr_options->model_type_raw().empty() ||
-       asr_options->has_remote());
+       asr_options->has_remote() || asr_options->has_mlx_audio() ||
+       asr_options->engine() == parsev1::ASR_ENGINE_KIND_MLX_AUDIO);
   if (!request_selector) options->set_model(model);
   options->set_emit_document(true);
   options->set_filename(filename);

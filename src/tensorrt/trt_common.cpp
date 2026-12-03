@@ -87,4 +87,12 @@ GpuIdentity gpu_identity(int device) {
   return GpuIdentity{properties.name, std::format("{}.{}", properties.major, properties.minor)};
 }
 
+std::string pci_address(int device) {
+  (void)gpu_identity(device);  // the same message for a device that does not exist
+  cudaDeviceProp properties{};
+  check_cuda(cudaGetDeviceProperties(&properties, device), "device properties");
+  return std::format("{:04x}:{:02x}:{:02x}.0", properties.pciDomainID, properties.pciBusID,
+                     properties.pciDeviceID);
+}
+
 }  // namespace grparse::trt

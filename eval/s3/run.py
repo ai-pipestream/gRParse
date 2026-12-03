@@ -105,7 +105,8 @@ def over_unary_limit(result: Any) -> bool:
 
 def convert_object(client: Any, key: str, data: bytes, ext: str, *, repeat: int, sniff: bool,
                    layout: bytes | None, timeout: float,
-                   passwords: tuple[str, ...] = ()) -> tuple[list[Any], Any | None, tuple[str, ...]]:
+                   passwords: tuple[str, ...] = (),
+                   formula_enrichment: bool = False) -> tuple[list[Any], Any | None, tuple[str, ...]]:
     """The object's runs, its sniffed run, and the export formats dropped to
     fit the unary response limit. A document whose Document fits but whose
     exports do not (a sheet of a million cells renders a canonical JSON of
@@ -118,6 +119,8 @@ def convert_object(client: Any, key: str, data: bytes, ext: str, *, repeat: int,
     kwargs: dict[str, Any] = {"formats": formats, "timeout": timeout}
     if passwords:
         kwargs["passwords"] = passwords
+    if formula_enrichment:
+        kwargs["formula_enrichment"] = True
     if layout is not None:
         kwargs.update(collectors=("EBCDIC",), ebcdic_layout=layout)
     first = convert_once(client, data, name, kwargs)

@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "selector_types.h"
 #include "storage_blocks.h"
 #include "storage_node.h"
 #include "storage_table.h"
@@ -185,7 +186,7 @@ StorageFold::TextHandle StorageFold::add_text(TextKind kind,
   handle.base->set_label(label);
   handle.base->set_content_layer(docv1::CONTENT_LAYER_BODY);
   stamp_source(handle.base->mutable_source());
-  if (!admonitions_.empty()) handle.base->set_admonition_kind(admonitions_.back());
+  if (!admonitions_.empty()) set_admonition_kind(admonitions_.back(), handle.base);
   link_child(parent_ref, handle.ref);
   ++emitted_;
   return handle;

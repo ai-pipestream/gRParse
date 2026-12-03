@@ -342,6 +342,14 @@ class GdocsRenderer : RendererBase {
           }
         }
         break;
+      case ArenaRef::kTrack:
+        if (ref.index < document_.tracks_size()) {
+          const auto& track = document_.tracks(ref.index);
+          if (!excluded_layer(track.content_layer())) {
+            for (const auto& child : track.children()) render_ref(child.ref());
+          }
+        }
+        break;
       // The API has no element for a key-value or form graph and no comment
       // syntax to leave a marker in, so those arenas are skipped outright
       // rather than degraded the way the markup exports degrade them.

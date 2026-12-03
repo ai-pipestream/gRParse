@@ -21,6 +21,9 @@
 #   --tag TAG             STACK_TAG for every pipestreamai image (default latest)
 #   --flavor F            cuda (default), cpu or openvino
 #   --grparse-image REF   run this gRParse image (a local build) instead of the tag's
+#   --image SERVICE=REF   run this image for one compose service (repeatable),
+#                         e.g. grparse=pipestreamai/grparse@sha256:...
+#   --compose-file F      one more compose overlay, applied last (repeatable)
 #   --grparse-commit SHA  gRParse commit for an image without a revision label
 #   --models-image        fill /models from pipestreamai/grparse-models, not ./models
 #   --existing PROJECT    start nothing; evaluate the running compose project
@@ -52,12 +55,14 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,52p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 corpus=${EVAL_CORPUS_DIR:-}
 tag=${STACK_TAG:-latest}
 flavor=cuda
 grparse_image=
+images=()
+overlays=()
 grparse_commit=${EVAL_GRPARSE_COMMIT:-}
 models_image=0
 existing=
@@ -81,6 +86,8 @@ while [ $# -gt 0 ]; do
     --tag) need "$@"; tag=$2; shift 2 ;;
     --flavor) need "$@"; flavor=$2; shift 2 ;;
     --grparse-image) need "$@"; grparse_image=$2; shift 2 ;;
+    --image) need "$@"; images+=("$2"); shift 2 ;;
+    --compose-file) need "$@"; overlays+=("$2"); shift 2 ;;
     --grparse-commit) need "$@"; grparse_commit=$2; shift 2 ;;
     --models-image) models_image=1; shift ;;
     --existing) need "$@"; existing=$2; shift 2 ;;
@@ -142,14 +149,29 @@ if [ -z "$existing" ]; then
   esac
   if [ "$models_image" = 1 ]; then files+=(-f compose.stack.models.yaml); fi
   files+=(-f eval/corpus/compose.eval.yaml)
-  if [ -n "$grparse_image" ]; then
+  if [ -n "$grparse_image" ] || [ ${#images[@]} -gt 0 ]; then
     override=$(mktemp "${TMPDIR:-/tmp}/eval-corpus-override.XXXXXX")
-    # A single-quoted YAML scalar, its own quotes doubled, so no image
-    # reference can break out of the value.
-    printf "services:\n  grparse:\n    image: '%s'\n    pull_policy: never\n" \
-      "${grparse_image//\'/\'\'}" >"$override"
+    # Single-quoted YAML scalars, their own quotes doubled, so no image
+    # reference can break out of the value. --grparse-image is a local
+    # build (never pulled); an --image reference is pulled as named.
+    printf "services:\n" >"$override"
+    if [ -n "$grparse_image" ]; then
+      printf "  grparse:\n    image: '%s'\n    pull_policy: never\n" "${grparse_image//\'/\'\'}" >>"$override"
+    fi
+    for spec in ${images[@]+"${images[@]}"}; do
+      service=${spec%%=*}
+      ref=${spec#*=}
+      case "$service" in
+        ''|*[!a-z0-9-]*) echo "eval-corpus: --image needs SERVICE=REF, got $spec" >&2; exit 2 ;;
+      esac
+      if [ "$service" = "$spec" ] || [ -z "$ref" ]; then
+        echo "eval-corpus: --image needs SERVICE=REF, got $spec" >&2; exit 2
+      fi
+      printf "  %s:\n    image: '%s'\n" "$service" "${ref//\'/\'\'}" >>"$override"
+    done
     files+=(-f "$override")
   fi
+  for overlay in ${overlays[@]+"${overlays[@]}"}; do files+=(-f "$overlay"); done
   compose=(docker compose -p "$project" "${files[@]}")
   export STACK_TAG=$tag EVAL_GRPC_PORT=$port
   started=1

@@ -310,7 +310,7 @@ class FakeClient:
         return ServiceInfo(name="gRParse", version="test", target=self.target)
 
     def convert_bytes(self, data: bytes, filename: str, *, formats=(), collectors=(), ebcdic_layout=None,
-                      timeout=None, passwords=()):
+                      timeout=None, passwords=(), formula_enrichment=False):
         from scorecard.client import Unreachable
 
         from s3.formats import extension_of
@@ -318,6 +318,7 @@ class FakeClient:
         self.calls.append((filename, tuple(collectors), ebcdic_layout))
         self.timeouts = getattr(self, "timeouts", []) + [timeout]
         self.passwords = getattr(self, "passwords", []) + [tuple(passwords)]
+        self.formula_enrichment = getattr(self, "formula_enrichment", []) + [formula_enrichment]
         self.formats = getattr(self, "formats", []) + [tuple(formats)]
         if self.die_after is not None and len(self.calls) > self.die_after:
             raise Unreachable(f"{self.target}: failed to connect")
