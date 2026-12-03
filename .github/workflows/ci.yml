@@ -623,7 +623,7 @@ jobs:
           sh scripts/test/vendored-protos-test.sh
 
   # The Python under eval/: the corpus runner and drift analyzer, the S3
-  # battery checks, the scorecard metrics, ruff, and the one-command corpus
+  # battery checks, the scorecard metrics, the frozen-suite scorers, ruff, and the one-command corpus
   # eval wrapper's dry run. Stdlib only; no service, no network beyond ruff.
   eval-tests:
     runs-on: ubuntu-latest
@@ -646,9 +646,15 @@ jobs:
         run: python3 eval/s3/tests/run_tests.py
       - name: eval/scorecard tests
         run: python3 eval/scorecard/tests/run_tests.py
+      - name: eval/suites tests
+        run: python3 eval/suites/tests/run_tests.py
       - name: ruff over eval/
         run: /tmp/eval-venv/bin/ruff check eval/
       - name: eval-corpus.sh dry run
         run: scripts/test/eval-corpus-test.sh
+      - name: eval-suite.sh dry run
+        run: scripts/test/eval-suite-test.sh
+      - name: eval-scheduled.sh, eval-workflow.sh and eval-pin-images.sh dry runs
+        run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh

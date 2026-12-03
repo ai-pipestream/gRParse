@@ -1,0 +1,93 @@
+"""eval/suites/acm_text: the difference catalog, word agreement, leaked words and paragraph order."""
+
+from __future__ import annotations
+
+from suites import runs
+from suites.acm_text import diff_catalog, words
+from suites.tests.fixtures import cell, doc, prov, table, text_item
+
+
+def catalog_of(candidate: dict, reference: dict) -> dict[str, int]:
+    loaded = runs.Loaded(pairs=[runs.DocPair("a", candidate, reference)])
+    return {r["category"]: r["count"] for r in diff_catalog.catalog(loaded)}
+
+
+def test_text_kind_names_the_normalisations() -> None:
+    assert diff_catalog.text_kind("same", "same") is None
+    assert diff_catalog.text_kind("nar￾ ratives", "nar ratives") == "text: differs only in U+FFFE soft-hyphen markers"
+    assert diff_catalog.text_kind("CIKM ’26 07–11", "CIKM '26 07-11") == "text: differs only in quotes + dashes/minus"
+    assert diff_catalog.text_kind("a b c", "c b a") == "text: same words, different order"
+    assert diff_catalog.text_kind("x = 1", "") == "text: Docling text empty, gRParse has text"
+
+
+def test_panel_caption_against_picture_text_is_known_structure() -> None:
+    figure = text_item("picture", "", (100, 100, 900, 600))
+    ours = doc([text_item("caption", "(a) Data", (120, 610, 300, 630), "#/pictures/0")], pictures=[figure])
+    ref = doc([text_item("text", "(a) Data", (120, 610, 300, 630), "#/pictures/0")], pictures=[dict(figure)])
+    rows = catalog_of(ours, ref)
+    assert rows.get("known structure: gRParse picture caption vs Docling text child of the picture") == 1
+    assert not any(k.startswith("label:") for k in rows)
+
+
+def test_a_body_caption_against_text_stays_a_label_difference() -> None:
+    rows = catalog_of(doc([text_item("caption", "Figure 1: x", (100, 100, 900, 130))]),
+                      doc([text_item("text", "Figure 1: x", (100, 100, 900, 130))]))
+    assert rows == {"label: gRParse caption vs Docling text": 1}
+
+
+def test_themes_split_labels_from_known_structure() -> None:
+    rows = [{"category": "label: gRParse title vs Docling section_header", "count": 3},
+            {"category": "known structure: gRParse picture caption vs Docling text child of the picture", "count": 5}]
+    counts = diff_catalog.theme_counts(rows)
+    assert counts["7 Labels"] == 3 and counts["7b Known structure (panel captions)"] == 5 and counts["TOTAL"] == 8
+
+
+def test_word_agreement_runs_both_ways_after_typography_folding() -> None:
+    candidate = doc([text_item("text", "the “quick” brown fox", (100, 100, 900, 130))])
+    reference = doc([text_item("text", 'the "quick" brown fox jumps', (100, 100, 900, 130)),
+                     text_item("page_footer", "7", (100, 950, 120, 960))])
+    found = words.agreement(candidate, reference)
+    assert (found["matched"], found["candidate_words"], found["reference_words"]) == (4, 4, 6)
+    assert found["lost"] == {"jumps": 1, "7": 1} and not found["extra"]
+
+
+def test_words_on_another_page_do_not_count() -> None:
+    candidate = doc([text_item("text", "alpha", (100, 100, 900, 130), page=2)], pages=2)
+    reference = doc([text_item("text", "alpha", (100, 100, 900, 130))], pages=2)
+    assert words.agreement(candidate, reference)["matched"] == 0
+
+
+def test_an_item_over_a_page_break_splits_by_charspan_even_when_spans_restart() -> None:
+    item = text_item("text", "first part second part", (0, 0, 1, 1))
+    item["prov"] = [prov((100, 900, 900, 950), 1, [0, 10]), prov((100, 50, 900, 100), 2, [0, 11])]
+    assert words.item_pages(doc([], pages=2), item) == {1: "first part", 2: "second part"}
+
+
+def test_table_cells_count_as_words_and_body_text_inside_a_table_leaks() -> None:
+    cells = [cell(0, 0, "Model", (110, 210, 190, 228)), cell(0, 1, "F1", (210, 210, 290, 228))]
+    candidate = doc([text_item("text", "Model F1", (110, 210, 290, 228)),
+                     text_item("caption", "Table 1: scores", (110, 190, 400, 205))],
+                    tables=[table((100, 200, 300, 260), cells)])
+    leaked = words.leaked_words(candidate)
+    assert leaked["items"] == 1 and leaked["words"] == 2
+    reference = doc([], tables=[table((100, 200, 300, 260), list(cells))])
+    found = words.agreement(candidate, reference)
+    assert found["reference_words"] == 2 and found["matched"] == 2 and found["extra"] == {"model": 1, "f1": 1, "table": 1, "1": 1, "scores": 1}
+
+
+def test_paragraph_order_counts_reordered_words_apart_from_exact_pairs() -> None:
+    candidate = doc([text_item("text", "one two three four", (100, 100, 900, 130)),
+                     text_item("text", "same words here", (100, 300, 900, 330))])
+    reference = doc([text_item("text", "three four one two", (100, 100, 900, 130)),
+                     text_item("text", "same words here", (100, 300, 900, 330))])
+    found = words.word_order(candidate, reference)
+    assert found["pairs"] == 2 and found["exact"] == 1 and found["same_words_reordered"] == 1
+    assert found["order_sum"] == 1.5  # two of four words line up in the reordered pair
+
+
+def test_score_documents_summarises_every_pair() -> None:
+    a = doc([text_item("text", "alpha beta", (100, 100, 900, 130))])
+    scored = words.score_documents([runs.DocPair("x", a, a)])
+    s = scored["summary"]
+    assert s["reference_words_in_candidate"] == s["candidate_words_in_reference"] == s["paragraph_order"] == 1.0
+    assert scored["documents"][0]["doc"] == "x"
