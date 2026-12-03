@@ -91,7 +91,32 @@ FetchContent_Declare(rapidocr SOURCE_SUBDIR disabled
         COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-confident-angle-vote.patch"
         # Line crops cut from the page in place, the debug result image built
         # only when saved, and recognizer scores decoded in place.
-        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-ocr-copies.patch")
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-ocr-copies.patch"
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-shape-buckets.patch"
+        # The nets run through grparse::InferenceModel: an ONNX Runtime
+        # session on the cpu flavor, native TensorRT on the cuda flavor; a
+        # startup prewarm for backends that need one.
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-model-backend.patch"
+        # A line narrower or wider than the recognizer's shape range is
+        # padded or resized into it (grparse::ocr_rec_min_width and
+        # ocr_rec_max_width; no limit on ONNX Runtime).
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-rec-width-limits.patch"
+        # A backend that reduces the recognizer's scores on the device hands
+        # back each time step's best class and score; the decode reads those
+        # (grparse::ocr_rec_reduced).
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-reduced-scores.patch"
+        # The direction net batches by grparse::ocr_direction_batch_size: a
+        # page's crops per call where the backend takes any batch as it comes.
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-direction-batch.patch"
+        # The detector hands the model its page as bytes; a backend that
+        # normalizes on its device does, the others normalize on the host
+        # as before (grparse::InferenceModel::run_image).
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-device-normalize.patch"
+        # The direction net hands its crops over as bytes the same way.
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-direction-bytes.patch"
+        # And the recognizer its lines, each with its valid width: the
+        # padding past it is zero after normalization.
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/rapidocr-recognition-bytes.patch")
 FetchContent_MakeAvailable(rapidocr)
 # FetchContent only patches when it populates, so a dependency tree cached
 # before the patch existed would build the upstream provider wiring and the
@@ -106,30 +131,49 @@ foreach(patched_net DbNet AngleNet CrnnNet)
   endif()
 endforeach()
 unset(GRPARSE_NET_SOURCE)
-# The patch also default-initializes the session pointers the destructors
-# delete; a tree cached before that hunk existed would pass the hook check
-# above and segfault in the destructor when a session build throws. Fail the
-# configure instead, same remedy.
-file(READ "${rapidocr_SOURCE_DIR}/include/CrnnNet.h" GRPARSE_CRNN_HEADER)
-string(FIND "${GRPARSE_CRNN_HEADER}" "session = nullptr" GRPARSE_CRNN_NULLPTR_AT)
-if(GRPARSE_CRNN_NULLPTR_AT EQUAL -1)
-  message(FATAL_ERROR "include/CrnnNet.h is unpatched: the rapidocr source tree predates the "
-    "session-nullptr hunk of patches/rapidocr-session-ep.patch. Delete _deps/rapidocr-* from "
-    "the build directory (or the docker build cache) and re-run CMake.")
-endif()
-unset(GRPARSE_CRNN_HEADER)
+# The session-pointer default the session-ep patch added is gone with the
+# model-backend patch (the nets own a grparse::InferenceModel); the
+# model-backend check below covers a tree cached before either.
 # The patch also reroutes the nets' session construction through grparse's
 # retrying builder; a tree cached with only the older hunks would pass the
 # checks above and still build bare `new Ort::Session` calls that die on the
 # first provider failure.  Fail the configure instead, same remedy.
 file(READ "${rapidocr_SOURCE_DIR}/src/DbNet.cpp" GRPARSE_DBNET_SOURCE)
-string(FIND "${GRPARSE_DBNET_SOURCE}" "grparse::make_rapidocr_session" GRPARSE_DBNET_BUILDER_AT)
+# make_rapidocr_model (patches/rapidocr-model-backend.patch) builds through
+# that retrying builder on ONNX Runtime and natively on TensorRT.
+string(FIND "${GRPARSE_DBNET_SOURCE}" "grparse::make_rapidocr_model" GRPARSE_DBNET_BUILDER_AT)
 if(GRPARSE_DBNET_BUILDER_AT EQUAL -1)
-  message(FATAL_ERROR "src/DbNet.cpp is unpatched: the rapidocr source tree predates the "
-    "retrying-builder hunk of patches/rapidocr-session-ep.patch. Delete _deps/rapidocr-* from "
+  message(FATAL_ERROR "src/DbNet.cpp is unpatched: the rapidocr source tree predates "
+    "patches/rapidocr-model-backend.patch. Delete _deps/rapidocr-* from "
     "the build directory (or the docker build cache) and re-run CMake.")
 endif()
 unset(GRPARSE_DBNET_SOURCE)
+# A tree cached before the width-limits patch would hand native TensorRT a
+# line outside its recognizer profiles and fail that page.
+file(READ "${rapidocr_SOURCE_DIR}/src/CrnnNet.cpp" GRPARSE_CRNN_SOURCE)
+string(FIND "${GRPARSE_CRNN_SOURCE}" "grparse::ocr_rec_max_width" GRPARSE_CRNN_LIMITS_AT)
+if(GRPARSE_CRNN_LIMITS_AT EQUAL -1)
+  message(FATAL_ERROR "src/CrnnNet.cpp is unpatched: the rapidocr source tree predates "
+    "patches/rapidocr-rec-width-limits.patch. Delete _deps/rapidocr-* from the build directory "
+    "(or the docker build cache) and re-run CMake.")
+endif()
+# A tree cached before the reduced-scores patch would read a reduced output
+# as scores per class and decode garbage.
+# A tree cached before the recognition-bytes patch would normalize every
+# line on the host and upload the float tensor.
+string(FIND "${GRPARSE_CRNN_SOURCE}" "model->run_image" GRPARSE_CRNN_IMAGE_AT)
+if(GRPARSE_CRNN_IMAGE_AT EQUAL -1)
+  message(FATAL_ERROR "src/CrnnNet.cpp is unpatched: the rapidocr source tree predates "
+    "patches/rapidocr-recognition-bytes.patch. Delete _deps/rapidocr-* from the build directory "
+    "(or the docker build cache) and re-run CMake.")
+endif()
+string(FIND "${GRPARSE_CRNN_SOURCE}" "grparse::ocr_rec_reduced" GRPARSE_CRNN_REDUCED_AT)
+if(GRPARSE_CRNN_REDUCED_AT EQUAL -1)
+  message(FATAL_ERROR "src/CrnnNet.cpp is unpatched: the rapidocr source tree predates "
+    "patches/rapidocr-reduced-scores.patch. Delete _deps/rapidocr-* from the build directory "
+    "(or the docker build cache) and re-run CMake.")
+endif()
+unset(GRPARSE_CRNN_SOURCE)
 # The geometry include is a separate patch; a tree cached before it existed
 # fails to compile DbNet.cpp with OpenCV 5.  Fail the configure instead.
 # A tree cached before the batching patch existed would build and quietly
@@ -143,6 +187,22 @@ if(GRPARSE_CRNN_BATCH_AT EQUAL -1)
 endif()
 unset(GRPARSE_CRNN_SOURCE)
 file(READ "${rapidocr_SOURCE_DIR}/src/AngleNet.cpp" GRPARSE_ANGLE_SOURCE)
+# A tree cached before the direction-batch patch would classify one crop per
+# call on the Level Zero runtime, paying its launch latency per crop.
+string(FIND "${GRPARSE_ANGLE_SOURCE}" "grparse::ocr_direction_batch_size" GRPARSE_ANGLE_BATCH_AT)
+if(GRPARSE_ANGLE_BATCH_AT EQUAL -1)
+  message(FATAL_ERROR "src/AngleNet.cpp is unpatched: the rapidocr source tree predates "
+    "patches/rapidocr-direction-batch.patch. Delete _deps/rapidocr-* from the build "
+    "directory (or the docker build cache) and re-run CMake.")
+endif()
+# A tree cached before the direction-bytes patch would normalize the crops
+# on the host and upload the float tensor.
+string(FIND "${GRPARSE_ANGLE_SOURCE}" "model->run_image" GRPARSE_ANGLE_IMAGE_AT)
+if(GRPARSE_ANGLE_IMAGE_AT EQUAL -1)
+  message(FATAL_ERROR "src/AngleNet.cpp is unpatched: the rapidocr source tree predates "
+    "patches/rapidocr-direction-bytes.patch. Delete _deps/rapidocr-* from the build "
+    "directory (or the docker build cache) and re-run CMake.")
+endif()
 string(FIND "${GRPARSE_ANGLE_SOURCE}" "kFlipScore" GRPARSE_ANGLE_VOTE_AT)
 if(GRPARSE_ANGLE_VOTE_AT EQUAL -1)
   message(FATAL_ERROR "src/AngleNet.cpp is unpatched: the rapidocr source tree predates "
@@ -158,6 +218,24 @@ if(GRPARSE_CRNN_DECODE_AT EQUAL -1)
     "(or the docker build cache) and re-run CMake.")
 endif()
 unset(GRPARSE_CRNN_SOURCE)
+file(READ "${rapidocr_SOURCE_DIR}/src/DbNet.cpp" GRPARSE_DBNET_SOURCE)
+string(FIND "${GRPARSE_DBNET_SOURCE}" "ocr_pad_replicate" GRPARSE_DBNET_BUCKETS_AT)
+if(GRPARSE_DBNET_BUCKETS_AT EQUAL -1)
+  message(FATAL_ERROR "src/DbNet.cpp is unpatched: the rapidocr source tree predates "
+    "patches/rapidocr-shape-buckets.patch. Delete _deps/rapidocr-* from the build directory "
+    "(or the docker build cache) and re-run CMake.")
+endif()
+unset(GRPARSE_DBNET_SOURCE)
+# A tree cached before the device-normalize patch would normalize every page
+# on the host and upload the float tensor.
+file(READ "${rapidocr_SOURCE_DIR}/src/DbNet.cpp" GRPARSE_DBNET_SOURCE)
+string(FIND "${GRPARSE_DBNET_SOURCE}" "model->run_image" GRPARSE_DBNET_IMAGE_AT)
+if(GRPARSE_DBNET_IMAGE_AT EQUAL -1)
+  message(FATAL_ERROR "src/DbNet.cpp is unpatched: the rapidocr source tree predates "
+    "patches/rapidocr-device-normalize.patch. Delete _deps/rapidocr-* from the build directory "
+    "(or the docker build cache) and re-run CMake.")
+endif()
+unset(GRPARSE_DBNET_SOURCE)
 file(READ "${rapidocr_SOURCE_DIR}/include/DbNet.h" GRPARSE_DBNET_HEADER)
 string(FIND "${GRPARSE_DBNET_HEADER}" "opencv2/geometry.hpp" GRPARSE_DBNET_GEOMETRY_AT)
 if(GRPARSE_DBNET_GEOMETRY_AT EQUAL -1)
@@ -174,18 +252,28 @@ unset(GRPARSE_DBNET_HEADER)
 # Intel GPU/CPU/NPU plugins.  `cpu` is Microsoft's plain CPU release, the only
 # package published for both x86_64 and aarch64, and what the multi-arch
 # Dockerfile.cpu image links.
+# Microsoft's ONNX Runtime release downloads have answered 404 since
+# github.com/microsoft/onnxruntime went offline on 2026-11-17.  Every archive
+# below is also kept, byte for byte, as an asset of this repository's
+# `ort-archives-1` release (scripts/mirror-ort-archives.sh, recovered from the
+# 2026-11-16 deps seeds), and that copy is tried first.  URL_HASH is the same
+# checksum either way, so a mirror can only ever serve the exact pinned file.
+set(GRPARSE_ORT_MIRROR
+  "https://github.com/ai-pipestream/gRParse/releases/download/ort-archives-1")
 set(GRPARSE_ORT_PACKAGE "cuda" CACHE STRING
   "ONNX Runtime package to link: cuda, openvino, or cpu")
 if(GRPARSE_ORT_PACKAGE STREQUAL "cuda")
   FetchContent_Declare(onnxruntime
-    URL https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz
+    URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz"
+        https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz
     URL_HASH SHA256=382d79133112388cf94ce5855789b7c9bef12bef76a08b6b277e5a317213adcd
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(onnxruntime)
   set(GRPARSE_ORT_LIBRARY "${onnxruntime_SOURCE_DIR}/lib/libonnxruntime.so")
 elseif(GRPARSE_ORT_PACKAGE STREQUAL "openvino")
   FetchContent_Declare(onnxruntime
-    URL https://github.com/microsoft/onnxruntime/releases/download/v1.24.1/onnxruntime-linux-x64-1.24.1.tgz
+    URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-x64-1.24.1.tgz"
+        https://github.com/microsoft/onnxruntime/releases/download/v1.24.1/onnxruntime-linux-x64-1.24.1.tgz
     URL_HASH SHA256=9142552248b735920f9390027e4512a2cacf8946a1ffcbe9071a5c210531026f
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   set(GRPARSE_ORTOV_WHEEL_NAME
@@ -220,7 +308,8 @@ elseif(GRPARSE_ORT_PACKAGE STREQUAL "cpu")
       "for ${CMAKE_SYSTEM_PROCESSOR} (x86_64 and aarch64 only)")
   endif()
   FetchContent_Declare(onnxruntime
-    URL https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-${GRPARSE_ORT_CPU_ARCH}-1.30.0.tgz
+    URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-${GRPARSE_ORT_CPU_ARCH}-1.30.0.tgz"
+        https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-${GRPARSE_ORT_CPU_ARCH}-1.30.0.tgz
     URL_HASH SHA256=${GRPARSE_ORT_CPU_SHA256}
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(onnxruntime)
@@ -378,7 +467,18 @@ target_link_libraries(grparse_curl INTERFACE CURL::libcurl)
 target_link_options(grparse_curl INTERFACE "LINKER:--exclude-libs,ALL")
 
 # The execution-provider hook the patched RapidOcrOnnx nets call into.
-add_library(grparse_ort_ep STATIC src/ort_session_ep.cpp)
+# src/inference_model.cpp is the one typed model interface behind it; the
+# src/tensorrt/ files listed here hold no TensorRT type (profile choice, the
+# engine cache's naming, the OCR profiles) and build in every flavor, and
+# cmake/TensorRt.cmake adds the ones that do under GRPARSE_NATIVE_TENSORRT.
+add_library(grparse_ort_ep STATIC src/ort_session_ep.cpp src/ocr_shape_buckets.cpp
+  src/model_placement.cpp
+  src/inference_model.cpp
+  src/tensorrt/engine_cache.cpp
+  src/tensorrt/ocr_profiles.cpp
+  src/tensorrt/onnx_dim_names.cpp
+  src/tensorrt/shape_profiles.cpp
+  src/targets/sha256.cpp)
 target_include_directories(grparse_ort_ep PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/compat")
 target_link_libraries(grparse_ort_ep PUBLIC onnxruntime PRIVATE grparse_flags)
 
@@ -768,6 +868,10 @@ add_library(grparse_core STATIC
   src/office_fold/writer_fold.cpp
   src/document_merge.cpp
   src/workbook_cells.cpp
+  src/json_reader.cpp
+  src/structured_data.cpp
+  src/image_ref.cpp
+  src/warning.cpp
   src/document_repair.cpp
   src/structure_repair.cpp
   src/epub_book.cpp
@@ -790,12 +894,14 @@ add_library(grparse_core STATIC
   src/render/gdocs_renderer.cpp
   src/render/doctags_renderer.cpp
   src/render/doclang_renderer.cpp
+  src/render/doclang_track.cpp
   src/render/dclx_renderer.cpp
   src/render/picture_image.cpp
   src/render/vtt_renderer.cpp
   src/render/latex_renderer.cpp
   src/chunking/token_counter.cpp
   src/chunking/sentence_rules.cpp
+  src/chunking/heading_content.cpp
   src/chunking/chunker.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
@@ -812,6 +918,21 @@ add_library(grparse_core STATIC
   src/parse_support.cpp
   src/input_format.cpp
   src/source_parse.cpp
+  src/conversion_outputs.cpp
+  src/task_registry.cpp
+  src/vlm_custom_options.cpp
+  src/preset_options.cpp
+  src/selector_types.cpp
+  src/table_cell_offsets.cpp
+  src/track_validation.cpp
+  src/iwork/cell_format.cpp
+  src/iwork/iwa_stream.cpp
+  src/iwork/iwa_tables.cpp
+  src/iwork/legacy_tables.cpp
+  src/iwork/iwork_tables.cpp
+  src/option_rejection.cpp
+  src/model_pass_report.cpp
+  src/service_health.cpp
   src/service_identity.cpp
   src/structure_validation.cpp
   src/document_parser_service.cpp
@@ -821,6 +942,8 @@ add_library(grparse_core STATIC
   src/office_cv_enrichment.cpp
   src/figure_classifier.cpp
   src/document_assembly.cpp
+  src/assembly_floats.cpp
+  src/line_joiner.cpp
   src/list_marker.cpp
   src/assembly_blocks.cpp
   src/assembly_headings.cpp
@@ -829,25 +952,31 @@ add_library(grparse_core STATIC
   src/in_memory_document.cpp
   src/consensus_page_source.cpp
   src/remote_page_source.cpp
+  src/raster_adopt.cpp
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
+  src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
   src/layout_decode.cpp
   src/layout_engine.cpp
+  src/code_formula_crops.cpp
+  src/ocr_image_regions.cpp
+  src/ocr_rect_render.cpp
   src/page_previews.cpp
   src/page_source_watch.cpp
   src/page_projection.cpp
   src/stream_delta.cpp
   src/page_scheduler.cpp
   src/prometheus_metrics.cpp
+  src/placement_metrics.cpp
   src/reading_order.cpp
   src/region_geometry.cpp
+  src/table_column_anchor.cpp
   src/table_structure.cpp
   src/table_structure_engine.cpp
   src/targets/bundle.cpp
   src/targets/s3_client.cpp
   src/targets/s3_uploader.cpp
-  src/targets/sha256.cpp
   src/targets/sigv4.cpp
   src/targets/target_step.cpp
   src/targets/zip_writer.cpp
@@ -855,6 +984,7 @@ add_library(grparse_core STATIC
   src/document_geometry.cpp
   src/document_reading_order.cpp
   src/heading_hierarchy.cpp
+  src/heading_numbering_lexicon.cpp
   src/paragraph_split.cpp)
 target_include_directories(grparse_core PUBLIC include)
 # The served version string is "grparse-<version>-<flavor>": the version is
@@ -904,7 +1034,19 @@ if(BUILD_TESTING)
     confluence-storage-test
     docling-map-test
     document-assembly-test
+    assembly-floats-test
     convert-options-test
+    vlm-custom-options-test
+    preset-enums-test
+    selector-enums-test
+    slim-2155-options-test
+    table-cell-offsets-test
+    track-schema-112-test
+    webvtt-parity-test
+    dclx-archive-parity-test
+    iwork-cell-values-test
+    renderer-parity-518-test
+    engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test
     document-merge-test
@@ -919,14 +1061,24 @@ if(BUILD_TESTING)
     layout-engine-test
     office-collector-test
     office-fallback-test
+    image-bytes-e2e-test
     office-cv-enrichment-test
+    ocr-shape-buckets-test
     ort-session-ep-test
+    inference-model-test
+    tensorrt-profiles-test
+    tensorrt-engine-cache-test
+    onnx-dim-names-test
+    code-formula-crops-test
+    ocr-image-regions-test
+    ocr-rect-render-test
     page-previews-test
     page-projection-test
     stream-delta-test
     page-scheduler-test
     pdf-source-test
     remote-pdf-source-test
+    raster-adopt-test
     consensus-page-source-test
     prometheus-metrics-test
     raster-source-test
@@ -937,21 +1089,47 @@ if(BUILD_TESTING)
     streaming-service-test
     table-structure-engine-test
     table-structure-test
+    table-column-anchor-test
     targets-test
     text-geometry-test
     warc-stub-wire-test
     document-reading-order-test
     heading-hierarchy-test
+    heading-numbering-keywords-test
+    asr-keep-media-test
+    asr-mlx-audio-test
     list-marker-test
     input-format-test
     paragraph-split-test
-    service-identity-test)
+    service-identity-test
+    service-health-test
+    ocr-box-rescue-test)
   foreach(test_name IN LISTS GRPARSE_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")
     target_link_libraries(${test_name} PRIVATE grparse_core grparse_flags)
     add_test(NAME ${test_name} COMMAND ${test_name})
   endforeach()
+  # docling-serve 16713d5 EngineModelConfig, compiled beside gRParse's so the
+  # wire test can compare tag to type and round-trip the bytes.
+  set(SERVE_ENGINE_DIR "${CMAKE_CURRENT_BINARY_DIR}/serve_engine_model")
+  file(MAKE_DIRECTORY "${SERVE_ENGINE_DIR}")
+  add_custom_command(
+    OUTPUT "${SERVE_ENGINE_DIR}/docling_serve_engine_model.pb.cc"
+           "${SERVE_ENGINE_DIR}/docling_serve_engine_model.pb.h"
+    COMMAND $<TARGET_FILE:protoc>
+    ARGS --proto_path=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures
+         --proto_path=${protobuf_SOURCE_DIR}/src
+         --cpp_out=${SERVE_ENGINE_DIR}
+         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/docling_serve_engine_model.proto
+    DEPENDS tests/fixtures/docling_serve_engine_model.proto protoc
+    VERBATIM)
+  add_library(grparse_serve_engine_fixture STATIC
+    "${SERVE_ENGINE_DIR}/docling_serve_engine_model.pb.cc")
+  target_include_directories(grparse_serve_engine_fixture PUBLIC "${SERVE_ENGINE_DIR}")
+  target_link_libraries(grparse_serve_engine_fixture PUBLIC grparse_proto)
+  target_link_libraries(engine-model-config-wire-test PRIVATE grparse_serve_engine_fixture)
+  target_include_directories(engine-model-config-wire-test PRIVATE "${SERVE_ENGINE_DIR}")
   # The identity test compares source_digest() with the configure-time value
   # under another name, so GRPARSE_SOURCE_DIGEST stays on one command line.
   set_source_files_properties(tests/service_identity_test.cpp PROPERTIES
@@ -965,6 +1143,7 @@ if(BUILD_TESTING)
   set_tests_properties(source-digest-script PROPERTIES TIMEOUT 60 LABELS grparse)
   # The YAML export test loads its output back to check the scalar tags.
   target_link_libraries(document-render-test PRIVATE yaml-cpp::yaml-cpp)
+  target_link_libraries(iwork-cell-values-test PRIVATE miniz)
   # The image builds stage the runtime library closure with
   # scripts/stage-runtime-closure.sh (the runtime bases carry nothing but
   # glibc). Its own check runs with the suite, so a build stage whose ldd
@@ -972,6 +1151,27 @@ if(BUILD_TESTING)
   add_test(NAME stage-runtime-closure-script
     COMMAND sh ${CMAKE_SOURCE_DIR}/scripts/test/stage-runtime-closure-test.sh)
   set_tests_properties(stage-runtime-closure-script PROPERTIES TIMEOUT 120 LABELS grparse)
+  # The CUDA GPU placement receipt (scripts/test/gpu-placement-cuda-test.sh,
+  # stack suite gpu-placement-cuda) run against a fake docker: its own checks
+  # are tested in every build, where there is no GPU.
+  add_test(NAME gpu-placement-cuda-script
+    COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/gpu-placement-cuda-selftest.sh)
+  set_tests_properties(gpu-placement-cuda-script PROPERTIES TIMEOUT 300 LABELS grparse)
+  # Every service of compose.stack.yaml restarts after a crash or a reboot,
+  # and the one-shot model loader does not (scripts/test/stack-restart-policy-test.sh).
+  add_test(NAME stack-restart-policy
+    COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/stack-restart-policy-test.sh)
+  set_tests_properties(stack-restart-policy PROPERTIES TIMEOUT 60 LABELS grparse)
+  # compose.stack.embeddings.yaml requires a named embedding backend (#395,
+  # scripts/test/stack-embeddings-backend-test.sh).
+  add_test(NAME stack-embeddings-backend
+    COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/stack-embeddings-backend-test.sh)
+  set_tests_properties(stack-embeddings-backend PROPERTIES TIMEOUT 60 LABELS grparse)
+  # grpc-asr asks for the same device as gRParse in the CUDA, cpu and
+  # openvino variants of the stack (scripts/test/stack-asr-device-test.sh).
+  add_test(NAME stack-asr-device
+    COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/stack-asr-device-test.sh)
+  set_tests_properties(stack-asr-device PROPERTIES TIMEOUT 60 LABELS grparse)
   # The checker every image build runs after ctest, over synthetic JUnit
   # files: a skip outside the allowed tiers fails it (scripts/check-skips.sh).
   add_test(NAME check-skips-script
@@ -1262,6 +1462,51 @@ if(BUILD_TESTING)
     TIMEOUT ${GRPARSE_TEST_TIMEOUT} LABELS grparse)
 endif()
 
+# ---- LightOnOCR leg: grpc-lighton-ocr contract, collector, and tests ---------
+# Appended as one block, mirroring the VLM convert leg above. The contract is
+# vendored under collectors/ (its document.proto is this repo's, pinned in
+# collectors/PINS.tsv) and compiled by its own protoc step; the stubs join
+# grparse_proto, the collector joins grparse_core, and the test joins the
+# suite.
+file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/lightonocr/v1")
+configure_file(collectors/lighton_ocr.proto
+  "${STAGED_PROTO_DIR}/ai/pipestream/lightonocr/v1/lighton_ocr.proto" COPYONLY)
+set(LIGHTON_OCR_PROTO "${STAGED_PROTO_DIR}/ai/pipestream/lightonocr/v1/lighton_ocr.proto")
+set(LIGHTON_OCR_GENERATED
+  "${GENERATED_DIR}/ai/pipestream/lightonocr/v1/lighton_ocr.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/lightonocr/v1/lighton_ocr.pb.h"
+  "${GENERATED_DIR}/ai/pipestream/lightonocr/v1/lighton_ocr.grpc.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/lightonocr/v1/lighton_ocr.grpc.pb.h")
+add_custom_command(
+  OUTPUT ${LIGHTON_OCR_GENERATED}
+  COMMAND $<TARGET_FILE:protoc>
+  ARGS --proto_path=${STAGED_PROTO_DIR}
+       --proto_path=${protobuf_SOURCE_DIR}/src
+       --cpp_out=${GENERATED_DIR}
+       --grpc_out=${GENERATED_DIR}
+       --plugin=protoc-gen-grpc=$<TARGET_FILE:grpc_cpp_plugin>
+       ${LIGHTON_OCR_PROTO}
+  DEPENDS collectors/lighton_ocr.proto document.proto
+          "${GENERATED_DIR}/ai/pipestream/document/v1/document.pb.h"
+          protoc grpc_cpp_plugin
+  VERBATIM)
+target_sources(grparse_proto PRIVATE
+  "${GENERATED_DIR}/ai/pipestream/lightonocr/v1/lighton_ocr.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/lightonocr/v1/lighton_ocr.grpc.pb.cc")
+target_sources(grparse_core PRIVATE src/collectors/lighton_collector.cpp)
+if(BUILD_TESTING)
+  set(GRPARSE_LIGHTON_TESTS lighton-ocr-test)
+  foreach(test_name IN LISTS GRPARSE_LIGHTON_TESTS)
+    string(REPLACE "-" "_" test_source "${test_name}")
+    add_executable(${test_name} "tests/${test_source}.cpp")
+    target_link_libraries(${test_name} PRIVATE grparse_core grparse_flags)
+    add_test(NAME ${test_name} COMMAND ${test_name})
+  endforeach()
+  add_dependencies(grparse-tests ${GRPARSE_LIGHTON_TESTS})
+  set_tests_properties(${GRPARSE_LIGHTON_TESTS} PROPERTIES
+    TIMEOUT ${GRPARSE_TEST_TIMEOUT} LABELS grparse)
+endif()
+
 # ---- orientation recovery: turned scans re-read upright -----------------------
 # Appended as one block, like the data plane above: the source joins
 # grparse_core and the test joins the grparse suite with the same timeout and
@@ -1332,7 +1577,9 @@ if(BUILD_TESTING)
     doctags-renderer-test
     document-geometry-test
     html-renderer-test
+    image-ref-test
     json-key-order-test
+    json-reader-test
     latex-renderer-test
     markdown-renderer-test
     load-normalization-test
@@ -1341,8 +1588,10 @@ if(BUILD_TESTING)
     render-map-order-test
     renderer-base-test
     server-config-test
+    structured-data-test
     target-step-test
-    vtt-renderer-test)
+    vtt-renderer-test
+    warning-test)
   foreach(test_name IN LISTS GRPARSE_UNIT_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")
@@ -1413,6 +1662,8 @@ if(BUILD_TESTING)
 endif()
 
 include(cmake/Embeddings.cmake)
+include(cmake/LevelZero.cmake)
+include(cmake/TensorRt.cmake)
 # ---- golden corpus: every InputFormat has a fixture, read directly --------
 # Appended as one block. The corpus manifest (tests/golden/
 # corpus_manifest.textproto) is typed by a test-only proto that imports the
@@ -1445,6 +1696,130 @@ if(BUILD_TESTING)
   set_tests_properties(golden-corpus-test PROPERTIES
     TIMEOUT ${GRPARSE_TEST_TIMEOUT} LABELS grparse
     ENVIRONMENT "GRPARSE_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+# ---- Repository target: a conversion saved in a document repository ---------
+# Appended as one block (src/targets/repository_target.h). An add-on: the
+# server dials the repository only when a request names RepositoryTarget and
+# GRPARSE_REPOSITORY_TARGET says where it is, so nothing here changes a
+# deployment that has none. The contract is protomolt's parts-based
+# DocumentService and the files it imports, vendored byte-identical under
+# repository/ at their own import paths and pinned in collectors/PINS.tsv.
+# They are staged with configure_file like every other contract, so
+# scripts/stage-protos.py and the proto-contract job see the tree protoc
+# compiles. Only the service file gets gRPC stubs.
+configure_file(repository/ai/protomolt/proto/meta/v1/metadata.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/meta/v1/metadata.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/projection/v1/projection.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/projection/v1/projection.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/semantic/v1/semantic.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/semantic/v1/semantic.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v1/address.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v1/address.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v1/any_resolution.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v1/any_resolution.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v1/document.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v1/document.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v1/document_publication.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v1/document_publication.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v1/manifest.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v1/manifest.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v1/schema_asset_reference.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v1/schema_asset_reference.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v1/schema_occurrence.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v1/schema_occurrence.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v1/security.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v1/security.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v2/document_service.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v2/document_service.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v2/errors.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v2/errors.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v2/events.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v2/events.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/repo/v2/manifest.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v2/manifest.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/types/v1/concepts.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/types/v1/concepts.proto" COPYONLY)
+configure_file(repository/ai/protomolt/proto/validate/v1/validate.proto
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/validate/v1/validate.proto" COPYONLY)
+configure_file(repository/buf/validate/validate.proto
+  "${STAGED_PROTO_DIR}/buf/validate/validate.proto" COPYONLY)
+set(REPOSITORY_PROTO_FILES
+  ai/protomolt/proto/meta/v1/metadata.proto
+  ai/protomolt/proto/projection/v1/projection.proto
+  ai/protomolt/proto/repo/semantic/v1/semantic.proto
+  ai/protomolt/proto/repo/v1/address.proto
+  ai/protomolt/proto/repo/v1/any_resolution.proto
+  ai/protomolt/proto/repo/v1/document.proto
+  ai/protomolt/proto/repo/v1/document_publication.proto
+  ai/protomolt/proto/repo/v1/manifest.proto
+  ai/protomolt/proto/repo/v1/schema_asset_reference.proto
+  ai/protomolt/proto/repo/v1/schema_occurrence.proto
+  ai/protomolt/proto/repo/v1/security.proto
+  ai/protomolt/proto/repo/v2/document_service.proto
+  ai/protomolt/proto/repo/v2/errors.proto
+  ai/protomolt/proto/repo/v2/events.proto
+  ai/protomolt/proto/repo/v2/manifest.proto
+  ai/protomolt/proto/types/v1/concepts.proto
+  ai/protomolt/proto/validate/v1/validate.proto
+  buf/validate/validate.proto
+)
+set(REPOSITORY_SERVICE_PROTO
+  "${STAGED_PROTO_DIR}/ai/protomolt/proto/repo/v2/document_service.proto")
+set(REPOSITORY_PROTOS)
+set(REPOSITORY_PROTO_SOURCES)
+set(REPOSITORY_GENERATED_SOURCES)
+set(REPOSITORY_GENERATED)
+foreach(repository_proto IN LISTS REPOSITORY_PROTO_FILES)
+  string(REGEX REPLACE "\\.proto$" "" repository_stem "${repository_proto}")
+  list(APPEND REPOSITORY_PROTOS "${STAGED_PROTO_DIR}/${repository_proto}")
+  list(APPEND REPOSITORY_PROTO_SOURCES "repository/${repository_proto}")
+  list(APPEND REPOSITORY_GENERATED_SOURCES "${GENERATED_DIR}/${repository_stem}.pb.cc")
+  list(APPEND REPOSITORY_GENERATED
+    "${GENERATED_DIR}/${repository_stem}.pb.cc" "${GENERATED_DIR}/${repository_stem}.pb.h")
+endforeach()
+set(REPOSITORY_SERVICE_GENERATED
+  "${GENERATED_DIR}/ai/protomolt/proto/repo/v2/document_service.grpc.pb.cc"
+  "${GENERATED_DIR}/ai/protomolt/proto/repo/v2/document_service.grpc.pb.h")
+add_custom_command(
+  OUTPUT ${REPOSITORY_GENERATED}
+  COMMAND $<TARGET_FILE:protoc>
+  ARGS --proto_path=${STAGED_PROTO_DIR}
+       --proto_path=${protobuf_SOURCE_DIR}/src
+       --cpp_out=${GENERATED_DIR}
+       ${REPOSITORY_PROTOS}
+  DEPENDS ${REPOSITORY_PROTO_SOURCES} protoc
+  VERBATIM)
+add_custom_command(
+  OUTPUT ${REPOSITORY_SERVICE_GENERATED}
+  COMMAND $<TARGET_FILE:protoc>
+  ARGS --proto_path=${STAGED_PROTO_DIR}
+       --proto_path=${protobuf_SOURCE_DIR}/src
+       --grpc_out=${GENERATED_DIR}
+       --plugin=protoc-gen-grpc=$<TARGET_FILE:grpc_cpp_plugin>
+       ${REPOSITORY_SERVICE_PROTO}
+  DEPENDS ${REPOSITORY_PROTO_SOURCES} ${REPOSITORY_GENERATED} protoc grpc_cpp_plugin
+  VERBATIM)
+target_sources(grparse_proto PRIVATE ${REPOSITORY_GENERATED_SOURCES}
+  "${GENERATED_DIR}/ai/protomolt/proto/repo/v2/document_service.grpc.pb.cc")
+target_sources(grparse_core PRIVATE src/targets/repository_target.cpp)
+if(BUILD_TESTING)
+  add_executable(repository-target-test tests/repository_target_test.cpp)
+  target_include_directories(repository-target-test PRIVATE tests)
+  target_link_libraries(repository-target-test PRIVATE grparse_core grparse_flags)
+  add_test(NAME repository-target-test COMMAND repository-target-test)
+  add_dependencies(grparse-tests repository-target-test)
+  set_tests_properties(repository-target-test PROPERTIES
+    TIMEOUT ${GRPARSE_TEST_TIMEOUT} LABELS grparse)
+  # Needs a running document repository (GRPARSE_E2E_REPOSITORY); the header
+  # of the test says how to point it at one.
+  add_executable(repository-target-e2e-test tests/repository_target_e2e_test.cpp)
+  target_include_directories(repository-target-e2e-test PRIVATE tests)
+  target_link_libraries(repository-target-e2e-test PRIVATE grparse_core grparse_flags)
+  add_test(NAME repository-target-e2e-test COMMAND repository-target-e2e-test)
+  add_dependencies(grparse-tests repository-target-e2e-test)
+  set_tests_properties(repository-target-e2e-test PROPERTIES
+    TIMEOUT ${GRPARSE_TEST_TIMEOUT} LABELS grparse SKIP_RETURN_CODE 77)
 endif()
 
 # Tier labels for every test above, the compose-stack suites, and the

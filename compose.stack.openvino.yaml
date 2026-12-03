@@ -9,7 +9,7 @@
 #     Intel images (pipestreamai/grparse:${STACK_TAG}-openvino and
 #     pipestreamai/grpc-asr:${STACK_TAG}-openvino, built from each repo's
 #     Dockerfile.openvino), which carry no CUDA toolchain,
-#   - drops `gpus: all` on gRParse and passes the render device to both,
+#   - drops `gpus: all` on both and passes the render device to both,
 #     which is how OpenVINO reaches the GPU,
 #   - sets GRPARSE_ORT_EP=openvino / GRPC_ASR_BACKEND=openvino and names
 #     the OpenVINO device (GPU by default; CPU or NPU are the other values
@@ -45,7 +45,9 @@ services:
       GRPARSE_ORT_EP: openvino
       GRPARSE_OPENVINO_DEVICE: GPU
       GRPARSE_OPENVINO_CACHE_DIR: /var/cache/openvino
-    volumes:
+      # No TensorRT in this image: its engine cache volume and variable go.
+      GRPARSE_TENSORRT_CACHE_DIR: !reset null
+    volumes: !override
       - ./models:/models:ro
       - openvino-cache:/var/cache/openvino
 
@@ -54,6 +56,7 @@ services:
     build:
       context: ../grpc-asr
       dockerfile: Dockerfile.openvino
+    gpus: !reset null
     devices:
       - /dev/dri:/dev/dri
     group_add:

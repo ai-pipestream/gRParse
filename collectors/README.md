@@ -13,11 +13,12 @@ re-copy the file and rebuild.
 | `epub_types.proto`, `epub_service.proto` | grpc-epub `proto/ai/pipestream/epub/v1/` (`types.proto` is renamed here to stay unambiguous; it stages back to `ai/pipestream/epub/v1/types.proto`) |
 | `markup.proto`, `markup_service.proto` | grpc-markup `proto/ai/pipestream/markup/v1/` |
 | `lolhtml_types.proto`, `lolhtml_service.proto` | grpc-lol-html `proto/lolhtml/v1/` (`types.proto` is renamed here to stay unambiguous; it stages back to `lolhtml/v1/types.proto`) |
-| `warc.proto`, `warc_service.proto` | The `fastwarc-grpc` crate on crates.io, version 1.1.0, `proto/fastwarc/v1/` (published from chatnoir-resiliparse `fastwarc-grpc/`, tag `v1.1.0`; the ai-pipestream fastwarc-grpc repo carries the same bytes and pins the same version in its image). Stages back to `fastwarc/v1/` |
+| `warc.proto`, `warc_service.proto` | The `fastwarc-grpc` crate on crates.io, version 2.0.1, `proto/fastwarc/v1/` (published from chatnoir-resiliparse `fastwarc-grpc/`; the contract is unchanged since 1.1.0; the ai-pipestream fastwarc-grpc repo carries the same bytes and pins the same version in its image). Stages back to `fastwarc/v1/` |
 | `pdf_types.proto`, `pdf_service.proto` | grpc-pdf-inspector `proto/ai/pipestream/pdf/v1/` (`types.proto` is renamed here to stay unambiguous; it stages back to `ai/pipestream/pdf/v1/types.proto`) |
 | `calamine_types.proto`, `calamine_service.proto` | grpc-calamine `proto/calamine/v1/` (`types.proto` is renamed here to stay unambiguous; it stages back to `calamine/v1/types.proto`. The package is `calamine.v1`, not `ai.pipestream.*`. Copied from that repo's GitHub `main`, which carries the fleet port, the UiInfo block, and the `row_gap` event; `development` is behind it) |
 | `enrich_service.proto` | grpc-enrich `proto/ai/pipestream/enrich/v1/enrich_service.proto` (the chart derender leg, `GRPARSE_ENRICH_TARGET`; an enrichment peer rather than a collector, dialed after the merge) |
 | `vlm_convert.proto` | grpc-vlm-convert `proto/ai/pipestream/vlm/v1/vlm_convert.proto` (the `PROCESSING_PIPELINE_VLM` body producer, `GRPARSE_VLM_CONVERT_TARGET`; a peer dialed instead of the CV path) |
+| `lighton_ocr.proto` | grpc-lighton-ocr `proto/ai/pipestream/lightonocr/v1/lighton_ocr.proto` (the `PROCESSING_PIPELINE_VLM` body producer for the LightOnOCR model when `GRPARSE_LIGHTON_TARGET` is set, `src/collectors/lighton_collector.cpp`). Its `document.proto` copy is this repo's, pinned like every sibling's; no second copy lives here |
 | `opennlp_document.proto` | apache/opennlp-sandbox branch `OPENNLP-1833-grpc-expansion`, `opennlp-grpc/opennlp-grpc-api/src/main/proto/org/apache/opennlp/grpc/v1/opennlp_document.proto` (stages back to `org/apache/opennlp/grpc/v1/`; package `org.apache.opennlp.grpc.v1`). The reverse of the others: `document.proto` imports it, so `Document.analyses` can keep an OpenNLP analysis verbatim. Every place that stages `document.proto` stages this file beside it, and a collector that re-copies `document.proto` copies this file too |
 | `opennlp_annotations.proto` | The strongly typed companion of `opennlp_document.proto`, same directory and package (draft: OpenNLP branch `OPENNLP-1833-typed-annotations`). `Document.analyses` carries its `OpenNlpAnnotations` as the `opennlp_annotations` arm; it is staged wherever `opennlp_document.proto` is |
 
@@ -28,7 +29,8 @@ fastwarc pair by decoding hand-written wire bytes; a pair that carries real
 traffic deserves the same.
 
 `PINS.tsv` makes the rule a CI check (#246): one row per copy (`file`, owning
-`repo`, `path` there, `commit`), the backend contract under `backends/` and
+`repo`, `path` there, `commit`), the backend contract under `backends/`, the
+document repository contract under `repository/` (`repository/README.md`) and
 every sibling's `document.proto` copy included, and
 `scripts/test/vendored-protos-test.sh` fetches each owner's file at its pinned
 commit and fails with the diff on any byte of difference. Re-vendoring is two

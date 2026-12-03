@@ -9,8 +9,10 @@
 #     release pin from compose.stack.yaml's header is set), which links
 #     ONNX Runtime's plain CPU package and runs natively on amd64 and
 #     arm64 - no emulation anywhere in the stack,
-#   - drops `gpus: all` (Docker Desktop on macOS has no NVIDIA runtime and
-#     errors out on the reservation),
+#   - swaps grpc-asr (in the opt-in `heavy` profile) to its CPU whisper
+#     image (pipestreamai/grpc-asr:${STACK_TAG}-cpu, Dockerfile.cpu),
+#   - drops `gpus: all` on both (Docker Desktop on macOS has no NVIDIA
+#     runtime and errors out on the reservation),
 #   - sets GRPARSE_ORT_EP=cpu, matching the image's own default, so the
 #     provider choice is explicit in the compose config too.
 #
@@ -20,8 +22,6 @@
 # files are.
 #
 # OCR and layout inference run slower on CPU, but the whole demo works.
-# The asr service in the `heavy` profile already uses the CPU whisper
-# image in the base file.
 services:
   grparse:
     image: pipestreamai/grparse:${STACK_TAG:-latest}-cpu
@@ -29,5 +29,16 @@ services:
       context: .
       dockerfile: Dockerfile.cpu
     gpus: !reset null
+    # No TensorRT in this image: the engine cache volume and its variable go.
+    volumes: !override
+      - ./models:/models:ro
     environment:
       GRPARSE_ORT_EP: cpu
+      GRPARSE_TENSORRT_CACHE_DIR: !reset null
+
+  asr:
+    image: pipestreamai/grpc-asr:${STACK_TAG:-latest}-cpu
+    build:
+      context: ../grpc-asr
+      dockerfile: Dockerfile.cpu
+    gpus: !reset null

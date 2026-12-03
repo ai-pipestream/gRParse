@@ -1,0 +1,514 @@
+# DocLang .dclx archive parity receipt (#516)
+host: krick
+date_utc: 2026-11-30T22:48:50Z
+grparse_commit: 0d356507f0fde160b55e23383767802155a147d6
+grpc_xml_commit: 6a3d06f835650cddf3bc482aecbfac8541c23729 (merged 65c60f111bae1c9834bbfe7d6c1364143ce781f5)
+deps_image: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+
+== 1. grpc-xml cargo test --locked (6a3d06f835650cddf3bc482aecbfac8541c23729) ==
+   Compiling bytes v1.12.1
+   Compiling pin-project-lite v0.2.17
+   Compiling futures-core v0.3.34
+   Compiling errno v0.3.14
+   Compiling mio v1.2.2
+   Compiling socket2 v0.6.5
+   Compiling itoa v1.0.18
+   Compiling once_cell v1.21.4
+   Compiling futures-sink v0.3.34
+   Compiling signal-hook-registry v1.4.8
+   Compiling indexmap v2.14.0
+   Compiling slab v0.4.12
+   Compiling tracing-core v0.1.36
+   Compiling tower-service v0.3.3
+   Compiling futures-task v0.3.34
+   Compiling fnv v1.0.7
+   Compiling atomic-waker v1.1.2
+   Compiling simd-adler32 v0.3.10
+   Compiling futures-util v0.3.34
+   Compiling try-lock v0.2.5
+   Compiling crc32fast v1.5.1
+   Compiling http v1.5.0
+   Compiling tokio v1.54.1
+   Compiling tracing v0.1.44
+   Compiling want v0.3.1
+   Compiling httparse v1.10.1
+   Compiling futures-channel v0.3.34
+   Compiling smallvec v1.15.2
+   Compiling adler2 v2.0.1
+   Compiling sync_wrapper v1.0.2
+   Compiling httpdate v1.0.3
+   Compiling tower-layer v0.3.3
+   Compiling miniz_oxide v0.9.1
+   Compiling zstd-sys v2.0.16+zstd.1.5.7
+   Compiling zlib-rs v0.6.7
+   Compiling mime v0.3.17
+   Compiling zstd-safe v7.2.4
+   Compiling serde_core v1.0.229
+   Compiling matchit v0.8.4
+   Compiling percent-encoding v2.3.2
+   Compiling http-body v1.1.0
+   Compiling pin-project v1.1.13
+   Compiling zstd v0.13.3
+   Compiling prost v0.14.4
+   Compiling http-body-util v0.1.5
+   Compiling base64 v0.22.1
+   Compiling rustix v1.1.4
+   Compiling axum-core v0.5.6
+   Compiling core_detect v1.0.0
+   Compiling bumpalo v3.20.3
+   Compiling simdutf8 v0.1.5
+   Compiling scopeguard v1.2.0
+   Compiling zopfli v0.8.3
+   Compiling prost-types v0.14.4
+   Compiling encoding_rs v0.8.42
+   Compiling grpc-xml v0.1.0 (/work/worktrees/docling-grpc-updates/grpc-xml-516)
+   Compiling filetime v0.2.29
+   Compiling typed-path v0.13.0
+   Compiling quick-xml v0.42.0
+   Compiling xattr v1.6.1
+   Compiling tar v0.4.46
+   Compiling tokio-util v0.7.19
+   Compiling h2 v0.4.18
+   Compiling tower v0.5.3
+   Compiling tokio-stream v0.1.19
+   Compiling flate2 v1.1.10
+   Compiling zip v9.1.3
+   Compiling axum v0.8.9
+   Compiling hyper v1.11.0
+   Compiling hyper-util v0.1.20
+   Compiling hyper-timeout v0.5.2
+   Compiling tonic v0.14.6
+   Compiling tonic-prost v0.14.6
+   Compiling tonic-health v0.14.6
+   Compiling tonic-reflection v0.14.6
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.10s
+     Running unittests src/lib.rs (target/debug/build/grpc-xml/44519dd915e7f3bc/out/grpc_xml-44519dd915e7f3bc)
+
+running 64 tests
+test archive::tests::magic_bytes_route_and_short_heads_do_not ... ok
+test dialect::tests::a_generic_title_counts_only_directly_under_the_root ... ok
+test archive::mets::tests::hrefs_resolve_exact_dotted_and_nested_member_names ... ok
+test archive::mets::tests::hocr_title_clauses_parse_as_the_format_defines_them ... ok
+test dialect::tests::a_jats_link_yields_its_href_and_a_jats_xref_its_targets ... ok
+test dialect::tests::an_unmarked_jats_xref_is_a_cross_reference_not_a_guess ... ok
+test dialect::tests::attribute_text_renders_pairs_in_order_without_namespace_declarations ... ok
+test dialect::tests::a_uspto_claim_reference_carries_the_claim_it_depends_on ... ok
+test dialect::tests::attrs_match_on_prefix_or_local_name ... ok
+test dialect::tests::doclang_label_attribute_beats_the_element_name ... ok
+test dialect::tests::emphasis_maps_to_styles_and_ordinary_elements_stay_invisible ... ok
+test dialect::tests::generic_elements_descend_and_name_their_own_text ... ok
+test dialect::tests::jats_abstract_paragraphs_are_role_tagged ... ok
+test dialect::tests::jats_body_paragraphs_have_no_role ... ok
+test dialect::tests::uspto_claims_carry_their_number ... ok
+test dialect::tests::zero_padded_claim_numbers_parse ... ok
+test document_fold::tests::a_partial_date_has_a_spelling_but_no_instant ... ok
+test document_fold::tests::a_decimal_fact_keeps_every_digit ... ok
+test document_fold::tests::a_period_renders_deterministically_in_every_shape ... ok
+test document_fold::tests::a_prose_catalogue_date_is_the_raw_creation_date ... ok
+test document_fold::tests::civil_dates_convert_at_the_epoch_and_across_leap_rules ... ok
+test document_fold::tests::a_heading_parents_the_content_that_follows_it ... ok
+test document_fold::tests::every_stated_reference_kind_maps_and_an_unstated_one_stays_unset ... ok
+test document_fold::tests::an_empty_fold_is_a_sound_empty_fragment ... ok
+test document_fold::tests::every_wire_warning_code_has_a_fleet_code ... ok
+test document_fold::tests::the_checker_catches_a_child_nobody_created ... ok
+test document_fold::tests::taking_twice_does_not_repeat_the_first_fragment ... ok
+test document_fold::tests::the_checker_catches_a_heading_that_disowns_its_child ... ok
+test document_fold::tests::the_checker_catches_a_nested_parent_that_does_not_exist ... ok
+test document_fold::tests::the_checker_catches_a_parent_that_disowns_its_child ... ok
+test document_fold::tests::trailer_warnings_reach_the_document_with_a_fleet_code_and_their_count ... ok
+test document_fold::tests::the_checker_catches_a_ref_that_lies_about_its_position ... ok
+test parse::repair::tests::cdata_and_comments_are_left_as_written ... ok
+test parse::encoding::tests::declared_labels_are_found_and_non_ascii_heads_are_not ... ok
+test parse::repair::tests::markup_is_never_touched ... ok
+test parse::table::tests::an_alignment_the_source_did_not_state_is_unspecified_not_a_guess ... ok
+test parse::tests::collapse_normalizes_pretty_printed_source ... ok
+test parse::repair::tests::forbidden_control_characters_are_dropped_and_allowed_ones_kept ... ok
+test parse::tests::a_run_maps_onto_the_characters_that_survived_collapsing ... ok
+test parse::tests::predefined_and_character_references_resolve_but_named_ones_do_not ... ok
+test security::tests::absolute_and_unc_and_drive_paths_are_refused ... ok
+test parse::repair::tests::a_less_than_that_cannot_start_markup_becomes_text ... ok
+test security::tests::internal_subset_cannot_smuggle_an_identifier_past_the_head_scan ... ok
+test security::tests::entity_declarations_are_refused_whatever_the_identifiers ... ok
+test security::tests::uspto_public_doctype_is_recorded_and_allowed ... ok
+test parse::tests::the_position_map_agrees_with_the_collapse_it_mirrors ... ok
+test service::tests::grpc_timeout_values_parse_and_malformed_ones_do_not ... ok
+test security::tests::file_system_id_is_refused ... ok
+test service::tests::zero_selects_the_default_and_large_requests_clamp ... ok
+test sniff::tests::a_doctype_nothing_claims_still_falls_back_to_generic ... ok
+test metrics::tests::the_line_reports_every_counter ... ok
+test sniff::tests::a_root_nothing_claims_falls_back_to_generic ... ok
+test parse::table::tests::a_cals_colspec_and_an_xhtml_col_decode_to_the_same_geometry ... ok
+test parse::repair::tests::the_filter_can_never_write_a_declaration_or_a_reference ... ok
+test security::tests::plain_doctype_has_no_identifiers ... ok
+test service::tests::every_parse_error_maps_to_its_documented_code ... ok
+test sniff::tests::an_explicit_request_is_never_replaced_by_the_fallback ... ok
+test sniff::tests::disagreeing_strong_signals_fail_closed_with_both_names ... ok
+test sniff::tests::each_root_namespace_resolves ... ok
+test sniff::tests::namespace_beats_a_root_element_that_would_say_otherwise ... ok
+test sniff::tests::public_id_resolves_when_the_root_is_unqualified ... ok
+test sniff::tests::request_short_circuits_every_signal ... ok
+test sniff::tests::root_element_is_the_last_resort ... ok
+test sniff::tests::the_fallback_does_not_hide_a_conflict ... ok
+
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/grpc-xml/b921db0245371387/out/grpc_xml-b921db0245371387)
+
+running 1 test
+test tests::a_setting_that_does_not_parse_stops_startup_and_names_itself ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/archives.rs (target/debug/build/grpc-xml/50a173c713b199c5/out/archives-50a173c713b199c5)
+
+running 33 tests
+test a_cancelled_archive_parse_stops_while_inflating ... ok
+test a_page_without_coordocr_is_skipped_with_a_warning_not_a_failure ... ok
+test an_explicit_dclx_request_on_xml_bytes_fails_cleanly ... ok
+test a_line_without_a_usable_box_keeps_its_text ... ok
+test a_truncated_zip_is_the_callers_error_with_stable_wording ... ok
+test a_catalogue_record_keeps_every_dublin_core_statement ... ok
+test a_line_confidence_the_source_did_not_state_is_not_invented ... ok
+test a_dclx_parse_folds_into_a_document_when_asked ... ok
+test an_explicit_mets_gbs_request_is_obeyed_and_reported_as_requested ... ok
+test a_stored_member_maps_exactly_like_a_deflated_one ... ok
+test a_nested_document_xml_does_not_count_as_the_root_member ... ok
+test an_explicit_xml_dialect_on_archive_bytes_fails_closed ... ok
+test a_word_without_a_box_states_no_geometry_and_the_line_still_maps ... ok
+test a_catalogue_record_left_undecoded_is_named_on_the_trailer ... ok
+test mets_gbs_carries_the_page_geometry_the_hocr_states ... ok
+test dclx_sniffs_from_zip_magic_and_maps_with_the_doclang_rules ... ok
+test every_ocr_word_carries_its_own_box_and_its_own_confidence ... ok
+test a_dmd_sec_decodes_into_the_typed_shapes_that_already_exist_for_it ... ok
+test an_unsupported_compression_method_is_invalid_argument_with_stable_wording ... ok
+test mets_gbs_sniffs_from_gzip_magic_and_streams_pages_in_manifest_order ... ok
+test the_document_locates_a_line_and_each_word_inside_it ... ok
+test an_explicit_dclx_request_is_obeyed_and_reported_as_requested ... ok
+test the_struct_map_streams_as_the_volumes_own_table_of_contents ... ok
+test references_in_a_dmd_sec_are_kept ... ok
+test the_gbs_document_carries_the_outline_and_the_catalogue_record ... ok
+test the_gbs_document_carries_pages_and_per_line_provenance ... ok
+test directory_entries_count_toward_the_member_bound ... ok
+test a_zip_without_document_xml_is_not_a_doclang_archive ... ok
+test a_dclx_document_is_repaired_when_the_caller_opts_in ... ok
+test a_targz_without_a_mets_manifest_is_not_a_google_books_export ... ok
+test an_inflated_document_over_the_cap_is_resource_exhausted ... ok
+test a_non_file_entry_body_is_charged_against_the_cap ... ok
+test mets_inflation_over_the_cap_is_resource_exhausted ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/dclx_parity.rs (target/debug/build/grpc-xml/dd1b0808d98d7b93/out/dclx_parity-dd1b0808d98d7b93)
+
+running 3 tests
+test dclx_embeds_assets_and_pages_verbatim_in_memory_without_touching_external_uris ... ok
+test dclx_image_inflation_counts_against_the_request_byte_cap ... ok
+test dclx_keeps_empty_content_pages_aligned_with_page_images_and_drops_gaps_on_load ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+     Running tests/dialects.rs (target/debug/build/grpc-xml/26b609e8f90ba799/out/dialects-26b609e8f90ba799)
+
+running 50 tests
+test a_cdata_section_is_marked_and_a_foreign_namespace_is_named ... ok
+test jats_section_headers_carry_their_nesting_depth ... ok
+test every_award_licence_paragraph_and_statement_word_is_kept ... ok
+test doclang_decodes_both_element_named_and_label_attributed_items ... ok
+test jats_emphasis_lands_on_the_exact_word_it_marked ... ok
+test cells_with_no_row_around_them_keep_their_text ... ok
+test a_paragraph_is_never_in_a_list_even_when_one_is_open ... ok
+test service_info_reports_the_policy_that_is_compiled_in ... ok
+test jats_inline_markup_is_flattened_into_one_paragraph ... ok
+test clearing_the_span_switch_leaves_a_cell_flat ... ok
+test a_skipped_subtree_says_so_on_the_trailer ... ok
+test jats_link_and_citation_runs_survive_the_flattening ... ok
+test jats_tables_stream_as_start_rows_end_with_the_caption_on_the_start ... ok
+test a_comment_stays_silent_because_it_is_a_note_to_an_author ... ok
+test jats_items_carry_provenance_and_a_positional_path ... ok
+test a_jats_list_declares_its_own_kind_rather_than_leaving_it_to_the_items ... ok
+test a_table_cell_keeps_the_markup_inside_it_as_runs ... ok
+test a_malformed_schema_location_drops_the_unpaired_tail ... ok
+test jats_dates_licences_and_funding_are_decoded_rather_than_dropped ... ok
+test an_item_names_the_element_and_the_bytes_it_was_read_from ... ok
+test jats_maps_title_authors_abstract_and_sections ... ok
+test a_paragraph_past_the_inline_span_cap_says_so ... ok
+test jats_figures_and_references_survive_the_mapping ... ok
+test a_metadata_record_past_its_element_cap_keeps_its_own_text_and_says_so ... ok
+test namespace_bindings_make_a_prefixed_path_resolvable ... ok
+test references_in_an_xbrl_footnote_are_kept ... ok
+test a_list_item_reports_the_depth_and_the_kind_of_the_list_it_is_in ... ok
+test doclang_tables_use_the_cals_style_row_and_cell_names ... ok
+test a_cals_colspec_reaches_the_closing_event_with_the_cell_alignments ... ok
+test a_processing_instruction_is_warned_about_rather_than_dropped_in_silence ... ok
+test references_in_jats_metadata_are_kept_like_references_in_body_text ... ok
+test the_root_element_attributes_reach_the_wire_without_being_asked_for ... ok
+test uspto_claims_stream_in_order_with_their_numbers ... ok
+test the_modern_schema_signal_is_decoded_into_pairs ... ok
+test uspto_classification_codes_and_cited_references_are_decoded ... ok
+test uspto_claim_dependencies_reach_the_wire ... ok
+test uspto_is_sniffed_from_its_doctype_and_maps_the_grant ... ok
+test uspto_separates_description_abstract_and_drawing_prose ... ok
+test warnings_past_the_kinds_cap_are_counted_not_discarded ... ok
+test xbrl_footnotes_are_content_and_reach_the_wire_attached_to_their_fact ... ok
+test xbrl_carries_dimensions_divide_units_and_nil_facts ... ok
+test xbrl_records_the_schema_reference_without_fetching_it ... ok
+test xbrl_streams_facts_with_their_contexts_and_units_resolved ... ok
+test attributes_are_off_by_default_and_exclude_namespace_declarations ... ok
+test inline_spans_are_off_by_default_and_never_change_the_flat_text ... ok
+test an_xbrl_footnote_link_past_its_cap_says_how_much_it_did_not_read ... ok
+test source_metadata_is_off_by_default_and_counted_when_on ... ok
+test span_attributes_follow_the_attribute_option ... ok
+test xbrl_without_a_taxonomy_still_returns_facts_and_says_so_when_given_one ... ok
+test xhtml_is_flattened_by_default_and_handed_off_on_request ... ok
+
+test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/doclang_render_shapes.rs (target/debug/build/grpc-xml/59324025360cb8ac/out/doclang_render_shapes-59324025360cb8ac)
+
+running 5 tests
+test every_caption_of_a_picture_is_kept_ahead_of_it ... ok
+test hosts_keep_their_runs_and_nested_lists_keep_their_depth ... ok
+test a_footnote_after_its_table_keeps_its_nested_blocks_as_one_item ... ok
+test a_table_with_two_captions_keeps_both ... ok
+test a_list_keeps_blocks_that_are_not_list_items ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/doclang_vocabulary.rs (target/debug/build/grpc-xml/e37a1432d99fb209/out/doclang_vocabulary-e37a1432d99fb209)
+
+running 14 tests
+test an_ldiv_list_never_duplicates_and_never_drops_silently ... ok
+test a_float_footnote_with_nested_content_keeps_that_content ... ok
+test spelled_out_formatting_names_become_runs ... ok
+test nested_formatting_keeps_every_style_on_the_words_it_covers ... ok
+test an_extra_caption_with_nested_content_keeps_that_content ... ok
+test the_label_attribute_spells_page_chrome_too ... ok
+test page_headers_and_footers_keep_their_label_and_fold_into_furniture ... ok
+test an_empty_list_item_never_replays_its_siblings ... ok
+test a_mixed_content_footnote_keeps_its_label ... ok
+test repair_leaves_well_formed_markup_and_references_alone ... ok
+test unescaped_text_is_refused_unless_the_caller_opts_in ... ok
+test repair_escapes_what_can_only_be_text ... ok
+test an_empty_element_is_no_item_and_never_an_empty_group ... ok
+test leading_text_before_a_lone_formatting_child_is_kept ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running tests/document_fold.rs (target/debug/build/grpc-xml/8e36a5a8e4495ec0/out/document_fold-8e36a5a8e4495ec0)
+
+running 57 tests
+test a_foreign_namespace_reaches_the_typed_slot_and_a_cdata_section_the_meta ... ok
+test a_cross_reference_inside_a_cell_resolves_like_one_in_a_paragraph ... ok
+test a_drawing_folds_into_a_placeholder_picture_carrying_the_reference_it_named ... ok
+test a_cross_reference_the_document_never_defines_keeps_the_source_name ... ok
+test a_fact_value_is_a_number_only_in_the_numeric_lexical_form ... ok
+test a_document_with_no_figures_has_an_empty_picture_arena ... ok
+test a_document_that_declares_nothing_about_itself_carries_no_metadata ... ok
+test a_code_block_folds_into_a_code_item_that_inlines_its_base_fields ... ok
+test a_citation_run_names_what_it_points_at ... ok
+test a_dimensioned_fact_points_at_its_axes ... ok
+test a_citation_resolves_forward_onto_the_reference_it_names ... ok
+test a_picture_with_no_reference_carries_no_href ... ok
+test a_heading_ladder_pops_on_a_shallower_heading_and_on_a_sibling ... ok
+test a_hostile_span_is_clamped_on_the_wire_and_bounded_in_the_fold ... ok
+test a_list_group_knows_it_is_ordered_from_the_list_rather_than_from_an_ordinal ... ok
+test a_jats_article_folds_into_a_named_document_with_its_own_root_meta ... ok
+test a_publication_date_becomes_the_documents_created_date ... ok
+test a_link_run_folds_onto_the_text_it_covers ... ok
+test an_html_island_leaves_a_placeholder_naming_what_was_skipped ... ok
+test every_dated_event_in_the_history_reaches_the_document ... ok
+test an_xbrl_footnote_names_the_facts_it_annotates ... ok
+test every_award_and_every_funder_reach_the_document ... ok
+test doclang_folds_lists_captions_footnotes_and_a_table ... ok
+test a_jats_item_carries_its_locators_in_meta_and_the_bytes_it_came_from ... ok
+test list_items_fold_into_the_groups_of_the_lists_they_belong_to ... ok
+test every_source_identifier_becomes_an_anchor_at_a_real_item ... ok
+test jats_labels_become_their_document_variants_in_document_order ... ok
+test jats_sections_nest_under_the_heading_that_opened_them ... ok
+test an_xbrl_footnote_folds_as_a_footnote_addressable_by_its_label ... ok
+test a_claim_dependency_names_itself_a_claim_reference ... ok
+test monospace_small_caps_and_math_runs_have_their_own_bits ... ok
+test a_cited_reference_block_folds_as_reference_items ... ok
+test a_classification_code_lands_in_its_own_typed_field ... ok
+test spanning_cells_take_their_grid_position_from_the_spans_before_them ... ok
+test a_table_cell_carries_its_runs_and_its_declared_alignment ... ok
+test the_checker_catches_an_attachment_pointing_at_nothing ... ok
+test the_island_placeholder_holds_the_markup_and_the_words_it_carries ... ok
+test the_declared_column_geometry_reaches_the_table_data ... ok
+test the_abstract_becomes_the_body_summary ... ok
+test the_default_fold_carries_no_spans_and_no_targets ... ok
+test uspto_claims_fold_as_numbered_text_items_keeping_their_role ... ok
+test the_namespace_bindings_and_schema_locations_reach_the_document ... ok
+test a_jats_table_folds_into_a_grid_with_its_caption_referenced ... ok
+test xbrl_facts_fold_into_one_table_with_a_deterministic_row_per_fact ... ok
+test a_document_with_no_islands_registers_no_attachment ... ok
+test every_item_states_its_element_in_the_typed_slot_and_nowhere_else ... ok
+test a_requested_dialect_says_so_rather_than_naming_a_signal_that_never_fired ... ok
+test the_licence_funding_and_identifiers_land_in_their_own_typed_fields ... ok
+test the_document_metadata_lands_in_typed_slots ... ok
+test every_kind_the_source_states_lands_on_the_document_plane ... ok
+test a_reference_keeps_the_key_the_source_wrote ... ok
+test the_fact_table_declares_its_column_types_and_types_its_cells ... ok
+test no_fixture_folds_into_a_custom_field_bag ... ok
+test the_document_event_is_sent_once_and_immediately_before_the_trailer ... ok
+test no_document_is_sent_when_the_request_did_not_ask_for_one ... ok
+test every_dialect_folds_over_the_wire_into_a_sound_fragment ... ok
+test span_slots_are_budgeted_across_the_whole_document ... ok
+
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.89s
+
+     Running tests/encodings.rs (target/debug/build/grpc-xml/19a4f569e79f7258/out/encodings-19a4f569e79f7258)
+
+running 5 tests
+test a_utf8_bom_is_stripped_and_the_document_parses ... ok
+test undeclared_invalid_utf8_is_invalid_argument ... ok
+test a_declaration_padded_past_the_scan_window_fails_as_the_callers_error ... ok
+test utf16le_with_a_bom_is_detected_and_parses ... ok
+test latin1_with_an_early_non_ascii_byte_parses_and_reports_its_label ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/generic.rs (target/debug/build/grpc-xml/4fbf6bd0431156bc/out/generic-4fbf6bd0431156bc)
+
+running 11 tests
+test generic_keeps_the_entity_policy ... ok
+test an_explicit_dialect_on_a_file_it_does_not_match_behaves_as_before ... ok
+test the_root_own_text_and_an_entity_reference_are_kept ... ok
+test generic_folds_into_a_document_named_by_its_title ... ok
+test generic_can_be_requested_for_a_document_a_dialect_would_claim ... ok
+test an_office_properties_part_maps_every_field_with_its_name ... ok
+test an_element_with_only_attributes_yields_them_as_its_item ... ok
+test an_unqualified_data_file_keeps_every_value_in_document_order ... ok
+test generic_items_stream_before_the_upload_finishes ... ok
+test generic_attributes_follow_the_attribute_option ... ok
+test content_after_the_root_element_is_refused ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/live_stream.rs (target/debug/build/grpc-xml/cda964adc149c197/out/live_stream-cda964adc149c197)
+
+running 12 tests
+test the_first_item_is_not_held_for_a_batching_window ... ok
+test repaired_text_still_streams_before_the_upload_finishes ... ok
+test stream_indexes_are_dense_and_ascending_across_event_kinds ... ok
+test content_events_arrive_before_the_upload_finishes ... ok
+test each_chunk_produces_its_items_before_the_next_chunk_is_sent ... ok
+test dropping_the_response_stream_stops_the_parse ... ok
+test a_large_document_streams_end_to_end ... ok
+test the_callers_deadline_ends_a_parse_waiting_for_input ... ok
+test a_client_that_goes_quiet_is_timed_out_and_its_slot_freed ... ok
+test a_client_that_uploads_everything_before_reading_still_completes ... ok
+test a_stream_that_sends_no_options_holds_no_slot ... ok
+test a_client_that_stops_reading_gets_an_error_status_not_a_bare_ok ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+
+     Running tests/security.rs (target/debug/build/grpc-xml/f4b63e8095a76201/out/security-f4b63e8095a76201)
+
+running 28 tests
+test a_cancelled_parse_stops_without_reading_on ... ok
+test a_parse_past_its_deadline_stops_with_deadline_exceeded ... ok
+test a_request_that_does_not_start_with_options_is_rejected ... ok
+test parses_past_the_concurrency_limit_are_refused_not_queued ... ok
+test deep_nesting_is_refused_quickly_instead_of_growing_the_stack ... ok
+test a_document_under_the_cap_parses_and_reports_the_bytes_it_read ... ok
+test an_empty_document_is_invalid_argument ... ok
+test a_relative_dtd_reference_is_allowed_recorded_and_not_fetched ... ok
+test a_truncated_document_is_invalid_argument_not_a_short_success ... ok
+test a_truncation_error_names_only_the_innermost_open_elements ... ok
+test a_file_system_identifier_is_refused_and_nothing_is_read ... ok
+test an_undeclared_entity_reference_is_preserved_and_never_expanded ... ok
+test an_explicit_dialect_overrides_a_root_that_would_sniff_otherwise ... ok
+test an_unrecognized_root_falls_back_to_the_generic_rules_rather_than_failing ... ok
+test quadratic_entity_blowup_is_refused_at_the_declaration ... ok
+test text_repair_keeps_an_undeclared_reference_verbatim_rather_than_escaping_it ... ok
+test truncation_inside_a_tag_is_also_invalid_argument ... ok
+test text_repair_never_repairs_structure ... ok
+test nesting_inside_a_skipped_subtree_is_bounded_too ... ok
+test billion_laughs_is_refused_quickly_and_expands_nothing ... ok
+test mismatched_end_tags_are_rejected_rather_than_repaired ... ok
+test disagreeing_dialect_signals_are_invalid_argument_with_both_names ... ok
+test a_declared_external_entity_is_refused_before_it_is_referenced ... ok
+test the_cap_trips_during_the_upload_rather_than_after_it ... ok
+test a_document_over_the_request_cap_is_resource_exhausted ... ok
+test text_repair_opens_no_door_the_policy_closes ... ok
+test the_byte_cap_counts_the_upload_not_the_repaired_stream ... ok
+test a_dense_footnote_linkbase_resolves_in_linear_time ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+   Doc-tests grpc_xml
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+== 2. gRParse CPU build + CTest (identical source tree of 0d356507f0fde160b55e23383767802155a147d6) ==
+[build-image] cpu from /work/worktrees/docling-grpc-updates/gRParse-516 at c496fccf1817b3be8bcd2bbcccb60658416cc0bd-dirty
+#13 80.29   1/139 Test #148: ctest-tiers ...........................   Passed    1.67 sec
+#13 81.76   7/139 Test #138: repository-target-test ................   Passed    0.96 sec
+#13 82.18  10/139 Test #120: pdf-form-widgets-test .................   Passed    0.22 sec
+#13 82.65  17/139 Test #107: collector-channel-limits-test .........   Passed    1.14 sec
+#13 82.86  26/139 Test #124: server-config-test ....................   Passed    0.21 sec
+#13 82.93  30/139 Test #123: renderer-base-test ....................   Passed    0.19 sec
+#13 83.00  44/139 Test #101: workbook-cells-test ...................   Passed    0.01 sec
+#13 83.00  47/139 Test #137: golden-corpus-test ....................   Passed    0.01 sec
+#13 83.02  56/139 Test #121: render-determinism-test ...............   Passed    0.03 sec
+#13 83.03  58/139 Test #110: doclang-renderer-test .................   Passed    0.01 sec
+#13 83.04  61/139 Test #126: target-step-test ......................   Passed    0.03 sec
+#13 83.05  66/139 Test #132: embedding-test ........................   Passed    0.01 sec
+#13 83.05  67/139 Test #122: render-map-order-test .................   Passed    0.01 sec
+#13 83.06  71/139 Test #103: docling-map-office-layout-test ........   Passed    0.01 sec
+#13 83.08  78/139 Test #104: collector-route-by-bytes-test .........   Passed    0.02 sec
+#13 83.09  80/139 Test #119: load-normalization-test ...............   Passed    0.02 sec
+#13 83.09  83/139 Test #100: sheet-header-band-test ................   Passed    0.01 sec
+#13 83.09  84/139 Test #115: json-key-order-test ...................   Passed    0.01 sec
+#13 83.10  85/139 Test #111: doctags-renderer-test .................   Passed    0.01 sec
+#13 83.10  89/139 Test #125: structured-data-test ..................   Passed    0.01 sec
+#13 83.12  94/139 Test #130: bench-baseline-test ...................   Passed    0.01 sec
+#13 83.12  95/139 Test #128: warning-test ..........................   Passed    0.01 sec
+#13 83.12  96/139 Test #118: markdown-renderer-test ................   Passed    0.01 sec
+#13 83.12  97/139 Test #134: onnx-initializers-test ................   Passed    0.01 sec
+#13 83.13 100/139 Test #102: docling-map-trailing-pictures-test ....   Passed    0.01 sec
+#13 83.13 101/139 Test #106: document-collectors-status-test .......   Passed    0.01 sec
+#13 83.14 103/139 Test #127: vtt-renderer-test .....................   Passed    0.02 sec
+#13 83.14 104/139 Test #117: latex-renderer-test ...................   Passed    0.01 sec
+#13 83.15 106/139 Test #113: html-renderer-test ....................   Passed    0.01 sec
+#13 83.16 115/139 Test #109: display-width-test ....................   Passed    0.01 sec
+#13 83.17 116/139 Test #114: image-ref-test ........................   Passed    0.01 sec
+#13 83.17 119/139 Test #112: document-geometry-test ................   Passed    0.01 sec
+#13 83.17 120/139 Test #116: json-reader-test ......................   Passed    0.01 sec
+#13 83.18 122/139 Test #105: content-sniff-precedence-test .........   Passed    0.01 sec
+#13 83.18 123/139 Test #135: graph-ir-test .........................   Passed    0.01 sec
+#13 83.18 125/139 Test #108: content-sniff-ladder-test .............   Passed    0.00 sec
+#13 83.19 126/139 Test   #7: chunk-hf-model-test ...................***Skipped   0.01 sec
+#13 83.20 127/139 Test  #88: chart-outputs-e2e-test ................***Skipped   0.02 sec
+#13 83.21 128/139 Test  #91: storage-connectors-e2e-test ...........***Skipped   0.02 sec
+#13 83.22 129/139 Test #131: embedding-reference-test ..............***Skipped   0.01 sec
+#13 83.22 130/139 Test  #93: remote-sources-e2e-test ...............***Skipped   0.01 sec
+#13 83.22 131/139 Test #136: graph-lowering-model-test .............***Skipped   0.00 sec
+#13 83.22 133/139 Test  #29: figure-classifier-test ................***Skipped   0.04 sec
+#13 83.22 134/139 Test #133: embedding-model-test ..................***Skipped   0.01 sec
+#13 83.23 135/139 Test #139: repository-target-e2e-test ............***Skipped   0.01 sec
+#13 83.24 136/139 Test  #32: layout-engine-test ....................***Skipped   0.06 sec
+#13 83.28 137/139 Test  #60: table-structure-engine-test ...........***Skipped   0.09 sec
+#13 104.5 100% tests passed, 0 tests failed out of 139
+#13 104.5 Total Test time (real) =  25.93 sec
+#13 104.5 	  7 - chunk-hf-model-test (Skipped)
+#13 104.5 	 29 - figure-classifier-test (Skipped)
+#13 104.5 	 32 - layout-engine-test (Skipped)
+#13 104.5 	 60 - table-structure-engine-test (Skipped)
+#13 104.5 	 88 - chart-outputs-e2e-test (Skipped)
+#13 104.5 	 91 - storage-connectors-e2e-test (Skipped)
+#13 104.5 	 93 - remote-sources-e2e-test (Skipped)
+#13 104.5 	131 - embedding-reference-test (Skipped)
+#13 104.5 	133 - embedding-model-test (Skipped)
+#13 104.5 	136 - graph-lowering-model-test (Skipped)
+#13 104.5 	139 - repository-target-e2e-test (Skipped)
+#13 104.5 check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]
+#14 1.326 stage-runtime-closure: staged 36 libraries into /out/runtime-libs
+
+== 3. Live gRParse <-> grpc-xml .dclx protobuf round-trip (0d356507f0fde160b55e23383767802155a147d6 <-> 6a3d06f8) ==
+dclx-archive-parity-test: running live e2e against grpc-xml at 127.0.0.1:59066
+dclx-archive-parity-test: all dclx archive parity checks passed

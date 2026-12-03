@@ -35,6 +35,17 @@ std::string humanized(std::string text);
 // The non-empty parts, in order, separated by `sep`.
 std::string join(const std::vector<std::string>& parts, std::string_view sep);
 
+// Indents every line containing non-whitespace characters with `prefix`,
+// leaving blank and whitespace-only lines untouched (textwrap.indent semantics).
+std::string indent_lines(std::string_view text, std::string_view prefix);
+
+// Longest run of consecutive backticks inside `text`.
+int longest_backtick_run(std::string_view text);
+
+// CommonMark inline code span with delimiters longer than any internal backtick
+// run and edge-space/backtick padding when required.
+std::string inline_code_span(std::string_view text);
+
 }  // namespace grparse::render
 
 #endif

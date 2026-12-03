@@ -9,22 +9,43 @@
 #include "grparse/office_fold/grid_cells.h"
 #include "grparse/office_fold/sheet_header_band.h"
 #include "grparse/office_fold/value_convert.h"
+#include "selector_types.h"
 
 namespace grparse::office_fold {
 
 namespace {
 
 // The cell's typed value: text stays the display string, and the value says
-// what the sheet actually holds. An error beats a formula, because a
-// formula that failed has no value to report. False when the cell holds
-// nothing the schema types.
+// what the sheet actually holds. A formula cell keeps both halves: its
+// source in formula_source and its cached result in kind, typed exactly as
+// a value cell's would be. A failed formula's result is its error literal;
+// a formula that yields text has no kind arm to fill, and the text stays
+// the cell's text. False when the cell holds nothing the schema types.
 bool typed_cell_value(const officev1::SheetCell& cell, docv1::CellValue* out) {
   bool typed = true;
-  if (cell.error_code() != 0) {
+  const bool is_formula = cell.type() == officev1::SHEET_CELL_TYPE_FORMULA;
+  // Only formula_result says what a formula evaluated to. Without it number
+  // reads 0 for a text result as for a zero, and older workers set
+  // is_datetime and is_boolean from the cell's number format alone, text
+  // results included, so neither mark is a statement about the result.
+  const bool numeric_result =
+      is_formula && cell.formula_result() == officev1::SHEET_CELL_TYPE_VALUE;
+  const bool text_result =
+      is_formula && cell.formula_result() == officev1::SHEET_CELL_TYPE_TEXT;
+  const bool failed = cell.error_code() != 0;
+  if (is_formula && !cell.formula().empty()
+      && (failed || numeric_result || text_result)) {
+    out->set_formula_source(cell.formula());
+  }
+  if (failed) {
     out->set_error(cell.display().empty()
                        ? "Err:" + std::to_string(cell.error_code())
                        : cell.display());
-  } else if (cell.type() == officev1::SHEET_CELL_TYPE_FORMULA) {
+  } else if (text_result) {
+    typed = out->has_formula_source();
+  } else if (is_formula && !numeric_result) {
+    // The worker did not say what the formula evaluated to, so no result
+    // is claimed: the legacy formula arm, with no cached value.
     out->set_formula(cell.formula());
   } else if (cell.is_boolean()) {
     out->set_boolean(cell.number() != 0);
@@ -37,7 +58,7 @@ bool typed_cell_value(const officev1::SheetCell& cell, docv1::CellValue* out) {
     when->set_hour(cell.datetime().hour());
     when->set_minute(cell.datetime().minute());
     when->set_second(cell.datetime().second());
-  } else if (cell.type() == officev1::SHEET_CELL_TYPE_VALUE) {
+  } else if (cell.type() == officev1::SHEET_CELL_TYPE_VALUE || numeric_result) {
     out->set_number(cell.number());
   } else {
     typed = false;
@@ -49,7 +70,7 @@ bool typed_cell_value(const officev1::SheetCell& cell, docv1::CellValue* out) {
   return typed;
 }
 
-// One placed cell of a sheet row, in the sheet's absolute addresses.
+// One placed cell of a sheet row, at its sheet address.
 docv1::TableCell* place_sheet_cell(const officev1::SheetCell& cell, int row,
                                    docv1::TableData* data) {
   docv1::TableCell* out = data->add_table_cells();
@@ -108,8 +129,10 @@ void SheetFold::on_sheet(const officev1::Sheet& sheet) {
   sheet_group_[sheet.index()] = group->self_ref();
   sheet_name_[sheet.index()] = sheet.name();
 
-  // The sheet's cell grid folds into one TableItem in absolute row and
-  // column offsets, so cell addresses survive the mapping.
+  // The sheet's cell grid folds into one TableItem. While the rows stream
+  // its cells sit at their sheet addresses; once all are in, the table is
+  // cut to its used range and its origin says where that starts, so every
+  // cell address survives the mapping as grid position plus origin.
   sheet_table_[sheet.index()] = arena_.document().tables_size();
   docv1::TableItem* table = arena_.add_table(layer, group->self_ref(), nullptr);
   docv1::TableData* data = table->mutable_data();
@@ -142,7 +165,28 @@ void SheetFold::on_sheet(const officev1::Sheet& sheet) {
 
 void SheetFold::on_sheet_row(const officev1::SheetRow& row) {
   auto found = sheet_table_.find(row.sheet_index());
-  if (found == sheet_table_.end()) return;
+  const auto name = sheet_name_.find(row.sheet_index());
+  // A cell the office core failed on names its sheet's table, and its place
+  // in the grid in words (the wire's zero-based row and column, as GridCell
+  // counts them): CollectorWarning locates an item, not a cell.
+  const auto report_cell_gaps = [&](const std::string& table_ref) {
+    for (const officev1::SheetCell& cell : row.cells()) {
+      if (!cell.has_gap()) continue;
+      arena_.report_gap(cell.gap(),
+                        "cell at row " + std::to_string(row.row()) + ", column "
+                            + std::to_string(cell.column()) + " of sheet "
+                            + (name != sheet_name_.end()
+                                   ? "'" + name->second + "'"
+                                   : std::to_string(row.sheet_index())),
+                        row.sheet_index(), table_ref);
+    }
+  };
+  if (found == sheet_table_.end()) {
+    // The row folds into nothing; what its cells lost is still reported.
+    report_cell_gaps(std::string());
+    return;
+  }
+  report_cell_gaps(arena_.document().tables(found->second).self_ref());
   docv1::TableData* data =
       arena_.document().mutable_tables(found->second)->mutable_data();
   // One provenance entry per used row, locating it in the sheet grid; the
@@ -153,10 +197,7 @@ void SheetFold::on_sheet_row(const officev1::SheetRow& row) {
     docv1::GridCell* grid = row_prov->mutable_grid();
     grid->set_row(row.row());
     grid->set_col(row.cells(0).column());
-    if (auto name = sheet_name_.find(row.sheet_index());
-        name != sheet_name_.end()) {
-      grid->set_sheet(name->second);
-    }
+    if (name != sheet_name_.end()) grid->set_sheet(name->second);
   }
   for (const officev1::SheetCell& cell : row.cells()) {
     docv1::TableCell* out = place_sheet_cell(cell, row.row(), data);
@@ -173,7 +214,20 @@ void SheetFold::on_sheet_row(const officev1::SheetRow& row) {
 void SheetFold::on_named_range(const officev1::SheetNamedRange& range) {
   docv1::NamedRange* out = arena_.document().add_named_ranges();
   out->set_name(range.name());
-  out->set_kind("named");
+  set_named_range_kind("named", out);
+  // The office core's NamedRangeFlag bits (com.sun.star.sheet), one typed
+  // field each: what the workbook uses the name for.
+  constexpr int32_t kFilterCriteria = 1;
+  constexpr int32_t kPrintArea = 2;
+  constexpr int32_t kColumnHeader = 4;
+  constexpr int32_t kRowHeader = 8;
+  constexpr int32_t kHidden = 16;
+  const int32_t flags = range.type_flags();
+  out->set_filter_criteria((flags & kFilterCriteria) != 0);
+  out->set_print_area((flags & kPrintArea) != 0);
+  out->set_repeat_columns((flags & kColumnHeader) != 0);
+  out->set_repeat_rows((flags & kRowHeader) != 0);
+  out->set_hidden((flags & kHidden) != 0);
   // A name pointing at cells resolves to a span; a name holding an
   // expression has no rectangle and keeps only its name. Workbook-scoped
   // names arrive before any sheet header, so the sheet is named later.
@@ -191,7 +245,7 @@ void SheetFold::on_named_range(const officev1::SheetNamedRange& range) {
 void SheetFold::on_database_range(const officev1::SheetDatabaseRange& range) {
   docv1::NamedRange* out = arena_.document().add_named_ranges();
   out->set_name(range.name());
-  out->set_kind("database");
+  set_named_range_kind("database", out);
   set_grid_span(range.range(), std::string(), out->mutable_range());
   if (range.sheet_index() >= 0) {
     pending_range_sheets_.emplace_back(
@@ -199,6 +253,7 @@ void SheetFold::on_database_range(const officev1::SheetDatabaseRange& range) {
   }
   out->set_has_headers(range.contains_header());
   out->set_has_totals(range.totals_row());
+  out->set_auto_filter(range.auto_filter());
 }
 
 void SheetFold::on_cell_comment(const officev1::SheetCellComment& comment) {
@@ -239,20 +294,8 @@ void SheetFold::on_cell_comment(const officev1::SheetCellComment& comment) {
 }
 
 void SheetFold::on_chart(const officev1::SheetChart& chart, ChartFold& charts) {
-  const std::string sheet_ref = group_ref(chart.sheet_index());
-  const docv1::ContentLayer content_layer = layer(chart.sheet_index());
-  officev1::EmbeddedObject object;
-  if (charts.take_pending(chart.sheet_index(), nullptr, &object)) {
-    const double l = static_cast<double>(object.position().x());
-    const double t = static_cast<double>(object.position().y());
-    charts.emit(&object, &chart, sheet_ref, content_layer, true,
-                chart.sheet_index(), l, t,
-                l + static_cast<double>(object.width_twips()),
-                t + static_cast<double>(object.height_twips()));
-    return;
-  }
-  charts.emit(nullptr, &chart, sheet_ref, content_layer, true,
-              chart.sheet_index(), 0, 0, 0, 0, false);
+  charts.place_sheet_chart(chart, group_ref(chart.sheet_index()),
+                           layer(chart.sheet_index()));
 }
 
 void SheetFold::on_pivot_table(const officev1::SheetPivotTable& pivot) {
@@ -288,12 +331,22 @@ void SheetFold::size_empty_tables() {
   }
 }
 
-bool SheetFold::mark_declared_headers(int sheet_index, const RowCells& rows,
-                                      int* marked) {
+void SheetFold::cut_tables_to_used_ranges() {
+  for (const auto& [sheet_index, table_index] : sheet_table_) {
+    cut_to_used_range(
+        arena_.document().mutable_tables(table_index)->mutable_data());
+  }
+}
+
+bool SheetFold::mark_declared_headers(int sheet_index,
+                                      const docv1::TableData& data,
+                                      const RowCells& rows, int* marked) {
   // A database range that declares a header names the row outright. The
   // range's sheet is still pending here (names resolve with the anchors),
   // so the pending list is what pairs a range with its sheet.
+  // The range is in sheet addresses; the rows are the cut table's.
   bool declared = false;
+  const GridOrigin origin = origin_of(data);
   const docv1::Document& document = arena_.document();
   for (const auto& [range_index, range_sheet] : pending_range_sheets_) {
     if (range_sheet != sheet_index
@@ -306,10 +359,10 @@ bool SheetFold::mark_declared_headers(int sheet_index, const RowCells& rows,
       continue;
     }
     declared = true;
-    auto found = rows.find(range.range().start().row());
+    auto found = rows.find(range.range().start().row() - origin.row);
     if (found == rows.end()) continue;
     for (docv1::TableCell* cell : found->second) {
-      const int column = cell->start_col_offset_idx();
+      const int column = cell->start_col_offset_idx() + origin.column;
       if (column < range.range().start().col()
           || column > range.range().end().col()) {
         continue;
@@ -356,7 +409,7 @@ void SheetFold::mark_header_rows() {
     }
     if (rows.empty()) continue;
     int marked = 0;
-    if (!mark_declared_headers(sheet_index, rows, &marked)) {
+    if (!mark_declared_headers(sheet_index, *data, rows, &marked)) {
       const int before = marked;
       mark_inferred_header(data, rows, &marked);
       if (marked > before) {

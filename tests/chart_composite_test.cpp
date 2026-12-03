@@ -5,6 +5,7 @@
 // display text, header flags on the label row only, unlabelled series, a
 // chart that carries no data, and byte-identical output across repeat runs.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <print>
@@ -22,6 +23,7 @@ namespace officev1 = ai::pipestream::office::v1;
 namespace {
 
 using grparse_test::require;
+using grparse_test::require_equal;
 
 struct Series {
   std::string label;
@@ -161,11 +163,12 @@ officev1::StreamPagesResponse chart_object_event(int page_index, const std::stri
   return event;
 }
 
-officev1::StreamPagesResponse sheet_chart_event(int sheet_index, const ChartShape& shape) {
+officev1::StreamPagesResponse sheet_chart_event(int sheet_index, const ChartShape& shape,
+                                                const std::string& name = "Object 1") {
   officev1::StreamPagesResponse event;
   officev1::SheetChart* chart = event.mutable_sheet_chart();
   chart->set_sheet_index(sheet_index);
-  chart->set_name("Object 1");
+  chart->set_name(name);
   officev1::SheetRangeRef* range = chart->add_ranges();
   range->set_start_row(0);
   range->set_start_column(0);
@@ -235,6 +238,11 @@ void verify_multi_series_bar_gets_one_annotation_per_series() {
   require(bars[0]->title() == "Revenue by region" && bars[1]->title() == "Revenue by region" &&
               bars[0]->x_axis_label() == "Region" && bars[1]->y_axis_label() == "kUSD",
           "title and axis titles are the chart's own on every annotation");
+  // Each annotation holds one series and says which: without the name two
+  // annotations of one chart can only be told apart by their position.
+  require(bars[0]->series_name() == "Q1" && bars[1]->series_name() == "Q2",
+          "each bar annotation names its series, got '" + bars[0]->series_name() + "' and '" +
+              bars[1]->series_name() + "'");
   const docv1::TableData& data = document.tables(1).data();
   require(data.num_rows() == 5 && data.num_cols() == 3,
           "the bound table has the label row plus one row per category");
@@ -265,12 +273,17 @@ void verify_pie_without_title_names_corner_from_sheet_and_mints_no_caption() {
   require(picture.captions_size() == 0, "no title, no caption invented");
   require(document.texts_size() == 0, "no caption text item either");
   bool pie = false;
+  std::string pie_series;
   bool tabular_title_empty = false;
   for (const docv1::PictureAnnotation& annotation : picture.annotations()) {
-    if (annotation.has_pie_chart()) pie = annotation.pie_chart().slices_size() == 4;
+    if (annotation.has_pie_chart()) {
+      pie = annotation.pie_chart().slices_size() == 4;
+      pie_series = annotation.pie_chart().series_name();
+    }
     if (annotation.has_tabular_chart()) tabular_title_empty = annotation.tabular_chart().title().empty();
   }
   require(pie && tabular_title_empty, "the pie annotation rides along with an untitled projection");
+  require(pie_series == "Share", "the pie annotation names its series, got '" + pie_series + "'");
   const docv1::TableData& data = document.tables(1).data();
   const docv1::TableCell* corner = cell_at(data, 0, 0);
   require(corner != nullptr && corner->text() == "Segment" && corner->column_header(),
@@ -326,7 +339,7 @@ void verify_numeric_categories_and_typed_cells() {
           "a decimal value displays as written");
   const docv1::TableCell* million = cell_at(data, 3, 1);
   require(million != nullptr && million->text() == "1e+06" && million->value().number() == 1000000,
-          "large values use the same %g display as sheet cells; the typed value is exact");
+          "a round million takes its shortest spelling; the typed value is exact");
   for (const docv1::TableCell& cell : data.table_cells()) {
     require(cell.column_header() == (cell.start_row_offset_idx() == 0),
             "column_header marks the label row and nothing else");
@@ -344,6 +357,46 @@ void verify_numeric_categories_and_typed_cells() {
     }
   }
   require(line, "the line annotation carries one line with every point");
+}
+
+// The cell text is what the Markdown and text exports, the chunker and the
+// embedder read, so it has to spell the number the typed value holds: every
+// digit, not the six significant ones "%g" keeps.
+void verify_series_values_keep_every_digit_in_the_cell_text() {
+  ChartShape shape{
+      .kind = officev1::EMBEDDED_CHART_KIND_LINE,
+      .title = "Revenue",
+      .x_title = "Year",
+      .y_title = "USD",
+      .categories = {"2019", "2020", "2021"},
+      .series = {{"Revenue", {1234567.89, 0.000123456789, -98765432.1}}},
+  };
+  grparse::DoclingMapper mapper = spreadsheet_with(shape, "Year");
+  const docv1::TableData& data = mapper.document().tables(1).data();
+  const char* expected[] = {"1234567.89", "0.000123456789", "-98765432.1"};
+  for (int row = 0; row < 3; row++) {
+    const docv1::TableCell* cell = cell_at(data, row + 1, 1);
+    require(cell != nullptr, "every series value has a cell");
+    require_equal(cell->text(), expected[row], "a series value's cell text keeps every digit");
+    require(std::stod(cell->text()) == cell->value().number(),
+            "the cell text reads back as the typed value: " + cell->text());
+  }
+
+  // A scatter chart's x values head the rows through the same spelling.
+  ChartShape scatter{.kind = officev1::EMBEDDED_CHART_KIND_SCATTER,
+                     .title = "Drift",
+                     .x_title = "Seconds",
+                     .y_title = "",
+                     .categories = {},
+                     .series = {{"Probe", {1, 2}, {}, {1700000000.25, 1700000001.5}}}};
+  grparse::DoclingMapper deck;
+  deck.consume(info_event("presentation", "deck.pptx"));
+  deck.consume(chart_object_event(0, "Chart 1", scatter));
+  deck.consume(slide_event(0, "Drift"));
+  deck.consume(status_event());
+  const docv1::TableCell* head = cell_at(deck.document().tables(0).data(), 1, 0);
+  require(head != nullptr, "the scatter chart's first x value heads a row");
+  require_equal(head->text(), "1700000000.25", "an x value's cell text keeps every digit");
 }
 
 void verify_unlabelled_series_get_positional_labels() {
@@ -402,6 +455,8 @@ void verify_bubble_sizes_survive_the_fold() {
           "a point with no size on the wire carries none, not a default");
   require(found->points(2).value().first() == 3 && found->points(2).value().second() == 30,
           "the point's coordinates still fold");
+  require(found->series_name() == "Team",
+          "the scatter annotation names its series, got '" + found->series_name() + "'");
   require(mapper.warnings().size() == 1 && mapper.warnings()[0].contains("sizes"),
           "the short size vector is named once per series: "
           + (mapper.warnings().empty() ? std::string("no warning")
@@ -553,6 +608,115 @@ void verify_repeat_runs_are_byte_identical() {
           "a flushed chart has no SheetChart to name its corner from, so it stays blank");
 }
 
+// A chart object as a worker that reports storage names sends it: the shape
+// name the user sees, and the storage name the sheet's chart list uses.
+officev1::StreamPagesResponse stored_chart_object(int page_index, const std::string& shape_name,
+                                                  const std::string& persist_name,
+                                                  const ChartShape& shape, long long x,
+                                                  long long y) {
+  officev1::StreamPagesResponse event = chart_object_event(page_index, shape_name, shape, x, y);
+  event.mutable_embedded_object()->set_persist_name(persist_name);
+  return event;
+}
+
+const docv1::PictureItem* picture_named(const docv1::Document& document,
+                                        const std::string& shape_name) {
+  for (const docv1::PictureItem& picture : document.pictures()) {
+    if (picture.shape().name() == shape_name) return &picture;
+  }
+  return nullptr;
+}
+
+// Two charts on one sheet. The draw page lists them in one order and the
+// sheet's chart list in the other, so only the storage name says which
+// SheetChart belongs to which object: each picture must carry its own
+// chart's typed data and its own chart's source ranges.
+void verify_sheet_charts_join_their_objects_by_storage_name() {
+  ChartShape revenue = revenue_chart();
+  ChartShape pie = share_pie();
+  pie.title = "Share by segment";
+  grparse::DoclingMapper mapper;
+  mapper.consume(info_event("spreadsheet", "book.xlsx"));
+  mapper.consume(stored_chart_object(0, "Revenue chart", "Object 1", revenue, 4000, 300));
+  mapper.consume(stored_chart_object(0, "Share chart", "Object 2", pie, 4000, 6000));
+  feed_sheet(&mapper, 0, "Data", "Region", revenue);
+  // The chart list names the pie first. Its range is the first two columns.
+  mapper.consume(sheet_chart_event(0, pie, "Object 2"));
+  mapper.consume(sheet_chart_event(0, revenue, "Object 1"));
+  mapper.consume(status_event());
+
+  const docv1::Document& document = mapper.document();
+  require_equal(document.pictures_size(), 2, "two charts are two pictures");
+  const docv1::PictureItem* revenue_picture = picture_named(document, "Revenue chart");
+  const docv1::PictureItem* pie_picture = picture_named(document, "Share chart");
+  require(revenue_picture != nullptr && pie_picture != nullptr,
+          "each picture keeps its object's shape name");
+  require_equal(revenue_picture->chart().sources_size(), 1, "the revenue chart has its sources");
+  require_equal(revenue_picture->chart().sources(0).end().col(), 2,
+                "the revenue picture carries the revenue chart's three-column range");
+  require_equal(pie_picture->chart().sources(0).end().col(), 1,
+                "the pie picture carries the pie's two-column range");
+  require(std::ranges::any_of(pie_picture->annotations(),
+                              [](const docv1::PictureAnnotation& annotation) {
+                                return annotation.has_pie_chart();
+                              }),
+          "the pie picture carries the pie's typed data");
+  require(std::ranges::none_of(revenue_picture->annotations(),
+                               [](const docv1::PictureAnnotation& annotation) {
+                                 return annotation.has_pie_chart();
+                               }),
+          "the revenue picture does not carry the pie's typed data");
+}
+
+// The sheet's chart list can arrive before the draw-page object. The two
+// are still one chart: one picture under its sheet, with the source ranges,
+// the typed data, the object's shape name and the object's box.
+void verify_a_sheet_chart_that_arrives_first_still_joins_its_object() {
+  const ChartShape revenue = revenue_chart();
+  grparse::DoclingMapper mapper;
+  mapper.consume(info_event("spreadsheet", "book.xlsx"));
+  feed_sheet(&mapper, 0, "Data", "Region", revenue);
+  mapper.consume(sheet_chart_event(0, revenue, "Object 1"));
+  mapper.consume(stored_chart_object(0, "Revenue chart", "Object 1", revenue, 4000, 300));
+  mapper.consume(status_event());
+
+  const docv1::Document& document = mapper.document();
+  require_equal(document.pictures_size(), 1, "one chart is one picture in either order");
+  const docv1::PictureItem& picture = document.pictures(0);
+  require_equal(picture.shape().name(), std::string("Revenue chart"),
+                "the picture goes by the object's shape name");
+  require_equal(picture.parent().ref(), document.groups(0).self_ref(),
+                "the picture sits under its sheet");
+  require_equal(picture.chart().sources_size(), 1, "it carries the source ranges");
+  require(!picture.annotations().empty(), "it carries the typed chart data");
+  require(picture.prov_size() == 1 && picture.prov(0).has_bbox(),
+          "its provenance is the object's box");
+  require_equal(document.tables_size(), 2, "the sheet's table and the chart's one bound table");
+}
+
+// A storage name that matches no SheetChart on the sheet is not paired by
+// order with a chart of another name: the two stay two charts, each said
+// with what it has.
+void verify_a_storage_name_that_matches_nothing_is_not_paired_by_order() {
+  const ChartShape revenue = revenue_chart();
+  grparse::DoclingMapper mapper;
+  mapper.consume(info_event("spreadsheet", "book.xlsx"));
+  mapper.consume(stored_chart_object(0, "Revenue chart", "Object 7", revenue, 4000, 300));
+  feed_sheet(&mapper, 0, "Data", "Region", revenue);
+  mapper.consume(sheet_chart_event(0, revenue, "Object 1"));
+  mapper.consume(status_event());
+
+  const docv1::Document& document = mapper.document();
+  require_equal(document.pictures_size(), 2, "two names are two charts");
+  const docv1::PictureItem* object_picture = picture_named(document, "Revenue chart");
+  const docv1::PictureItem* sheet_picture = picture_named(document, "Object 1");
+  require(object_picture != nullptr && sheet_picture != nullptr, "each keeps its own name");
+  require(!object_picture->has_chart() || object_picture->chart().sources_size() == 0,
+          "the object's picture did not take another chart's source ranges");
+  require_equal(sheet_picture->chart().sources_size(), 1,
+                "the sheet chart's picture carries its own ranges");
+}
+
 }  // namespace
 
 int main() {
@@ -562,6 +726,7 @@ int main() {
       verify_pie_without_title_names_corner_from_sheet_and_mints_no_caption,
       verify_presentation_pie_without_sheet_leaves_the_corner_blank,
       verify_numeric_categories_and_typed_cells,
+      verify_series_values_keep_every_digit_in_the_cell_text,
       verify_unlabelled_series_get_positional_labels,
       verify_bubble_sizes_survive_the_fold,
       verify_scatter_sizes_ride_regardless_of_kind,
@@ -569,5 +734,8 @@ int main() {
       verify_missing_category_labels_are_named,
       verify_chart_without_data_binds_an_empty_table_and_warns,
       verify_repeat_runs_are_byte_identical,
+      verify_sheet_charts_join_their_objects_by_storage_name,
+      verify_a_sheet_chart_that_arrives_first_still_joins_its_object,
+      verify_a_storage_name_that_matches_nothing_is_not_paired_by_order,
   });
 }

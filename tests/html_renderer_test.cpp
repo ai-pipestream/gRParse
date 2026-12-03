@@ -186,6 +186,16 @@ void verify_a_captioned_picture_with_no_image_keeps_the_placeholder() {
                "a picture with no image keeps the placeholder and still shows its caption");
 }
 
+void verify_an_image_held_as_bytes_is_shown() {
+  docv1::Document document = base_document("figure.pdf");
+  auto* picture = add_picture(&document, "#/body", "");
+  picture->mutable_image()->set_mimetype("image/png");
+  picture->mutable_image()->set_data("abc");
+  require_body(document,
+               "<figure><img src=\"data:image/png;base64,YWJj\" alt=\"Image\"/></figure>\n",
+               "bytes in ImageRef.data are the image's source as a data: URI");
+}
+
 void verify_two_captions_each_get_their_own_figcaption() {
   docv1::Document document = base_document("figure.pdf");
   auto* picture = add_picture(&document, "#/body", "a.png");
@@ -213,8 +223,8 @@ void verify_an_undecoded_formula_says_so() {
 void verify_code_rides_a_preformatted_block() {
   docv1::Document document = base_document("code.md");
   add_code(&document, "#/body", "if (a < b) {}", docv1::CODE_LANGUAGE_LABEL_C_PLUS_PLUS);
-  require_body(document, "<pre><code>if (a &lt; b) {}</code></pre>\n",
-               "code is escaped and carries no language attribute");
+  require_body(document, "<pre><code class=\"language-c++\">if (a &lt; b) {}</code></pre>\n",
+               "code is escaped and carries its language class");
 }
 
 // docling-core #675: a table's footnotes follow its closing tag, a
@@ -276,7 +286,8 @@ void verify_code_with_captions_or_footnotes_is_a_figure() {
   code->add_footnotes()->set_ref(
       add_owned_text(&document, ref, docv1::DOC_ITEM_LABEL_FOOTNOTE, "n1"));
   require_body(document,
-               "<figure><pre><code>x &lt; y</code></pre><figcaption>Listing 1</figcaption>"
+               "<figure><pre><code class=\"language-c++\">x &lt; y</code></pre>"
+               "<figcaption>Listing 1</figcaption>"
                "<div class=\"footnote\">n1</div></figure>\n",
                "code with a caption and a footnote is wrapped in a figure");
 }
@@ -286,7 +297,15 @@ void verify_an_inline_group_joins_its_children_into_one_paragraph() {
   const std::string inline_group = add_group(&document, "#/body", docv1::GROUP_LABEL_INLINE);
   add_paragraph(&document, inline_group, "one");
   add_paragraph(&document, inline_group, "two");
-  require_body(document, "<p>one two</p>\n", "an inline group folds into a single paragraph");
+  require_body(document, "<p>onetwo</p>\n",
+               "an inline group concatenates runs and does not insert a space");
+
+  docv1::Document spaced = base_document("inline-spaced.docx");
+  const std::string spaced_group = add_group(&spaced, "#/body", docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&spaced, spaced_group, "hello ");
+  add_paragraph(&spaced, spaced_group, "world");
+  require_body(spaced, "<p>hello world</p>\n",
+               "a run that already ends with a space keeps that one space");
 }
 
 void verify_unserved_arenas_leave_a_comment() {
@@ -351,6 +370,7 @@ int main() {
       verify_row_headers_and_row_sections_are_header_cells,
       verify_a_table_with_neither_cells_nor_caption_renders_nothing,
       verify_a_captioned_picture_with_no_image_keeps_the_placeholder,
+      verify_an_image_held_as_bytes_is_shown,
       verify_two_captions_each_get_their_own_figcaption,
       verify_an_undecoded_formula_says_so,
       verify_code_rides_a_preformatted_block,
