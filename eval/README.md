@@ -5,6 +5,10 @@ corpus. Nothing here runs in the CI gate; each script exits 77 (the CTest
 skip code) when its inputs are not configured, so a green build never
 means one of these ran.
 
+Versioned test sets (frozen corpora with truth and a reference run, each
+identified by a corpus hash) and their scorers are in `eval/suites/`; see
+`eval/suites/README.md`.
+
 ## compare_vlm.py: an open vision-language model as oracle
 
 Asks a running gRParse for markdown and an OpenAI-compatible vision

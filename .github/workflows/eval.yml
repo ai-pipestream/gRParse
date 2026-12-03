@@ -1,0 +1,90 @@
+# Frozen-suite eval on our own hardware (eval/suites, scripts/eval-scheduled.sh).
+#
+# Three entry points, one script:
+# - schedule: Tuesday 07:00 UTC (02:00 New York standard time; move the cron
+#   to 06:00 UTC while daylight time is in force), every other ISO week
+#   (eval-scheduled.sh --biweekly skips odd weeks; cron cannot say biweekly)
+# - a v* tag: the release's own images (the tag without the v)
+# - workflow_dispatch: any tag, or a pinned image list, and any suites
+#
+# Where it runs: a self-hosted runner per host, named by the repository (or
+# organisation) variables EVAL_KRICK_RUNS_ON and EVAL_KRICK1_RUNS_ON; with a
+# variable unset that host's job is skipped, so the workflow stays inert
+# until those runners exist. The runners need docker with the compose
+# plugin on the host (no job container), the NAS share eval_corpora mounted
+# read-only at /mnt/nas-eval and read-write at /mnt/nas-eval-rw, and, for
+# realdata, EVAL_PASSWORDS_FILE in the runner's environment. On krick-1 the
+# runner user needs `sudo -n systemctl stop/start forgejo-runner.service`
+# so the git runner's jobs stop while the eval holds the VLM.
+#
+# Nothing is posted anywhere yet: each suite writes its run folder, report
+# and comparison into the history on the share, and the job log carries the
+# per-suite summary. The job fails when a suite fails its comparison.
+# GitHub's copy of this file never runs a job (no runner has these labels
+# there, and the jobs are limited to the Forgejo server).
+name: Eval suites
+
+on:
+  schedule:
+    - cron: "0 7 * * 2"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to pin (default latest)
+        required: false
+        type: string
+      images:
+        description: Pinned images, one SERVICE=REF@sha256:DIGEST per line (overrides tag)
+        required: false
+        type: string
+      suites:
+        description: Space-separated suites (default each host's list)
+        required: false
+        type: string
+      target_metric:
+        description: Metric a change must improve (judging a PR)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-suites
+  cancel-in-progress: false
+
+jobs:
+  krick:
+    name: Suites on krick (CUDA)
+    if: ${{ vars.EVAL_KRICK_RUNS_ON != '' && !startsWith(github.server_url, 'https://github.com') }}
+    runs-on: ${{ vars.EVAL_KRICK_RUNS_ON }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the host's suites
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_IMAGES: ${{ inputs.images }}
+          IN_SUITES: ${{ inputs.suites }}
+          IN_TARGET: ${{ inputs.target_metric }}
+        run: sh scripts/eval-workflow.sh krick
+  krick-1:
+    name: Suites on krick-1 (OpenVINO)
+    if: ${{ vars.EVAL_KRICK1_RUNS_ON != '' && !startsWith(github.server_url, 'https://github.com') }}
+    runs-on: ${{ vars.EVAL_KRICK1_RUNS_ON }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the host's suites
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_IMAGES: ${{ inputs.images }}
+          IN_SUITES: ${{ inputs.suites }}
+          IN_TARGET: ${{ inputs.target_metric }}
+        run: sh scripts/eval-workflow.sh krick-1

@@ -168,6 +168,12 @@ ai::pipestream::document::v1::VlmStopReason vlm_stop_reason(std::string_view fin
 // GenerationSource.
 void type_generation_stop_reasons(ai::pipestream::document::v1::Document* document);
 
+// The page's fragment, moved out of its event (#529): the event is dropped
+// once the page is merged, so its Document is taken, not copied, and the
+// event is left with an empty one.
+ai::pipestream::document::v1::Document take_page_fragment(
+    ai::pipestream::vlm::v1::PageDocument* page);
+
 // The formats whose collector mappers keep the model's raw heading depth
 // per page (docling's _RAW_HEADING_DEPTH_FORMATS): Chandra HTML,
 // DeepSeek-OCR and Unlimited-OCR markdown, dots.ocr JSON, Nemotron Parse

@@ -145,6 +145,10 @@ docv1::VlmStopReason vlm_stop_reason(std::string_view finish_reason) {
 
 void type_generation_stop_reasons(docv1::Document* document) { type_stop_reasons_in(document); }
 
+docv1::Document take_page_fragment(vlmv1::PageDocument* page) {
+  return std::move(*page->mutable_document());
+}
+
 namespace {
 
 struct ResponseFormatName {
@@ -296,8 +300,25 @@ void apply_vlm_convert_options(const parsev1::ConvertDocumentOptions& convert,
   // repository the collector has no preset for (Granite Docling v2): those
   // go as the repo id with the preset's response format and page prompt. A
   // prompt already set (a doclang task list) is kept. An id the enum does
-  // not have is forwarded verbatim as the model name.
-  const std::optional<parsev1::VlmPipelinePreset> preset = selected_vlm_pipeline_preset(convert);
+  // not have is forwarded verbatim as the model name. When no VLM model,
+  // preset, local/api override, or custom config is set (or when
+  // vlm_pipeline_preset is "default"), match docling#5693 / docling-serve#802
+  // by defaulting to Granite-Docling v2 500m.
+  std::optional<parsev1::VlmPipelinePreset> preset = selected_vlm_pipeline_preset(convert);
+  const bool explicit_preset_string =
+      convert.has_vlm_pipeline_preset() && !convert.vlm_pipeline_preset().empty();
+  const bool default_alias =
+      !preset.has_value() && explicit_preset_string && convert.vlm_pipeline_preset() == "default";
+  const bool no_vlm_selection =
+      !preset.has_value() && !explicit_preset_string &&
+      options->preset == vlmv1::VLM_PRESET_UNSPECIFIED && options->preset_raw.empty() &&
+      (!convert.has_vlm_pipeline_model() ||
+       convert.vlm_pipeline_model() == parsev1::VLM_MODEL_TYPE_UNSPECIFIED) &&
+      !convert.has_vlm_pipeline_model_local() && !convert.has_vlm_pipeline_model_api() &&
+      !convert.has_vlm_pipeline_custom_config();
+  if (default_alias || no_vlm_selection) {
+    preset = parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M;
+  }
   if (const auto model = preset ? vlm_preset_model(*preset) : std::nullopt; model.has_value()) {
     options->preset = model->collector_preset;
     options->preset_raw = std::string(model->repo_id);
@@ -311,7 +332,7 @@ void apply_vlm_convert_options(const parsev1::ConvertDocumentOptions& convert,
   } else if (preset.has_value()) {
     options->preset = vlmv1::VLM_PRESET_RAW;
     options->preset_raw = std::string(vlm_pipeline_preset_id(*preset).value_or(""));
-  } else if (convert.has_vlm_pipeline_preset() && !convert.vlm_pipeline_preset().empty()) {
+  } else if (explicit_preset_string) {
     options->preset = vlmv1::VLM_PRESET_RAW;
     options->preset_raw = convert.vlm_pipeline_preset();
   }
@@ -538,7 +559,7 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
             }
             return;
           }
-          docv1::Document fragment = page.document();
+          docv1::Document fragment = take_page_fragment(event.mutable_page_document());
           type_generation_stop_reasons(&fragment);
           merge_documents(std::move(fragment), document, claimant);
           ++answers.pages_ok;

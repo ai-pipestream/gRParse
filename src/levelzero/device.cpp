@@ -51,6 +51,12 @@ Device::Device(int gpu_index) {
       driver_ = candidate;
       device_ = device;
       description_ = std::format("Level Zero GPU {} ({})", gpu_index, properties.name);
+      name_ = properties.name;
+      auto pci = ze_desc<ze_pci_ext_properties_t>(ZE_STRUCTURE_TYPE_PCI_EXT_PROPERTIES);
+      if (zeDevicePciGetPropertiesExt(device, &pci) == ZE_RESULT_SUCCESS) {
+        pci_address_ = std::format("{:04x}:{:02x}:{:02x}.{:x}", pci.address.domain, pci.address.bus,
+                                   pci.address.device, pci.address.function);
+      }
     }
   }
   if (device_ == nullptr) throw std::runtime_error(std::format("Level Zero has no GPU {} ({} found)", gpu_index, seen));

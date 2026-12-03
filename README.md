@@ -212,7 +212,12 @@ GRPARSE_EMBEDDING_RESPONSE_BYTES=67108864 # sum of serialized embedding messages
 ```
 
 Explicit backend selection fails startup if the backend or verified model files
-are unavailable; there is no backend fallback. `GetServiceInfo.embeddings`
+are unavailable; there is no backend fallback. The startup placement lines and
+`grparse_ort_sessions` list the model as `embeddings`, with the device the
+runtime reports after the build: OpenVINO's execution device for the compiled
+model, the CUDA device the TensorRT engine was built on, none on the CPU.
+`compose.stack.embeddings.yaml` has no default backend; compose stops until
+`GRPARSE_EMBEDDING_BACKEND` names one. `GetServiceInfo.embeddings`
 reports the loaded model and effective bounds, and is absent when disabled.
 Requests may assert `embedding_options.model_id` and choose a smaller positive
 `batch_size`. `text_mode=EMBEDDING_TEXT_MODE_TEXT` (also the default) embeds
@@ -237,7 +242,7 @@ excludes special tokens. It is guidance rather than an acceptance guarantee:
 unsplittable content or an oversized heading trail can still exceed the model
 limit, which the embedding tokenizer checks independently.
 
-The `Health` RPC reports readiness. The server intentionally fails at startup if a required model is absent or the OCR sessions cannot initialize on the configured provider, instead of silently running CPU OCR. The same holds for the layout, table, and figure models: placement is strict, so a provider that will not build one of those graphs, or fails its first inference, stops startup with the provider's own error and a count in `grparse_ort_ep_fallbacks_total`; no model is ever rebuilt on CPU. On OpenVINO every session also sets ONNX Runtime's `session.disable_cpu_ep_fallback`, so a node the GPU plugin does not claim fails the build instead of running on CPU. The startup log prints one `gRParse model placement:` line per model, and `grparse_ort_sessions{model,requested,actual,device,pin}` exports the same. The `GetServiceInfo` RPC reports the service name, build version, and the shared-shell UI advertisement (`UiInfo`: tab title, mount path, tooltip).
+The `Health` RPC reports readiness. The server intentionally fails at startup if a required model is absent or the OCR sessions cannot initialize on the configured provider, instead of silently running CPU OCR. The same holds for the layout, table, and figure models: placement is strict, so a provider that will not build one of those graphs, or fails its first inference, stops startup with the provider's own error and a count in `grparse_ort_ep_fallbacks_total`; no model is ever rebuilt on CPU. On OpenVINO every session also sets ONNX Runtime's `session.disable_cpu_ep_fallback`, so a node the GPU plugin does not claim fails the build instead of running on CPU. The startup log prints one `gRParse model placement:` line per model, and `grparse_ort_sessions{model,requested,actual,device,name,pci,pin}` exports the same: `device` is what the configuration named, `name` and `pci` the device the native runtime reports the model was built on (empty for ONNX Runtime sessions). `grparse_model_runs_total{model}` counts each model's calls. The `GetServiceInfo` RPC reports the service name, build version, and the shared-shell UI advertisement (`UiInfo`: tab title, mount path, tooltip).
 
 To stream a PDF with the supplied client, start the service and run:
 
@@ -575,10 +580,11 @@ one of it. Select the NVIDIA device with
 `cuda` (default, fails startup if CUDA cannot initialize; in the CUDA image
 this is native TensorRT, not an ONNX Runtime provider, see "NVIDIA GPUs
 (TensorRT)" below), `openvino` (Intel GPU/CPU/NPU through the OpenVINO
-build, see below), `cpu` (explicit CPU inference on ONNX Runtime), or `auto`
-(a CUDA device when one is present, then OpenVINO, then CPU, logging each
-step; with a CUDA device present the models build on it or startup fails,
-exactly as under `cuda`). `GRPARSE_OCR_BATCH` (1 to 256) sets how many line
+build, see below) or `cpu` (explicit CPU inference on ONNX Runtime). `auto`
+fails startup by name: it used to start on the CPU when a GPU failed to
+initialize. The `gRParse listening on` line names the runtimes the models
+were built on (for example `TensorRT`, or `LevelZero, OpenVINO`), read from
+the same placement list as the `gRParse model placement` lines. `GRPARSE_OCR_BATCH` (1 to 256) sets how many line
 crops the angle classifier and recognizer take per call: 16 under CUDA and
 where the OCR nets run natively through Level Zero (the Intel image on a GPU
 device), 1 under CPU (where padding costs more than batching saves) and on
@@ -1387,27 +1393,37 @@ crop and the decoder one step per token, driven by the server. With
 the file.
 
 **Placement.** `grparse_ort_sessions` (the name predates TensorRT) reports
-each model as `requested="CUDA",actual="TensorRT",device="<index>"`, and
+each model as `requested="CUDA",actual="TensorRT",device="<index>"` with
+`name` and `pci`, the card and PCI address the CUDA runtime gives for the
+device the engine was built on (the startup line reads `layout on TensorRT
+(0: NVIDIA GeForce RTX 4080 at PCI 0000:01:00.0), 1 session`), and
 `grparse_ort_ep_fallbacks_total` counts refusals, each of which failed
-startup or a rebuild. `scripts/test/gpu-placement-cuda-test.sh <image>
+startup or a rebuild. `grparse_model_runs_total{model}` counts the calls
+each model has run; a model's session leaves the count when the model is
+destroyed, so a pool that rebuilds an engine after a device error does not
+count both. `scripts/test/gpu-placement-cuda-test.sh <image>
 <models-dir>` is the receipt on a host with an NVIDIA GPU (stack suite
 `gpu-placement-cuda`): startup must fail without a GPU, with a device index
 that does not exist, with a model TensorRT cannot import and with an
 unwritable cache directory; with the GPU, a read-only boot without a cache
 and two boots with one must each match
-`tests/data/gpu_placement/cuda.prom`, hold GPU memory, keep ONNX Runtime's
-CUDA provider library out of the process and convert a page, the second
-cached boot building no engine; and `grparse-tensorrt-check` must pass.
+`tests/data/gpu_placement/cuda.prom` (with `<GPU 0>` standing for the name
+and PCI address `nvidia-smi` gives for GPU 0), hold GPU memory, keep ONNX
+Runtime's CUDA provider library out of the process and convert a page on
+which every model runs, the second cached boot building no engine; and
+`grparse-tensorrt-check` must pass.
 
 A lost device fails the call with `UNAVAILABLE` and the engines do not
 rebuild in place; restart the container.
 
 ## Intel GPUs (OpenVINO)
 
-`Dockerfile.openvino` builds an Intel variant with no CUDA anywhere: ONNX
-Runtime 1.24.1 with the OpenVINO execution provider (OpenVINO 2025.4.1 and its
-Intel GPU/CPU/NPU plugins, from Intel's prebuilt distribution) plus the NEO
-OpenCL compute runtime. It targets Arc discrete cards (Battlemage/Alchemist),
+`Dockerfile.openvino` builds an Intel variant with no CUDA anywhere: the NEO
+compute runtime, whose Level Zero driver runs every image model on a GPU
+device through gRParse's own graph runtime (below), plus ONNX Runtime 1.24.1
+with the OpenVINO execution provider (OpenVINO 2025.4.1 and its Intel
+GPU/CPU/NPU plugins, from Intel's prebuilt distribution) for the `NPU` and
+`CPU` devices and the native OpenVINO embedding backend. It targets Arc discrete cards (Battlemage/Alchemist),
 integrated Xe graphics, CPUs, and NPUs:
 
 ```bash
@@ -1552,7 +1568,12 @@ All of these report `actual="LevelZero"` on `grparse_ort_sessions`
 (`model="OCR detection"`, `"OCR direction"`, `"OCR recognition"`,
 `"layout"`, `"table structure encoder"`, `"table structure decoder"`,
 `"figure classes"`), so on a GPU device no image model builds an ONNX
-Runtime session and the OpenVINO provider is not loaded for them. A missing
+Runtime session and the OpenVINO provider is not loaded for them. Each
+series also carries the device Level Zero opened for the model, by its
+`name` and `pci` address (the startup line reads `layout on LevelZero
+(GPU: <device name> at PCI 0000:03:00.0), 1 session`), and
+`scripts/test/gpu-placement-test.sh` requires that address to be the render
+node's card and every model to run on a page. A missing
 Level Zero driver, an operator the lowering does not know or a kernel the
 driver will not build fails startup, counted as a refusal, and nothing runs
 in its place; a device lost mid-run fails the call with `UNAVAILABLE`. On

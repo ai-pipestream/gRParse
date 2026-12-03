@@ -1013,7 +1013,6 @@ void verify_picture_descriptions_surface_in_exports() {
   docv1::Document annotation_only = base_document("annotation.pdf");
   auto* annotated = add_picture(&annotation_only, "#/body", "fig.png");
   auto* annotation = annotated->add_annotations()->mutable_description();
-  annotation->set_kind("description");
   annotation->set_text("An annotated diagram");
   // Markdown does not: the wire annotation list is a projection of meta that
   // the exports drop, exactly as the canonical JSON export drops it.

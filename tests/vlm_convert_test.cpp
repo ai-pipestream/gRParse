@@ -538,6 +538,22 @@ void verify_vlm_stop_reason_classifies_like_docling() {
   }
 }
 
+// A page's fragment is taken out of its event, not copied (#529): the
+// fragment has the page's items and the event's Document is empty after.
+void verify_page_fragment_is_moved_out_of_its_event() {
+  vlmv1::PageDocument page;
+  page.set_page_no(3);
+  page.mutable_document()->add_texts()->mutable_text()->mutable_base()->set_text("page three");
+  page.mutable_document()->add_pictures()->set_self_ref("#/pictures/0");
+  const docv1::Document fragment = grparse::take_page_fragment(&page);
+  require(fragment.texts_size() == 1 && fragment.texts(0).text().base().text() == "page three" &&
+              fragment.pictures_size() == 1,
+          "the fragment has the page's text and picture");
+  require(page.document().texts_size() == 0 && page.document().pictures_size() == 0,
+          "the event keeps nothing of it: the fragment was moved, not copied");
+  require(page.page_no() == 3, "the rest of the event is left as it was");
+}
+
 // The fold reaches every GenerationSource in the document (texts, nested
 // table cells' owners, pictures), keeps a producer's own stop_reason, and
 // leaves a generation without finish_reason unset.
@@ -1128,6 +1144,25 @@ void verify_granite_v2_and_doclang_tasks_reach_the_peer() {
     return peer.seen().options;
   };
 
+  parsev1::ConvertDocumentOptions empty_vlm;
+  const vlmv1::ConvertOptions empty_seen = seen_for(empty_vlm);
+  require(empty_seen.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_500M &&
+              empty_seen.preset_raw() == "ibm-granite/granite-docling-v2-500m" &&
+              empty_seen.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG &&
+              empty_seen.response_format_raw() == "doclang" &&
+              empty_seen.prompt() == "<doclang>",
+          "unset VLM selection defaults to Granite-Docling v2 500m: " + empty_seen.preset_raw());
+
+  parsev1::ConvertDocumentOptions default_alias;
+  default_alias.set_vlm_pipeline_preset("default");
+  const vlmv1::ConvertOptions alias_seen = seen_for(default_alias);
+  require(alias_seen.preset() == vlmv1::VLM_PRESET_GRANITE_DOCLING_V2_500M &&
+              alias_seen.preset_raw() == "ibm-granite/granite-docling-v2-500m" &&
+              alias_seen.response_format() == vlmv1::RESPONSE_FORMAT_DOCLANG &&
+              alias_seen.response_format_raw() == "doclang" &&
+              alias_seen.prompt() == "<doclang>",
+          "vlm_pipeline_preset='default' resolves to Granite-Docling v2 500m");
+
   parsev1::ConvertDocumentOptions full_page;
   full_page.set_vlm_pipeline_preset_enum(parsev1::VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B);
   const vlmv1::ConvertOptions full = seen_for(full_page);
@@ -1256,6 +1291,7 @@ void verify_a_page_with_an_invalid_table_cell_fails_that_page() {
 
 int main() {
   return grparse_test::run_test_main("vlm-convert-test", "all checks passed", {
+      verify_page_fragment_is_moved_out_of_its_event,
       verify_apply_maps_granite_docling_and_raw_api_url,
       verify_response_formats_cover_docling_and_reach_the_collector,
       verify_section_header_levels_normalize_like_docling,

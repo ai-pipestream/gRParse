@@ -15,6 +15,11 @@ namespace grparse {
 // The Level Zero GPU an OpenVINO device names: GPU is 0, GPU.<n> is n; -1 for any other device.
 int level_zero_gpu(const std::string& device);
 
+// Level Zero GPU `gpu` as its driver names it: the device's name and PCI
+// address (#413), for the placement list.  Opens the device when nothing has
+// yet, and throws like make_level_zero_model when it cannot.
+DeviceIdentity level_zero_identity(int gpu);
+
 struct LevelZeroModelOptions {
   bool fp16 = false;          // GraphOptions::fp16
   bool reduce_rows = false;   // GraphOptions::reduce_rows

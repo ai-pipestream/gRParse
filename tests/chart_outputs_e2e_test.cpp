@@ -46,7 +46,6 @@ docv1::Document chart_document(const std::string& png) {
   picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
   document.mutable_body()->add_children()->set_ref(picture->self_ref());
   auto* classification = picture->add_annotations()->mutable_classification();
-  classification->set_kind("classification");
   classification->set_provenance("figure-classifier");
   auto* top = classification->add_predicted_classes();
   top->set_class_name("bar_chart");

@@ -38,6 +38,11 @@ std::unique_ptr<InferenceModel> make_tensorrt_model(const TensorRtModelSpec& spe
 // CUDA's own message when it does not.
 bool device_present(int cuda_device, std::string* detail);
 
+// CUDA device `cuda_device` as the CUDA runtime names it: the card's name
+// and its PCI address (#413), for the placement list.  Throws like
+// make_tensorrt_model for a device that does not exist.
+DeviceIdentity device_identity(int cuda_device);
+
 // How the process's engines came to be, for the startup log and the suite
 // that proves the cache works.
 struct EngineCounts {
