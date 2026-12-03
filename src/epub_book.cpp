@@ -8,7 +8,6 @@
 #include <string_view>
 #include <utility>
 
-#include "grparse/base64.h"
 #include "grparse/document_merge.h"
 
 namespace grparse {
@@ -159,8 +158,8 @@ docv1::RefItem* mutable_parent_of(docv1::Document* document, const std::string& 
 }
 
 // Re-points every chapter picture whose `src` names an archive entry at
-// `epub:<href>`, and returns the hrefs so referenced. The raw attribute
-// value survives as a custom field for anyone who needs the author's text.
+// `epub:<href>`, and returns the hrefs so referenced. The attribute value
+// as the author wrote it stays on the image, in source_ref.
 std::set<std::string> localize_chapter_pictures(const std::string& chapter_href,
                                                 docv1::Document* chapter) {
   std::set<std::string> referenced;
@@ -168,9 +167,8 @@ std::set<std::string> localize_chapter_pictures(const std::string& chapter_href,
     if (!picture.has_image()) continue;
     const std::string resolved = resolve_epub_href(chapter_href, picture.image().uri());
     if (resolved.empty()) continue;
-    auto& fields = *picture.mutable_meta()->mutable_custom_fields();
-    if (!fields.contains("html.src")) {
-      fields["html.src"].set_string_value(picture.image().uri());
+    if (!picture.image().has_source_ref()) {
+      picture.mutable_image()->set_source_ref(picture.image().uri());
     }
     picture.mutable_image()->set_uri(epub_reference(resolved));
     referenced.insert(resolved);
@@ -279,13 +277,8 @@ void reparent_tail(docv1::Document* book, int first_child, int group_index) {
                                            body->children_size() - first_child);
 }
 
-std::string data_uri(const std::string& media_type, const std::string& bytes) {
-  return "data:" + (media_type.empty() ? std::string("application/octet-stream") : media_type) +
-         ";base64," + encode_base64(bytes.data(), bytes.size());
-}
-
 void inline_images(const std::vector<EpubResource>& resources, docv1::Document* book,
-                   std::vector<std::string>* warnings) {
+                   std::vector<Warning>* warnings) {
   std::map<std::string, const EpubResource*> by_href;
   for (const auto& resource : resources) by_href.emplace(resource.href, &resource);
   std::set<std::string> reported;
@@ -327,7 +320,10 @@ void inline_images(const std::vector<EpubResource>& resources, docv1::Document* 
     inlined_on.emplace(*href, picture.self_ref());
     auto* image = picture.mutable_image();
     if (!resource.media_type.empty()) image->set_mimetype(resource.media_type);
-    image->set_uri(data_uri(image->mimetype(), resource.content));
+    // The picture now holds the bytes; the reference into the archive,
+    // which nothing outside the book could follow, goes.
+    image->set_data(resource.content);
+    image->clear_uri();
   }
 }
 
@@ -350,7 +346,7 @@ std::string resolve_epub_href(const std::string& chapter_href, const std::string
 
 void fold_epub_book(std::vector<ParsedChapter> chapters,
                     const std::vector<EpubResource>& resources, docv1::Document* book,
-                    std::vector<std::string>* warnings) {
+                    std::vector<Warning>* warnings) {
   std::map<std::string, int> chapter_groups;
   for (int index = 0; index < book->groups_size(); ++index) {
     const auto& group = book->groups(index);

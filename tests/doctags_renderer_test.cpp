@@ -220,6 +220,24 @@ void verify_a_picture_caption_nests_inside_the_picture() {
                 "a caption is trimmed and nested inside its picture");
 }
 
+void verify_a_float_footnote_nests_inside_its_owner() {
+  docv1::Document picture_doc = base_document("noted.pdf");
+  auto* picture = add_picture(&picture_doc, "#/body", "fig.png");
+  const std::string note = add_owned_text(&picture_doc, picture->self_ref(),
+                                         docv1::DOC_ITEM_LABEL_FOOTNOTE, " see note ");
+  picture->add_footnotes()->set_ref(note);
+  picture_doc.mutable_body()->add_children()->set_ref(note);
+  require_equal(only_part(picture_doc), "<picture><footnote>see note</footnote></picture>",
+                "a picture footnote is trimmed, nested, and not repeated in the body");
+
+  docv1::Document table_doc = base_document("noted-table.pdf");
+  auto* table = add_table(&table_doc, "#/body");
+  table->add_footnotes()->set_ref(
+      add_owned_text(&table_doc, table->self_ref(), docv1::DOC_ITEM_LABEL_FOOTNOTE, "src"));
+  require_equal(only_part(table_doc), "<otsl><footnote>src</footnote></otsl>",
+                "a table footnote nests inside the otsl wrapper");
+}
+
 void verify_location_tokens_need_a_page_with_a_size() {
   docv1::Document sized = base_document("located.pdf");
   add_page(&sized, 1, 100, 200);
@@ -270,6 +288,56 @@ void verify_a_key_value_region_names_its_cells_and_links() {
                 "each cell names its role, its id, and the cells it links to");
 }
 
+// A form field region is a transparent container, like a group: its field
+// items' key and value texts render in place, each under its own label
+// token, so the export carries what the form says.
+void verify_a_field_region_renders_its_keys_and_values() {
+  docv1::Document document = base_document("form.pdf");
+  auto* region = document.add_field_regions();
+  region->set_self_ref("#/field_regions/0");
+  region->mutable_parent()->set_ref("#/body");
+  region->set_content_layer(docv1::CONTENT_LAYER_BODY);
+  region->set_label(docv1::DOC_ITEM_LABEL_FIELD_REGION);
+  document.mutable_body()->add_children()->set_ref("#/field_regions/0");
+  auto* field = document.add_field_items();
+  field->set_self_ref("#/field_items/0");
+  field->mutable_parent()->set_ref("#/field_regions/0");
+  field->set_content_layer(docv1::CONTENT_LAYER_BODY);
+  field->set_label(docv1::DOC_ITEM_LABEL_FIELD_ITEM);
+  region->add_children()->set_ref("#/field_items/0");
+
+  auto* key = document.add_texts()->mutable_text()->mutable_base();
+  key->set_self_ref("#/texts/0");
+  key->mutable_parent()->set_ref("#/field_items/0");
+  key->set_content_layer(docv1::CONTENT_LAYER_BODY);
+  key->set_label(docv1::DOC_ITEM_LABEL_FIELD_KEY);
+  key->set_text("Customer name");
+  auto* value = document.add_texts()->mutable_field_value()->mutable_base();
+  value->set_self_ref("#/texts/1");
+  value->mutable_parent()->set_ref("#/field_items/0");
+  value->set_content_layer(docv1::CONTENT_LAYER_BODY);
+  value->set_label(docv1::DOC_ITEM_LABEL_FIELD_VALUE);
+  value->set_text("Jordan Example");
+  auto* ticked = document.add_texts()->mutable_text()->mutable_base();
+  ticked->set_self_ref("#/texts/2");
+  ticked->mutable_parent()->set_ref("#/field_items/0");
+  ticked->set_content_layer(docv1::CONTENT_LAYER_BODY);
+  ticked->set_label(docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED);
+  ticked->set_text("Yes");
+  for (const char* ref : {"#/texts/0", "#/texts/1", "#/texts/2"}) {
+    document.mutable_field_items(0)->add_children()->set_ref(ref);
+  }
+
+  require_equal(only_part(document),
+                "<text>Customer name</text>\n<text>Jordan Example</text>\n"
+                "<checkbox_selected>Yes</checkbox_selected>",
+                "a field region's keys and values render, a ticked box under its own token");
+
+  document.mutable_field_regions(0)->set_content_layer(docv1::CONTENT_LAYER_FURNITURE);
+  require_equal(render_doctags(document), "<doctag>\n</doctag>",
+                "a field region outside the body layer renders nothing");
+}
+
 }  // namespace
 
 int main() {
@@ -290,7 +358,9 @@ int main() {
       verify_a_molecule_rides_a_smiles_token,
       verify_a_picture_with_nothing_to_say_renders_nothing,
       verify_a_picture_caption_nests_inside_the_picture,
+      verify_a_float_footnote_nests_inside_its_owner,
       verify_location_tokens_need_a_page_with_a_size,
       verify_a_key_value_region_names_its_cells_and_links,
+      verify_a_field_region_renders_its_keys_and_values,
   });
 }

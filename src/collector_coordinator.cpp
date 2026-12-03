@@ -12,6 +12,8 @@
 #include "grparse/document_collectors.h"
 #include "grparse/document_merge.h"
 #include "grparse/prometheus_metrics.h"
+#include "grparse/table_cell_offsets.h"
+#include "grparse/track_validation.h"
 #include "grparse/workbook_cells.h"
 
 namespace pipestream = ai::pipestream;
@@ -120,6 +122,10 @@ CoordinatorResult run_collectors(std::vector<PlannedCollector> collectors,
     for (auto& warning : outcome.warnings) {
       result.warnings.emplace_back(collectors[index].id, std::move(warning));
     }
+    // docling-core rejects a TableCell with a negative or inverted offset
+    // (#887) and invalid schema 1.12 TrackItem/MediaRef/TrackSource (#389).
+    reject_invalid_table_cells(&outcome);
+    reject_invalid_tracks(&outcome);
     if (!outcome.success) {
       record_collector_call(collectors[index].id,
                             collector_call_status_for(false, outcome.code),
@@ -134,11 +140,13 @@ CoordinatorResult run_collectors(std::vector<PlannedCollector> collectors,
     // account: that is the leg's claims, and the rank order decides the
     // fields below. calamine's cells are the exception: they replace the
     // cells of the sheet tables already merged (workbook_cells.h), so a
-    // workbook's values are calamine's and its shape is libreoffice's.
+    // workbook's values are calamine's and its shape is libreoffice's. A
+    // sheet the leg did not read to its end is left as libreoffice read it.
     if (collectors[index].office_fanout && result.succeeded > 0) {
       if (collectors[index].id == pipestream::parse::v1::COLLECTOR_CALAMINE) {
-        std::vector<std::string> warnings;
-        adopt_calamine_cells(outcome.document, &result.document, &warnings);
+        std::vector<Warning> warnings;
+        adopt_calamine_cells(outcome.document, outcome.incomplete_sheets, &result.document,
+                             &warnings);
         warning_count += warnings.size();
         for (auto& warning : warnings) {
           result.warnings.emplace_back(collectors[index].id, std::move(warning));

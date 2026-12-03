@@ -104,12 +104,15 @@ CollectorOutcome collect_epub_document(const std::shared_ptr<grpc::Channel>& cha
 
 // grpc-epub, then grpc-markup once per chapter: the whole book. The epub
 // stream's chapter XHTML and image bytes are kept instead of dropped, each
-// chapter is dialed through `markup` with the HTML hint, and the chapters'
-// Documents and the images plug into the skeleton (see epub_book.h). A
-// chapter the markup collector cannot parse leaves its group empty and
-// says so in a warning; the book never fails for one chapter. The chapter
-// dials share one ceiling (the leg's cap from when they start), not a cap
-// each; chapters past it stay empty, with a warning. With no
+// chapter is dialed through `markup` with the HTML hint as soon as its
+// chapter event arrives (at most eight dials at once, while the rest of the
+// book is still being inflated), and once the stream ends the chapters'
+// Documents and the images plug into the skeleton in spine order (see
+// epub_book.h), whatever order the dials finished in. A chapter the markup
+// collector cannot parse leaves its group empty and says so in a warning;
+// the book never fails for one chapter. The epub stream and the chapter
+// dials share one ceiling (the leg's cap from when the epub call starts),
+// not a cap each; chapters past it stay empty, with a warning. With no
 // markup channel (`GRPARSE_MARKUP_TARGET` unset) the skeleton is the
 // outcome, with a warning naming the variable, so the degradation is
 // visible rather than silent. An image spine item (a cover or plate in the
@@ -117,9 +120,12 @@ CollectorOutcome collect_epub_document(const std::shared_ptr<grpc::Channel>& cha
 // bytes its chapter event carried.
 //
 // The chapters and images the stream carries are decompressed archive
-// entries, so a small book can inflate far past its upload: once they
-// pass `stream_byte_cap` together the call is cancelled and the leg fails
-// with RESOURCE_EXHAUSTED.
+// entries, so a small book can inflate far past its upload: once the bytes
+// held at one time pass `stream_byte_cap` the call is cancelled and the leg
+// fails with RESOURCE_EXHAUSTED. A chapter's XHTML counts from its arrival
+// until its dial returns, so the cap bounds bytes in flight: a long book
+// whose chapters are parsed as fast as they arrive fits, a book whose
+// markup dials stall does not.
 inline constexpr size_t kEpubStreamByteCap = 512U * 1024U * 1024U;
 CollectorOutcome collect_epub_book(const std::shared_ptr<grpc::Channel>& epub,
                                    const std::shared_ptr<grpc::Channel>& markup,
@@ -158,21 +164,31 @@ CollectorOutcome collect_lol_html_document(const std::shared_ptr<grpc::Channel>&
 // event: it reports WARC records as they parse, so this client folds the
 // record stream into a Document here — one group per record in stream
 // order, the record's metadata and (when it reads as text) its payload as
-// source-tagged text items. A non-recoverable framing error ends the fold
+// source-tagged text items. Payload text is the payload and nothing else: a
+// payload cut at the fold's cap raises WARNING_CODE_PAYLOAD_TRUNCATED on its
+// item, and a body still stored under a Content-Encoding is left out under
+// WARNING_CODE_PAYLOAD_NOT_DECODED on its record's group. A non-recoverable framing error ends the fold
 // but keeps the records already collected: a clipped archive is a partial
-// success, not a failure. A leg cut off by its deadline or cancelled is a
-// failure: nothing says where its archive really ended.
+// success under a WARNING_CODE_ARCHIVE_TRUNCATED warning, not a failure.
+// When no record was read before it there is nothing to keep, and the leg
+// fails INVALID_ARGUMENT instead of handing back an empty document. A call
+// that fails after records arrived keeps them under
+// WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE; a leg cut off by its deadline or
+// cancelled is a failure: nothing says where its archive really ended.
 CollectorOutcome collect_fastwarc_document(const std::shared_ptr<grpc::Channel>& channel,
                                            const std::string& bytes,
                                            CollectorDeadline inbound_deadline =
                                                kNoCollectorDeadline,
                                            CollectorCancelled cancelled = {});
 
-// grpc-calamine (workbooks: xls/xlsx/xlsm/xlsb/ods). The wire is
-// handle-based and carries no document event: OpenWorkbook uploads the
-// bytes, one StreamWorksheetRange per sheet streams the cells, and the fold
-// happens here — one sheet group and one TableItem per sheet. CloseWorkbook
-// runs on every path, success or failure.
+// grpc-calamine (workbooks: xls/xlsx/xlsm/xlsb/ods). The wire carries no
+// document event, so the fold happens here: one sheet group and one
+// TableItem per sheet. One ParseWorkbook stream uploads the bytes and
+// streams every sheet back, with no handle left on the server. A server
+// that answers UNIMPLEMENTED (one older than the RPC) gets the handle path
+// instead, OpenWorkbook, one StreamWorksheetRange per sheet, and
+// CloseWorkbook on every path; the outcome then says so in its `protocol`
+// and in a warning.
 CollectorOutcome collect_calamine_document(const std::shared_ptr<grpc::Channel>& channel,
                                            const std::string& bytes,
                                            CollectorDeadline inbound_deadline =
@@ -275,6 +291,23 @@ PdfRouteDecision route_pdf_by_classification(const PdfClassification& classifica
 // finished classification forces OCR too and never takes the fast path.
 // False leaves the routing to the trailer.
 bool pdf_info_forces_ocr(const PdfClassification& info);
+
+// The class as the route's warnings spell it.
+const char* pdf_class_name(PdfClass pdf_class);
+
+// What a routed PDF's result says once the CV path read it in place of the
+// inspector's extraction: why the extraction was not taken and how
+// recognition was scoped. `forced` is true when the route turned selective
+// recognition into recognition of every page. One function for the unary
+// leg and the streaming leg, so both surfaces state the decision in the
+// same words under the same code.
+Warning cv_route_warning(const PdfClassification& classification,
+                         const PdfRouteDecision& route, bool forced);
+
+// What a PDF's result says when the inspector failed (`error` is its
+// failure) and the CV path read the document without it. One function for
+// the unary leg and the streaming leg, like cv_route_warning.
+Warning pdf_fallback_warning(const std::string& error);
 
 // One page's share of the inspector's fold (its page_document event): the
 // items folding that page made, under the refs they carry in the whole

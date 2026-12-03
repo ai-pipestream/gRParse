@@ -4,18 +4,23 @@
 #include <chrono>
 #include <cctype>
 #include <cstdlib>
+#include <format>
 #include <initializer_list>
 #include <print>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 
 #include "grparse/chart_derender.h"
 #include "grparse/chart_extraction_policy.h"
 #include "grparse/in_memory_document.h"
+#include "grparse/lighton_ocr.h"
 #include "grparse/ocr_rect_render.h"
 #include "grparse/remote_page_source.h"
 #include "grparse/vlm_convert.h"
+#include "grparse_inference_model.h"
 #include "grparse_session_ep.h"
+#include "model_placement.h"
 
 namespace grparse {
 namespace {
@@ -108,6 +113,45 @@ std::string configured_mode(const char* name, const char* fallback,
   throw std::invalid_argument(std::string(name) + " must be " + spell_out(allowed));
 }
 
+// How GRPARSE_LAYOUT, GRPARSE_TABLE_STRUCTURE or GRPARSE_FIGURE_CLASSES
+// reads. Unset is on: a pass is something a deployment runs unless it says
+// otherwise. The two ways of being on are kept apart because a pass asked
+// for by name cannot follow GRPARSE_LAYOUT=off quietly, while one nobody
+// named does.
+enum class PassSetting { kOff, kOnByDefault, kOnByName };
+
+// on or off, nothing else. auto was the default before #410 and meant "on
+// when the model file is there": a model volume missing one file then
+// served every document without the pass, behind one line of startup log.
+// It is refused by name instead of read as either word, so a deployment
+// that still sets it decides which of the two it meant.
+PassSetting pass_setting(const char* name) {
+  const char* configured = std::getenv(name);
+  if (configured == nullptr || *configured == '\0') return PassSetting::kOnByDefault;
+  const std::string_view mode = configured;
+  if (mode == "on") return PassSetting::kOnByName;
+  if (mode == "off") return PassSetting::kOff;
+  throw std::invalid_argument(
+      std::string(name) + " must be on or off" +
+      (mode == "auto" ? ": auto is no longer accepted, since it ran without the pass when the "
+                        "model file was missing. on (the default) requires the file and off "
+                        "runs without the pass"
+                      : ""));
+}
+
+// A pass that is on needs its model file, and startup stops here when the
+// file is not there, naming the setting, the path it looked at, and the one
+// way to run without the pass. The engine constructors refuse a missing
+// file too, but name neither the setting nor the way out.
+void require_pass_model(const char* setting, std::string_view model_name,
+                        const std::filesystem::path& model) {
+  if (std::filesystem::exists(model)) return;
+  throw std::invalid_argument(std::format(
+      "{0}=on (the default) needs the {1} model at {2}, which is not there; fetch it "
+      "(models/README.md), or set {0}=off to run without that pass",
+      setting, model_name, model.string()));
+}
+
 std::string collector_env(const char* name) {
   const char* configured = std::getenv(name);
   return configured == nullptr ? std::string() : std::string(configured);
@@ -127,19 +171,29 @@ std::string available_providers() {
   return joined;
 }
 
+// GRPARSE_OPENVINO_DEVICE: GPU (default), GPU.<n>, NPU, NPU.<n>, or CPU.
+// One device, never a list: AUTO:, HETERO:, MULTI: and BATCH: let OpenVINO
+// move layers or whole models to its CPU plugin on its own, which is the
+// silent fallback strict placement exists to rule out.  CPU is accepted
+// because it is an explicit choice, and the placement metric reports it.
 std::string configured_openvino_device() {
   const char* configured = std::getenv("GRPARSE_OPENVINO_DEVICE");
   const std::string device =
       configured == nullptr || *configured == '\0' ? "GPU" : configured;
-  // GPU, GPU.1, CPU, NPU, AUTO:GPU,CPU, HETERO: and friends: validate the
-  // alphabet and let OpenVINO reject unknown devices itself, at startup.
-  for (const char letter : device) {
-    if (std::isalnum(static_cast<unsigned char>(letter)) == 0 && letter != '.' &&
-        letter != ':' && letter != ',' && letter != '_' && letter != '-') {
-      throw std::invalid_argument("GRPARSE_OPENVINO_DEVICE contains unsupported characters");
-    }
+  if (device == "CPU") return device;
+  for (const std::string_view family : {"GPU", "NPU"}) {
+    if (!device.starts_with(family)) continue;
+    const std::string_view rest = std::string_view(device).substr(family.size());
+    if (rest.empty()) return device;
+    const bool indexed = rest.size() > 1 && rest.front() == '.' &&
+                         std::all_of(rest.begin() + 1, rest.end(), [](char letter) {
+                           return std::isdigit(static_cast<unsigned char>(letter)) != 0;
+                         });
+    if (indexed) return device;
   }
-  return device;
+  throw std::invalid_argument(
+      "GRPARSE_OPENVINO_DEVICE must be GPU, GPU.<n>, NPU, NPU.<n> or CPU (got " + device +
+      "); AUTO, HETERO, MULTI and BATCH device lists can move work to CPU on their own");
 }
 
 // GRPARSE_OPENVINO_CACHE_DIR: where the OpenVINO plugin may keep compiled
@@ -163,6 +217,7 @@ std::unique_ptr<grparse::OcrEnginePool> build_pool_with(grparse::OrtEp ep,
       .openvino_cache_dir = configured_openvino_cache_dir(),
   };
   grparse::set_ort_ep_selection(selection);
+  grparse::reset_ort_placements();
   auto pool = std::make_unique<grparse::OcrEnginePool>(models, worker_count, -1);
   if (grparse::ep_hook_invocations() == 0) {
     throw std::runtime_error(
@@ -402,6 +457,15 @@ CollectorTargets read_collector_targets() {
   vlm.timeout = std::chrono::milliseconds(
       configured_size("GRPARSE_VLM_CONVERT_TIMEOUT_MS", 120000, 600000));
   vlm.endpoint = collector_env("GRPARSE_VLM_CONVERT_ENDPOINT");
+  LightonOcrOptions lighton;
+  lighton.target = collector_env("GRPARSE_LIGHTON_TARGET");
+  lighton.timeout = std::chrono::milliseconds(
+      configured_size("GRPARSE_LIGHTON_TIMEOUT_MS", 300000, 3600000));
+  // The checkpoint grpc-lighton-ocr serves (its GRPC_LIGHTON_MODEL); the
+  // wire names it on every call and the peer refuses any other.
+  if (configured_mode("GRPARSE_LIGHTON_MODEL", "0.8b", {"0.8b", "4b"}) == "4b") {
+    lighton.model = ai::pipestream::lightonocr::v1::LIGHTON_MODEL_4B;
+  }
   return CollectorTargets{
       .libreoffice = collector_env("GRPARSE_LIBREOFFICE_TARGET"),
       .asr = collector_env("GRPARSE_ASR_TARGET"),
@@ -429,6 +493,9 @@ CollectorTargets read_collector_targets() {
       // The VLM convert leg through grpc-vlm-convert: off unless a target
       // is named; PROCESSING_PIPELINE_VLM requires it.
       .vlm = std::move(vlm),
+      // The LightOnOCR leg through grpc-lighton-ocr: off unless a target is
+      // named; a VLM request naming the LightOnOCR model then goes there.
+      .lighton = std::move(lighton),
       // Request-named model endpoints: off unless the operator opts in.
       .enable_remote_services =
           configured_mode("GRPARSE_ENABLE_REMOTE_SERVICES", "off", {"on", "off"}) == "on",
@@ -520,6 +587,13 @@ void report_collector_targets(const CollectorTargets& targets, bool layout_activ
   } else {
     std::println("gRParse vlm convert: not configured");
   }
+  if (targets.lighton.enabled()) {
+    std::println("gRParse lighton ocr: {} ({} ms, {})", targets.lighton.target,
+                 targets.lighton.timeout.count(),
+                 ai::pipestream::lightonocr::v1::LightonModel_Name(targets.lighton.model));
+  } else {
+    std::println("gRParse lighton ocr: not configured");
+  }
   std::println("gRParse request-named remote services: {}",
                targets.enable_remote_services
                    ? "enabled (GRPARSE_ENABLE_REMOTE_SERVICES=on)"
@@ -542,6 +616,47 @@ void report_retired_settings() {
   }
 }
 
+EngineInventory read_engine_inventory(const BuiltEngines& built,
+                                      const EmbeddingConfig& embeddings) {
+  const auto switched_off = [](const char* setting) {
+    return pass_setting(setting) == PassSetting::kOff;
+  };
+  const bool layout_off = switched_off("GRPARSE_LAYOUT");
+  const auto state = [](bool was_built, bool off) {
+    return was_built ? EngineState::kLoaded : off ? EngineState::kDisabled : EngineState::kNotLoaded;
+  };
+  return EngineInventory{
+      .ocr = EngineState::kLoaded,
+      .layout = state(built.layout, layout_off),
+      .table_structure =
+          state(built.table_structure, layout_off || switched_off("GRPARSE_TABLE_STRUCTURE")),
+      .figure_classifier =
+          state(built.figure_classifier, layout_off || switched_off("GRPARSE_FIGURE_CLASSES")),
+      .embeddings = state(built.embeddings, embeddings.backend == EmbeddingBackend::disabled),
+  };
+}
+
+std::string openvino_device_setting() { return configured_openvino_device(); }
+
+std::string placement_runtimes() {
+  std::vector<std::string> runtimes;
+  for (const grparse::OrtPlacement& placement : grparse::ort_placements()) {
+    const std::string name(grparse::ort_ep_name(placement.actual));
+    if (std::ranges::find(runtimes, name) == runtimes.end()) runtimes.push_back(name);
+  }
+  if (runtimes.empty()) return "no image models";
+  std::string text;
+  for (const std::string& name : runtimes) text += (text.empty() ? "" : ", ") + name;
+  return text;
+}
+
+void report_model_placements() {
+  for (const grparse::OrtPlacement& placement : grparse::ort_placements()) {
+    std::println("gRParse model placement: {} on {}", placement.model,
+                 grparse::describe_placement(placement));
+  }
+}
+
 CallExecutor::Options read_executor_options() {
   // The unary surfaces run on gRPC's callback API, so their parsing blocks
   // on this pool instead of on an event-manager thread. A worker spends
@@ -553,6 +668,29 @@ CallExecutor::Options read_executor_options() {
   executor_options.workers = configured_size("GRPARSE_UNARY_WORKERS", 16, 512);
   executor_options.queue_capacity = configured_size("GRPARSE_UNARY_QUEUE", 64, 4096);
   return executor_options;
+}
+
+StreamingLimits read_streaming_limits() {
+  // StreamProcessDocument's own bounds. The stream cap counts open calls
+  // server wide, where GRPARSE_MAX_CONCURRENT_STREAMS counts them per
+  // connection; the pool runs every stream's plan and collector legs, so
+  // the threads a stream costs come out of it instead of out of the OS.
+  // Size the pool at or above the stream cap times the common leg count.
+  StreamingLimits limits;
+  limits.max_active_streams = configured_size("GRPARSE_MAX_ACTIVE_STREAMS", 64, 4096);
+  limits.executor.workers = configured_size("GRPARSE_STREAM_WORKERS", 64, 4096);
+  limits.executor.queue_capacity = configured_size("GRPARSE_STREAM_QUEUE", 256, 4096);
+  return limits;
+}
+
+TaskRegistryOptions read_task_registry_options() {
+  TaskRegistryOptions options;
+  options.max_tasks = configured_size("GRPARSE_MAX_TASKS", kDefaultMaxTasks, 65536);
+  options.result_ttl = std::chrono::seconds(configured_size(
+      "GRPARSE_TASK_RESULT_TTL_SECONDS", static_cast<size_t>(kDefaultTaskResultTtl.count()),
+      7 * 24 * 3600));
+  options.max_watchers = configured_size("GRPARSE_MAX_WATCHERS", kDefaultMaxTaskWatchers, 65536);
+  return options;
 }
 
 std::optional<RepairOptions> configure_repair() {
@@ -576,14 +714,19 @@ std::unique_ptr<OcrEnginePool> build_engine_pool(const std::filesystem::path& mo
                                                  size_t worker_count, int gpu_index) {
   const char* configured = std::getenv("GRPARSE_ORT_EP");
   const std::string ep = configured == nullptr || *configured == '\0' ? "cuda" : configured;
+  // In a build that carries native TensorRT a CUDA selection runs the image
+  // models on TensorRT and creates no ONNX Runtime session for them, so
+  // ONNX Runtime's own CUDA provider is neither needed nor asked about.
+  const bool tensorrt = grparse::native_tensorrt_build();
   if (ep == "cuda") {
-    if (!provider_available("CUDAExecutionProvider")) {
+    if (!tensorrt && !provider_available("CUDAExecutionProvider")) {
       throw std::invalid_argument(
           "GRPARSE_ORT_EP=cuda: this build's ONNX Runtime has no CUDA execution provider "
           "(available: " + available_providers() + ")");
     }
     auto pool = build_pool_with(grparse::OrtEp::kCuda, models, worker_count, gpu_index);
-    std::println("gRParse OCR execution provider: CUDA (device {})", gpu_index);
+    std::println("gRParse OCR execution provider: {} (device {})",
+                 tensorrt ? "TensorRT on CUDA" : "CUDA", gpu_index);
     return pool;
   }
   if (ep == "openvino") {
@@ -603,49 +746,29 @@ std::unique_ptr<OcrEnginePool> build_engine_pool(const std::filesystem::path& mo
     return pool;
   }
   if (ep == "auto") {
-    if (provider_available("CUDAExecutionProvider")) {
-      try {
-        auto pool = build_pool_with(grparse::OrtEp::kCuda, models, worker_count, gpu_index);
-        std::println("gRParse OCR execution provider: CUDA (device {}, selected by GRPARSE_ORT_EP=auto)",
-                     gpu_index);
-        return pool;
-      } catch (const std::exception& error) {
-        std::println(stderr, "GRPARSE_ORT_EP=auto: CUDA initialization failed ({})", error.what());
-      }
-    }
-    if (provider_available("OpenVINOExecutionProvider")) {
-      try {
-        auto pool = build_pool_with(grparse::OrtEp::kOpenVino, models, worker_count, gpu_index);
-        std::println("gRParse OCR execution provider: OpenVINO ({}, selected by GRPARSE_ORT_EP=auto)",
-                     configured_openvino_device());
-        return pool;
-      } catch (const std::exception& error) {
-        std::println(stderr, "GRPARSE_ORT_EP=auto: OpenVINO initialization failed ({})",
-                     error.what());
-      }
-    }
-    auto pool = build_pool_with(grparse::OrtEp::kCpu, models, worker_count, gpu_index);
-    std::println("gRParse OCR execution provider: CPU (selected by GRPARSE_ORT_EP=auto)");
-    return pool;
+    // Refused by name, like the passes' auto (#410): it started on the CPU
+    // when a GPU failed to initialize, and the same host could come up on a
+    // GPU one start and on the CPU the next (#409).
+    throw std::invalid_argument(
+        "GRPARSE_ORT_EP=auto is no longer accepted: it started on the CPU when a GPU failed to "
+        "initialize. Name the device: cuda, openvino or cpu");
   }
-  throw std::invalid_argument("GRPARSE_ORT_EP must be cuda, openvino, cpu, or auto");
+  throw std::invalid_argument("GRPARSE_ORT_EP must be cuda, openvino or cpu");
 }
 
 std::unique_ptr<LayoutEngine> build_layout_engine(const std::filesystem::path& models_dir) {
-  const std::string mode = configured_mode("GRPARSE_LAYOUT", "auto", {"auto", "on", "off"});
+  const PassSetting setting = pass_setting("GRPARSE_LAYOUT");
   const grparse::LayoutModel selection = grparse::configured_layout_model();
   const std::filesystem::path model = models_dir / grparse::layout_model_file(selection);
-  if (mode == "off") {
+  if (setting == PassSetting::kOff) {
     std::println("gRParse layout: disabled (GRPARSE_LAYOUT=off)");
     return nullptr;
   }
-  if (mode == "auto" && !std::filesystem::exists(model)) {
-    std::println("gRParse layout: disabled (no {}; see models/README.md)", model.string());
-    return nullptr;
-  }
-  // "on" with a missing file reaches the engine constructor, which throws with
-  // the model path and the selection - the fail-loud startup that setting asks
-  // for.  One session serves every inference worker.
+  require_pass_model("GRPARSE_LAYOUT",
+                     std::format("layout (GRPARSE_LAYOUT_MODEL={})",
+                                 grparse::layout_model_name(selection)),
+                     model);
+  // One session serves every inference worker.
   auto engine = std::make_unique<grparse::LayoutEngine>(model, selection);
   std::println("gRParse layout: enabled ({}, {} labels, one shared session, {})",
                grparse::layout_model_name(selection), engine->labels().size(), model.string());
@@ -654,28 +777,23 @@ std::unique_ptr<LayoutEngine> build_layout_engine(const std::filesystem::path& m
 
 std::unique_ptr<TableStructureEnginePool> build_table_structure_pool(
     const std::filesystem::path& models_dir, size_t worker_count, bool layout_active) {
-  const std::string mode =
-      configured_mode("GRPARSE_TABLE_STRUCTURE", "auto", {"auto", "on", "off"});
+  const PassSetting setting = pass_setting("GRPARSE_TABLE_STRUCTURE");
   const std::filesystem::path model = models_dir / "slanet_plus.onnx";
-  if (mode == "off") {
+  if (setting == PassSetting::kOff) {
     std::println("gRParse table structure: disabled (GRPARSE_TABLE_STRUCTURE=off)");
     return nullptr;
   }
   if (!layout_active) {
-    if (mode == "on") {
+    if (setting == PassSetting::kOnByName) {
       throw std::invalid_argument(
           "GRPARSE_TABLE_STRUCTURE=on needs layout enabled to find table regions");
     }
-    if (std::filesystem::exists(model)) {
-      std::println("gRParse table structure: disabled (layout is disabled)");
-    }
+    // Said whether or not the model file is there: the pass is off either
+    // way, and the log is where an operator reads which passes run.
+    std::println("gRParse table structure: disabled (GRPARSE_LAYOUT=off)");
     return nullptr;
   }
-  if (mode == "auto" && !std::filesystem::exists(model)) {
-    std::println("gRParse table structure: disabled (no {}; see models/README.md)",
-                 model.string());
-    return nullptr;
-  }
+  require_pass_model("GRPARSE_TABLE_STRUCTURE", "table structure", model);
   auto pool = std::make_unique<grparse::TableStructureEnginePool>(model, worker_count);
   std::println("gRParse table structure: enabled ({} sessions, {})", pool->size(),
                model.string());
@@ -684,28 +802,21 @@ std::unique_ptr<TableStructureEnginePool> build_table_structure_pool(
 
 std::unique_ptr<FigureClassifierPool> build_figure_classifier_pool(
     const std::filesystem::path& models_dir, size_t worker_count, bool layout_active) {
-  const std::string mode =
-      configured_mode("GRPARSE_FIGURE_CLASSES", "auto", {"auto", "on", "off"});
+  const PassSetting setting = pass_setting("GRPARSE_FIGURE_CLASSES");
   const std::filesystem::path model = models_dir / "figure_classifier.onnx";
-  if (mode == "off") {
+  if (setting == PassSetting::kOff) {
     std::println("gRParse figure classes: disabled (GRPARSE_FIGURE_CLASSES=off)");
     return nullptr;
   }
   if (!layout_active) {
-    if (mode == "on") {
+    if (setting == PassSetting::kOnByName) {
       throw std::invalid_argument(
           "GRPARSE_FIGURE_CLASSES=on needs layout enabled to find figure regions");
     }
-    if (std::filesystem::exists(model)) {
-      std::println("gRParse figure classes: disabled (layout is disabled)");
-    }
+    std::println("gRParse figure classes: disabled (GRPARSE_LAYOUT=off)");
     return nullptr;
   }
-  if (mode == "auto" && !std::filesystem::exists(model)) {
-    std::println("gRParse figure classes: disabled (no {}; see models/README.md)",
-                 model.string());
-    return nullptr;
-  }
+  require_pass_model("GRPARSE_FIGURE_CLASSES", "figure classifier", model);
   auto pool = std::make_unique<grparse::FigureClassifierPool>(model, worker_count);
   std::println("gRParse figure classes: enabled ({} sessions, {})", pool->size(),
                model.string());

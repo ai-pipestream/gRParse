@@ -26,8 +26,10 @@
 #include "grparse/page_scheduler.h"
 #include "grparse/prometheus_metrics.h"
 #include "grparse/remote_page_source.h"
+#include "grparse/service_health.h"
 #include "grparse_session_ep.h"
 #include "server_config.h"
+#include "targets/repository_target.h"
 
 namespace {
 
@@ -68,7 +70,8 @@ std::string format_metrics(const grparse::PageScheduler::Metrics& current,
        << ",tables=" << current.tables_structured
        << ",figures=" << current.figures_classified
        << ",barcodes=" << current.barcodes_decoded
-       << ",cancelled=" << current.pages_cancelled << "}"
+       << ",cancelled=" << current.pages_cancelled
+       << ",picture_ocr_at_page_resolution=" << current.pages_picture_ocr_at_page_resolution << "}"
        << " rotation{rerecognized=" << current.pages_rerecognized
        << ",passes=" << current.rerecognition_passes;
   for (size_t turn = 0; turn < grparse::PageScheduler::kRotationDegrees.size(); ++turn) {
@@ -203,11 +206,14 @@ void install_shutdown_signal_pipe(int* signal_pipe) {
 }
 
 // Binds the port and registers both parsing surfaces. Null when the address
-// could not be listened on, which the caller reports and exits over.
+// could not be listened on, which the caller reports and exits over. gRPC's
+// default health service answers SERVING as soon as the server exists, so
+// `health`, still starting, is published before this returns.
 std::unique_ptr<grpc::Server> start_server(const std::string& listen_address,
                                            grparse::DocumentParserService& service,
                                            grparse::DocumentStreamingService& streaming_service,
-                                           const grparse::GrpcLimits& limits) {
+                                           const grparse::GrpcLimits& limits,
+                                           const grparse::ServiceHealth& health) {
   grpc::EnableDefaultHealthCheckService(true);
   grpc::reflection::InitProtoReflectionServerBuilderPlugin();
   grpc::ServerBuilder builder;
@@ -230,7 +236,9 @@ std::unique_ptr<grpc::Server> start_server(const std::string& listen_address,
   builder.AddChannelArgument(GRPC_ARG_KEEPALIVE_PERMIT_WITHOUT_CALLS, 1);
   builder.RegisterService(&service);
   builder.RegisterService(&streaming_service);
-  return builder.BuildAndStart();
+  auto server = builder.BuildAndStart();
+  if (server) grparse::publish_serving_status(health, server->GetHealthCheckService());
+  return server;
 }
 
 std::unique_ptr<grparse::MetricsHttpServer> start_metrics_exporter(
@@ -311,13 +319,19 @@ int main() {
     };
     const auto endpoints = std::make_shared<grparse::CollectorEndpoints>(targets, office_cv);
     grparse::report_collector_targets(targets, layout != nullptr, figure_classes != nullptr);
+    // Read here so a repository setting the server cannot use stops the
+    // startup instead of failing the first save that names the target.
+    std::println("{}", grparse::targets::describe_repository_setting());
     grparse::report_retired_settings();
+    // Built before the placement report so the embedding model is listed
+    // with the image models.
+    const auto embedding_config = grparse::read_embedding_config(process.models_dir);
+    const auto embedding_engine = grparse::make_embedding_engine(embedding_config);
+    grparse::report_model_placements();
     const grparse::CallExecutor::Options executor_options = grparse::read_executor_options();
     std::println("gRParse unary executor: {} workers, queue {}", executor_options.workers,
                  executor_options.queue_capacity);
     const std::optional<grparse::RepairOptions> repair = grparse::configure_repair();
-    const auto embedding_config = grparse::read_embedding_config(process.models_dir);
-    const auto embedding_engine = grparse::make_embedding_engine(embedding_config);
     const auto inflight =
         std::make_shared<grparse::InflightBytes>(grparse::read_inflight_byte_budget());
     std::println("gRParse in-flight document bytes: at most {} MiB (GRPARSE_MAX_INFLIGHT_BYTES)",
@@ -332,20 +346,49 @@ int main() {
     service.set_response_byte_cap(grparse::read_response_byte_cap());
     std::println("gRParse unary response: at most {} MiB (GRPARSE_MAX_RESPONSE_BYTES)",
                  service.response_byte_cap() / (1024 * 1024));
-    grparse::DocumentStreamingService streaming_service(scheduler, endpoints, repair, inflight);
+    const grparse::TaskRegistryOptions task_options = grparse::read_task_registry_options();
+    service.set_task_options(task_options);
+    std::println("gRParse async tasks: at most {} held, results kept {} s, at most {} watchers "
+                 "(GRPARSE_MAX_TASKS, GRPARSE_TASK_RESULT_TTL_SECONDS, GRPARSE_MAX_WATCHERS)",
+                 task_options.max_tasks,
+                 std::chrono::duration_cast<std::chrono::seconds>(task_options.result_ttl).count(),
+                 task_options.max_watchers);
+    const grparse::StreamingLimits streaming_limits = grparse::read_streaming_limits();
+    std::println("gRParse streaming: at most {} streams open (GRPARSE_MAX_ACTIVE_STREAMS), "
+                 "{} workers, queue {}",
+                 streaming_limits.max_active_streams, streaming_limits.executor.workers,
+                 streaming_limits.executor.queue_capacity);
+    grparse::DocumentStreamingService streaming_service(scheduler, endpoints, repair, inflight,
+                                                        {}, streaming_limits);
+    streaming_service.set_remote_fetch_slots(service.remote_fetch_slots());
+    // What Health and grpc.health.v1 report: the engines as built above and
+    // the targets as configured, not serving until the last startup step.
+    const auto health = std::make_shared<grparse::ServiceHealth>(
+        grparse::read_engine_inventory({.layout = layout != nullptr,
+                                        .table_structure = table_structure != nullptr,
+                                        .figure_classifier = figure_classes != nullptr,
+                                        .embeddings = embedding_engine != nullptr},
+                                       embedding_config),
+        endpoints);
+    service.set_health(health);
     const auto server = start_server(process.listen_address, service, streaming_service,
-                                     grparse::read_grpc_limits());
+                                     grparse::read_grpc_limits(), *health);
     if (!server) {
       std::println(stderr, "Unable to listen on {}", process.listen_address);
       return 1;
     }
-    std::println("gRParse listening on {} (RapidOCR / ONNX Runtime)", process.listen_address);
+    std::println("gRParse listening on {} ({})", process.listen_address,
+                 grparse::placement_runtimes());
     const grparse::MetricsConfig metrics_config = grparse::read_metrics_config();
     const auto metrics_exporter =
         start_metrics_exporter(metrics_config.port, scheduler, *engines, options);
     MetricsLine metrics_line(scheduler, *engines, options);
     MetricsLogLoop metrics_log(metrics_config.interval_seconds,
                                [&metrics_line] { return metrics_line.next(); });
+    // Nothing is left to build or bind: from here both health surfaces say
+    // serving, and Health says with what.
+    health->mark_startup_complete();
+    grparse::publish_serving_status(*health, server->GetHealthCheckService());
     serve_until_signal(*server, signal_pipe, metrics_log);
   } catch (const std::exception& error) {
     std::println(stderr, "Startup failed: {}", error.what());

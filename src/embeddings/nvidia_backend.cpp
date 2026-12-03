@@ -129,7 +129,17 @@ class NvidiaBackend final : public TensorBackend {
     runtime_ = std::move(runtime);
     engine_ = std::move(engine);
     context_ = std::move(context);
+    // The device CUDA has current under the guard the engine was built in.
+    int current = -1;
+    check_cuda(cudaGetDevice(&current));
+    if (current != gpu_index_) {
+      throw std::runtime_error("TensorRT embedding engine built on CUDA device " +
+                               std::to_string(current) + ", not " + std::to_string(gpu_index_));
+    }
+    device_ = std::to_string(current);
   }
+
+  std::string device() const override { return device_; }
 
   ~NvidiaBackend() override {
     try {
@@ -177,6 +187,7 @@ class NvidiaBackend final : public TensorBackend {
 
  private:
   int gpu_index_;
+  std::string device_;
   Logger logger_;
   std::unique_ptr<nvinfer1::IRuntime> runtime_;
   std::unique_ptr<nvinfer1::ICudaEngine> engine_;

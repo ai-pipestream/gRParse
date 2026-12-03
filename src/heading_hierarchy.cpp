@@ -10,6 +10,7 @@
 
 #include "grparse/document_geometry.h"
 #include "grparse/document_repair.h"
+#include "heading_numbering_lexicon.h"
 
 namespace grparse {
 
@@ -575,6 +576,47 @@ std::optional<SchemeNumbering> keyword_numbering(std::string_view text) {
   return std::nullopt;
 }
 
+std::optional<int> custom_heading_depth(std::string_view text, const HeadingOptions& options,
+                                        const HeadingNumberingLexicon& lexicon) {
+  const std::string_view trimmed = trim_left(text);
+  if (trimmed.empty()) return std::nullopt;
+  if (const auto match = lexicon.match(trimmed)) {
+    if (!options.numbering_scheme_names.empty()) {
+      const auto it = std::ranges::find(options.numbering_scheme_names, match->family);
+      if (it == options.numbering_scheme_names.end()) return std::nullopt;
+      return static_cast<int>(it - options.numbering_scheme_names.begin()) + 1 + match->sub_groups;
+    }
+    if (!options.numbering_schemes.empty()) {
+      const auto scheme = heading_numbering_scheme_from_name(match->family);
+      if (!scheme.has_value()) return std::nullopt;
+      const int pos = position_of(*scheme, options.numbering_schemes);
+      return pos >= 0 ? std::optional<int>(pos + 1 + match->sub_groups) : std::nullopt;
+    }
+    const int rank = default_keyword_family_rank(match->family);
+    return rank >= 0 ? std::optional<int>(rank + 1 + match->sub_groups) : std::nullopt;
+  }
+  if (!options.numbering_scheme_names.empty()) {
+    std::vector<parsev1::HeadingNumberingScheme> numerals;
+    for (const std::string& name : options.numbering_scheme_names) {
+      if (const auto s = heading_numbering_scheme_from_name(name)) numerals.push_back(*s);
+    }
+    const auto numbering = heading_scheme_numbering(trimmed, numerals);
+    if (!numbering.has_value()) return std::nullopt;
+    const std::string_view name = heading_numbering_scheme_name(numbering->scheme);
+    const auto it = std::ranges::find(options.numbering_scheme_names, name);
+    if (it == options.numbering_scheme_names.end()) return std::nullopt;
+    return static_cast<int>(it - options.numbering_scheme_names.begin()) + 1 + numbering->sub_groups;
+  }
+  return options.numbering_schemes.empty()
+             ? heading_numbering_depth(trimmed)
+             : heading_scheme_depth(trimmed, options.numbering_schemes);
+}
+
+bool uses_custom_lexicon(const HeadingOptions& options) {
+  return !options.numbering_keywords.empty() || !options.numbering_number_words.empty() ||
+         !options.numbering_scheme_names.empty();
+}
+
 }  // namespace
 
 std::string_view heading_numbering_scheme_name(parsev1::HeadingNumberingScheme scheme) {
@@ -710,12 +752,18 @@ std::vector<std::string> title_lines(const std::vector<HeaderHeight>& input,
   std::ranges::stable_sort(opening, [](const HeaderHeight* a, const HeaderHeight* b) {
     return a->top < b->top;
   });
+  std::optional<HeadingNumberingLexicon> lexicon;
+  if (uses_custom_lexicon(options)) {
+    lexicon.emplace(options.numbering_keywords, options.numbering_number_words);
+  }
   std::vector<const HeaderHeight*> block;
   for (const HeaderHeight* header : opening) {
     const bool numbered =
-        options.numbering_schemes.empty()
-            ? heading_numbering_depth(header->text).has_value()
-            : heading_scheme_depth(header->text, options.numbering_schemes).has_value();
+        lexicon.has_value()
+            ? custom_heading_depth(header->text, options, *lexicon).has_value()
+            : (options.numbering_schemes.empty()
+                   ? heading_numbering_depth(header->text).has_value()
+                   : heading_scheme_depth(header->text, options.numbering_schemes).has_value());
     if ((options.use_numbering && numbered) ||
         header->height <= 0) {
       break;
@@ -757,13 +805,23 @@ std::map<std::string, int32_t> infer_heading_levels(std::vector<HeaderHeight> in
   const std::set<std::string> title_set(title.begin(), title.end());
   const double deeper_below = options.deeper_below();
 
+  std::optional<HeadingNumberingLexicon> lexicon;
+  if (uses_custom_lexicon(options)) {
+    lexicon.emplace(options.numbering_keywords, options.numbering_number_words);
+  }
   std::map<std::string, int> depths;
   std::map<int, std::vector<double>> cluster_heights;
   std::vector<const HeaderHeight*> unnumbered;
   for (const auto& header : headers) {
     if (title_set.contains(header.self_ref)) continue;
     std::optional<int> depth;
-    if (options.use_numbering && !options.numbering_schemes.empty()) {
+    if (options.use_numbering && lexicon.has_value()) {
+      depth = custom_heading_depth(header.text, options, *lexicon);
+      if (!depth.has_value() && options.numbering_schemes.empty() &&
+          options.numbering_scheme_names.empty() && is_section_word_heading(header.text)) {
+        depth = 1;
+      }
+    } else if (options.use_numbering && !options.numbering_schemes.empty()) {
       depth = heading_scheme_depth(header.text, options.numbering_schemes);
     } else if (options.use_numbering) {
       depth = heading_numbering_depth(header.text);

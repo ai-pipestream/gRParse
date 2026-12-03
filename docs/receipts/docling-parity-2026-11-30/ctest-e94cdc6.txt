@@ -1,0 +1,2117 @@
+date: 2026-11-30T16:45:43.528666-05:00
+host: krick
+commit: e94cdc61a55ab5e8a42a46ed4856998f7a455370
+image: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+command: CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+
+[build-image] cpu from /work/worktrees/docling-grpc-updates/gRParse-514 at 2c8277808de0817854353a4daaca235546ee7fa3-dirty
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.cpu
+#1 transferring dockerfile: 13.90kB done
+#1 DONE 0.0s
+
+#2 resolve image config for docker-image://docker.io/docker/dockerfile:1.28
+#2 DONE 0.2s
+
+#3 docker-image://docker.io/docker/dockerfile:1.28@sha256:bb22d9815c728170f72750f4e5b0d672e06176142e1d602c7e66c050100b7e5b
+#3 resolve docker.io/docker/dockerfile:1.28@sha256:bb22d9815c728170f72750f4e5b0d672e06176142e1d602c7e66c050100b7e5b 0.1s done
+#3 CACHED
+
+#4 [internal] load metadata for docker.io/pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+#4 DONE 0.1s
+
+#5 [internal] load metadata for docker.io/library/ubuntu:26.04
+#5 DONE 0.5s
+
+#6 [internal] load .dockerignore
+#6 transferring context:
+#6 transferring context: 657B done
+#6 DONE 0.4s
+
+#7 [internal] load build context
+#7 DONE 0.0s
+
+#8 [build 1/6] FROM docker.io/pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+#8 resolve docker.io/pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 0.1s done
+#8 DONE 0.1s
+
+#9 [stage-5 1/9] FROM docker.io/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+#9 resolve docker.io/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+#9 resolve docker.io/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db 0.1s done
+#9 DONE 0.2s
+
+#7 [internal] load build context
+#7 transferring context: 102.85kB 0.1s done
+#7 DONE 0.1s
+
+#10 [build 2/6] RUN apt-get update && apt-get install -y --no-install-recommends ccache     && rm -rf /var/lib/apt/lists/*
+#10 CACHED
+
+#11 [build 3/6] WORKDIR /src
+#11 CACHED
+
+#12 [build 4/6] COPY . .
+#12 DONE 0.6s
+
+#13 [build 5/6] RUN --mount=type=cache,id=grparse-cpu-ubuntu26-grpc1.84.1-ort1.30.0-cxx23-sessionep2-static1-simdutf9-ocv500-tokcpp1-ocrbackend3-reclimits1-amd64-parity,sharing=locked,target=/build     --mount=type=cache,id=grparse-ccache-cpu-amd64,target=/ccache     if [ -d /opt/grparse-seed ] && [ ! -f /build/CMakeCache.txt ]; then       cp -a /opt/grparse-seed/. /build/ && echo "seed: /build seeded from /opt/grparse-seed";     fi  && PROTO_SUM=$(cat *.proto collectors/*.proto $(find repository -name '*.proto' | sort) | sha256sum | cut -d' ' -f1)  && if [ "$(cat /build/.proto-sum 2>/dev/null)" != "$PROTO_SUM" ]; then       rm -rf /build/proto /build/generated && printf '%s' "$PROTO_SUM" > /build/.proto-sum;     fi  && sh scripts/stamp-sources.sh /build  && ccache --zero-stats  && cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON       -DGRPARSE_WERROR=ON -DGRPARSE_ORT_PACKAGE=cpu -DGRPARSE_TEST_TIMEOUT=600       -DOpenCV_DIR=/opt/opencv/lib/cmake/opencv5       -DGRPARSE_COMPILER_LAUNCHER=ccache  && cmake --build /build --target grparse-server grparse-stream-client grparse-embed-text grparse-tests --parallel 8  && ccache --show-stats  && LD_LIBRARY_PATH=/opt/opencv/lib ctest --test-dir /build --output-on-failure -L grparse -LE "stack|eval|bench" -j "8"       --output-junit /build/ctest-junit.xml  && skips="$( [ "0" = 1 ] && echo embeddings,emulators || echo models,embeddings,emulators )"  && sh scripts/check-skips.sh /build/ctest-junit.xml "$skips"  && mkdir -p /out  && cp /build/grparse-server /out/grparse-server  && cp /build/grparse-stream-client /out/grparse-stream-client  && cp /build/grparse-embed-text /out/grparse-embed-text  && cp /build/embedding-model-test /out/grparse-embedding-check  && cp /build/embedding-reference-test /out/grparse-embedding-reference  && mkdir -p /out/e2e  && cp /build/storage-connectors-e2e-test /build/remote-sources-e2e-test       /build/chart-outputs-e2e-test /out/e2e/  && cp -a /build/_deps/onnxruntime-src/lib /out/ort-libs
+#13 2.822 stamp: changed tests/table_cell_offsets_test.cpp
+#13 2.893 stamp: 1 file(s) newer than their objects, 526 tracked
+#13 3.035 Statistics zeroed
+#13 4.038 -- Could NOT find Doxygen (missing: DOXYGEN_EXECUTABLE) 
+#13 4.051 -- Checking for module 'stb'
+#13 4.071 --   Package 'stb' not found
+#13 5.946 -- Could NOT find Python3 (missing: Python3_EXECUTABLE Interpreter) 
+#13 5.951 -- Python not found, we are unable to test amalgamate.py.
+#13 5.951 -- The tests are disabled.
+#13 5.951 -- The benchmarks can be enabled by setting SIMDUTF_BENCHMARKS, e.g., -D SIMDUTF_BENCHMARKS=ON.
+#13 5.951 -- Compiling using the C++ standard:17
+#13 6.491 CMake Warning (dev) at /build/_deps/tokenizers_cpp-src/CMakeLists.txt:164 (add_custom_command):
+#13 6.491   The following keywords are not supported when using
+#13 6.491   add_custom_command(OUTPUT): POST_BUILD.
+#13 6.491 
+#13 6.491   Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+#13 6.491   Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+#13 6.491   command to set the policy and suppress this warning.
+#13 6.491 This warning is for project developers.  Use -Wno-dev to suppress it.
+#13 6.491 
+#13 6.491 CMake Warning (dev) at /usr/share/cmake-4.2/Modules/FetchContent.cmake:1383 (message):
+#13 6.491   The DOWNLOAD_EXTRACT_TIMESTAMP option was not given and policy CMP0135 is
+#13 6.491   not set.  The policy's OLD behavior will be used.  When using a URL
+#13 6.491   download, the timestamps of extracted files should preferably be that of
+#13 6.491   the time of extraction, otherwise code that depends on the extracted
+#13 6.491   contents might not be rebuilt if the URL changes.  The OLD behavior
+#13 6.491   preserves the timestamps from the archive instead, but this is usually not
+#13 6.491   what you want.  Update your project to the NEW behavior or specify the
+#13 6.491   DOWNLOAD_EXTRACT_TIMESTAMP option with a value of true to avoid this
+#13 6.491   robustness issue.
+#13 6.491 Call Stack (most recent call first):
+#13 6.491   CMakeLists.txt:442 (FetchContent_Declare)
+#13 6.491 This warning is for project developers.  Use -Wno-dev to suppress it.
+#13 6.491 
+#13 6.491 -- system-nameLinux
+#13 7.397 CMake Deprecation Warning at /build/_deps/grpc-src/third_party/protobuf/CMakeLists.txt:7 (cmake_policy):
+#13 7.397   The OLD behavior for policy CMP0141 will be removed from a future version
+#13 7.397   of CMake.
+#13 7.397 
+#13 7.397   The cmake-policies(7) manual explains that the OLD behaviors of all
+#13 7.397   policies are deprecated and that a policy should be set to OLD only under
+#13 7.397   specific short-term circumstances.  Projects should be ported to the NEW
+#13 7.397   behavior and not rely on setting a policy to OLD.
+#13 7.397 
+#13 7.397 
+#13 7.399 -- protobuf version: 35.1.0
+#13 7.424 CMake Deprecation Warning at /build/_deps/grpc-src/third_party/re2/CMakeLists.txt:6 (cmake_minimum_required):
+#13 7.424   Compatibility with CMake < 3.10 will be removed from a future version of
+#13 7.424   CMake.
+#13 7.424 
+#13 7.424   Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+#13 7.424   to tell CMake that the project requires at least <min> but has been updated
+#13 7.424   to work with policies introduced by <max> or earlier.
+#13 7.424 
+#13 7.424 
+#13 7.437 CMake Warning at /build/_deps/grpc-src/cmake/ssl.cmake:37 (message):
+#13 7.437   Disabling SSL assembly support because NASM could not be found
+#13 7.437 Call Stack (most recent call first):
+#13 7.437   /build/_deps/grpc-src/CMakeLists.txt:385 (include)
+#13 7.437 
+#13 7.441 
+#13 7.464 -- Checking for module 'libunwind-generic>=1.3.0'
+#13 7.488 libunwind not found. Disabling unwind tests.
+#13 7.489 --   Package 'libunwind-generic' not found
+#13 7.528 -- Checking for module 'libsystemd>=233'
+#13 7.547 --   Package 'libsystemd' not found
+#13 7.690 -- Could NOT find Python3 (missing: Python3_EXECUTABLE Interpreter) 
+#13 7.728 -- Configuring done (4.7s)
+#13 10.51 -- Generating done (2.8s)
+#13 10.51 -- Build files have been written to: /build
+#13 10.82 [0/2] Re-checking globbed directories...
+#13 11.01 [1/238] Generating CXX dyndep file _deps/yaml-cpp-build/CMakeFiles/yaml-cpp.dir/CXX.dd
+#13 11.02 [2/207] Building CXX object CMakeFiles/rapidocr.dir/_deps/rapidocr-src/src/AngleNet.cpp.o
+#13 11.02 [3/207] Building CXX object CMakeFiles/rapidocr.dir/_deps/rapidocr-src/src/DbNet.cpp.o
+#13 11.02 [4/207] Building CXX object CMakeFiles/rapidocr.dir/_deps/rapidocr-src/src/CrnnNet.cpp.o
+#13 11.02 [5/207] Building CXX object CMakeFiles/rapidocr.dir/_deps/rapidocr-src/src/OcrLite.cpp.o
+#13 11.02 [6/207] Building CXX object CMakeFiles/rapidocr.dir/_deps/rapidocr-src/src/OcrUtils.cpp.o
+#13 11.06 [7/207] Linking CXX static library librapidocr.a
+#13 11.44 [8/207] Building CXX object _deps/tokenizers_cpp-build/CMakeFiles/tokenizers_cpp.dir/src/huggingface_tokenizer.cc.o
+#13 11.47 [9/207] Linking CXX static library _deps/tokenizers_cpp-build/libtokenizers_cpp.a
+#13 11.50 [10/207] Building CXX object CMakeFiles/grparse_core.dir/src/conversion_outputs.cpp.o
+#13 11.50 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.50                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.50                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.50                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.50                  from /src/src/conversion_outputs.h:17,
+#13 11.50                  from /src/src/conversion_outputs.cpp:1:
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.50    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.50       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.50    49 |     IdentityKeyCertPair {
+#13 11.50       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.50    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.50       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.50    49 |     IdentityKeyCertPair {
+#13 11.50       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.50   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.50       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.50    49 |     IdentityKeyCertPair {
+#13 11.50       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.50   209 |     set_certificate_provider(certificate_provider);
+#13 11.50       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.50    58 |   void set_certificate_provider(
+#13 11.50       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.50 [11/207] Building CXX object CMakeFiles/grparse_core.dir/src/call_executor.cpp.o
+#13 11.50 [12/207] Building CXX object CMakeFiles/grparse_core.dir/src/collector_endpoints.cpp.o
+#13 11.50 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.50                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.50                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.50                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.50                  from /src/include/grparse/document_parser_service.h:18,
+#13 11.50                  from /src/src/collector_endpoints.cpp:1:
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.50    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.50       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.50    49 |     IdentityKeyCertPair {
+#13 11.50       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.50    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.50       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.50    49 |     IdentityKeyCertPair {
+#13 11.50       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.50   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.50       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.50    49 |     IdentityKeyCertPair {
+#13 11.50       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.50   209 |     set_certificate_provider(certificate_provider);
+#13 11.50       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.50 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.50    58 |   void set_certificate_provider(
+#13 11.50       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.51 [13/207] Building CXX object CMakeFiles/grparse_core.dir/src/parse_support.cpp.o
+#13 11.51 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.51                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.51                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.51                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.51                  from /src/src/parse_support.h:20,
+#13 11.51                  from /src/src/parse_support.cpp:2:
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.51    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.51       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.51    49 |     IdentityKeyCertPair {
+#13 11.51       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.51    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.51       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.51    49 |     IdentityKeyCertPair {
+#13 11.51       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.51   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.51       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.51    49 |     IdentityKeyCertPair {
+#13 11.51       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.51   209 |     set_certificate_provider(certificate_provider);
+#13 11.51       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.51 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.51    58 |   void set_certificate_provider(
+#13 11.51       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.52 [14/207] Building CXX object CMakeFiles/grparse_core.dir/src/task_registry.cpp.o
+#13 11.52 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.52                  from /src/src/task_registry.h:36,
+#13 11.52                  from /src/src/task_registry.cpp:1:
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.52       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.52       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.52       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.52   209 |     set_certificate_provider(certificate_provider);
+#13 11.52       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.52    58 |   void set_certificate_provider(
+#13 11.52       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.52 [15/207] Building CXX object CMakeFiles/grparse_core.dir/src/collector_coordinator.cpp.o
+#13 11.52 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.52                  from /src/include/grparse/document_collectors.h:11,
+#13 11.52                  from /src/src/collector_coordinator.cpp:12:
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.52       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.52       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.52       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.52   209 |     set_certificate_provider(certificate_provider);
+#13 11.52       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.52    58 |   void set_certificate_provider(
+#13 11.52       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.52 [16/207] Building CXX object CMakeFiles/grparse_core.dir/src/source_parse.cpp.o
+#13 11.52 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.52                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.52                  from /src/src/source_parse.h:19,
+#13 11.52                  from /src/src/source_parse.cpp:1:
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.52       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.52       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.52   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.52       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.52    49 |     IdentityKeyCertPair {
+#13 11.52       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.52   209 |     set_certificate_provider(certificate_provider);
+#13 11.52       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.52 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.52    58 |   void set_certificate_provider(
+#13 11.52       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.53 [17/207] Building CXX object CMakeFiles/grparse_core.dir/src/model_pass_report.cpp.o
+#13 11.53 [18/207] Building CXX object CMakeFiles/grparse_core.dir/src/office_cv_enrichment.cpp.o
+#13 11.54 [19/207] Building CXX object CMakeFiles/grparse_core.dir/src/office_collector.cpp.o
+#13 11.54 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.54                  from /src/include/grparse/office_collector.h:6,
+#13 11.54                  from /src/src/office_collector.cpp:1:
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.54       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.54       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.54       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.54   209 |     set_certificate_provider(certificate_provider);
+#13 11.54       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.54    58 |   void set_certificate_provider(
+#13 11.54       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.54 [20/207] Building CXX object CMakeFiles/grparse_core.dir/src/service_health.cpp.o
+#13 11.54 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.54                  from /src/include/grparse/document_parser_service.h:18,
+#13 11.54                  from /src/include/grparse/service_health.h:9,
+#13 11.54                  from /src/src/service_health.cpp:1:
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.54       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.54       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.54       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.54   209 |     set_certificate_provider(certificate_provider);
+#13 11.54       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.54    58 |   void set_certificate_provider(
+#13 11.54       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.54 [21/207] Building CXX object CMakeFiles/grparse_core.dir/src/document_parser_service.cpp.o
+#13 11.54 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.54                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.54                  from /src/include/grparse/document_parser_service.h:18,
+#13 11.54                  from /src/src/document_parser_service.cpp:1:
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.54       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.54       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.54   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.54       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.54    49 |     IdentityKeyCertPair {
+#13 11.54       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.54   209 |     set_certificate_provider(certificate_provider);
+#13 11.54       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.54 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.54    58 |   void set_certificate_provider(
+#13 11.54       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.55 [22/207] Building CXX object CMakeFiles/grparse_core.dir/src/structure_validation.cpp.o
+#13 11.55 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.55                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.55                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.55                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.55                  from /src/src/structure_validation.h:16,
+#13 11.55                  from /src/src/structure_validation.cpp:1:
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.55    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.55       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.55    49 |     IdentityKeyCertPair {
+#13 11.55       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.55    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.55       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.55    49 |     IdentityKeyCertPair {
+#13 11.55       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.55   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.55       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.55    49 |     IdentityKeyCertPair {
+#13 11.55       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.55   209 |     set_certificate_provider(certificate_provider);
+#13 11.55       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.55    58 |   void set_certificate_provider(
+#13 11.55       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.55 [23/207] Building CXX object CMakeFiles/grparse_core.dir/src/consensus_page_source.cpp.o
+#13 11.55 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.55                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.55                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.55                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.55                  from /src/include/grparse/remote_page_source.h:7,
+#13 11.55                  from /src/src/consensus_page_source.cpp:20:
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.55    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.55       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.55    49 |     IdentityKeyCertPair {
+#13 11.55       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.55    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.55       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.55    49 |     IdentityKeyCertPair {
+#13 11.55       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.55   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.55       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.55    49 |     IdentityKeyCertPair {
+#13 11.55       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.55   209 |     set_certificate_provider(certificate_provider);
+#13 11.55       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.55 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.55    58 |   void set_certificate_provider(
+#13 11.55       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.56 [24/207] Building CXX object CMakeFiles/grparse_core.dir/src/ocr_engine.cpp.o
+#13 11.58 [25/207] Building CXX object CMakeFiles/grparse_core.dir/src/prometheus_metrics.cpp.o
+#13 11.58 [26/207] Building CXX object CMakeFiles/grparse_core.dir/src/document_streaming_service.cpp.o
+#13 11.58 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.58                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.58                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.58                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.58                  from /src/include/grparse/document_parser_service.h:18,
+#13 11.58                  from /src/src/document_streaming_service.cpp:1:
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.58    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.58       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.58    49 |     IdentityKeyCertPair {
+#13 11.58       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.58    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.58       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.58    49 |     IdentityKeyCertPair {
+#13 11.58       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.58   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.58       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.58    49 |     IdentityKeyCertPair {
+#13 11.58       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.58   209 |     set_certificate_provider(certificate_provider);
+#13 11.58       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.58    58 |   void set_certificate_provider(
+#13 11.58       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.58 [27/207] Building CXX object CMakeFiles/grparse_core.dir/src/remote_page_source.cpp.o
+#13 11.58 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.58                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.58                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.58                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.58                  from /src/include/grparse/remote_page_source.h:7,
+#13 11.58                  from /src/src/remote_page_source.cpp:1:
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.58    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.58       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.58    49 |     IdentityKeyCertPair {
+#13 11.58       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.58    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.58       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.58    49 |     IdentityKeyCertPair {
+#13 11.58       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.58   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.58       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.58    49 |     IdentityKeyCertPair {
+#13 11.58       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.58   209 |     set_certificate_provider(certificate_provider);
+#13 11.58       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.58 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.58    58 |   void set_certificate_provider(
+#13 11.58       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.58 [28/207] Building CXX object CMakeFiles/grparse_core.dir/src/page_scheduler.cpp.o
+#13 11.59 [29/207] Building CXX object CMakeFiles/grparse_core.dir/src/orientation_recovery.cpp.o
+#13 11.59 [30/207] Building CXX object CMakeFiles/grparse_core.dir/src/chart_derender.cpp.o
+#13 11.59 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.59                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.59                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.59                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.59                  from /src/include/grparse/chart_derender.h:10,
+#13 11.59                  from /src/src/chart_derender.cpp:1:
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.59    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.59       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.59    49 |     IdentityKeyCertPair {
+#13 11.59       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.59    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.59       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.59    49 |     IdentityKeyCertPair {
+#13 11.59       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.59   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.59       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.59    49 |     IdentityKeyCertPair {
+#13 11.59       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.59   209 |     set_certificate_provider(certificate_provider);
+#13 11.59       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.59 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.59    58 |   void set_certificate_provider(
+#13 11.59       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.61 [31/207] Building CXX object CMakeFiles/grparse_core.dir/src/ocr_preset_policy.cpp.o
+#13 11.61 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.61                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.61                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.61                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.61                  from /src/include/grparse/ocr_preset_policy.h:34,
+#13 11.61                  from /src/src/ocr_preset_policy.cpp:1:
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.61    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.61       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.61    49 |     IdentityKeyCertPair {
+#13 11.61       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.61    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.61       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.61    49 |     IdentityKeyCertPair {
+#13 11.61       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.61   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.61       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.61    49 |     IdentityKeyCertPair {
+#13 11.61       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.61   209 |     set_certificate_provider(certificate_provider);
+#13 11.61       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.61 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.61    58 |   void set_certificate_provider(
+#13 11.61       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.62 [32/207] Building CXX object CMakeFiles/grparse_core.dir/src/storage/remote_sources.cpp.o
+#13 11.62 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.62                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.62                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.62                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.62                  from /src/src/storage/../source_parse.h:19,
+#13 11.62                  from /src/src/storage/remote_sources.cpp:13:
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.62    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.62       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.62    49 |     IdentityKeyCertPair {
+#13 11.62       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.62    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.62       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.62    49 |     IdentityKeyCertPair {
+#13 11.62       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.62   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.62       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.62    49 |     IdentityKeyCertPair {
+#13 11.62       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.62   209 |     set_certificate_provider(certificate_provider);
+#13 11.62       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.62 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.62    58 |   void set_certificate_provider(
+#13 11.62       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.63 [33/207] Building CXX object CMakeFiles/grparse_core.dir/src/embedding.cpp.o
+#13 11.64 [34/207] Building CXX object CMakeFiles/grparse_core.dir/src/embeddings/engine.cpp.o
+#13 11.64 [35/207] Building CXX object CMakeFiles/grparse_core.dir/src/embeddings/failure.cpp.o
+#13 11.64 [36/207] Building CXX object CMakeFiles/grparse_core.dir/src/storage/connectors.cpp.o
+#13 11.64 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.64                  from /src/src/storage/connectors.h:38,
+#13 11.64                  from /src/src/storage/connectors.cpp:1:
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.64       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.64       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.64       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.64   209 |     set_certificate_provider(certificate_provider);
+#13 11.64       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.64    58 |   void set_certificate_provider(
+#13 11.64       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.64 [37/207] Building CXX object CMakeFiles/grparse-server.dir/src/main.cpp.o
+#13 11.64 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.64                  from /src/src/main.cpp:21:
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.64       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.64       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.64       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.64   209 |     set_certificate_provider(certificate_provider);
+#13 11.64       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.64    58 |   void set_certificate_provider(
+#13 11.64       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.64 [38/207] Building CXX object CMakeFiles/grparse-server.dir/src/server_config.cpp.o
+#13 11.64 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.64                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.64                  from /src/include/grparse/document_parser_service.h:18,
+#13 11.64                  from /src/src/server_config.h:23,
+#13 11.64                  from /src/src/server_config.cpp:1:
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.64       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.64       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.64   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.64       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.64    49 |     IdentityKeyCertPair {
+#13 11.64       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.64   209 |     set_certificate_provider(certificate_provider);
+#13 11.64       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.64 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.64    58 |   void set_certificate_provider(
+#13 11.64       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.64 [39/207] Building CXX object CMakeFiles/call-executor-test.dir/tests/call_executor_test.cpp.o
+#13 11.67 [40/207] Building CXX object CMakeFiles/convert-options-test.dir/tests/convert_options_test.cpp.o
+#13 11.67 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.67                  from /src/tests/../src/parse_support.h:20,
+#13 11.67                  from /src/tests/convert_options_test.cpp:17:
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.67       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.67       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.67       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.67   209 |     set_certificate_provider(certificate_provider);
+#13 11.67       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.67    58 |   void set_certificate_provider(
+#13 11.67       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.67 [41/207] Building CXX object CMakeFiles/slim-2155-options-test.dir/tests/slim_2155_options_test.cpp.o
+#13 11.67 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.67                  from /src/tests/../src/source_parse.h:19,
+#13 11.67                  from /src/tests/slim_2155_options_test.cpp:14:
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.67       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.67       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.67       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.67   209 |     set_certificate_provider(certificate_provider);
+#13 11.67       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.67    58 |   void set_certificate_provider(
+#13 11.67       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.67 [42/207] Building CXX object CMakeFiles/structure-rules-test.dir/tests/structure_rules_test.cpp.o
+#13 11.67 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.67                  from /src/tests/../src/source_parse.h:19,
+#13 11.67                  from /src/tests/structure_rules_test.cpp:15:
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.67       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.67       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.67       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.67   209 |     set_certificate_provider(certificate_provider);
+#13 11.67       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.67    58 |   void set_certificate_provider(
+#13 11.67       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.67 [43/207] Building CXX object CMakeFiles/vlm-custom-options-test.dir/tests/vlm_custom_options_test.cpp.o
+#13 11.67 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.67                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.67                  from /src/tests/../src/source_parse.h:19,
+#13 11.67                  from /src/tests/vlm_custom_options_test.cpp:8:
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.67       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.67       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.67   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.67       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.67    49 |     IdentityKeyCertPair {
+#13 11.67       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.67   209 |     set_certificate_provider(certificate_provider);
+#13 11.67       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.67 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.67    58 |   void set_certificate_provider(
+#13 11.67       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.68 [44/207] Building CXX object CMakeFiles/gdocs-renderer-test.dir/tests/gdocs_renderer_test.cpp.o
+#13 11.68 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.68                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.68                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.68                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.68                  from /src/tests/gdocs_renderer_test.cpp:13:
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.68    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.68       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.68    49 |     IdentityKeyCertPair {
+#13 11.68       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.68    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.68       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.68    49 |     IdentityKeyCertPair {
+#13 11.68       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.68   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.68       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.68    49 |     IdentityKeyCertPair {
+#13 11.68       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.68   209 |     set_certificate_provider(certificate_provider);
+#13 11.68       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.68    58 |   void set_certificate_provider(
+#13 11.68       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.68 [45/207] Building CXX object CMakeFiles/document-collectors-test.dir/tests/document_collectors_test.cpp.o
+#13 11.68 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.68                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.68                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.68                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.68                  from /src/tests/document_collectors_test.cpp:33:
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.68    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.68       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.68    49 |     IdentityKeyCertPair {
+#13 11.68       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.68    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.68       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.68    49 |     IdentityKeyCertPair {
+#13 11.68       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.68   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.68       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.68    49 |     IdentityKeyCertPair {
+#13 11.68       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.68   209 |     set_certificate_provider(certificate_provider);
+#13 11.68       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.68 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.68    58 |   void set_certificate_provider(
+#13 11.68       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.70 [46/207] Building CXX object CMakeFiles/image-bytes-e2e-test.dir/tests/image_bytes_e2e_test.cpp.o
+#13 11.70 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.70                  from /src/tests/image_bytes_e2e_test.cpp:16:
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.70       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.70       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.70       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.70   209 |     set_certificate_provider(certificate_provider);
+#13 11.70       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.70    58 |   void set_certificate_provider(
+#13 11.70       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.70 [47/207] Building CXX object CMakeFiles/office-collector-test.dir/tests/office_collector_test.cpp.o
+#13 11.70 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.70                  from /src/tests/office_collector_test.cpp:15:
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.70       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.70       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.70       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.70   209 |     set_certificate_provider(certificate_provider);
+#13 11.70       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.70    58 |   void set_certificate_provider(
+#13 11.70       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.70 [48/207] Building CXX object CMakeFiles/office-fallback-test.dir/tests/office_fallback_test.cpp.o
+#13 11.70 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.70                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.70                  from /src/tests/office_fallback_test.cpp:17:
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.70       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.70       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.70   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.70       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.70    49 |     IdentityKeyCertPair {
+#13 11.70       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.70   209 |     set_certificate_provider(certificate_provider);
+#13 11.70       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.70 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.70    58 |   void set_certificate_provider(
+#13 11.70       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.72 [49/207] Building CXX object CMakeFiles/office-cv-enrichment-test.dir/tests/office_cv_enrichment_test.cpp.o
+#13 11.72 /src/tests/office_cv_enrichment_test.cpp: In function 'void {anonymous}::verify_detected_figure_lands_scaled_classified_and_decoded()':
+#13 11.72 /src/tests/office_cv_enrichment_test.cpp:149:33: warning: 'bool ai::pipestream::document::v1::PictureAnnotation::has_misc() const' is deprecated [-Wdeprecated-declarations]
+#13 11.72   149 |     require(!annotation.has_misc(), "no legacy misc-annotation Struct is written");
+#13 11.72       |              ~~~~~~~~~~~~~~~~~~~^~
+#13 11.72 In file included from /src/include/grparse/office_cv_enrichment.h:6,
+#13 11.72                  from /src/tests/office_cv_enrichment_test.cpp:14:
+#13 11.72 /build/generated/ai/pipestream/document/v1/document.pb.h:69086:13: note: declared here
+#13 11.72 69086 | inline bool PictureAnnotation::has_misc() const {
+#13 11.72       |             ^~~~~~~~~~~~~~~~~
+#13 11.72 /src/tests/office_cv_enrichment_test.cpp: In function 'void {anonymous}::verify_class_gate_blocks_decode()':
+#13 11.72 /src/tests/office_cv_enrichment_test.cpp:177:62: warning: 'bool ai::pipestream::document::v1::PictureAnnotation::has_misc() const' is deprecated [-Wdeprecated-declarations]
+#13 11.72   177 |     require(!annotation.has_barcode() && !annotation.has_misc(),
+#13 11.72       |                                           ~~~~~~~~~~~~~~~~~~~^~
+#13 11.72 /build/generated/ai/pipestream/document/v1/document.pb.h:69086:13: note: declared here
+#13 11.72 69086 | inline bool PictureAnnotation::has_misc() const {
+#13 11.72       |             ^~~~~~~~~~~~~~~~~
+#13 11.73 [50/207] Building CXX object CMakeFiles/inference-model-test.dir/tests/inference_model_test.cpp.o
+#13 11.73 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.73                  from /src/tests/../src/parse_support.h:20,
+#13 11.73                  from /src/tests/inference_model_test.cpp:19:
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.73       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.73       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.73       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.73   209 |     set_certificate_provider(certificate_provider);
+#13 11.73       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.73    58 |   void set_certificate_provider(
+#13 11.73       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.73 [51/207] Building CXX object CMakeFiles/consensus-page-source-test.dir/tests/consensus_page_source_test.cpp.o
+#13 11.73 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.73                  from /src/tests/consensus_page_source_test.cpp:12:
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.73       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.73       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.73       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.73   209 |     set_certificate_provider(certificate_provider);
+#13 11.73       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.73    58 |   void set_certificate_provider(
+#13 11.73       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.73 [52/207] Building CXX object CMakeFiles/prometheus-metrics-test.dir/tests/prometheus_metrics_test.cpp.o
+#13 11.73 [53/207] Building CXX object CMakeFiles/streaming-service-test.dir/tests/streaming_service_test.cpp.o
+#13 11.73 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.73                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.73                  from /src/tests/streaming_service_test.cpp:38:
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.73       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.73       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.73   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.73       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.73    49 |     IdentityKeyCertPair {
+#13 11.73       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.73   209 |     set_certificate_provider(certificate_provider);
+#13 11.73       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.73 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.73    58 |   void set_certificate_provider(
+#13 11.73       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.73 [54/207] Building CXX object CMakeFiles/service-health-test.dir/tests/service_health_test.cpp.o
+#13 11.74 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.74                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.74                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.74                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.74                  from /src/tests/service_health_test.cpp:23:
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.74    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.74       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.74    49 |     IdentityKeyCertPair {
+#13 11.74       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.74    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.74       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.74    49 |     IdentityKeyCertPair {
+#13 11.74       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.74   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.74       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.74    49 |     IdentityKeyCertPair {
+#13 11.74       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.74   209 |     set_certificate_provider(certificate_provider);
+#13 11.74       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.74    58 |   void set_certificate_provider(
+#13 11.74       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.74 [55/207] Building CXX object CMakeFiles/page-scheduler-test.dir/tests/page_scheduler_test.cpp.o
+#13 11.74 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.74                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.74                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.74                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.74                  from /src/tests/support/fake_pdf_backend.h:38,
+#13 11.74                  from /src/tests/page_scheduler_test.cpp:25:
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.74    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.74       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.74    49 |     IdentityKeyCertPair {
+#13 11.74       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.74    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.74       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.74    49 |     IdentityKeyCertPair {
+#13 11.74       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.74   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.74       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.74    49 |     IdentityKeyCertPair {
+#13 11.74       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.74   209 |     set_certificate_provider(certificate_provider);
+#13 11.74       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.74 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.74    58 |   void set_certificate_provider(
+#13 11.74       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.75 [56/207] Building CXX object CMakeFiles/data-contract-origin-test.dir/tests/data_contract_origin_test.cpp.o
+#13 11.75 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.75                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.75                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.75                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.75                  from /src/include/grparse/document_collectors.h:11,
+#13 11.75                  from /src/tests/data_contract_origin_test.cpp:28:
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.75    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.75       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.75    49 |     IdentityKeyCertPair {
+#13 11.75       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.75    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.75       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.75    49 |     IdentityKeyCertPair {
+#13 11.75       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.75   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.75       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.75    49 |     IdentityKeyCertPair {
+#13 11.75       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.75   209 |     set_certificate_provider(certificate_provider);
+#13 11.75       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.75    58 |   void set_certificate_provider(
+#13 11.75       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.75 [57/207] Building CXX object CMakeFiles/chart-derender-test.dir/tests/chart_derender_test.cpp.o
+#13 11.75 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.75                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.75                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.75                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.75                  from /src/tests/chart_derender_test.cpp:26:
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.75    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.75       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.75    49 |     IdentityKeyCertPair {
+#13 11.75       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.75    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.75       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.75    49 |     IdentityKeyCertPair {
+#13 11.75       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.75   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.75       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.75    49 |     IdentityKeyCertPair {
+#13 11.75       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.75   209 |     set_certificate_provider(certificate_provider);
+#13 11.75       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.75 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.75    58 |   void set_certificate_provider(
+#13 11.75       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.76 [58/207] Building CXX object CMakeFiles/chart-outputs-e2e-test.dir/tests/chart_outputs_e2e_test.cpp.o
+#13 11.76 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.76                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.76                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.76                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.76                  from /src/tests/chart_outputs_e2e_test.cpp:19:
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.76    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.76       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.76    49 |     IdentityKeyCertPair {
+#13 11.76       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.76    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.76       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.76    49 |     IdentityKeyCertPair {
+#13 11.76       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.76   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.76       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.76    49 |     IdentityKeyCertPair {
+#13 11.76       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.76   209 |     set_certificate_provider(certificate_provider);
+#13 11.76       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.76    58 |   void set_certificate_provider(
+#13 11.76       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.76 [59/207] Building CXX object CMakeFiles/unary-response-cap-test.dir/tests/unary_response_cap_test.cpp.o
+#13 11.76 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.76                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.76                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.76                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.76                  from /src/tests/unary_response_cap_test.cpp:11:
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.76    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.76       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.76    49 |     IdentityKeyCertPair {
+#13 11.76       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.76    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.76       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.76    49 |     IdentityKeyCertPair {
+#13 11.76       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.76   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.76       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.76    49 |     IdentityKeyCertPair {
+#13 11.76       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.76   209 |     set_certificate_provider(certificate_provider);
+#13 11.76       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.76 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.76    58 |   void set_certificate_provider(
+#13 11.76       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.77 [60/207] Building CXX object CMakeFiles/ocr-box-rescue-test.dir/tests/ocr_box_rescue_test.cpp.o
+#13 11.77 [61/207] Building CXX object CMakeFiles/unary-response-cap-test.dir/src/server_config.cpp.o
+#13 11.77 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.77                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.77                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.77                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.77                  from /src/include/grparse/document_parser_service.h:18,
+#13 11.77                  from /src/src/server_config.h:23,
+#13 11.77                  from /src/src/server_config.cpp:1:
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.77    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.77       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.77    49 |     IdentityKeyCertPair {
+#13 11.77       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.77    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.77       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.77    49 |     IdentityKeyCertPair {
+#13 11.77       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.77   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.77       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.77    49 |     IdentityKeyCertPair {
+#13 11.77       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.77   209 |     set_certificate_provider(certificate_provider);
+#13 11.77       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.77    58 |   void set_certificate_provider(
+#13 11.77       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.77 [62/207] Building CXX object CMakeFiles/vlm-convert-test.dir/tests/vlm_convert_test.cpp.o
+#13 11.77 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.77                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.77                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.77                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.77                  from /src/tests/vlm_convert_test.cpp:16:
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.77    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.77       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.77    49 |     IdentityKeyCertPair {
+#13 11.77       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.77    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.77       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.77    49 |     IdentityKeyCertPair {
+#13 11.77       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.77   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.77       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.77    49 |     IdentityKeyCertPair {
+#13 11.77       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.77   209 |     set_certificate_provider(certificate_provider);
+#13 11.77       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.77 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.77    58 |   void set_certificate_provider(
+#13 11.77       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.78 [63/207] Building CXX object CMakeFiles/lighton-ocr-test.dir/tests/lighton_ocr_test.cpp.o
+#13 11.78 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.78                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.78                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.78                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.78                  from /src/tests/lighton_ocr_test.cpp:17:
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.78    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.78       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.78    49 |     IdentityKeyCertPair {
+#13 11.78       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.78    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.78       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.78    49 |     IdentityKeyCertPair {
+#13 11.78       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.78   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.78       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.78    49 |     IdentityKeyCertPair {
+#13 11.78       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.78   209 |     set_certificate_provider(certificate_provider);
+#13 11.78       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.78 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.78    58 |   void set_certificate_provider(
+#13 11.78       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.78 [64/207] Building CXX object CMakeFiles/orientation-recovery-test.dir/tests/orientation_recovery_test.cpp.o
+#13 11.79 [65/207] Building CXX object CMakeFiles/server-config-test.dir/tests/server_config_test.cpp.o
+#13 11.79 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.79                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.79                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.79                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.79                  from /src/include/grparse/preset_policy.h:29,
+#13 11.79                  from /src/include/grparse/chart_extraction_policy.h:22,
+#13 11.79                  from /src/tests/server_config_test.cpp:17:
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.79    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.79       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.79    49 |     IdentityKeyCertPair {
+#13 11.79       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.79    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.79       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.79    49 |     IdentityKeyCertPair {
+#13 11.79       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.79   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.79       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.79    49 |     IdentityKeyCertPair {
+#13 11.79       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.79   209 |     set_certificate_provider(certificate_provider);
+#13 11.79       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.79 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.79    58 |   void set_certificate_provider(
+#13 11.79       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.80 [66/207] Building CXX object CMakeFiles/collector-channel-limits-test.dir/tests/collector_channel_limits_test.cpp.o
+#13 11.80 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.80                  from /src/tests/collector_channel_limits_test.cpp:27:
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.80       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.80       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.80       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.80   209 |     set_certificate_provider(certificate_provider);
+#13 11.80       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.80    58 |   void set_certificate_provider(
+#13 11.80       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.80 [67/207] Building CXX object CMakeFiles/pdf-form-widgets-test.dir/tests/pdf_form_widgets_test.cpp.o
+#13 11.80 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.80                  from /src/tests/pdf_form_widgets_test.cpp:16:
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.80       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.80       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.80       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.80   209 |     set_certificate_provider(certificate_provider);
+#13 11.80       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.80    58 |   void set_certificate_provider(
+#13 11.80       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.80 [68/207] Building CXX object CMakeFiles/server-config-test.dir/src/server_config.cpp.o
+#13 11.80 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.80                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.80                  from /src/include/grparse/document_parser_service.h:18,
+#13 11.80                  from /src/src/server_config.h:23,
+#13 11.80                  from /src/src/server_config.cpp:1:
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.80       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.80       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.80   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.80       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.80    49 |     IdentityKeyCertPair {
+#13 11.80       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.80   209 |     set_certificate_provider(certificate_provider);
+#13 11.80       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.80 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.80    58 |   void set_certificate_provider(
+#13 11.80       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.82 [69/207] Building CXX object CMakeFiles/grparse-bench.dir/tests/bench/grparse_bench.cpp.o
+#13 11.82 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 11.82                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 11.82                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 11.82                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 11.82                  from /src/tests/bench/grparse_bench.cpp:58:
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.82    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 11.82       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.82    49 |     IdentityKeyCertPair {
+#13 11.82       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.82    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 11.82       |                         ^~~~~~~~~~~~~~~~~~~
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.82    49 |     IdentityKeyCertPair {
+#13 11.82       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 11.82   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 11.82       |                   ^~~~~~~~~~~~~~~~~~~
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 11.82    49 |     IdentityKeyCertPair {
+#13 11.82       |     ^~~~~~~~~~~~~~~~~~~
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 11.82   209 |     set_certificate_provider(certificate_provider);
+#13 11.82       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 11.82 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 11.82    58 |   void set_certificate_provider(
+#13 11.82       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 11.83 [70/207] Building CXX object CMakeFiles/embedding-test.dir/tests/embedding_test.cpp.o
+#13 12.30 [71/207] Linking CXX static library libgrparse_core.a
+#13 12.59 [72/207] Linking CXX executable base64-test
+#13 12.74 [73/207] Linking CXX executable barcode-decoder-test
+#13 13.34 [74/207] Linking CXX executable canonical-json-test
+#13 13.85 [75/207] Linking CXX executable confidence-test
+#13 13.97 [76/207] Linking CXX executable chunk-hf-tokenizer-test
+#13 13.99 [77/207] Linking CXX executable chunk-hf-model-test
+#13 14.70 [78/207] Linking CXX executable confluence-storage-test
+#13 14.85 [79/207] Linking CXX executable docling-map-test
+#13 15.11 [80/207] Linking CXX executable call-executor-test
+#13 15.13 [81/207] Linking CXX executable chunking-test
+#13 15.19 [82/207] Linking CXX executable collector-coordinator-test
+#13 15.50 [83/207] Linking CXX executable document-assembly-test
+#13 15.62 [84/207] Linking CXX executable assembly-floats-test
+#13 16.06 [85/207] Linking CXX executable docling-parity-golden-test
+#13 16.18 [86/207] Linking CXX executable engine-model-config-wire-test
+#13 16.37 [87/207] Linking CXX executable document-merge-test
+#13 16.80 [88/207] Linking CXX executable document-repair-test
+#13 17.15 [89/207] Linking CXX executable grparse-server
+#13 17.75 [90/207] Linking CXX executable structure-repair-test
+#13 18.34 [91/207] Linking CXX executable slim-2155-options-test
+#13 18.49 [92/207] Linking CXX executable document-render-test
+#13 18.63 [93/207] Linking CXX executable figure-classifier-test
+#13 18.75 [94/207] Linking CXX executable epub-book-test
+#13 18.82 [95/207] Linking CXX executable layout-decode-test
+#13 18.87 [96/207] Linking CXX executable layout-engine-test
+#13 19.15 [97/207] Linking CXX executable document-collectors-test
+#13 19.96 [98/207] Linking CXX executable structure-rules-test
+#13 20.80 [99/207] Linking CXX executable vlm-custom-options-test
+#13 20.93 [100/207] Linking CXX executable office-collector-test
+#13 21.03 [101/207] Linking CXX executable convert-options-test
+#13 21.17 [102/207] Linking CXX executable ort-session-ep-test
+#13 21.21 [103/207] Linking CXX executable ocr-shape-buckets-test
+#13 21.37 [104/207] Linking CXX executable tensorrt-profiles-test
+#13 21.55 [105/207] Linking CXX executable tensorrt-engine-cache-test
+#13 21.71 [106/207] Linking CXX executable onnx-dim-names-test
+#13 22.06 [107/207] Linking CXX executable ocr-image-regions-test
+#13 22.18 [108/207] Linking CXX executable office-cv-enrichment-test
+#13 23.36 [109/207] Linking CXX executable office-fallback-test
+#13 23.93 [110/207] Linking CXX executable page-projection-test
+#13 24.08 [111/207] Linking CXX executable inference-model-test
+#13 24.65 [112/207] Linking CXX executable gdocs-renderer-test
+#13 24.86 [113/207] Linking CXX executable code-formula-crops-test
+#13 25.08 [114/207] Linking CXX executable page-previews-test
+#13 25.19 [115/207] Linking CXX executable image-bytes-e2e-test
+#13 25.25 [116/207] Linking CXX executable stream-delta-test
+#13 25.81 [117/207] Linking CXX executable ocr-rect-render-test
+#13 26.17 [118/207] Linking CXX executable reading-order-test
+#13 26.32 [119/207] Linking CXX executable assembly-blocks-test
+#13 26.56 [120/207] Linking CXX executable pdf-source-test
+#13 26.69 [121/207] Linking CXX executable resource-pool-test
+#13 26.79 [122/207] Linking CXX executable region-geometry-test
+#13 26.82 [123/207] Linking CXX executable raster-source-test
+#13 26.98 [124/207] Linking CXX executable table-structure-test
+#13 27.21 [125/207] Linking CXX executable table-structure-engine-test
+#13 27.44 [126/207] Linking CXX executable table-column-anchor-test
+#13 27.55 [127/207] Linking CXX executable page-scheduler-test
+#13 27.78 [128/207] Linking CXX executable remote-pdf-source-test
+#13 28.12 [129/207] Linking CXX executable document-reading-order-test
+#13 28.20 [130/207] Linking CXX executable warc-stub-wire-test
+#13 28.44 [131/207] Linking CXX executable text-geometry-test
+#13 28.60 [132/207] Linking CXX executable heading-hierarchy-test
+#13 28.75 [133/207] Linking CXX executable input-format-test
+#13 28.86 [134/207] Linking CXX executable paragraph-split-test
+#13 28.87 [135/207] Linking CXX executable list-marker-test
+#13 28.97 [136/207] Linking CXX executable ocr-box-rescue-test
+#13 29.09 [137/207] Linking CXX executable prometheus-metrics-test
+#13 29.12 [138/207] Linking CXX executable content-sniff-test
+#13 29.14 [139/207] Linking CXX executable service-identity-test
+#13 29.15 [140/207] Linking CXX executable consensus-page-source-test
+#13 29.57 [141/207] Linking CXX executable repair-idempotence-test
+#13 29.94 [142/207] Linking CXX executable data-contract-map-test
+#13 29.95 [143/207] Linking CXX executable geometry-order-determinism-test
+#13 30.26 [144/207] Linking CXX executable assembly-determinism-test
+#13 30.50 [145/207] Linking CXX executable streaming-service-test
+#13 30.56 [146/207] Linking CXX executable chart-composite-test
+#13 30.94 [147/207] Linking CXX executable chart-extraction-policy-test
+#13 31.42 [148/207] Linking CXX executable ocr-preset-policy-test
+#13 31.54 [149/207] Linking CXX executable data-contract-origin-test
+#13 31.95 [150/207] Linking CXX executable unary-response-cap-test
+#13 32.55 [151/207] Linking CXX executable targets-test
+#13 34.26 [152/207] Linking CXX executable service-health-test
+#13 34.40 [153/207] Linking CXX executable remote-sources-test
+#13 34.62 [154/207] Linking CXX executable chart-outputs-e2e-test
+#13 34.96 [155/207] Linking CXX executable orientation-recovery-test
+#13 35.10 [156/207] Linking CXX executable storage-connectors-test
+#13 35.16 [157/207] Linking CXX executable chart-derender-test
+#13 35.68 [158/207] Linking CXX executable storage-connectors-e2e-test
+#13 35.75 [159/207] Linking CXX executable document-merge-value-fields-test
+#13 35.81 [160/207] Linking CXX executable docling-integrity-destinations-test
+#13 35.86 [161/207] Linking CXX executable docling-map-sheet-shape-test
+#13 36.42 [162/207] Linking CXX executable sheet-header-band-test
+#13 36.65 [163/207] Linking CXX executable docling-map-office-layout-test
+#13 36.84 [164/207] Linking CXX executable content-sniff-precedence-test
+#13 36.86 [165/207] Linking CXX executable docling-map-trailing-pictures-test
+#13 37.71 [166/207] Linking CXX executable remote-sources-e2e-test
+#13 37.81 [167/207] Linking CXX executable collector-route-by-bytes-test
+#13 37.84 [168/207] Linking CXX executable content-sniff-ladder-test
+#13 38.14 [169/207] Linking CXX executable workbook-cells-test
+#13 38.18 [170/207] Linking CXX executable display-width-test
+#13 38.24 [171/207] Linking CXX executable document-collectors-status-test
+#13 38.38 [172/207] Linking CXX executable lighton-ocr-test
+#13 38.69 [173/207] Linking CXX executable image-ref-test
+#13 38.89 [174/207] Linking CXX executable json-key-order-test
+#13 38.91 [175/207] Linking CXX executable doctags-renderer-test
+#13 38.95 [176/207] Linking CXX executable document-geometry-test
+#13 38.97 [177/207] Linking CXX executable html-renderer-test
+#13 39.10 [178/207] Linking CXX executable json-reader-test
+#13 39.25 [179/207] Linking CXX executable collector-channel-limits-test
+#13 39.32 [180/207] Linking CXX executable latex-renderer-test
+#13 39.33 [181/207] Linking CXX executable load-normalization-test
+#13 39.44 [182/207] Linking CXX executable markdown-renderer-test
+#13 39.64 [183/207] Linking CXX executable render-map-order-test
+#13 39.65 [184/207] Linking CXX executable vlm-convert-test
+#13 39.96 [185/207] Linking CXX executable renderer-base-test
+#13 40.14 [186/207] Linking CXX executable structured-data-test
+#13 40.17 [187/207] Linking CXX executable doclang-renderer-test
+#13 40.33 [188/207] Linking CXX executable vtt-renderer-test
+#13 40.52 [189/207] Linking CXX executable warning-test
+#13 40.98 [190/207] Linking CXX executable server-config-test
+#13 41.23 [191/207] Linking CXX executable render-determinism-test
+#13 42.06 [192/207] Linking CXX executable pdf-form-widgets-test
+#13 42.15 [193/207] Linking CXX executable onnx-initializers-test
+#13 42.36 [194/207] Linking CXX executable graph-ir-test
+#13 42.47 [195/207] Linking CXX executable graph-lowering-model-test
+#13 42.63 [196/207] Linking CXX executable target-step-test
+#13 42.66 [197/207] Linking CXX executable grparse-embed-text
+#13 42.84 [198/207] Linking CXX executable embedding-test
+#13 42.95 [199/207] Linking CXX executable embedding-reference-test
+#13 43.22 [200/207] Linking CXX executable embedding-model-test
+#13 43.37 [201/207] Linking CXX executable grparse-bench
+#13 43.75 [202/207] Linking CXX executable golden-corpus-test
+#13 43.81 [203/207] Linking CXX executable repository-target-e2e-test
+#13 44.80 [204/207] Linking CXX executable repository-target-test
+#13 49.40 [205/207] Building CXX object CMakeFiles/table-cell-offsets-test.dir/tests/table_cell_offsets_test.cpp.o
+#13 49.40 In file included from /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:25,
+#13 49.40                  from /build/_deps/grpc-src/include/grpcpp/security/credentials.h:28,
+#13 49.40                  from /build/_deps/grpc-src/include/grpcpp/create_channel.h:23,
+#13 49.40                  from /build/_deps/grpc-src/include/grpcpp/grpcpp.h:55,
+#13 49.40                  from /src/tests/table_cell_offsets_test.cpp:15:
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:72:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 49.40    72 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs);
+#13 49.40       |                         ^~~~~~~~~~~~~~~~~~~
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 49.40    49 |     IdentityKeyCertPair {
+#13 49.40       |     ^~~~~~~~~~~~~~~~~~~
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:78:25: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 49.40    78 |       const std::vector<IdentityKeyCertPair>& identity_key_cert_pairs)
+#13 49.40       |                         ^~~~~~~~~~~~~~~~~~~
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 49.40    49 |     IdentityKeyCertPair {
+#13 49.40       |     ^~~~~~~~~~~~~~~~~~~
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:179:19: warning: 'IdentityKeyCertPair' is deprecated: Use IdentityKeyOrSignerCertPair instead [-Wdeprecated-declarations]
+#13 49.40   179 |       std::vector<IdentityKeyCertPair> identity_key_cert_pairs);
+#13 49.40       |                   ^~~~~~~~~~~~~~~~~~~
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_certificate_provider.h:49:5: note: declared here
+#13 49.40    49 |     IdentityKeyCertPair {
+#13 49.40       |     ^~~~~~~~~~~~~~~~~~~
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h: In constructor 'grpc::experimental::TlsServerCredentialsOptions::TlsServerCredentialsOptions(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)':
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:209:29: warning: 'void grpc::experimental::TlsCredentialsOptions::set_certificate_provider(std::shared_ptr<grpc::experimental::CertificateProviderInterface>)' is deprecated: Use set_root_certificate_provider() or set_identity_certificate_provider() instead. [-Wdeprecated-declarations]
+#13 49.40   209 |     set_certificate_provider(certificate_provider);
+#13 49.40       |     ~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~
+#13 49.40 /build/_deps/grpc-src/include/grpcpp/security/tls_credentials_options.h:58:8: note: declared here
+#13 49.40    58 |   void set_certificate_provider(
+#13 49.40       |        ^~~~~~~~~~~~~~~~~~~~~~~~
+#13 51.89 [206/207] Linking CXX executable table-cell-offsets-test
+#13 51.93 Cacheable calls:    67 /  67 (100.0%)
+#13 51.93   Hits:             66 /  67 (98.51%)
+#13 51.93     Direct:         66 /  66 (100.0%)
+#13 51.93     Preprocessed:    0 /  66 ( 0.00%)
+#13 51.93   Misses:            1 /  67 ( 1.49%)
+#13 51.93 Local storage:
+#13 51.93   Cache size (GB): 0.1 / 2.0 ( 4.28%)
+#13 51.93   Hits:             66 /  67 (98.51%)
+#13 51.93   Misses:            1 /  67 ( 1.49%)
+#13 52.00 Test project /build
+#13 52.02         Start  57: streaming-service-test
+#13 52.02         Start  74: gpu-placement-cuda-script
+#13 52.03         Start  20: document-collectors-test
+#13 52.04         Start  22: document-render-test
+#13 52.04         Start  49: remote-pdf-source-test
+#13 52.04         Start  92: vlm-convert-test
+#13 52.04         Start 146: ctest-tiers
+#13 52.05         Start  36: ort-session-ep-test
+#13 53.92   1/137 Test #146: ctest-tiers ...........................   Passed    1.88 sec
+#13 53.92         Start  84: chart-derender-test
+#13 54.34   2/137 Test  #92: vlm-convert-test ......................   Passed    2.30 sec
+#13 54.34         Start  47: page-scheduler-test
+#13 54.36   3/137 Test  #36: ort-session-ep-test ...................   Passed    2.31 sec
+#13 54.36         Start  44: page-previews-test
+#13 54.65   4/137 Test  #22: document-render-test ..................   Passed    2.62 sec
+#13 54.65         Start 136: repository-target-test
+#13 55.36   5/137 Test  #84: chart-derender-test ...................   Passed    1.44 sec
+#13 55.36         Start  70: service-health-test
+#13 55.64   6/137 Test  #44: page-previews-test ....................   Passed    1.28 sec
+#13 55.64         Start  48: pdf-source-test
+#13 56.01   7/137 Test  #47: page-scheduler-test ...................   Passed    1.67 sec
+#13 56.01         Start 105: collector-channel-limits-test
+#13 56.06   8/137 Test #136: repository-target-test ................   Passed    1.40 sec
+#13 56.06         Start  93: lighton-ocr-test
+#13 56.48   9/137 Test  #74: gpu-placement-cuda-script .............   Passed    4.46 sec
+#13 56.48         Start  50: consensus-page-source-test
+#13 56.64  10/137 Test  #20: document-collectors-test ..............   Passed    4.61 sec
+#13 56.64         Start  88: storage-connectors-test
+#13 56.70  11/137 Test  #93: lighton-ocr-test ......................   Passed    0.63 sec
+#13 56.70         Start  73: stage-runtime-closure-script
+#13 56.74  12/137 Test  #70: service-health-test ...................   Passed    1.38 sec
+#13 56.74         Start  10: confluence-storage-test
+#13 56.88  13/137 Test  #48: pdf-source-test .......................   Passed    1.24 sec
+#13 56.88         Start 118: pdf-form-widgets-test
+#13 56.98  14/137 Test  #10: confluence-storage-test ...............   Passed    0.24 sec
+#13 56.98         Start  32: office-fallback-test
+#13 56.99  15/137 Test  #49: remote-pdf-source-test ................   Passed    4.95 sec
+#13 56.99         Start  26: epub-book-test
+#13 57.11  16/137 Test  #50: consensus-page-source-test ............   Passed    0.62 sec
+#13 57.11         Start  31: office-collector-test
+#13 57.12  17/137 Test  #26: epub-book-test ........................   Passed    0.13 sec
+#13 57.12         Start  90: remote-sources-test
+#13 57.24  18/137 Test  #73: stage-runtime-closure-script ..........   Passed    0.54 sec
+#13 57.24         Start  61: targets-test
+#13 57.26  19/137 Test  #88: storage-connectors-test ...............   Passed    0.62 sec
+#13 57.26         Start 122: server-config-test
+#13 57.26  20/137 Test  #32: office-fallback-test ..................   Passed    0.29 sec
+#13 57.26         Start  37: inference-model-test
+#13 57.31  21/137 Test  #31: office-collector-test .................   Passed    0.20 sec
+#13 57.31         Start  65: heading-hierarchy-test
+#13 57.34  22/137 Test #105: collector-channel-limits-test .........   Passed    1.33 sec
+#13 57.34         Start   6: chunk-hf-tokenizer-test
+#13 57.39  23/137 Test  #65: heading-hierarchy-test ................   Passed    0.09 sec
+#13 57.39         Start   5: chunking-test
+#13 57.40  24/137 Test #122: server-config-test ....................   Passed    0.14 sec
+#13 57.40         Start  33: image-bytes-e2e-test
+#13 57.44  25/137 Test #118: pdf-form-widgets-test .................   Passed    0.55 sec
+#13 57.44         Start 121: renderer-base-test
+#13 57.44  26/137 Test  #90: remote-sources-test ...................   Passed    0.31 sec
+#13 57.44  27/137 Test   #6: chunk-hf-tokenizer-test ...............   Passed    0.09 sec
+#13 57.44         Start  28: gdocs-renderer-test
+#13 57.44         Start  79: geometry-order-determinism-test
+#13 57.45  28/137 Test  #37: inference-model-test ..................   Passed    0.19 sec
+#13 57.45         Start  78: assembly-determinism-test
+#13 57.49  29/137 Test  #78: assembly-determinism-test .............   Passed    0.04 sec
+#13 57.49         Start   1: barcode-decoder-test
+#13 57.51  30/137 Test  #61: targets-test ..........................   Passed    0.27 sec
+#13 57.51         Start   3: call-executor-test
+#13 57.54  31/137 Test  #79: geometry-order-determinism-test .......   Passed    0.10 sec
+#13 57.54         Start  34: office-cv-enrichment-test
+#13 57.55  32/137 Test   #1: barcode-decoder-test ..................   Passed    0.06 sec
+#13 57.55         Start  75: check-skips-script
+#13 57.56  33/137 Test  #33: image-bytes-e2e-test ..................   Passed    0.17 sec
+#13 57.56         Start   2: base64-test
+#13 57.57  34/137 Test #121: renderer-base-test ....................   Passed    0.14 sec
+#13 57.57  35/137 Test  #28: gdocs-renderer-test ...................   Passed    0.14 sec
+#13 57.57         Start  99: workbook-cells-test
+#13 57.58         Start  62: text-geometry-test
+#13 57.58  36/137 Test   #3: call-executor-test ....................   Passed    0.07 sec
+#13 57.58         Start 120: render-map-order-test
+#13 57.59  37/137 Test  #75: check-skips-script ....................   Passed    0.05 sec
+#13 57.59         Start  56: resource-pool-test
+#13 57.59  38/137 Test #120: render-map-order-test .................   Passed    0.01 sec
+#13 57.59         Start 108: doclang-renderer-test
+#13 57.60  39/137 Test   #5: chunking-test .........................   Passed    0.20 sec
+#13 57.60  40/137 Test  #34: office-cv-enrichment-test .............   Passed    0.06 sec
+#13 57.60  41/137 Test  #62: text-geometry-test ....................   Passed    0.02 sec
+#13 57.60         Start  16: slim-2155-options-test
+#13 57.61         Start   8: collector-coordinator-test
+#13 57.61         Start  14: convert-options-test
+#13 57.61  42/137 Test  #99: workbook-cells-test ...................   Passed    0.04 sec
+#13 57.61         Start  15: vlm-custom-options-test
+#13 57.62  43/137 Test #108: doclang-renderer-test .................   Passed    0.03 sec
+#13 57.62         Start  24: structure-rules-test
+#13 57.66  44/137 Test  #56: resource-pool-test ....................   Passed    0.06 sec
+#13 57.66         Start  77: unary-response-cap-test
+#13 57.67  45/137 Test   #8: collector-coordinator-test ............   Passed    0.06 sec
+#13 57.67         Start  45: page-projection-test
+#13 57.67  46/137 Test  #16: slim-2155-options-test ................   Passed    0.07 sec
+#13 57.67         Start  72: source-digest-script
+#13 57.68  47/137 Test  #15: vlm-custom-options-test ...............   Passed    0.06 sec
+#13 57.68         Start  51: prometheus-metrics-test
+#13 57.68  48/137 Test  #24: structure-rules-test ..................   Passed    0.06 sec
+#13 57.68         Start  80: repair-idempotence-test
+#13 57.68  49/137 Test   #2: base64-test ...........................   Passed    0.12 sec
+#13 57.68         Start  64: document-reading-order-test
+#13 57.69  50/137 Test  #14: convert-options-test ..................   Passed    0.08 sec
+#13 57.69         Start 124: target-step-test
+#13 57.69  51/137 Test  #45: page-projection-test ..................   Passed    0.03 sec
+#13 57.69         Start 135: golden-corpus-test
+#13 57.70  52/137 Test  #72: source-digest-script ..................   Passed    0.03 sec
+#13 57.70         Start  52: raster-source-test
+#13 57.72  53/137 Test #124: target-step-test ......................   Passed    0.03 sec
+#13 57.72         Start  12: document-assembly-test
+#13 57.72  54/137 Test  #77: unary-response-cap-test ...............   Passed    0.07 sec
+#13 57.72         Start  11: docling-map-test
+#13 57.73  55/137 Test  #80: repair-idempotence-test ...............   Passed    0.05 sec
+#13 57.73  56/137 Test  #64: document-reading-order-test ...........   Passed    0.04 sec
+#13 57.73         Start 119: render-determinism-test
+#13 57.73         Start  85: chart-extraction-policy-test
+#13 57.73  57/137 Test  #51: prometheus-metrics-test ...............   Passed    0.06 sec
+#13 57.73         Start   4: canonical-json-test
+#13 57.74  58/137 Test #135: golden-corpus-test ....................   Passed    0.05 sec
+#13 57.74         Start  41: code-formula-crops-test
+#13 57.76  59/137 Test  #12: document-assembly-test ................   Passed    0.04 sec
+#13 57.76         Start  76: content-sniff-test
+#13 57.76  60/137 Test  #11: docling-map-test ......................   Passed    0.04 sec
+#13 57.76         Start  17: table-cell-offsets-test
+#13 57.77  61/137 Test  #52: raster-source-test ....................   Passed    0.07 sec
+#13 57.77         Start  81: data-contract-map-test
+#13 57.77  62/137 Test  #85: chart-extraction-policy-test ..........   Passed    0.04 sec
+#13 57.77         Start  13: assembly-floats-test
+#13 57.78  63/137 Test  #76: content-sniff-test ....................   Passed    0.02 sec
+#13 57.78         Start   9: confidence-test
+#13 57.79  64/137 Test  #41: code-formula-crops-test ...............   Passed    0.05 sec
+#13 57.79         Start  98: sheet-header-band-test
+#13 57.79  65/137 Test   #4: canonical-json-test ...................   Passed    0.06 sec
+#13 57.79  66/137 Test  #81: data-contract-map-test ................   Passed    0.02 sec
+#13 57.79         Start  83: chart-composite-test
+#13 57.79         Start  46: stream-delta-test
+#13 57.80  67/137 Test  #98: sheet-header-band-test ................   Passed    0.01 sec
+#13 57.80         Start 117: load-normalization-test
+#13 57.81  68/137 Test  #13: assembly-floats-test ..................   Passed    0.04 sec
+#13 57.81         Start  87: ocr-preset-policy-test
+#13 57.82  69/137 Test #119: render-determinism-test ...............   Passed    0.09 sec
+#13 57.82  70/137 Test   #9: confidence-test .......................   Passed    0.04 sec
+#13 57.82         Start  25: structure-repair-test
+#13 57.82         Start  43: ocr-rect-render-test
+#13 57.82  71/137 Test  #83: chart-composite-test ..................   Passed    0.03 sec
+#13 57.82         Start 115: latex-renderer-test
+#13 57.82  72/137 Test #117: load-normalization-test ...............   Passed    0.02 sec
+#13 57.82         Start  82: data-contract-origin-test
+#13 57.83  73/137 Test #115: latex-renderer-test ...................   Passed    0.00 sec
+#13 57.83         Start  55: region-geometry-test
+#13 57.83  74/137 Test  #55: region-geometry-test ..................   Passed    0.00 sec
+#13 57.83         Start  21: document-merge-test
+#13 57.85  75/137 Test  #87: ocr-preset-policy-test ................   Passed    0.03 sec
+#13 57.85         Start  97: docling-map-sheet-shape-test
+#13 57.85  76/137 Test  #46: stream-delta-test .....................   Passed    0.06 sec
+#13 57.85         Start  19: docling-parity-golden-test
+#13 57.85  77/137 Test  #97: docling-map-sheet-shape-test ..........   Passed    0.01 sec
+#13 57.85         Start  68: paragraph-split-test
+#13 57.86  78/137 Test  #25: structure-repair-test .................   Passed    0.04 sec
+#13 57.86         Start  54: assembly-blocks-test
+#13 57.86  79/137 Test  #43: ocr-rect-render-test ..................   Passed    0.04 sec
+#13 57.86         Start  66: list-marker-test
+#13 57.87  80/137 Test  #54: assembly-blocks-test ..................   Passed    0.01 sec
+#13 57.87         Start  35: ocr-shape-buckets-test
+#13 57.87  81/137 Test  #68: paragraph-split-test ..................   Passed    0.02 sec
+#13 57.87         Start 116: markdown-renderer-test
+#13 57.87  82/137 Test  #19: docling-parity-golden-test ............   Passed    0.02 sec
+#13 57.87         Start 113: json-key-order-test
+#13 57.88  83/137 Test  #21: document-merge-test ...................   Passed    0.04 sec
+#13 57.88         Start 102: collector-route-by-bytes-test
+#13 57.88  84/137 Test  #35: ocr-shape-buckets-test ................   Passed    0.01 sec
+#13 57.88  85/137 Test #116: markdown-renderer-test ................   Passed    0.01 sec
+#13 57.88         Start  60: table-column-anchor-test
+#13 57.88         Start 104: document-collectors-status-test
+#13 57.89  86/137 Test  #17: table-cell-offsets-test ...............   Passed    0.13 sec
+#13 57.89         Start  67: input-format-test
+#13 57.89  87/137 Test  #60: table-column-anchor-test ..............   Passed    0.01 sec
+#13 57.89         Start 109: doctags-renderer-test
+#13 57.90  88/137 Test  #82: data-contract-origin-test .............   Passed    0.07 sec
+#13 57.90  89/137 Test #113: json-key-order-test ...................   Passed    0.02 sec
+#13 57.90  90/137 Test #102: collector-route-by-bytes-test .........   Passed    0.02 sec
+#13 57.90  91/137 Test #104: document-collectors-status-test .......   Passed    0.01 sec
+#13 57.90         Start  38: tensorrt-profiles-test
+#13 57.90         Start  23: document-repair-test
+#13 57.90         Start  71: ocr-box-rescue-test
+#13 57.90         Start 130: embedding-test
+#13 57.91  92/137 Test #109: doctags-renderer-test .................   Passed    0.01 sec
+#13 57.91         Start 107: display-width-test
+#13 57.91  93/137 Test  #66: list-marker-test ......................   Passed    0.05 sec
+#13 57.91  94/137 Test  #67: input-format-test .....................   Passed    0.03 sec
+#13 57.91  95/137 Test  #38: tensorrt-profiles-test ................   Passed    0.02 sec
+#13 57.91  96/137 Test  #71: ocr-box-rescue-test ...................   Passed    0.01 sec
+#13 57.91         Start 132: onnx-initializers-test
+#13 57.92         Start  69: service-identity-test
+#13 57.92         Start  18: engine-model-config-wire-test
+#13 57.92         Start  53: reading-order-test
+#13 57.93  97/137 Test #130: embedding-test ........................   Passed    0.02 sec
+#13 57.93  98/137 Test #107: display-width-test ....................   Passed    0.01 sec
+#13 57.93  99/137 Test #132: onnx-initializers-test ................   Passed    0.01 sec
+#13 57.93 100/137 Test  #69: service-identity-test .................   Passed    0.01 sec
+#13 57.93 101/137 Test  #53: reading-order-test ....................   Passed    0.00 sec
+#13 57.93         Start 100: docling-map-trailing-pictures-test
+#13 57.93         Start 123: structured-data-test
+#13 57.93         Start  95: document-merge-value-fields-test
+#13 57.94         Start  94: orientation-recovery-test
+#13 57.94         Start  59: table-structure-test
+#13 57.94 102/137 Test  #18: engine-model-config-wire-test .........   Passed    0.02 sec
+#13 57.94 103/137 Test #100: docling-map-trailing-pictures-test ....   Passed    0.02 sec
+#13 57.94 104/137 Test #123: structured-data-test ..................   Passed    0.01 sec
+#13 57.94 105/137 Test  #94: orientation-recovery-test .............   Passed    0.01 sec
+#13 57.94         Start 128: bench-baseline-test
+#13 57.94         Start  63: warc-stub-wire-test
+#13 57.95         Start 103: content-sniff-precedence-test
+#13 57.95         Start 114: json-reader-test
+#13 57.95 106/137 Test  #95: document-merge-value-fields-test ......   Passed    0.02 sec
+#13 57.95 107/137 Test #103: content-sniff-precedence-test .........   Passed    0.00 sec
+#13 57.95         Start  29: layout-decode-test
+#13 57.95         Start  96: docling-integrity-destinations-test
+#13 57.95 108/137 Test #114: json-reader-test ......................   Passed    0.00 sec
+#13 57.95         Start 106: content-sniff-ladder-test
+#13 57.95 109/137 Test #106: content-sniff-ladder-test .............   Passed    0.00 sec
+#13 57.95         Start 101: docling-map-office-layout-test
+#13 57.95 110/137 Test  #29: layout-decode-test ....................   Passed    0.01 sec
+#13 57.95         Start 126: warning-test
+#13 57.96 111/137 Test  #96: docling-integrity-destinations-test ...   Passed    0.01 sec
+#13 57.96         Start 125: vtt-renderer-test
+#13 57.96 112/137 Test #101: docling-map-office-layout-test ........   Passed    0.01 sec
+#13 57.96         Start  40: onnx-dim-names-test
+#13 57.96 113/137 Test #126: warning-test ..........................   Passed    0.01 sec
+#13 57.96         Start 133: graph-ir-test
+#13 57.96 114/137 Test #125: vtt-renderer-test .....................   Passed    0.01 sec
+#13 57.96         Start  39: tensorrt-engine-cache-test
+#13 57.96 115/137 Test #133: graph-ir-test .........................   Passed    0.00 sec
+#13 57.96         Start 112: image-ref-test
+#13 57.97 116/137 Test #112: image-ref-test ........................   Passed    0.00 sec
+#13 57.97         Start 111: html-renderer-test
+#13 57.97 117/137 Test  #23: document-repair-test ..................   Passed    0.07 sec
+#13 57.97         Start 110: document-geometry-test
+#13 57.97 118/137 Test  #40: onnx-dim-names-test ...................   Passed    0.01 sec
+#13 57.97         Start  42: ocr-image-regions-test
+#13 57.97 119/137 Test  #59: table-structure-test ..................   Passed    0.03 sec
+#13 57.97 120/137 Test #128: bench-baseline-test ...................   Passed    0.03 sec
+#13 57.97 121/137 Test  #39: tensorrt-engine-cache-test ............   Passed    0.01 sec
+#13 57.97         Start   7: chunk-hf-model-test
+#13 57.97         Start  27: figure-classifier-test
+#13 57.98         Start  30: layout-engine-test
+#13 57.98 122/137 Test #111: html-renderer-test ....................   Passed    0.01 sec
+#13 57.98 123/137 Test #110: document-geometry-test ................   Passed    0.01 sec
+#13 57.98 124/137 Test  #42: ocr-image-regions-test ................   Passed    0.01 sec
+#13 57.98         Start  58: table-structure-engine-test
+#13 57.98         Start  86: chart-outputs-e2e-test
+#13 57.98         Start  89: storage-connectors-e2e-test
+#13 57.99 125/137 Test  #63: warc-stub-wire-test ...................   Passed    0.05 sec
+#13 57.99         Start  91: remote-sources-e2e-test
+#13 57.99 126/137 Test   #7: chunk-hf-model-test ...................***Skipped   0.02 sec
+#13 57.99         Start 129: embedding-reference-test
+#13 58.00 127/137 Test #129: embedding-reference-test ..............***Skipped   0.01 sec
+#13 58.00         Start 131: embedding-model-test
+#13 58.01 128/137 Test  #91: remote-sources-e2e-test ...............***Skipped   0.02 sec
+#13 58.01         Start 134: graph-lowering-model-test
+#13 58.01 129/137 Test  #86: chart-outputs-e2e-test ................***Skipped   0.03 sec
+#13 58.01         Start 137: repository-target-e2e-test
+#13 58.01 130/137 Test  #89: storage-connectors-e2e-test ...........***Skipped   0.03 sec
+#13 58.01 131/137 Test #131: embedding-model-test ..................***Skipped   0.01 sec
+#13 58.01 132/137 Test #134: graph-lowering-model-test .............***Skipped   0.00 sec
+#13 58.01 133/137 Test #137: repository-target-e2e-test ............***Skipped   0.00 sec
+#13 58.04 134/137 Test  #30: layout-engine-test ....................***Skipped   0.06 sec
+#13 58.04 135/137 Test  #58: table-structure-engine-test ...........***Skipped   0.07 sec
+#13 58.10 136/137 Test  #27: figure-classifier-test ................***Skipped   0.12 sec
+#13 80.08 137/137 Test  #57: streaming-service-test ................   Passed   28.06 sec
+#13 80.08 
+#13 80.08 100% tests passed, 0 tests failed out of 137
+#13 80.08 
+#13 80.08 Label Time Summary:
+#13 80.08 embedding-model        =   0.01 sec*proc (1 test)
+#13 80.08 embedding-reference    =   0.01 sec*proc (1 test)
+#13 80.08 embeddings             =   0.02 sec*proc (2 tests)
+#13 80.08 emulators              =   0.08 sec*proc (4 tests)
+#13 80.08 grparse                =  69.86 sec*proc (137 tests)
+#13 80.08 loopback               =  52.25 sec*proc (15 tests)
+#13 80.08 models                 =   0.28 sec*proc (5 tests)
+#13 80.08 unit                   =  17.23 sec*proc (111 tests)
+#13 80.08 
+#13 80.08 Total Test time (real) =  28.08 sec
+#13 80.08 
+#13 80.08 The following tests did not run:
+#13 80.08 	  7 - chunk-hf-model-test (Skipped)
+#13 80.08 	 27 - figure-classifier-test (Skipped)
+#13 80.08 	 30 - layout-engine-test (Skipped)
+#13 80.08 	 58 - table-structure-engine-test (Skipped)
+#13 80.08 	 86 - chart-outputs-e2e-test (Skipped)
+#13 80.08 	 89 - storage-connectors-e2e-test (Skipped)
+#13 80.08 	 91 - remote-sources-e2e-test (Skipped)
+#13 80.08 	129 - embedding-reference-test (Skipped)
+#13 80.08 	131 - embedding-model-test (Skipped)
+#13 80.08 	134 - graph-lowering-model-test (Skipped)
+#13 80.08 	137 - repository-target-e2e-test (Skipped)
+#13 80.09 check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]
+#13 DONE 81.4s
+
+#14 [build 6/6] RUN LD_LIBRARY_PATH=/out/ort-libs:/opt/opencv/lib        STAGE_KEEP_ON_BASE='^/out/ort-libs/'        sh scripts/stage-runtime-closure.sh /out/runtime-libs          /out/grparse-server /out/grparse-stream-client /out/grparse-embed-text /out/grparse-embedding-check /out/grparse-embedding-reference /out/ort-libs/*.so*     && test "$(ls /out/runtime-libs | grep -c '^libpoppler')" = 0
+#14 1.890 stage-runtime-closure: staged 36 libraries into /out/runtime-libs
+#14 DONE 2.0s
+
+#15 [stage-5 2/9] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+#15 CACHED
+
+#16 [stage-5 3/9] COPY --from=build /out/runtime-libs/ /usr/local/lib/
+#16 CACHED
+
+#17 [stage-5 4/9] COPY --from=build /out/ort-libs/ /usr/local/lib/
+#17 CACHED
+
+#18 [stage-5 5/9] COPY --from=build /out/grparse-server /usr/local/bin/grparse-server
+#18 DONE 0.3s
+
+#19 [stage-5 6/9] COPY --from=build /out/grparse-stream-client /usr/local/bin/grparse-stream-client
+#19 DONE 0.3s
+
+#20 [stage-5 7/9] COPY --from=build /out/grparse-embed-text /usr/local/bin/grparse-embed-text
+#20 DONE 0.4s
+
+#21 [stage-5 8/9] COPY --from=build /out/grparse-embedding-check /usr/local/bin/grparse-embedding-check
+#21 DONE 0.3s
+
+#22 [stage-5 9/9] COPY --from=build /out/grparse-embedding-reference /usr/local/bin/grparse-embedding-reference
+#22 DONE 0.2s
+
+#23 exporting to image
+#23 exporting layers
+#23 exporting layers 3.4s done
+#23 exporting manifest sha256:9312120f9ef51e90865aaf75d12c1e1f86cd93baf003cc4e79f88fa2a089d566 0.1s done
+#23 exporting config sha256:518b9b16b56f1782290ff5819f357e179c606368a4bf854f8b5d78241b598c74 0.1s done
+#23 exporting attestation manifest sha256:bb21ed9ff205074d8be83f287d91666b0ce38dc79ba4d2d6520dce45a9d5e51e 0.1s done
+#23 exporting manifest list sha256:bb07cb93e66ea61650473c6dc69317a812c18361e1d9bffb89563c47eef8118f
+#23 exporting manifest list sha256:bb07cb93e66ea61650473c6dc69317a812c18361e1d9bffb89563c47eef8118f 0.1s done
+#23 naming to docker.io/library/grparse-local-cpu:latest done
+#23 unpacking to docker.io/library/grparse-local-cpu:latest
+#23 unpacking to docker.io/library/grparse-local-cpu:latest 1.6s done
+#23 DONE 5.3s
