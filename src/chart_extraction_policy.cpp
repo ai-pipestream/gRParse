@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -37,6 +38,8 @@ std::map<std::string, ChartExtractionPreset> builtin_chart_extraction_presets() 
   granite.id = "granite_vision_v4";
   granite.model = "granite-vision-4.1-4b";
   granite.engine = parsev1::VLM_ENGINE_TYPE_API_OPENAI;
+  // Upstream d1a7b7bf moved granite_vision_v4 default scale from 2.0 to 4.0.
+  granite.scale = 4.0;
   return {{granite.id, granite}};
 }
 
@@ -94,6 +97,12 @@ std::map<std::string, ChartExtractionPreset> chart_extraction_presets_from_regis
     preset.chart2code = spec.has_chart2code() && spec.chart2code();
     preset.use_natural_language_prompts =
         spec.has_use_natural_language_prompts() && spec.use_natural_language_prompts();
+    if (spec.has_scale()) {
+      if (!std::isfinite(spec.scale()) || spec.scale() <= 0.0) {
+        throw std::invalid_argument(where + ": scale must be > 0");
+      }
+      preset.scale = spec.scale();
+    }
     if (!preset.chart2csv && !preset.chart2summary && !preset.chart2code) {
       throw std::invalid_argument(where +
                                   ": at least one of chart2csv, chart2summary, or chart2code "
@@ -202,6 +211,7 @@ ChartExtractionPreset chart_preset_from_custom_config(
   preset.chart2code = config.has_chart2code() && config.chart2code();
   preset.use_natural_language_prompts =
       config.has_use_natural_language_prompts() && config.use_natural_language_prompts();
+  if (config.has_scale()) preset.scale = config.scale();
   return preset;
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include "ai/pipestream/enrich/v1/enrich_service.pb.h"
 #include "grparse/chart_extraction_policy.h"
 #include "grparse/collector_coordinator.h"
+#include "grparse/warning.h"
 
 namespace grparse {
 
@@ -72,6 +74,11 @@ struct ChartDerenderOptions {
   // unset leaves the enrich service on Docling's defaults (0.18, true).
   std::optional<double> code_formula_expansion_factor;
   std::optional<bool> code_formula_stop_on_repetition;
+  // EnrichOptions.formula_prompt (GRPARSE_ENRICH_FORMULA_PROMPT). Unspecified
+  // lets the enrich service choose by model: the token for a CodeFormula
+  // model, the hinted LaTeX prompt for a general VLM.
+  ai::pipestream::enrich::v1::FormulaPrompt formula_prompt =
+      ai::pipestream::enrich::v1::FORMULA_PROMPT_UNSPECIFIED;
   // The picture_description_api prompt, generation params and headers.
   PictureDescriptionCall picture_description_call;
   // The chart-extraction preset the server policy resolved for this request
@@ -106,8 +113,9 @@ struct ChartCandidate {
 
 // The pictures worth derendering: a classifier verdict (top predicted class)
 // of bar_chart, line_chart or pie_chart, or the CHART label, with no
-// tabular-chart annotation yet and inline pixels on the image reference
-// (data: URI, base64). Pure; the order is arena order.
+// tabular-chart annotation yet and pixels held on the image reference
+// (ImageRef.data, or a base64 data: URI from a producer that still spells
+// them so). Pure; the order is arena order.
 std::vector<ChartCandidate> chart_derender_candidates(
     const ai::pipestream::document::v1::Document& document);
 
@@ -174,7 +182,34 @@ struct ChartDerenderReport {
   int pictures_described = 0;
   int codes_enriched = 0;
   int formulas_enriched = 0;
-  std::vector<std::string> warnings;
+  // What the stream carried, counted as it was read: every ItemAnnotation
+  // (of any job), the ones among them that could not be applied to the
+  // document, and every ItemSkipped.
+  int annotations_received = 0;
+  int annotations_not_applied = 0;
+  int skips_received = 0;
+  // The enrich service's own account, from its EnrichComplete trailer; a
+  // stream that ended without one leaves trailer_seen false and the counts
+  // zero. items_failed is EnrichComplete.failed: items that failed outside
+  // the VLM call. They are not in trailer_skipped, though the peer may
+  // still name each in a skip event.
+  bool trailer_seen = false;
+  uint32_t trailer_succeeded = 0;
+  uint32_t trailer_skipped = 0;
+  uint32_t items_failed = 0;
+  // Pictures a job selected whose held pixels did not decode, so they
+  // were never sent.
+  int pictures_undecodable = 0;
+  // In the order raised. What this leg decides carries its code: an
+  // annotation it could not apply is WARNING_CODE_ENRICHMENT_NOT_APPLIED on
+  // the item, a trailer or selection count the events do not bear out is
+  // WARNING_CODE_COLLECTOR_COUNT_MISMATCH, a stream without its trailer is
+  // WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE, undecodable pixels are
+  // WARNING_CODE_ENRICHMENT_CROP_MISSING on the picture, and so is a code
+  // or formula item the peer rewrote from its text alone. Crops the peer
+  // matched to no item are a WARNING_CODE_COLLECTOR_COUNT_MISMATCH. The
+  // peer's own skip reasons and a failed call stay words.
+  std::vector<Warning> warnings;
 };
 
 // Runs the enrich leg over `document` through `channel`: selects, dials,
@@ -184,11 +219,14 @@ struct ChartDerenderReport {
 // the slim candidate document; picture/code/formula jobs send the full
 // document so enrich can select every matching item. `cancelled` is polled
 // while the call runs and cancels it once the inbound call is gone. The
-// frames go out on a writer thread while the answers are read.
+// frames go out on a writer thread while the answers are read. `item_crops`
+// go out as ItemImage frames beside the picture crops: the code and formula
+// crops (code_formula_crops.h) the enrich service reads those items from.
 ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channel,
                                     const ChartDerenderOptions& options,
                                     ai::pipestream::document::v1::Document* document,
                                     CollectorDeadline inbound_deadline = kNoCollectorDeadline,
-                                    CollectorCancelled cancelled = {});
+                                    CollectorCancelled cancelled = {},
+                                    std::vector<ChartCandidate> item_crops = {});
 
 }  // namespace grparse

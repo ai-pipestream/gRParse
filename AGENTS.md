@@ -58,7 +58,7 @@ file under `collectors/` copied byte-identical from the sister repo.
 
 | Repo | Default branch | Language | Port | Vendored in `collectors/` | Routed by default for |
 |---|---|---|---|---|---|
-| `grpc-libreoffice` | `main` | C++ (CMake, LibreOfficeKit) | 50053 | none (contract in `office_service.proto` here; gRParse folds its typed events itself) | office formats |
+| `grpc-libreoffice` | `main` | C++ (CMake, LibreOfficeKit) | 50053 | `office_service.proto` at the repository root, pinned in `collectors/PINS.tsv` like the rest (gRParse folds its typed events itself) | office formats |
 | `grpc-pdf-inspector` | `main` | Rust (Cargo, buf) | 50067 | `pdf_types.proto`, `pdf_service.proto` | PDF routing oracle: classifies, and text PDFs take its fast path |
 | `grpc-email` | `main` | Java (Gradle, buf) | 50054 | `email_service.proto` | `.eml`, `.msg`, `message/rfc822` |
 | `grpc-xml` | `main` | Rust (Cargo, buf) | 50066 | `xml.proto`, `xml_service.proto` | `.xml`, `.nxml`, `.xbrl`, METS/GBS archives |
@@ -67,8 +67,9 @@ file under `collectors/` copied byte-identical from the sister repo.
 | `grpc-ebcdic` | `main` | Rust (Cargo, buf) | 50063 | `ebcdic.proto`, `ebcdic_service.proto` | never by format; explicit `ebcdic_layout` only |
 | `grpc-lol-html` | `master` | Rust (Cargo, buf) | 50057 | `lolhtml_types.proto`, `lolhtml_service.proto` | never by format; explicit `lol_html_options` only |
 | `grpc-asr` | `main` | C++ (CMake, buf, whisper.cpp) | 50055 | `asr_service.proto` | audio and video (request-level ASR model or preset, with `GRPARSE_ASR_MODEL` as an optional fallback; unsupported selectors fail explicitly) |
-| `fastwarc-grpc` | `main` | Docker packaging of the crates.io `fastwarc-grpc` crate (pinned 1.1.0) | 50060 | `warc.proto`, `warc_service.proto` (the pinned crate's protos) | `.warc`, `.warc.gz/.zst/.lz4`, `application/warc`; the shell also keeps a native tab on it. See "fastwarc and the crate" below |
-| `grpc-calamine` | `main` on GitHub (`development` was the working branch; check) | Rust (Cargo, buf) | 50062 | `calamine_types.proto`, `calamine_service.proto` (package `calamine.v1`; vendored from GitHub `main`, which carries the fleet port, the UiInfo block, and the `row_gap` event that `development` lacks) | never routed by itself; a routed workbook plan (never CSV) fans a calamine leg out beside libreoffice when configured, folded client-side through the OpenWorkbook/StreamWorksheetRange/CloseWorkbook handle lifecycle (`src/collectors/calamine_collector.cpp`). Meant to be hosted by an external project, so nothing in that repo may mention gRParse or the shell |
+| `fastwarc-grpc` | `main` | Docker packaging of the crates.io `fastwarc-grpc` crate (pinned 2.0.1) | 50060 | `warc.proto`, `warc_service.proto` (the pinned crate's protos) | `.warc`, `.warc.gz/.zst/.lz4`, `application/warc`; the shell also keeps a native tab on it. See "fastwarc and the crate" below |
+| `grpc-lighton-ocr` | `main` | C++ (CMake, buf, native LightOnOCR-3 engine) | 50074 | `lighton_ocr.proto` | never by format; the VLM pipeline's LightOnOCR model when `GRPARSE_LIGHTON_TARGET` is set, in place of grpc-vlm-convert's preset (`src/collectors/lighton_collector.cpp`; experimental `lighton` compose profile, target exported by hand) |
+| `grpc-calamine` | `main` on GitHub (`development` was the working branch; check) | Rust (Cargo, buf) | 50062 | `calamine_types.proto`, `calamine_service.proto` (package `calamine.v1`; vendored from GitHub `main`, which carries the fleet port, the UiInfo block, and the `row_gap` event that `development` lacks) | never routed by itself; a routed workbook plan (never CSV) fans a calamine leg out beside libreoffice when configured, folded client-side from one bidi `ParseWorkbook` stream, falling back to the OpenWorkbook/StreamWorksheetRange/CloseWorkbook handle lifecycle (with a warning) only when the server answers UNIMPLEMENTED (`src/collectors/calamine_collector.cpp`). Meant to be hosted by an external project, so nothing in that repo may mention gRParse or the shell |
 
 Two collectors are compiled in and have no repo: the CV path
 (`COLLECTOR_GRPARSE_CV`) and the wiki storage XHTML handler
@@ -127,7 +128,8 @@ reverted on 2026-09-04).
 ### fastwarc and the crate
 
 The WARC server is the `fastwarc-grpc` crate published to crates.io from
-chatnoir-resiliparse (1.1.0 since 2026-10-26). The `fastwarc-grpc` repo here
+chatnoir-resiliparse (1.1.0 since 2026-10-26, 2.0.1 since 2026-11-07; the
+wire contract has not changed between them). The `fastwarc-grpc` repo here
 holds no server code: its Dockerfile installs the crate at a pinned version
 (`ARG FASTWARC_GRPC_VERSION`, also set in `compose.stack.yaml`), and its
 `proto/` is that release's contract, checked by `scripts/check-proto-pin.sh`.
@@ -246,6 +248,13 @@ The container is the supported build environment (Ubuntu with CUDA, ONNX
 Runtime GPU, gRPC; see README "Development"). Three images exist:
 `Dockerfile` (CUDA, tag `latest`), `Dockerfile.cpu` (multi-arch,
 `latest-cpu`), `Dockerfile.openvino` (Intel GPUs, `latest-openvino`).
+The CUDA image runs every image model on native TensorRT (`src/tensorrt/`,
+README "NVIDIA GPUs (TensorRT)"); ONNX Runtime is the last resort on this
+project, never a fallback behind a native runtime. It has no GPU test in
+CI: `scripts/test/gpu-placement-cuda-test.sh <image> <models-dir>` on krick
+(RTX 4080, `--gpus all`) is its receipt, and a first start without
+`GRPARSE_TENSORRT_CACHE_DIR` builds the engines for several minutes before
+it listens.
 
 ```bash
 GRPARSE_REVISION=$(scripts/revision.sh) docker compose build   # CUDA image + tests, commit labelled
@@ -273,8 +282,9 @@ release runs. Two more gates sit next to it. The anti-drift battery (ctests
 `test_truth_integrity` and `test_fixture_generators` modules under
 `eval/scorecard/tests/`) pins what the passes must keep producing offline:
 the same canonical JSON across runs and input permutations, fixed points for
-repair, the chart and sheet shapes, the mimetype precedence, an exact
-allowlist for colon-keyed custom fields (`cell:?` only), a sha256 manifest
+repair, the chart and sheet shapes, the mimetype precedence, no
+colon-keyed custom field from the office fold (an unplaceable cell is a
+typed `TableData.unplaced_cells` entry, not `cell:?`), a sha256 manifest
 of the fixtures (`eval/scorecard/fixtures/write_manifest.py` updates it on
 purpose), truth files that validate and floors never above their baseline.
 The S3 corpus eval (`eval/s3/run.py`, `eval/s3/README.md`) is the third

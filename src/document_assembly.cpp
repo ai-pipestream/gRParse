@@ -17,8 +17,8 @@
 
 #include "render/renderer_base.h"
 #include "grparse/assembly_blocks.h"
+#include "grparse/assembly_floats.h"
 #include "grparse/assembly_table_data.h"
-#include "grparse/base64.h"
 #include "grparse/list_marker.h"
 #include "grparse/reading_order.h"
 #include "grparse/region_geometry.h"
@@ -63,7 +63,8 @@ pipestream::parse::v1::TextSource text_source_for(const OcrPage& page, const Ocr
 }
 
 // Region label -> document item label for the text lines inside it.  Covers
-// both detectors' vocabularies; lines inside table/picture regions keep TEXT,
+// both detectors' vocabularies; lines inside table/picture regions keep TEXT
+// (a picture's lines hang off the picture item as its children),
 // because the region itself is emitted as a TableItem/PictureItem whose cells
 // come from fill_table_data and whose captions bind once the page is
 // assembled (append_page_data). `recognized` false means the label
@@ -182,9 +183,19 @@ std::vector<std::string> deviating_legs(const OcrPage& page,
   return names;
 }
 
+// What a failed sharper render (OcrPage::sharper_render_failure) is called
+// in every warning about it, with the cause when the page kept one.
+std::string sharper_render_failed(const OcrPage& page) {
+  std::string text = "the sharper render for picture OCR failed";
+  if (page.sharper_render_failure.has_value() && !page.sharper_render_failure->cause.empty()) {
+    text += " (" + page.sharper_render_failure->cause + ")";
+  }
+  return text;
+}
+
 }  // namespace
 
-// Embed a captured crop as a data URI.  The pixel size comes from the PNG
+// Hold a captured crop's PNG bytes on the image.  The pixel size comes from the PNG
 // IHDR itself, which is authoritative regardless of the page's coordinate
 // space (digital pages measure in PDF points, crops in raster pixels).
 void set_picture_image(const std::vector<unsigned char>& png,
@@ -195,7 +206,7 @@ void set_picture_image(const std::vector<unsigned char>& png,
     image->mutable_size()->set_width(read_be32(png.data() + 16));
     image->mutable_size()->set_height(read_be32(png.data() + 20));
   }
-  image->set_uri("data:image/png;base64," + encode_base64(png.data(), png.size()));
+  image->set_data(png.data(), png.size());
 }
 
 uint64_t utf8_codepoint_count(const std::string& text) {
@@ -208,8 +219,17 @@ uint64_t utf8_codepoint_count(const std::string& text) {
 
 void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cursor,
                       pipestream::parse::v1::PageData* output,
-                      std::vector<std::string>* warnings) {
+                      std::vector<Warning>* warnings) {
   if (cursor == nullptr || output == nullptr) throw std::invalid_argument("Page assembly output is required");
+  // What the page's source said about its read of the page goes to the
+  // caller as it came, typed. A PDF backend repeats what it has to say
+  // about the document on every page call, so a warning an earlier page
+  // already brought is not said again.
+  if (warnings != nullptr) {
+    for (const Warning& warning : source.source_warnings) {
+      if (std::ranges::find(*warnings, warning) == warnings->end()) warnings->push_back(warning);
+    }
+  }
   output->set_page_number(page_number);
   output->mutable_page_meta()->set_page_no(page_number);
   output->mutable_page_meta()->mutable_size()->set_width(source.width);
@@ -229,6 +249,29 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
   }
   if (source.text_layer_replaced) {
     output->mutable_page_meta()->mutable_quality()->set_text_layer_replaced(true);
+  }
+  // The sharper render this page's image areas were to be read from failed,
+  // and they were read from the page raster. Each picture item read that way
+  // says so for itself where it is emitted below. The other reads are the
+  // PDF's own image placements: their lines join the page as ordinary text
+  // and no item stands for them, so the page says it for those.
+  if (source.sharper_render_failure.has_value() && warnings != nullptr) {
+    const size_t reads = source.sharper_render_failure->reads;
+    const auto pictures = static_cast<size_t>(
+        std::ranges::count_if(source.regions, [](const LayoutRegion& region) {
+          return region.label == "picture" && region.read_at_page_resolution;
+        }));
+    if (reads > pictures) {
+      const size_t others = reads - pictures;
+      warnings->push_back(
+          Warning(pipestream::document::v1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION,
+                  "page " + std::to_string(page_number) + ": " + sharper_render_failed(source) +
+                      "; " + std::to_string(others) +
+                      (others == 1 ? " image area that is no picture item was"
+                                   : " image areas that are no picture item were") +
+                      " read from the page raster at page resolution")
+              .on_page(page_number));
+    }
   }
   // Multi-backend reconciliation (consensus mode only): the page's word
   // links to the other backends' streams ride onto the wire as transport
@@ -286,19 +329,9 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
   // Floats and caption items emitted on this page, kept for the caption
   // attachment pass; body_order collects the page's body children in the
   // order a reader meets them.
-  struct EmittedFloat {
-    const LayoutRegion* region;
-    std::string self_ref;
-    google::protobuf::RepeatedPtrField<pipestream::document::v1::RefItem>* captions;
-    google::protobuf::RepeatedPtrField<pipestream::document::v1::RefItem>* children;
-  };
   std::vector<EmittedFloat> floats;
-  struct EmittedCaption {
-    const LayoutRegion* region;
-    std::string self_ref;
-    pipestream::document::v1::TextItemBase* base;
-  };
   std::vector<EmittedCaption> captions;
+  std::vector<PendingPanelCaption> pending_panel_captions;
   std::vector<std::string> body_order;
 
   const auto emit_float = [&](const LayoutRegion& region) {
@@ -313,9 +346,36 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
       provenance->set_page_no(page_number);
       set_region_bounding_box(region, provenance->mutable_bbox());
       fill_table_data(source, region, table->mutable_data());
-      add_collector_source(region.structured_cells.empty() ? "geometry" : "slanet-plus",
-                           region.confidence, table->mutable_source());
-      floats.push_back({&region, self_ref, table->mutable_captions(), table->mutable_children()});
+      const bool structured = assign_table_lines(source, region).structured;
+      add_collector_source(structured ? "slanet-plus" : "geometry", region.confidence,
+                           table->mutable_source());
+      // The structure model's decode stopped before the end of this table.
+      // Its cells alone read like a complete decode, so the cut is said
+      // here, typed, on the page and on the item; and a table whose rows
+      // past the cut were built from line geometry names that producer
+      // beside the model.
+      if (region.structure_cut.has_value()) {
+        const bool extended = region.structured_cells.size() > *region.structure_cut;
+        if (structured && extended) {
+          add_collector_source("geometry", region.confidence, table->mutable_source());
+        }
+        if (warnings != nullptr) {
+          const char* outcome =
+              !structured ? "it placed no cell, so the table is read from line geometry alone"
+              : extended  ? "the rows past its last cell were placed by line geometry, not by "
+                            "the model"
+                          : "no row was added past its last cell";
+          warnings->push_back(
+              Warning(pipestream::document::v1::WARNING_CODE_TABLE_STRUCTURE_TRUNCATED,
+                      "page " + std::to_string(page_number) + ": table " + self_ref +
+                          ": the structure model's decode was cut off before the end of the "
+                          "table; " + outcome)
+                  .on_page(page_number)
+                  .on_item(self_ref));
+        }
+      }
+      floats.push_back({&region, self_ref, table->mutable_captions(), table->mutable_children(),
+                        table->mutable_parent()});
       body_order.push_back(self_ref);
       return;
     }
@@ -329,6 +389,19 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
     provenance->set_page_no(page_number);
     set_region_bounding_box(region, provenance->mutable_bbox());
     add_collector_source(layout_model, region.confidence, picture->mutable_source());
+    // This picture's text was to be read from a sharper render of the page;
+    // that render failed and the text came from the page raster. The item
+    // reads like any other picture, so the weaker read is said here, typed,
+    // on the page and on the item.
+    if (region.read_at_page_resolution && warnings != nullptr) {
+      warnings->push_back(
+          Warning(pipestream::document::v1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION,
+                  "page " + std::to_string(page_number) + ": picture " + self_ref + ": " +
+                      sharper_render_failed(source) +
+                      "; its text was read from the page raster at page resolution")
+              .on_page(page_number)
+              .on_item(self_ref));
+    }
     if (!region.image_png.empty()) set_picture_image(region.image_png, picture->mutable_image());
     if (!region.figure_classes.empty()) {
       // Meta is the export contract: the canonical dialect reads item meta
@@ -337,7 +410,6 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
       auto* meta_classification =
           picture->mutable_meta()->mutable_classification();
       auto* classification = picture->add_annotations()->mutable_classification();
-      classification->set_kind("classification");
       classification->set_provenance("figure-classifier");
       for (const auto& figure_class : region.figure_classes) {
         auto* predicted = classification->add_predicted_classes();
@@ -359,7 +431,7 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
       typed->set_provenance("zxing-cpp");
     }
     floats.push_back({&region, self_ref, picture->mutable_captions(),
-                      picture->mutable_children()});
+                      picture->mutable_children(), picture->mutable_parent()});
     body_order.push_back(self_ref);
   };
 
@@ -367,7 +439,6 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
     const LayoutRegion* region = block.region;
     // Code lines keep their line structure; prose members join with spaces.
     const char separator = region != nullptr && region->label == "code" ? '\n' : ' ';
-    std::string merged;
     struct MemberSpan {
       size_t line;
       uint64_t start;
@@ -375,18 +446,13 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
     };
     std::vector<MemberSpan> spans;
     spans.reserve(block.lines.size());
-    uint64_t code_points = 0;
+    LineJoiner joiner(separator);
     for (const size_t line_index : block.lines) {
-      const auto& line = source.lines[line_index];
-      if (!merged.empty()) {
-        merged.push_back(separator);
-        ++code_points;
-      }
-      const uint64_t length = utf8_codepoint_count(line.text);
-      spans.push_back({line_index, code_points, code_points + length});
-      code_points += length;
-      merged += line.text;
+      const uint64_t start = joiner.add(source.lines[line_index].text);
+      spans.push_back({line_index, start, joiner.code_points()});
     }
+    const uint64_t code_points = joiner.code_points();
+    std::string merged = joiner.take();
     if (code_points > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
       throw std::length_error("Text block exceeds document charspan range");
     }
@@ -399,9 +465,22 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
 
     const std::string self_ref = "#/texts/" + std::to_string(cursor->text_index++);
     bool recognized_label = true;
-    const auto label = region == nullptr
-                           ? pipestream::document::v1::DOC_ITEM_LABEL_TEXT
-                           : label_for_region(region->label, &recognized_label);
+    // A line inside a picture that opens "(a) ", "(b) " is the panel's own
+    // caption: the layout model gives these labels no region, so they fall
+    // into the panel's picture, and the panel lists them as its caption.
+    // A panel label set just under its panel, outside the panel's box but
+    // inside the figure, labels the panel directly above it. A text layer
+    // splits "(a) Augmentation recognition" into word cells, so this is
+    // judged on the whole block, never on a single word.
+    const LayoutRegion* owner = panel_label_owner(source, block, region, merged);
+    const bool panel_caption =
+        owner != nullptr && owner->label == "picture" &&
+        opens_panel_caption(merged, std::ranges::any_of(source.regions, [owner](const LayoutRegion& other) {
+          return &other != owner && other.label == "picture" && region_nested_in(*owner, other);
+        }));
+    const auto label = panel_caption    ? pipestream::document::v1::DOC_ITEM_LABEL_CAPTION
+                       : region == nullptr ? pipestream::document::v1::DOC_ITEM_LABEL_TEXT
+                                        : label_for_region(region->label, &recognized_label);
     auto* item = output->add_texts();
     // Each structural label takes its dedicated arm so the fields only that
     // arm carries (heading level, list marker, code language) can ever be
@@ -436,8 +515,36 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
         break;
     }
     const bool furniture = is_furniture_region(region);
+    // Text inside a picture (a chart's axis titles, ticks and legend) is the
+    // picture's own content, as the reference files it: a child of the
+    // picture item, out of the body order, so it neither streams as prose
+    // nor is lost. The picture was emitted first (region_anchor rule 1).
+    EmittedFloat* holder = nullptr;
+    bool panel_pending = false;
+    if (owner != nullptr && owner->label == "picture") {
+      for (auto& emitted : floats) {
+        if (emitted.region == owner) holder = &emitted;
+      }
+      // The block's own picture is always out before it (region_anchor rule
+      // 1); a panel it moved to may not be yet.
+      if (holder == nullptr && owner != region) {
+        for (auto& emitted : floats) {
+          if (emitted.region == region) holder = &emitted;
+        }
+        panel_pending = holder != nullptr;
+      }
+    }
     base->set_self_ref(self_ref);
-    base->mutable_parent()->set_ref(furniture ? "#/furniture" : "#/body");
+    base->mutable_parent()->set_ref(holder != nullptr ? holder->self_ref
+                                    : furniture       ? "#/furniture"
+                                                      : "#/body");
+    if (holder != nullptr) holder->children->Add()->set_ref(self_ref);
+    if (panel_pending) {
+      pending_panel_captions.push_back(
+          {owner, static_cast<size_t>(holder - floats.data()), self_ref, base});
+    } else if (holder != nullptr && panel_caption) {
+      holder->captions->Add()->set_ref(self_ref);
+    }
     base->set_content_layer(furniture ? pipestream::document::v1::CONTENT_LAYER_FURNITURE
                                       : pipestream::document::v1::CONTENT_LAYER_BODY);
     base->set_label(label);
@@ -607,7 +714,7 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
     if (code_item == nullptr && region != nullptr && region->label == "caption") {
       captions.push_back({region, self_ref, base});
     }
-    if (!furniture) body_order.push_back(self_ref);
+    if (!furniture && holder == nullptr) body_order.push_back(self_ref);
   };
 
   size_t next_placed = 0;
@@ -620,45 +727,7 @@ void append_page_data(const OcrPage& source, int page_number, AssemblyCursor* cu
     if (!blocks[index].suppressed) emit_block(blocks[index]);
   }
 
-  // A caption binds to the nearest table or picture it visually labels: at
-  // least 30% of the caption's width overlapping horizontally and a vertical
-  // gap of at most 1.5 caption heights, nearest gap wins. The claimed
-  // caption re-parents under the float and leaves body order; renderers then
-  // emit it with its float instead of as free prose. The link is written on
-  // both sides, as docling-core's add_text(parent=float) does: the caption's
-  // parent names the float, and the float lists the caption among its
-  // children as well as its captions. A parent that does not list its child
-  // is the one-sided link the integrity check reports and the opt-in
-  // repair_referenced_orphans pass exists to mend in foreign documents; a
-  // document this assembler produces never needs it.
-  for (auto& caption : captions) {
-    const double width = caption.region->right - caption.region->left;
-    const double height = caption.region->bottom - caption.region->top;
-    if (width <= 0 || height <= 0) continue;
-    const EmittedFloat* best = nullptr;
-    double best_gap = 0;
-    for (const auto& target : floats) {
-      const double overlap = std::min(caption.region->right, target.region->right) -
-                             std::max(caption.region->left, target.region->left);
-      if (overlap < 0.3 * width) continue;
-      double gap = 0;
-      if (caption.region->top >= target.region->bottom) {
-        gap = caption.region->top - target.region->bottom;
-      } else if (caption.region->bottom <= target.region->top) {
-        gap = target.region->top - caption.region->bottom;
-      }
-      if (gap > 1.5 * height) continue;
-      if (best == nullptr || gap < best_gap) {
-        best = &target;
-        best_gap = gap;
-      }
-    }
-    if (best == nullptr) continue;
-    caption.base->mutable_parent()->set_ref(best->self_ref);
-    best->captions->Add()->set_ref(caption.self_ref);
-    best->children->Add()->set_ref(caption.self_ref);
-    std::erase(body_order, caption.self_ref);
-  }
+  link_floats(floats, captions, pending_panel_captions, source.height, &body_order);
 
   for (const auto& ref : body_order) output->add_body_order()->set_ref(ref);
 }
@@ -667,7 +736,7 @@ void append_page_to_document(
     const OcrPage& source, int page_number, AssemblyCursor* cursor,
     pipestream::document::v1::Document* document, std::string* plain_text,
     google::protobuf::RepeatedPtrField<pipestream::parse::v1::TextOffset>* text_offsets,
-    std::vector<std::string>* warnings) {
+    std::vector<Warning>* warnings) {
   if (document == nullptr || plain_text == nullptr) {
     throw std::invalid_argument("Document assembly output is required");
   }

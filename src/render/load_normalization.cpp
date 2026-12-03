@@ -118,6 +118,7 @@ void clamp_document(docv1::Document* doc) {
   for (auto& item : *doc->mutable_form_items()) clamp_graph_item(doc, &item);
   for (auto& item : *doc->mutable_field_regions()) clamp_prov_list(doc, item.mutable_prov());
   for (auto& item : *doc->mutable_field_items()) clamp_prov_list(doc, item.mutable_prov());
+  for (auto& item : *doc->mutable_tracks()) clamp_prov_list(doc, item.mutable_prov());
 }
 
 // A parsed "#/<arena>/<index>" reference; arena stays empty for roots and
@@ -254,6 +255,9 @@ NodeFields node_fields(docv1::Document* doc, std::string_view ref) {
   if (parts.arena == "field_items" && in_range(doc->field_items_size())) {
     return doc_item_fields(doc->mutable_field_items(parts.index));
   }
+  if (parts.arena == "tracks" && in_range(doc->tracks_size())) {
+    return floating_item_fields(doc->mutable_tracks(parts.index));
+  }
   return {};
 }
 
@@ -374,6 +378,9 @@ bool needs_clamping(const docv1::Document& doc) {
   for (const auto& item : doc.field_items()) {
     if (prov_list_needs_clamping(doc, item.prov())) return true;
   }
+  for (const auto& item : doc.tracks()) {
+    if (prov_list_needs_clamping(doc, item.prov())) return true;
+  }
   return false;
 }
 
@@ -487,6 +494,7 @@ void delete_arena_entries(docv1::Document* doc, const std::string& arena,
   else if (arena == "form_items") erase_descending(doc->mutable_form_items());
   else if (arena == "field_regions") erase_descending(doc->mutable_field_regions());
   else if (arena == "field_items") erase_descending(doc->mutable_field_items());
+  else if (arena == "tracks") erase_descending(doc->mutable_tracks());
 }
 
 // Depth-first collection of misplaced list-item runs, mirroring the model's

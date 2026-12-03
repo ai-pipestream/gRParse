@@ -1,0 +1,41 @@
+Receipt: Schema 1.12 audio/video tracks (#389)
+Date: 2026-11-30T19:58:35-05:00
+Host: krick (Linux x86_64)
+Repo: ai-pipestream/gRParse
+Base commit: 56068ca81e391ac9b4d12faf7b07f6750cbb9638
+Upstream reference: docling-core #940 (6cb11010, schema 1.12 / v2.108.0), docling #4752 (5182e556)
+
+=== Scope implemented ===
+- document.proto: Document.tracks = 33, DOC_ITEM_LABEL_TRACK = 35 (recording 31..34 SEAL/ASIDE/ALGORITHM/QUOTE deviation in docs/DOCLING-PARITY.md), MediaMimeType (closed 1..18 over MEDIA_EXTENSIONS), MediaRef (oneof uri { url, file_path }), TrackItem (tags 1..16), TrackSource instant comment (end_time == start_time).
+- include/grparse/track_validation.h, src/track_validation.cpp: validation for MediaMimeType, audio/* vs video/* field match, non-empty url/file_path, data: URI rejection on both url and file_path, TrackSource finite & end_time >= start_time, and TrackItem.label; wired at collector_coordinator, document_streaming_service, pdf_collector, lighton_collector, and vlm_convert boundaries.
+- include/grparse/doclang_track.h, src/render/doclang_track.cpp, src/render/doclang_renderer.cpp: DocLang <track> serialize and parse (<cover>, <bdiv/>, <hours/minutes/seconds/msecs>, instant cues, <frame>, <voice>, <content> whitespace preservation).
+- Merge, structure/geometry/integrity/normalization, and Markdown/HTML/LaTeX/DocTags/DocLang/VTT/canonical-JSON/gdocs/chunker ArenaRef::kTrack walk updates.
+- tests/track_schema_112_test.cpp & tests/renderer_base_test.cpp: protobuf wire round-trip, DocLang <track> serialize/parse round-trip + upstream track.gt.dclg.xml golden parse, all rejection paths + loopback StreamProcessDocument INVALID_ARGUMENT and ConvertSource OK, merge/exports/chunking.
+
+=== Exact build and CTest command ===
+unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+
+=== CTest summary ===
+140/142 Test  #18: track-schema-112-test .................   Passed    0.16 sec
+142/142 Test  #62: streaming-service-test ................   Passed   31.06 sec
+100% tests passed, 0 tests failed out of 142
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]
+
+=== Sibling document.proto sweep (origin/main and github/main) ===
+grpc-asr          e0f8a391e68903cacaac726aed536a0042c00ddc
+grpc-ebcdic       23aa900605221fce8f86954b27b1d3604c9052f0
+grpc-email        7517a56816f08fc5f3eafe749a3e101a87d956c8
+grpc-enrich       86212632cdefa40df895528e532e1d4a1860767f
+grpc-epub         acdcb799b9bca84491b731ab65b311fa3c2d1569
+grpc-libreoffice  ae2b81b8bf7ae77da094fd19e9b3032f3238033c
+grpc-lighton-ocr  721c31731507bcd59024685485c46e252ecb3799
+grpc-markup       9110654301c9b37f30dd91ff309a369221cdd52b
+grpc-pdf-inspector 7a4338c8efccff6a026ee26a7750f47d15aecd03
+grpc-vlm-convert  9e6dd9c7770ac429c3d09dc30b56230bed8df01f
+grpc-xml          6a8d9e2a4be9a4be9ea400d0ec66511ad77b2959
+
+=== Vendored protos check ===
+sh scripts/test/vendored-protos-test.sh
+-> vendored-protos: 57 pinned copies match
+sh scripts/test/vendored-protos-test.sh --self-test
+-> vendored-protos self-test: ok

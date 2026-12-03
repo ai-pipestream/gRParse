@@ -24,17 +24,23 @@ option java_package = "ai.pipestream.parse.v1";
 // envelope only wraps core messages, it does not duplicate them.
 //
 // Emission honesty:
-//   Phase 1 (planned; StreamDocument answers UNIMPLEMENTED today): status +
-//     source_result + final_document
+//   Phase 1 (served): status + source_result + final_document, plus error
+//     for a source that failed
 //   Phase 2 (orchestrator hooks): per-source fan-out as documents complete
 //   Phase 3 (pipeline hooks): DocumentNode parts as items hydrate
 // Do not emit DocumentNode until the converter can produce partial items.
 // Faking page yields from a completed Document is not streaming.
 
-// StreamDocument is to convert sources and stream StreamDocumentResponse
-// events (the DocumentStreamEnvelope) until finals are emitted and the
-// stream closes. It is not implemented yet and answers UNIMPLEMENTED;
-// StreamProcessDocument is the streaming surface this server serves.
+// StreamDocument converts the request's sources one after another, each
+// exactly as the unary ConvertSource would, and streams
+// StreamDocumentResponse events (the DocumentStreamEnvelope): status
+// QUEUED and STARTED, then per source a PROCESSING status followed by its
+// final_document and source_result (or an error and a failed
+// source_result), then COMPLETED, or FAILED when no source converted.
+// sequence_number counts from 1 with no gaps. A request refused as a whole
+// (no source, a delivery target, invalid options, no capacity) ends with
+// that status and no envelope. StreamProcessDocument is the page-streamed
+// surface.
 service ParseStreamingService {
   rpc StreamDocument(StreamDocumentRequest) returns (stream StreamDocumentResponse);
 
@@ -71,7 +77,14 @@ message DocumentChunk {
   // ConvertDocumentOptions fields of the same names: REPORT attaches the
   // findings to each CollectorDocument event, ENFORCE fails the stream with
   // FAILED_PRECONDITION at the first collector Document that breaks a rule.
-  // The CV path's page events carry no tree to check.
+  // Pages that stream with no collector Document behind them (the CV path,
+  // and an inspector-streamed prefix a CV run finished) are checked once the
+  // last of them is out, as the Document they fold to with the complete
+  // event's heading levels and the repair event applied: REPORT puts those
+  // findings on DocumentComplete.structure_findings, ENFORCE fails the
+  // stream with the status ConvertSource returns for the same document. The
+  // page events are already on the wire by then, so the status is what
+  // tells an ENFORCE client to discard them.
   optional StructureValidation structure_validation = 10;
   repeated StructureRule structure_validation_rules = 11;
   optional StructureRepairs structure_repairs = 12;
@@ -111,7 +124,9 @@ message DocumentChunk {
   // Document, and the complete event's section_header_levels still ship.
   // With slim_collector_documents as well, nothing on the stream rebuilds
   // a collector's repaired items. Resolved from the first chunk that sets
-  // it.
+  // it. structure_validation REPORT or ENFORCE needs the folded pages to
+  // check them, so with either the server still keeps the fold; false then
+  // only drops the repair event.
   optional bool repair_delta = 16;
 }
 
@@ -133,9 +148,12 @@ message DocumentStreamEvent {
     // page events above keep streaming while collectors run.
     CollectorDocument collector_document = 5;
     // What the whole-document passes changed in the document the page
-    // events above carry, sent once after a collector's last page and
-    // before its collector_document (for the CV pipeline's pages, before
-    // the complete event). Absent when the passes changed nothing.
+    // events above carry, and what the steps that need the whole document
+    // added to it (a PDF's form fields, the enrichment leg's chart tables),
+    // sent once after a collector's last page and before its
+    // collector_document (for the CV pipeline's pages, before the complete
+    // event). Absent when the passes changed nothing and the steps added
+    // nothing.
     DocumentRepairDelta repair = 6;
   }
 }
@@ -144,7 +162,12 @@ message DocumentStreamEvent {
 // up to the server's whole-document result: the repair pass (running
 // headers and footers demoted to furniture, paragraphs split across a page
 // break rejoined, empty groups removed, and the rest of RepairOptions),
-// plus, for the CV pipeline's pages, the list grouping the unary path does.
+// plus, for the CV pipeline's pages, the list grouping the unary path does,
+// plus the AcroForm widgets of a PDF, which ConvertSource folds into the
+// finished Document as field items and no page event carries, plus what the
+// enrichment leg adds to the items once the pages are whole (a chart's
+// table on its picture), which arrives as the changed item like any other
+// change.
 //
 // Folding page events: each item in PageData texts, tables, pictures and
 // groups lands at the arena index its self_ref names (#/texts/N at texts
@@ -161,8 +184,9 @@ message DocumentStreamEvent {
 // pass; rebuild each arena at its count, taking index N from the upserted
 // item whose self_ref names N, else from the folded item that now carries
 // that self_ref; then replace whichever children lists and page entries
-// the delta carries. The result equals the collector_document's Document
-// in those fields.
+// the delta carries, and set the field region and field item arenas to the
+// delta's. The result equals the collector_document's Document in those
+// fields.
 message DocumentRepairDelta {
   // The collector whose page events this completes; COLLECTOR_GRPARSE_CV
   // for the CV pipeline's pages (and an inspector-streamed prefix ahead of
@@ -190,6 +214,17 @@ message DocumentRepairDelta {
   // carry, and page numbers the collector's Document has no entry for.
   map<int32, ai.pipestream.document.v1.PageItem> pages = 13;
   repeated int32 dropped_pages = 14;
+  // The document's form subtree, whole: every field region (each a body
+  // child, so body_children is set beside it) and every field item, at the
+  // arena index its self_ref names. The texts a field item's children name
+  // (its key, its value) ride `texts` like any other text. Page events
+  // carry neither arena, so a client sets both to these lists as they are;
+  // both empty says the document has no form subtree. On a PDF they hold
+  // the AcroForm widgets a PDF backend read once the pages were whole,
+  // unless DocumentComplete.omitted_steps names STREAM_OMITTED_STEP_FORM_
+  // FIELDS.
+  repeated ai.pipestream.document.v1.FieldRegionItem field_regions = 15;
+  repeated ai.pipestream.document.v1.FieldItem field_items = 16;
 }
 
 message RefList {
@@ -205,6 +240,10 @@ message CollectorDocument {
   repeated string warnings = 3;
   // What DocumentChunk.structure_validation REPORT found in `document`.
   repeated StructureFinding structure_findings = 4;
+  // The same warnings as `warnings`, in the same order, each with its typed
+  // code, page and item where the collector stated them. `warnings` stays
+  // for readers that predate this field.
+  repeated ai.pipestream.document.v1.CollectorWarning typed_warnings = 5;
 }
 
 // CollectorFailure records one collector that could not contribute. The
@@ -294,10 +333,26 @@ message SourceReconciliation {
 }
 
 // DocumentComplete contains document-wide metadata emitted after the last page.
+//
+// The stream carries no Document.claims. Claims are the unary merge's record
+// of each collector's document-level account, kept because the merge
+// resolves between them and a value that lost would otherwise be gone. The
+// stream merges nothing, so nothing is resolved away: each collector's
+// account arrives whole on its own collector_document (that Document's
+// source_meta, origin, page_styles, email and media, under the event's
+// collector), the service's own account is `origin` here, and the PDF
+// inspector's account of a PDF the CV path read is `source_meta` here, each
+// field attributed in its field_sources to the collector the unary claim
+// names.
 message DocumentComplete {
+  // What the service itself says of the source: the name the request gave,
+  // the type the bytes resolved to and its evidence, and the content hash.
+  // The unary Document's origin, and the account its "grparse" claim holds.
   ai.pipestream.document.v1.DocumentOrigin origin = 1;
   // Collectors that failed during this parse; empty when every selected
-  // collector contributed.
+  // collector contributed. A PDF inspector that failed while the CV path
+  // read the document is named here and in `typed_warnings`, as
+  // WARNING_CODE_COLLECTOR_FALLBACK, the warning the unary Document carries.
   repeated CollectorFailure collector_failures = 2;
   // Heading depth per section-header self_ref. Depth clusters over the
   // whole document's heading heights, so it cannot be known while pages
@@ -318,6 +373,68 @@ message DocumentComplete {
   // so a reader of a recorded stream knows the missing repair events were
   // asked for, not lost.
   bool repair_delta_omitted = 6;
+  // The same warnings as `warnings`, in the same order, each with its typed
+  // code, page and item where the CV path stated them, and the CV collector
+  // as its source. `warnings` stays for readers that predate this field.
+  repeated ai.pipestream.document.v1.CollectorWarning typed_warnings = 7;
+  // What DocumentChunk.structure_validation REPORT found in the Document
+  // the stream's own page events fold to (see structure_validation): the
+  // pages no CollectorDocument event stands for, with section_header_levels
+  // and the repair event applied, so the refs are the repaired document's.
+  // Empty when every page came from a collector Document, whose findings
+  // ride its CollectorDocument event instead.
+  repeated StructureFinding structure_findings = 8;
+  // What the PDF inspector read from the file's own dictionaries (title,
+  // authors, dates, the catalog /Lang) when it classified a PDF and the CV
+  // path read it: the Document.source_meta ConvertSource puts on the same
+  // document. No collector_document event stands for the CV pages, so the
+  // metadata rides here. Absent when no inspector read the document, when
+  // the inspector failed (collector_failures names it), and when the file
+  // has none; an inspector whose own Document was taken carries it on that
+  // collector_document instead.
+  optional ai.pipestream.document.v1.DocumentMeta source_meta = 9;
+  // The steps ConvertSource runs on this document under its default options
+  // that this stream did not run, in enum order. What they add is absent
+  // from the stream's events for that reason alone; the document itself may
+  // or may not have had any of it. Empty when the stream left no step out.
+  // A step the stream ran and that failed is not named here: its warning
+  // on this event says so (WARNING_CODE_FORM_FIELDS_UNREADABLE for the
+  // widgets; the enrichment leg's own statements, per item where it knows
+  // the item, as ConvertSource puts them on the Document).
+  repeated StreamOmittedStep omitted_steps = 10;
+}
+
+// A step ConvertSource runs on the finished Document that this stream did
+// not run: each needs the whole document and a call to another service.
+// DocumentComplete.omitted_steps names each one this deployment is
+// configured for and this stream left out, so a reader of the stream knows
+// a difference from the unary result is the surface's and not the
+// document's.
+enum StreamOmittedStep {
+  STREAM_OMITTED_STEP_UNSPECIFIED = 0;
+  // The AcroForm widgets of a PDF. ConvertSource asks the PDF backend
+  // (GRPARSE_PDF_BACKEND) for them and folds them in as field items unless
+  // extract_form_fields is false. The stream asks the same backend and
+  // delivers the same field items: on the repair event
+  // (DocumentRepairDelta.field_regions and field_items), and in the PDF
+  // collector's own collector_document when one stands for the pages. The
+  // step is named here only when the stream had no event to deliver it on:
+  // the client turned the repair event off (DocumentChunk.repair_delta
+  // false) and no whole collector Document stands for the pages, or
+  // neither the PDF collector's Document nor the CV pipeline produced them.
+  STREAM_OMITTED_STEP_FORM_FIELDS = 1;
+  // The enrichment leg (GRPARSE_ENRICH_TARGET) under the deployment's
+  // default jobs: the tables of raster charts. The stream runs it on every
+  // collector Document before that Document's events go out, and on the CV
+  // pipeline's pages once they are all recognized, whose additions reach
+  // the client on the repair event. The step is named here only when a
+  // document of this stream went out without it because no event could
+  // carry what it adds: the client turned the repair event off
+  // (DocumentChunk.repair_delta false) for CV pages, or turned it off
+  // together with slim_collector_documents. The picture, code and formula
+  // annotations are request options of ConvertSource; a stream has no such
+  // options and runs none of them.
+  STREAM_OMITTED_STEP_ENRICHMENT = 2;
 }
 
 message StreamDocumentRequest {
@@ -364,6 +481,14 @@ message StreamDocumentResponse {
 
     // Terminal or recoverable error associated with the stream / source.
     StreamError error = 14;
+
+    // What a source's conversion carries beside its Document: the exports
+    // and chunks the request asked for, the structure findings, the read
+    // quality and the offset table. Sent once for every source that
+    // converted, right after its final_document and before its
+    // source_result; a final_document with no source_outputs behind it
+    // comes from a server that predates this arm.
+    StreamSourceOutputs source_outputs = 15;
   }
 }
 
@@ -374,6 +499,8 @@ message StreamStatus {
     PHASE_QUEUED = 1;
     PHASE_STARTED = 2;
     PHASE_PROCESSING = 3;
+    // The source named by source_index parsed, and its exports and chunks
+    // are being rendered; its final_document and source_outputs follow.
     PHASE_EXPORTING = 4;
     PHASE_COMPLETED = 5;
     PHASE_FAILED = 6;
@@ -424,12 +551,79 @@ message DocumentNode {
 message StreamSourceResult {
   uint32 source_index = 1;
   string filename = 2;
+  // True when a Document was produced for this source, that is, when its
+  // final_document was sent. It does not say the Document is whole: a
+  // source one collector failed on while another succeeded still converts,
+  // with success true. `status` is the field that tells a full conversion
+  // from a thinner one; `success` keeps this meaning for the clients that
+  // predate `status`.
   bool success = 3;
+  // A line for logs and for readers that predate the typed fields: the
+  // failure of a failed source, or the failed collectors of a partial one
+  // joined into one string. Nothing is carried here alone: a failed
+  // source's status and classification are on the error envelope sent
+  // before this result, and a partial one's collectors are in
+  // collector_failures.
   optional string error_message = 4;
   // Present on success when the document is also (or instead) emitted as
   // final_document. Keeping it optional avoids double-shipping large docs
   // when the client only wants the final_document payload.
   optional string document_name = 5;
+  // How the source's conversion ended, in the vocabulary the unary
+  // ConvertDocumentResponse.status uses for the same event:
+  // CONVERSION_STATUS_SUCCESS when every planned collector contributed,
+  // CONVERSION_STATUS_PARTIAL_SUCCESS when a Document was produced without
+  // the collectors collector_failures names, CONVERSION_STATUS_FAILURE when
+  // no Document was produced (the error envelope before this result says
+  // why). CONVERSION_STATUS_UNSPECIFIED comes only from a server that
+  // predates this field, where `success` is all there is to read.
+  ConversionStatus status = 6;
+  // The collectors that failed while another produced the Document, one
+  // entry each with the classification the unary surface puts on that
+  // collector's ErrorItem. Non-empty exactly when status is
+  // CONVERSION_STATUS_PARTIAL_SUCCESS: the final_document lacks what these
+  // collectors would have contributed.
+  repeated CollectorFailure collector_failures = 7;
+}
+
+// StreamSourceOutputs is the rest of one source's conversion: the exports,
+// chunks, structure findings, read quality and offset table the unary
+// ConvertDocumentResponse carries beside the Document for the same request,
+// each with the same meaning and computed by the same code. It is always
+// sent for a converted source, so an empty field says the conversion
+// produced nothing for it (no finding, no chunk asked for), never that the
+// stream left it out. The unary response's status and errors are the
+// source_result's to report, its target_result has no counterpart because
+// StreamDocument refuses a delivery target, and its timings and profiling
+// are not streamed.
+message StreamSourceOutputs {
+  // The serialized forms ConvertDocumentOptions.to_formats asked for,
+  // rendered from the source's final_document (DocumentResponse.exports on
+  // the unary surface). An empty to_formats renders the plain-text export
+  // alone, as it does there.
+  optional DocumentExports exports = 1;
+  // Populated when to_formats includes OUTPUT_FORMAT_CHUNKS.
+  repeated Chunk chunks = 2;
+  // What ConvertDocumentOptions.structure_validation REPORT found, in
+  // document order. Empty when validation is OFF or the document breaks no
+  // checked rule.
+  repeated StructureFinding structure_findings = 3;
+  // The read quality of the in-process CV collector's pages. Absent when no
+  // CV page was read (a collector-folded office document, a fast-path PDF).
+  optional ConfidenceScores confidence = 4;
+  // The document's offset table, one row per text item in stream order
+  // (see ConvertDocumentResponse.text_offsets). Empty when the document has
+  // no text items.
+  repeated TextOffset text_offsets = 5;
+  // What `chunks` left out of the document (see
+  // ConvertDocumentResponse.chunk_omissions). Absent when the chunks hold
+  // everything the chunker serializes, and when no chunks were asked for.
+  // What an export left out rides inside `exports`, as on the unary surface.
+  optional RenderOmissions chunk_omissions = 6;
+  // The options the request set that were accepted and not applied as named
+  // (see ConvertDocumentResponse.option_notices). The same list for every
+  // source of the request.
+  repeated OptionNotice option_notices = 7;
 }
 
 // StreamErrorCode is the stable machine class of a StreamError.
