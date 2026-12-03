@@ -493,6 +493,39 @@ void verify_off_is_the_only_way_to_run_without_a_pass() {
   std::filesystem::remove_all(models);
 }
 
+// Compiled-blob caching for OpenVINO embeddings honors
+// GRPARSE_OPENVINO_CACHE_DIR only when the OpenVINO backend is active.
+void verify_embedding_openvino_cache_dir_setting() {
+  constexpr const char* kVars[] = {
+      "GRPARSE_EMBEDDING_BACKEND",
+      "GRPARSE_EMBEDDING_MODEL_DIR",
+      "GRPARSE_EMBEDDING_DEVICE",
+      "GRPARSE_OPENVINO_CACHE_DIR",
+  };
+  const auto clear_vars = [&] {
+    for (const char* name : kVars) ::unsetenv(name);
+  };
+  clear_vars();
+
+  ::setenv("GRPARSE_EMBEDDING_BACKEND", "openvino", 1);
+  require(grparse::read_embedding_config("/models").openvino_cache_dir.empty(),
+          "openvino cache dir defaults to empty when GRPARSE_OPENVINO_CACHE_DIR is unset");
+
+  ::setenv("GRPARSE_OPENVINO_CACHE_DIR", "/tmp/grparse-ov-cache", 1);
+  require(grparse::read_embedding_config("/models").openvino_cache_dir == "/tmp/grparse-ov-cache",
+          "openvino backend propagates GRPARSE_OPENVINO_CACHE_DIR");
+
+  ::setenv("GRPARSE_EMBEDDING_BACKEND", "cpu", 1);
+  require(grparse::read_embedding_config("/models").openvino_cache_dir.empty(),
+          "cpu embedding backend leaves openvino_cache_dir empty");
+
+  ::setenv("GRPARSE_EMBEDDING_BACKEND", "off", 1);
+  require(grparse::read_embedding_config("/models").openvino_cache_dir.empty(),
+          "disabled embedding backend leaves openvino_cache_dir empty");
+
+  clear_vars();
+}
+
 }  // namespace
 
 int main() {
@@ -510,5 +543,6 @@ int main() {
       verify_engine_inventory_tells_switched_off_from_not_built,
       verify_a_missing_model_file_stops_startup_by_default,
       verify_off_is_the_only_way_to_run_without_a_pass,
+      verify_embedding_openvino_cache_dir_setting,
   });
 }

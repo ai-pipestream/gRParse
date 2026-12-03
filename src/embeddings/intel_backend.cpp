@@ -58,12 +58,6 @@ class IntelBackend final : public TensorBackend {
                                  "CACHE_DIR", cache_dir.c_str()));
     }
     compiled_.reset(compiled);
-    // Name the device the model compiled for, so an integrated GPU picked
-    // by a bare "GPU" on a two-GPU host is visible in the startup log.
-    char* full_name = nullptr;
-    check(ov_core_get_property(core_.get(), device.c_str(), "FULL_DEVICE_NAME", &full_name));
-    std::println("gRParse embeddings: OpenVINO {} is {}", device, full_name);
-    ov_free(full_name);
     ov_infer_request_t* request = nullptr;
     check(ov_compiled_model_create_infer_request(compiled_.get(), &request));
     request_.reset(request);
@@ -76,6 +70,16 @@ class IntelBackend final : public TensorBackend {
       throw std::runtime_error("Intel embedding model compiled for '" + device_ +
                                "', not for the GPU");
     }
+    // Name the device the model compiled for after placement verification, so
+    // an integrated GPU picked by a bare "GPU" on a two-GPU host is visible
+    // in the startup log only once GPU placement succeeds.
+    char* raw_full_name = nullptr;
+    check(ov_core_get_property(core_.get(), device.c_str(), "FULL_DEVICE_NAME", &raw_full_name));
+    const std::unique_ptr<const char, void (*)(const char*)> full_name(raw_full_name, ov_free);
+    const std::string_view full_device_name =
+        (full_name != nullptr && *full_name != '\0') ? std::string_view(full_name.get())
+                                                     : std::string_view("unknown");
+    std::println("gRParse embeddings: OpenVINO {} is {}", device, full_device_name);
   }
 
   std::string device() const override { return device_; }
