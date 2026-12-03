@@ -24,6 +24,11 @@ class TensorBackend {
  public:
   virtual ~TensorBackend() = default;
   virtual std::vector<float> infer(const TokenBatch& tokens) = 0;
+  // Where the runtime says the model runs, read back after the build: empty
+  // on the CPU backend, OpenVINO's EXECUTION_DEVICES of the compiled model
+  // (for example "GPU.0"), the CUDA device that is current while the
+  // TensorRT engine is built.
+  virtual std::string device() const = 0;
 };
 
 // Self-contained, verified ONNX bytes, borrowed only during the synchronous

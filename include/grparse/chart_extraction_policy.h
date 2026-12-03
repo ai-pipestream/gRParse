@@ -41,6 +41,9 @@ struct ChartExtractionPreset {
   bool chart2summary = false;
   bool chart2code = false;
   bool use_natural_language_prompts = false;
+  // Render scale for chart crops (1.0 = 72 dpi); 2.0 by default, 4.0 on the
+  // granite_vision_v4 preset.
+  double scale = 2.0;
 };
 
 using ChartExtractionPolicy = PresetPolicy<ChartExtractionPreset>;

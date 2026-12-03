@@ -8,8 +8,25 @@
 
 namespace grparse::embedding::detail {
 namespace {
+// What a failed OpenVINO call throws: the status code under OpenVINO's own
+// name for it, and the runtime's last error message, which is where "no such
+// device", "cannot open the render node" and "out of memory" differ. The text
+// stays on the server: startup prints it and the engine logs it (failure.h),
+// and a caller is never sent it. ov_get_last_err_msg returns a copy the
+// caller frees, or null when the runtime recorded no message. The runtime
+// keeps one last message for the process and a rejected argument does not
+// replace it, so the status beside it is what says which failure this was.
 void check(ov_status_e status) {
-  if (status != OK) throw std::runtime_error("native OpenVINO embedding operation failed");
+  if (status == OK) return;
+  std::string message = "native OpenVINO embedding operation failed: status " +
+                        std::to_string(static_cast<int>(status)) + " (" +
+                        ov_get_error_info(status) + ")";
+  const std::unique_ptr<const char, void (*)(const char*)> last(ov_get_last_err_msg(), ov_free);
+  if (last != nullptr && *last != '\0') {
+    message += ": ";
+    message += last.get();
+  }
+  throw std::runtime_error(message);
 }
 
 template <typename T, void (*Free)(T*)>
@@ -50,7 +67,18 @@ class IntelBackend final : public TensorBackend {
     ov_infer_request_t* request = nullptr;
     check(ov_compiled_model_create_infer_request(compiled_.get(), &request));
     request_.reset(request);
+    // The device OpenVINO compiled for, from the compiled model itself.
+    char* devices = nullptr;
+    check(ov_compiled_model_get_property(compiled_.get(), "EXECUTION_DEVICES", &devices));
+    device_ = devices == nullptr ? std::string() : std::string(devices);
+    ov_free(devices);
+    if (!device_.starts_with("GPU")) {
+      throw std::runtime_error("Intel embedding model compiled for '" + device_ +
+                               "', not for the GPU");
+    }
   }
+
+  std::string device() const override { return device_; }
 
   std::vector<float> infer(const TokenBatch& tokens) override {
     std::array<int64_t, 2> dims{static_cast<int64_t>(tokens.rows), static_cast<int64_t>(tokens.columns)};
@@ -83,6 +111,7 @@ class IntelBackend final : public TensorBackend {
   }
 
  private:
+  std::string device_;
   // The C interface isolates the SDK wheel's old C++ library ABI from the
   // parser's ABI without routing inference through another runtime.
   Handle<ov_core_t, ov_core_free> core_{nullptr, ov_core_free};

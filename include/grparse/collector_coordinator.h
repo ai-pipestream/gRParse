@@ -11,6 +11,9 @@
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/markup/v1/markup.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
+#include "grparse/collector_cancel.h"
+#include "grparse/warning.h"
+#include "grparse/workbook_cells.h"
 
 namespace grparse {
 
@@ -25,13 +28,6 @@ using CollectorDeadline = std::chrono::system_clock::time_point;
 // cap. It is the default everywhere a deadline is threaded, so a caller that
 // has none to give keeps exactly today's behaviour.
 inline constexpr CollectorDeadline kNoCollectorDeadline = CollectorDeadline::max();
-
-// Answers true once the inbound call that asked for a parse has gone away
-// (cancelled by its client), so every collector leg it started can cancel
-// its own call instead of running out its cap for nobody. Called from a
-// helper thread while the leg runs; an empty hook (the default everywhere)
-// means nothing to watch.
-using CollectorCancelled = std::function<bool()>;
 
 // The deadline one leg's ClientContext gets: the sooner of the inbound
 // ceiling and the leg's own cap measured from now. A leg never outlives the
@@ -51,6 +47,18 @@ CollectorDeadline deadline_with_document_timeout(CollectorDeadline inbound,
 grpc::Status validate_document_timeout(bool has_timeout, double timeout_seconds,
                                        std::string_view surface);
 
+// Which of its wires a collector leg ended up speaking. A client written for
+// a collector's bidirectional RPC falls back to the collector's older calls
+// only when the collector answers UNIMPLEMENTED, and the fallback is
+// recorded here, never silent.
+enum class CollectorProtocol {
+  // The leg spoke the collector's current wire.
+  kCurrent,
+  // The collector did not implement the current wire; the leg used the
+  // older one.
+  kLegacyFallback,
+};
+
 // One collector's complete output: its projected Document (source-tagged by
 // the collector itself) or the reason it could not contribute.
 struct CollectorOutcome {
@@ -60,9 +68,17 @@ struct CollectorOutcome {
   // collector's own status class instead of a generic INTERNAL.
   std::string error;
   grpc::StatusCode code = grpc::StatusCode::INTERNAL;
-  // The collector's extraction warnings, verbatim.
-  std::vector<std::string> warnings;
+  // The collector's extraction warnings: a peer's own words verbatim, and
+  // what this leg itself decided with its typed code (grparse/warning.h).
+  std::vector<Warning> warnings;
   ai::pipestream::document::v1::Document document;
+  CollectorProtocol protocol = CollectorProtocol::kCurrent;
+  // The sheets of a workbook this leg did not read to the end (the calamine
+  // leg, when a sheet's read fails or its stream ends early). The leg is
+  // still a success and `document` holds what arrived, but a sheet listed
+  // here is a part: the coordinator never lets it replace another reader's
+  // whole sheet (workbook_cells.h).
+  std::vector<IncompleteSheet> incomplete_sheets;
 };
 
 // One collector planned into a parse: its wire identity and the callable
@@ -102,7 +118,7 @@ struct CollectorFailureInfo {
 struct CoordinatorResult {
   ai::pipestream::document::v1::Document document;
   std::vector<CollectorFailureInfo> failures;
-  std::vector<std::pair<ai::pipestream::parse::v1::Collector, std::string>> warnings;
+  std::vector<std::pair<ai::pipestream::parse::v1::Collector, Warning>> warnings;
   int succeeded = 0;
 };
 

@@ -28,4 +28,11 @@ if grep -q -- '--baseline-auto' <<<"$out"; then fail "--baseline none still comp
 
 if "$script" --flavor cpu --dry-run >/dev/null 2>&1; then fail "missing --corpus passed"; fi
 if "$script" --corpus /c --flavor gpu --dry-run >/dev/null 2>&1; then fail "bad flavor passed"; fi
+out=$("$script" --corpus /corpus --image grparse=pipestreamai/grparse@sha256:abc --image enrich=e@sha256:def \
+  --label L --dry-run 2>&1)
+grep -q -- 'eval-corpus-override' <<<"$out" || fail "--image wrote no override file"
+if "$script" --corpus /c --image =x --dry-run >/dev/null 2>&1; then fail "--image without a service passed"; fi
+if "$script" --corpus /c --image grparse --dry-run >/dev/null 2>&1; then fail "--image without a reference passed"; fi
+out=$("$script" --corpus /corpus --compose-file /tmp/extra.yaml --label L --dry-run 2>&1)
+grep -q -- '-f eval/corpus/compose.eval.yaml -f /tmp/extra.yaml' <<<"$out" || fail "--compose-file not applied last"
 echo "eval-corpus-test: OK"

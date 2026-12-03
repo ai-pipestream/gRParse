@@ -3,7 +3,9 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
+#include "grparse_inference_model.h"
 #include "grparse_session_ep.h"
 
 namespace grparse {
@@ -70,7 +72,9 @@ const BucketMode& bucket_mode() {
     // unpadded run (101 ACM papers, OpenVINO CPU: 150 figure items, 0 body).
     const OrtEpSelection selection = ort_ep_selection();
     const bool gpu = selection.ep == OrtEp::kOpenVino && on_gpu_device(selection.openvino_device);
-    return BucketMode{gpu, false};
+    // The Level Zero runtime takes any size as it comes; only the OpenVINO
+    // provider compiles per shape.
+    return BucketMode{gpu && !level_zero_ocr(), false};
   }();
   return mode;
 }
@@ -103,6 +107,22 @@ bool ocr_pad_replicate() {
     throw std::invalid_argument("GRPARSE_OCR_BUCKET_PAD must be replicate or zero");
   }();
   return replicate;
+}
+
+int ocr_det_max_side(int configured) { return configured; }
+
+std::pair<int, int> ocr_det_bucket_shape(int width, int height) {
+  if (!bucket_mode().det) return {width, height};
+  return {ocr_det_bucket(width), ocr_det_bucket(height)};
+}
+
+std::string_view ocr_net_name(OcrNet net) {
+  switch (net) {
+    case OcrNet::kDetection: return "OCR detection";
+    case OcrNet::kDirection: return "OCR direction";
+    case OcrNet::kRecognition: return "OCR recognition";
+  }
+  return "OCR";
 }
 
 }  // namespace grparse

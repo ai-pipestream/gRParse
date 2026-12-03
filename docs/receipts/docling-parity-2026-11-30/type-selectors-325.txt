@@ -1,0 +1,49 @@
+Ticket: ai-pipestream/gRParse#325 (Type remaining closed string selectors in gRParse protos)
+Host: krick
+Date: 2026-11-30
+Base commit: 208cebb577f20ec191fdb9ca6dbe15e316aa4741 (plus #325 changes on feat/type-selectors-325)
+Deps pin: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+
+Sibling commits (landed on origin/main and github/main):
+- grpc-asr: fa390a70904d27bb7bf20283d5881ba5e5b1a600 (ComputeBackend + GetServiceInfoResponse.backend_enum = 15, AnalysisEngine, canonical document.proto; buf breaking PASSED, Docker CPU build 27/27 passed with 4 model-absent skips)
+- grpc-xml: c7612f310df7d9e65d748981588590f7d9bf1441 (MetaDateKind + kind_enum = 6, MetaIdentifierKind + kind_enum = 4, IdentifierScheme mapping, canonical document.proto + opennlp_*.proto; buf lint + breaking PASSED, cargo test 284 passed / 0 failed)
+- grpc-markup: a4a1966be85ad3306defc97d122d238851aabd02 (AdmonitionKind mapping in document_fold/docling_json; buf lint PASSED, cargo test 420 passed / 0 failed)
+- grpc-epub: aea75adc74e5af492310cba876bdbb6ffcfa3f05 (IdentifierScheme mapping + generated Rust stubs; cargo test 213 passed / 0 failed)
+- grpc-libreoffice: 9fe8cc8d06c487c336c3913088ec725a451aecf7 (ChangeRecord.kind_enum, NamedRange.kind_enum, dropped deprecated chart kind literals; Docker build 6/6 tests passed including docling-map-test)
+- grpc-ebcdic: 5ff8582937b261116f725e40c08fed1ecba70536 (buf breaking PASSED, cargo test 147 passed / 0 failed)
+- grpc-pdf-inspector: a70b7f9aa50e92c3be5362fc7efee01526bd4f36 (buf breaking PASSED, regenerated Rust stubs, cargo test 369 passed / 0 failed)
+- grpc-email: 5c390b64eeac7155cddafe53698250e97393636c (buf breaking + buf build PASSED)
+- grpc-enrich: 4636dd48762f6ae1a05c109e123c6d5d4ef00b74 (buf breaking + buf build PASSED)
+- grpc-lighton-ocr: 52ab98f222ddc10c99464472e7e73de603fd6f05 (buf breaking + buf build PASSED)
+- grpc-vlm-convert: 9c4c53ec614951fe84c63ec6d4f530bcbc2253e3 (buf breaking + buf build PASSED)
+
+gRParse changes:
+- document.proto: deprecated field 1 on 9 picture-annotation arms (DescriptionAnnotation, PictureClassificationData, PictureMoleculeData, PictureTabularChartData, PictureLineChartData, PictureBarChartData, PictureStackedBarChartData, PicturePieChartData, PictureScatterChartData; MiscAnnotation.kind unchanged); added ChangeKind (ChangeRecord.kind_enum = 10), NamedRangeKind (NamedRange.kind_enum = 13), IdentifierScheme (Identifier.scheme = 5), and AdmonitionKind (TextItemBase.admonition_kind_enum = 28) while retaining published raw string fields for buf breaking compatibility.
+- parse_types.proto: added EmbeddingBackend (backend_enum = 8 on EmbeddingModel, raw `backend` kept) and EmbeddingPooling (pooling_mode = 9 on EmbeddingModel); deleted and reserved tag 5 / "pooling" with no raw companion.
+- collectors/opennlp_document.proto, collectors/opennlp_annotations.proto, collectors/asr_service.proto, collectors/xml.proto, collectors/PINS.tsv: re-vendored byte-identical from landed owners and updated all 15 affected PINS.tsv rows.
+- src/selector_types.{h,cpp}, src/embedding.cpp, src/office_fold/{annotation_fold,sheet_fold,chart_fold}.cpp, src/collectors/calamine_collector.cpp, src/confluence/storage_fold.cpp, src/document_assembly.cpp, src/office_cv_enrichment.cpp, src/chart_derender.cpp: typed selector mapping, validation, and removal of deprecated field 1 writes.
+- tests/selector_enums_test.cpp, tests/embedding_test.cpp, tests/confluence_storage_test.cpp, tests/document_assembly_test.cpp, tests/chart_derender_test.cpp, tests/chart_outputs_e2e_test.cpp, tests/document_render_test.cpp, CMakeLists.txt, cmake/TestTiers.cmake, docs/DOCLING-PARITY.md.
+
+Verification commands & output:
+1. Buf breaking & vendored pin check:
+   python3 scripts/stage-protos.py /work/main/grpc-services/gRParse "$BASE_DIR" && python3 scripts/stage-protos.py . "$HEAD_DIR" && buf breaking "$HEAD_DIR" --against "$BASE_DIR"
+   sh scripts/test/vendored-protos-test.sh --self-test && sh scripts/test/vendored-protos-test.sh
+   Output:
+     buf breaking PASSED
+     vendored-protos self-test: ok
+     vendored-protos: 57 pinned copies match
+
+2. CPU Docker build (-DGRPARSE_WERROR=ON) and CTest suite:
+   unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+   Relevant output:
+     1/148 Test  #12: document-assembly-test ................   Passed    0.01 sec
+     2/148 Test  #94: chart-derender-test ...................   Passed    1.32 sec
+    30/148 Test  #10: confluence-storage-test ...............   Passed    0.47 sec
+    54/148 Test  #17: selector-enums-test ...................   Passed    0.08 sec
+    78/148 Test #140: embedding-test ........................   Passed    0.01 sec
+    79/148 Test #133: structured-data-test ..................   Passed    0.01 sec
+    82/148 Test  #11: docling-map-test ......................   Passed    0.03 sec
+   148/148 Test  #64: streaming-service-test ................   Passed   27.56 sec
+   100% tests passed, 0 tests failed out of 148
+   Total Test time (real) =  27.56 sec
+   check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]
