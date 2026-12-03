@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <string>
 
-#include <google/protobuf/struct.pb.h>
 #include <google/protobuf/timestamp.pb.h>
 
 #include "grparse/office_fold/fold_common.h"
@@ -18,9 +17,6 @@ bool ends_with(const std::string& value, const std::string& suffix);
 // A character count as the schema's 32-bit range, saturating rather than
 // wrapping.
 int32_t clamp32(long long value);
-
-std::string base64(const std::string& data);
-std::string data_uri(const std::string& mime, const std::string& bytes);
 
 // The media type of a rendered page image. The request selects the encoding
 // and the response names it; a producer that predates format selection sends
@@ -47,11 +43,12 @@ docv1::Script script_for(int escapement);
 
 std::string mime_for_extension(const std::string& extension);
 
-google::protobuf::Value str_value(const std::string& text);
-google::protobuf::Value num_value(double number);
-
-// "%g", the spelling the office collector's own tabular projection uses,
-// so a series value reads the same whether it arrived typed or projected.
+// The shortest spelling that reads back as the same double ("3", "4.5",
+// "1234567.89"): the cell text of a typed series value, which is what the
+// exports, the chunker and the embedder read. The office collector's own
+// tabular projection spells its numbers with "%g" (six significant
+// digits), so a projected cell can read shorter than a typed one; the
+// typed value is the exact one.
 std::string double_text(double value);
 
 }  // namespace grparse::office_fold

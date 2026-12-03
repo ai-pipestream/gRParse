@@ -114,4 +114,59 @@ std::string join(const std::vector<std::string>& parts, std::string_view sep) {
   return out;
 }
 
+std::string indent_lines(std::string_view text, std::string_view prefix) {
+  if (text.empty() || prefix.empty()) return std::string(text);
+  std::string out;
+  out.reserve(text.size() + prefix.size() * 4);
+  std::size_t at = 0;
+  while (at < text.size()) {
+    const std::size_t nl = text.find('\n', at);
+    const std::size_t end = nl == std::string_view::npos ? text.size() : nl + 1;
+    const std::string_view line = text.substr(at, end - at);
+    if (line.find_first_not_of(" \t\r\n\f\v") != std::string_view::npos) {
+      out.append(prefix);
+    }
+    out.append(line);
+    at = end;
+  }
+  return out;
+}
+
+int longest_backtick_run(std::string_view text) {
+  int best = 0;
+  int run = 0;
+  for (const char c : text) {
+    if (c == '`') {
+      ++run;
+      if (run > best) best = run;
+    } else {
+      run = 0;
+    }
+  }
+  return best;
+}
+
+std::string inline_code_span(std::string_view text) {
+  const std::string ticks(static_cast<std::size_t>(longest_backtick_run(text) + 1), '`');
+  std::string normalized;
+  normalized.reserve(text.size());
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') {
+      normalized.push_back(' ');
+      ++i;
+    } else if (text[i] == '\n' || text[i] == '\r') {
+      normalized.push_back(' ');
+    } else {
+      normalized.push_back(text[i]);
+    }
+  }
+  const bool only_spaces = normalized.find_first_not_of(' ') == std::string::npos;
+  const bool edge_spaces = !normalized.empty() && normalized.front() == ' ' &&
+                           normalized.back() == ' ' && !only_spaces;
+  const bool pad =
+      (!text.empty() && (text.front() == '`' || text.back() == '`')) || edge_spaces;
+  const std::string gap = pad ? " " : "";
+  return ticks + gap + std::string(text) + gap + ticks;
+}
+
 }  // namespace grparse::render

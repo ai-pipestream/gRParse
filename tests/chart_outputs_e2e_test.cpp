@@ -19,7 +19,6 @@
 #include <grpcpp/grpcpp.h>
 
 #include "../src/source_parse.h"
-#include "grparse/base64.h"
 #include "grparse/chart_derender.h"
 #include "grparse/chart_extraction_policy.h"
 #include "support/check.h"
@@ -47,14 +46,12 @@ docv1::Document chart_document(const std::string& png) {
   picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
   document.mutable_body()->add_children()->set_ref(picture->self_ref());
   auto* classification = picture->add_annotations()->mutable_classification();
-  classification->set_kind("classification");
   classification->set_provenance("figure-classifier");
   auto* top = classification->add_predicted_classes();
   top->set_class_name("bar_chart");
   top->set_confidence(0.95);
   picture->mutable_image()->set_mimetype("image/png");
-  picture->mutable_image()->set_uri("data:image/png;base64," +
-                                    grparse::encode_base64(png.data(), png.size()));
+  picture->mutable_image()->set_data(png);
   return document;
 }
 
@@ -101,7 +98,9 @@ int main() {
     docv1::Document document = chart_document(png);
     const grparse::ChartDerenderReport report =
         grparse::derender_charts(channel, derender, &document);
-    for (const std::string& warning : report.warnings) std::println("warning: {}", warning);
+    for (const grparse::Warning& warning : report.warnings) {
+      std::println("warning: {}", warning.message);
+    }
     std::println("report: candidates={} derendered={} tables={} summaries={} codes={} skipped={}",
                  report.candidates, report.derendered, report.chart_tables,
                  report.chart_summaries, report.chart_codes, report.skipped);

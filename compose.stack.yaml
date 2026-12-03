@@ -13,8 +13,10 @@
 #              grpc-asr or point ASR models elsewhere), enrich and
 #              vlm-convert (need ENRICH_VLM_URL / VLM_ENDPOINT).
 #   lighton  - experimental LightOnOCR-3 service on 50074. Build locally
-#              with verified CPU 0.8B GGUF weights. No coordinator route
-#              or shell tab is enabled; publication is a separate gate.
+#              with verified CPU 0.8B GGUF weights. gRParse routes a VLM
+#              request naming the LightOnOCR model to it only when
+#              GRPARSE_LIGHTON_TARGET=lighton-ocr:50074 is exported beside
+#              the profile; no shell tab. Publication is a separate gate.
 #              See compose/README.md for startup and readiness checks.
 #   calamine - existing opt-in, unchanged.
 #   pdf-backends - grpc-qparse, a second Apache-2.0 PDF backend for the
@@ -59,11 +61,20 @@
 # `up --build` still builds from the sibling checkouts and tags the result
 # with the same name, so a local build and a pulled release never collide
 # under different names.
+#
+# Every service restarts unless it was stopped on purpose
+# (`restart: unless-stopped`): after a host reboot, and after a process that
+# exits on a device error (gRParse ends itself when the GPU faults under it).
+# A start that cannot get the GPU it was asked for still fails: the container
+# then shows as Restarting and each attempt logs why, so nothing is served
+# from the CPU in its place. scripts/test/stack-restart-policy-test.sh holds
+# every service here to that policy.
 name: parse-stack
 
 services:
   grparse:
     image: pipestreamai/grparse:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       args:
@@ -140,6 +151,13 @@ services:
       # PROCESSING_PIPELINE_VLM dials grpc-vlm-convert with full-page PNGs.
       GRPARSE_VLM_CONVERT_TARGET: "vlm-convert:50058"
       GRPARSE_VLM_CONVERT_TIMEOUT_MS: "120000"
+      # A VLM request naming the LightOnOCR model goes to grpc-lighton-ocr
+      # instead of vlm-convert's LightOnOCR preset when this names it. Unlike
+      # the targets above it is empty unless exported, because once set a
+      # down service fails those requests rather than leaving them on the
+      # preset: export GRPARSE_LIGHTON_TARGET=lighton-ocr:50074 together with
+      # --profile lighton.
+      GRPARSE_LIGHTON_TARGET: "${GRPARSE_LIGHTON_TARGET:-}"
     # Start order only: the backend is dialed per document, so a PDF that
     # arrives before pdfium's worker pool is up fails UNAVAILABLE and the
     # next one goes through.
@@ -156,6 +174,7 @@ services:
 
   lol-html:
     image: pipestreamai/grpc-lol-html:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-lol-html
     expose:
       - "50057"
@@ -167,6 +186,7 @@ services:
 
   libreoffice:
     image: pipestreamai/grpc-libreoffice:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-libreoffice
     expose:
       - "50053"
@@ -183,6 +203,7 @@ services:
   calamine:
     profiles: ["calamine"]
     image: pipestreamai/grpc-calamine:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-calamine
     expose:
       - "50062"
@@ -196,6 +217,7 @@ services:
   # rasters for every PDF gRParse's CV path reads.
   pdfium:
     image: pipestreamai/grpc-pdfium:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-pdfium
     expose:
       - "50069"
@@ -212,6 +234,7 @@ services:
   qparse:
     profiles: ["pdf-backends"]
     image: pipestreamai/grpc-qparse:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-qparse
     expose:
       - "50070"
@@ -227,6 +250,7 @@ services:
   poppler:
     profiles: ["poppler"]
     image: pipestreamai/grpc-poppler:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-poppler
     expose:
       - "50071"
@@ -238,6 +262,7 @@ services:
 
   pdf-inspector:
     image: pipestreamai/grpc-pdf-inspector:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-pdf-inspector
     expose:
       - "50067"
@@ -250,6 +275,7 @@ services:
   epub:
     profiles: ["parsers"]
     image: pipestreamai/grpc-epub:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-epub
     expose:
       - "50064"
@@ -262,6 +288,7 @@ services:
   xml:
     profiles: ["parsers"]
     image: pipestreamai/grpc-xml:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-xml
     expose:
       - "50066"
@@ -274,6 +301,7 @@ services:
   markup:
     profiles: ["parsers"]
     image: pipestreamai/grpc-markup:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-markup
     expose:
       - "50065"
@@ -286,6 +314,7 @@ services:
   ebcdic:
     profiles: ["parsers"]
     image: pipestreamai/grpc-ebcdic:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-ebcdic
     expose:
       - "50063"
@@ -298,6 +327,7 @@ services:
   email:
     profiles: ["parsers"]
     image: pipestreamai/grpc-email:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-email
     expose:
       - "50054"
@@ -312,13 +342,14 @@ services:
   fastwarc:
     profiles: ["parsers"]
     image: pipestreamai/fastwarc-grpc:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../fastwarc-grpc
       args:
         # The crates.io release the image installs. collectors/warc.proto and
         # collectors/warc_service.proto must be that release's protos; bump
         # all three together.
-        FASTWARC_GRPC_VERSION: "1.1.0"
+        FASTWARC_GRPC_VERSION: "2.0.1"
     expose:
       - "50060"
     read_only: true
@@ -329,10 +360,14 @@ services:
 
   asr:
     profiles: ["heavy"]
-    image: pipestreamai/grpc-asr:${STACK_TAG:-latest}-cpu
+    # The CUDA image (GRPC_ASR_BACKEND=cuda), on the GPU like gRParse:
+    # compose.stack.cpu.yaml swaps it to the CPU image and
+    # compose.stack.openvino.yaml to the Intel one.
+    image: pipestreamai/grpc-asr:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-asr
-      dockerfile: Dockerfile.cpu
+      dockerfile: Dockerfile
     expose:
       - "50055"
     environment:
@@ -342,11 +377,10 @@ services:
       GRPC_ASR_REMOTE_ALLOWED_HOSTS: "${GRPC_ASR_REMOTE_ALLOWED_HOSTS:-}"
       GRPC_ASR_METRICS_ADDRESS: "${GRPC_ASR_METRICS_ADDRESS:-}"
     # ggml weights; drop whisper models into grpc-asr/models (see that
-    # repo's README for download pointers). compose.stack.openvino.yaml
-    # swaps this to the OpenVINO encoder image; the CUDA image is a manual
-    # swap: image pipestreamai/grpc-asr:latest plus a gpus: all stanza.
+    # repo's README for download pointers).
     volumes:
       - ../grpc-asr/models:/models:ro
+    gpus: all
     read_only: true
     tmpfs:
       - /tmp:size=256m   # ffmpeg memfd spill for large media
@@ -358,6 +392,7 @@ services:
   enrich:
     profiles: ["heavy"]
     image: pipestreamai/grpc-enrich:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-enrich
     expose:
       - "50056"   # gRPC; the HTTP shim on 50068 stays network-internal too
@@ -379,6 +414,7 @@ services:
   vlm-convert:
     profiles: ["heavy"]
     image: pipestreamai/grpc-vlm-convert:${STACK_TAG:-latest}
+    restart: unless-stopped
     build: ../grpc-vlm-convert
     expose:
       - "50058"   # gRPC
@@ -398,6 +434,7 @@ services:
     profiles: ["lighton"]
     # Experimental local build, outside the versioned release fleet.
     image: ${LIGHTON_IMAGE:-grpc-lighton-ocr:local}
+    restart: unless-stopped
     build: ../grpc-lighton-ocr
     expose:
       - "50074"
@@ -419,6 +456,7 @@ services:
 
   lol-html-ui:
     image: pipestreamai/grpc-lol-html-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-lol-html
       dockerfile: demos/node-client/Dockerfile
@@ -432,6 +470,7 @@ services:
 
   libreoffice-ui:
     image: pipestreamai/grpc-libreoffice-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-libreoffice
       dockerfile: frontend/Dockerfile
@@ -446,6 +485,7 @@ services:
   calamine-ui:
     profiles: ["calamine"]
     image: pipestreamai/grpc-calamine-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-calamine
       dockerfile: demos/node-client/Dockerfile
@@ -461,6 +501,7 @@ services:
   # that merges; the build context is the repo checkout either way.
   pdf-inspector-ui:
     image: pipestreamai/grpc-pdf-inspector-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-pdf-inspector
       dockerfile: demos/node-client/Dockerfile
@@ -476,6 +517,7 @@ services:
   epub-ui:
     profiles: ["parsers"]
     image: pipestreamai/grpc-epub-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-epub
       dockerfile: demos/node-client/Dockerfile
@@ -491,6 +533,7 @@ services:
   xml-ui:
     profiles: ["parsers"]
     image: pipestreamai/grpc-xml-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-xml
       dockerfile: demos/node-client/Dockerfile
@@ -506,6 +549,7 @@ services:
   markup-ui:
     profiles: ["parsers"]
     image: pipestreamai/grpc-markup-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-markup
       dockerfile: demos/node-client/Dockerfile
@@ -521,6 +565,7 @@ services:
   ebcdic-ui:
     profiles: ["parsers"]
     image: pipestreamai/grpc-ebcdic-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-ebcdic
       dockerfile: demos/node-client/Dockerfile
@@ -536,6 +581,7 @@ services:
   email-ui:
     profiles: ["parsers"]
     image: pipestreamai/grpc-email-ui:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ../grpc-email
       dockerfile: demos/node-client/Dockerfile
@@ -556,6 +602,7 @@ services:
   # Not published on the host; the nginx proxy in front of it is.
   shell:
     image: pipestreamai/grparse-demo-shell:${STACK_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       dockerfile: examples/web-demo/Dockerfile
@@ -595,6 +642,7 @@ services:
   # compose/README.md. Lazy DNS resolution lets it boot before the parsers.
   proxy:
     image: nginx:1.31-alpine
+    restart: unless-stopped
     ports:
       - "8080:8080"
       # - "8443:8443"   # TLS, once compose/certs/ holds a cert and key

@@ -14,8 +14,15 @@
 namespace grparse::hailo {
 namespace {
 
+// A loaded HEF and its entry in the placement ledger, both alive for the
+// rest of the process.
+struct LoadedModel {
+  std::unique_ptr<HailoModel> model;
+  PlacementHandle placement;
+};
+
 std::mutex models_mutex;
-std::map<ModelId, std::unique_ptr<HailoModel>> models;
+std::map<ModelId, LoadedModel> models;
 
 int dimension(const TensorSpec& spec, size_t index) { return static_cast<int>(spec.shape[index]); }
 
@@ -23,7 +30,7 @@ int dimension(const TensorSpec& spec, size_t index) { return static_cast<int>(sp
 
 HailoModel& shared_model(ModelId id) {
   const std::lock_guard<std::mutex> lock(models_mutex);
-  if (const auto found = models.find(id); found != models.end()) return *found->second;
+  if (const auto found = models.find(id); found != models.end()) return *found->second.model;
   const PlacementRule& rule = placement_rule(id);
   if (!rule.on_device()) {
     throw std::logic_error(std::string(rule.ledger_name) + " has no HEF: " +
@@ -36,8 +43,10 @@ HailoModel& shared_model(ModelId id) {
   // Loads every context once, so a HEF the device cannot run fails here, at
   // startup, and the first page pays no setup.
   model->prewarm({});
-  record_native_placement(rule.ledger_name);
-  return *models.emplace(id, std::move(model)).first->second;
+  const DeviceIdentity device = open_device();
+  PlacementHandle placement = record_native_placement(
+      rule.ledger_name, grparse::DeviceIdentity{.name = device.architecture, .pci = device.id});
+  return *models.emplace(id, LoadedModel{std::move(model), std::move(placement)}).first->second.model;
 }
 
 namespace {

@@ -117,8 +117,9 @@ void verify_a_pin_and_a_device_model_are_recorded() {
   (void)grparse::make_pinned_cpu_session(
       env, model, "table structure",
       grparse::hailo::cpu_pin_reason(ModelId::kTableStructure));
-  grparse::record_native_placement("OCR detection");
-  grparse::record_native_placement("OCR detection");
+  const grparse::DeviceIdentity device{.name = "HAILO10H", .pci = "0001:01:00.0"};
+  const grparse::PlacementHandle first = grparse::record_native_placement("OCR detection", device);
+  const grparse::PlacementHandle second = grparse::record_native_placement("OCR detection", device);
   const auto placements = grparse::ort_placements();
   require_equal(placements.size(), size_t{2}, "one entry per model");
   require(placements[0].requested == grparse::OrtEp::kHailo &&

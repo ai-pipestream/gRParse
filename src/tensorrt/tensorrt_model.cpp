@@ -455,6 +455,10 @@ bool device_present(int cuda_device, std::string* detail) {
   }
 }
 
+DeviceIdentity device_identity(int cuda_device) {
+  return DeviceIdentity{gpu_identity(cuda_device).name, pci_address(cuda_device)};
+}
+
 EngineCounts engine_counts() { return EngineCounts{engines_built.load(), engines_loaded.load()}; }
 
 }  // namespace grparse::trt

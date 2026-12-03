@@ -37,7 +37,11 @@ service VlmConvertService {
   // is PERMISSION_DENIED; pages above the byte or page-count cap are
   // RESOURCE_EXHAUSTED; malformed input (missing options, non-PNG page
   // bytes, a page_no of zero or above 2147483647) is INVALID_ARGUMENT;
-  // PDF input without a rasterizer built in is UNIMPLEMENTED.
+  // PDF input without a rasterizer built in is UNIMPLEMENTED. A stream
+  // where no page converted and every page failed at the endpoint (it
+  // could not be reached, it timed out, or it answered with an HTTP
+  // error) ends UNAVAILABLE after its PageRaw events and its trailer:
+  // nothing was converted, and the status must not say otherwise.
   rpc ConvertPages(stream ConvertPagesRequest) returns (stream ConvertPagesResponse);
 
   // Reports the server build, the configured endpoint's scheme, host and
@@ -73,8 +77,12 @@ message ConvertOptions {
   string preset_raw = 2;
 
   // Response format the mapper should expect. Unspecified means the
-  // preset's default (DocTags for SmolDocling / Granite-Docling, markdown
-  // otherwise).
+  // preset's default (DocTags for SmolDocling / Granite-Docling, DocLang
+  // for Granite Docling v2, markdown otherwise). With VLM_PRESET_RAW it
+  // means DocTags, except when preset_raw is a Granite Docling v2
+  // repository (ibm-granite/granite-docling-v2-500m or -2b): that model
+  // answers DocLang however it is named, so the request takes the typed
+  // preset's prompt, format, stop strings and token budget.
   ResponseFormat response_format = 3;
 
   // Prompt override. Empty means the preset's default prompt.
@@ -126,6 +134,126 @@ message ConvertOptions {
   // response format; a double or triple pass with any other format fails
   // INVALID_ARGUMENT. Unset means the single page pass.
   NemotronParseOptions nemotron_parse = 11;
+
+  // docling's DocLangOptions (slim 2.155.0). Selects page tasks for models
+  // using RESPONSE_FORMAT_DOCLANG (such as Granite Docling v2). Unset, or
+  // set without doclang_tasks, converts the full page ("<doclang>"). Setting
+  // doclang_tasks with any response format other than RESPONSE_FORMAT_DOCLANG,
+  // or setting an empty doclang_tasks wrapper, fails INVALID_ARGUMENT before
+  // any page is read. Its density_route names the vision route a Granite
+  // Docling v2 500M page is read on.
+  DocLangOptions doclang = 12;
+}
+
+// Page-task options for DocLang models, mirroring docling's DocLangOptions.
+message DocLangOptions {
+  // Tasks to extract on each page. Omit this field for None (full-page
+  // conversion).
+  DocLangTaskSelection doclang_tasks = 1;
+
+  // The vision route every page of this stream is read on, for a model
+  // with two of them (Granite Docling v2 500M). Not a docling option.
+  // Unspecified, the default, leaves the choice to the endpoint: the
+  // request names no route, and an endpoint that runs the model's density
+  // router picks one per page. Coarse or fine is sent with every page as
+  // the request's "mm_processor_kwargs": {"fine_route": false or true},
+  // for a caller that knows its pages or runs the router itself. This
+  // server never runs the router: it loads no weights.
+  //
+  // Setting a route with a response format other than
+  // RESPONSE_FORMAT_DOCLANG, or for Granite Docling v2 2B (which has one
+  // route), fails INVALID_ARGUMENT before any page is read. vLLM takes the
+  // field only when started with --trust-request-mm-kwargs. Each page says
+  // which route it was read on in its density_route.
+  DocLangDensityRoute density_route = 2;
+}
+
+// The two vision routes of Granite Docling v2 500M. Its density router
+// scores a page and reads a dense one (small print, formulas, two columns)
+// on the fine route.
+enum DocLangDensityRoute {
+  // In a request: the endpoint decides. Never reported for a page.
+  DOC_LANG_DENSITY_ROUTE_UNSPECIFIED = 0;
+  // 64 image tokens per tile.
+  DOC_LANG_DENSITY_ROUTE_COARSE = 1;
+  // 256 image tokens per tile: four times the prompt tokens of coarse.
+  DOC_LANG_DENSITY_ROUTE_FINE = 2;
+}
+
+// The vision route one page was read on, and who says so.
+message DensityRouteUsed {
+  // The route. Never DOC_LANG_DENSITY_ROUTE_UNSPECIFIED: a page whose
+  // route is not known carries no DensityRouteUsed at all.
+  DocLangDensityRoute route = 1;
+  // Where the route comes from.
+  DensityRouteSource source = 2;
+}
+
+// Who named the route in a DensityRouteUsed.
+enum DensityRouteSource {
+  // Not set. Never emitted by the server.
+  DENSITY_ROUTE_SOURCE_UNSPECIFIED = 0;
+  // The request asked for it (DocLangOptions.density_route) and the
+  // endpoint did not say what it did: the route is the one sent, which an
+  // endpoint is free to ignore.
+  DENSITY_ROUTE_SOURCE_REQUEST = 1;
+  // The endpoint reported it in its answer, as a top-level
+  // "mm_processor_kwargs": {"fine_route": true or false}. This is the
+  // route the page was read on, whether the endpoint's router picked it
+  // or the request asked for it.
+  DENSITY_ROUTE_SOURCE_ENDPOINT = 2;
+}
+
+// Task list wrapper distinguishing None (absent on DocLangOptions) from an
+// explicit task list. Known tasks go in values; values_raw carries task
+// names forwarded verbatim by callers. Setting both values and values_raw,
+// leaving both empty when the wrapper is present, or passing an unknown
+// task fails INVALID_ARGUMENT. Duplicates collapse in first-seen order.
+message DocLangTaskSelection {
+  // Typed DocLang tasks to extract on each page.
+  repeated DocLangTask values = 1;
+  // Raw DocLang task names ("ocr", "table", ...); mutually exclusive with
+  // values. Unknown names are rejected with INVALID_ARGUMENT.
+  repeated string values_raw = 2;
+}
+
+// Tasks supported by Granite Docling v2 on a page ("<doclang> [<task>, ...]"),
+// numbered identically to docling-serve and gRParse.
+enum DocLangTask {
+  // Invalid in a task list; rejected with INVALID_ARGUMENT.
+  DOC_LANG_TASK_UNSPECIFIED = 0;
+  // Optical character recognition text extraction ("ocr").
+  DOC_LANG_TASK_OCR = 1;
+  // Page layout bounding boxes ("layout").
+  DOC_LANG_TASK_LAYOUT = 2;
+  // Table structure and content ("table").
+  DOC_LANG_TASK_TABLE = 3;
+  // Picture regions ("picture").
+  DOC_LANG_TASK_PICTURE = 4;
+  // Detailed picture descriptions ("detailed").
+  DOC_LANG_TASK_DETAILED = 5;
+  // Mathematical formulas ("formula").
+  DOC_LANG_TASK_FORMULA = 6;
+  // Code blocks ("code").
+  DOC_LANG_TASK_CODE = 7;
+  // Captions ("caption").
+  DOC_LANG_TASK_CAPTION = 8;
+  // Section headers ("section_header").
+  DOC_LANG_TASK_SECTION_HEADER = 9;
+  // Lists ("list").
+  DOC_LANG_TASK_LIST = 10;
+  // Footnotes ("footnote").
+  DOC_LANG_TASK_FOOTNOTE = 11;
+  // Page headers ("page_header").
+  DOC_LANG_TASK_PAGE_HEADER = 12;
+  // Page footers ("page_footer").
+  DOC_LANG_TASK_PAGE_FOOTER = 13;
+  // Chemical SMILES strings ("smiles").
+  DOC_LANG_TASK_SMILES = 14;
+  // Picture classification ("classification").
+  DOC_LANG_TASK_CLASSIFICATION = 15;
+  // Picture description ("description").
+  DOC_LANG_TASK_DESCRIPTION = 16;
 }
 
 // How Nemotron Parse 3.5 reads a page, mirroring docling's
@@ -170,7 +298,7 @@ enum NemotronParseTripleRegions {
 
 // Vision-language model presets, mirroring Docling's VlmModelType.
 enum VlmPreset {
-  // Defaults to VLM_PRESET_GRANITE_DOCLING.
+  // Defaults to VLM_PRESET_GRANITE_DOCLING_V2_500M.
   VLM_PRESET_UNSPECIFIED = 0;
   // HuggingFaceTB SmolDocling; DocTags output.
   VLM_PRESET_SMOLDOCLING = 1;
@@ -194,6 +322,12 @@ enum VlmPreset {
   // Cohere Labs North Micro Vision Instruct (2.4B, Apache 2.0), the open
   // base of Cohere's document parser; markdown output.
   VLM_PRESET_NORTH_MICRO_VISION = 10;
+  // IBM Granite Docling v2 500M (ibm-granite/granite-docling-v2-500m);
+  // DocLang output, 8192 max tokens.
+  VLM_PRESET_GRANITE_DOCLING_V2_500M = 11;
+  // IBM Granite Docling v2 2B (ibm-granite/granite-docling-v2-2b);
+  // DocLang output, 16384 max tokens.
+  VLM_PRESET_GRANITE_DOCLING_V2_2B = 12;
 }
 
 // Model response formats, every member of docling's ResponseFormat as of
@@ -217,7 +351,9 @@ enum ResponseFormat {
   RESPONSE_FORMAT_PLAINTEXT = 5;
   // docling "doclang": the DocLang XML vocabulary (docling-core's
   // DocLangDocDeserializer). The first <doclang>...</doclang> fragment is
-  // read; <location> quartets become per-item boxes.
+  // read; <location> quartets become per-item boxes. An answer whose
+  // </doclang> never came (cut off at max_tokens, or the endpoint stripped
+  // the stop string) is read to its end, which docling does not do.
   RESPONSE_FORMAT_DOCLANG = 6;
   // docling "deepseekocr_markdown": DeepSeek-OCR grounding output,
   // <|ref|>label<|/ref|><|det|>[[x1, y1, x2, y2]]<|/det|> lines on a 0-1000
@@ -242,6 +378,18 @@ enum ResponseFormat {
   // recognition. Not served: a request naming it fails UNIMPLEMENTED
   // before a page is read, and GetServiceInfo does not advertise it.
   RESPONSE_FORMAT_MINERU2 = 13;
+  // docling "surya_html" (schema 1.11 / slim 2.150, #5141). Not yet
+  // mapped into Document items: a request naming it fails UNIMPLEMENTED
+  // before a page is read, and GetServiceInfo does not advertise it.
+  RESPONSE_FORMAT_SURYA_HTML = 14;
+  // docling "lightonocr_markdown" (#4789, v2.146.0). Not yet mapped into
+  // Document items: a request naming it fails UNIMPLEMENTED before a page
+  // is read, and GetServiceInfo does not advertise it.
+  RESPONSE_FORMAT_LIGHTONOCR_MARKDOWN = 15;
+  // docling "unlimited_ocr2" (#5107, v2.146.0). Not yet mapped into
+  // Document items: a request naming it fails UNIMPLEMENTED before a page
+  // is read, and GetServiceInfo does not advertise it.
+  RESPONSE_FORMAT_UNLIMITED_OCR2 = 16;
 }
 
 // One rendered page, PNG-encoded, as the coordinator's CV path already
@@ -252,9 +400,11 @@ message PageImage {
   // 1-based page number, at most 2147483647 (the Document keys pages as
   // int32). Events key on this; out-of-order is legal.
   uint32 page_no = 2;
-  // Raster width in pixels, used to scale DocTags locations to pixels.
+  // Raster width in pixels, used to scale model boxes to pixels. Zero, or
+  // a zero height, means both are read from the PNG header; a page whose
+  // header gives none fails as a PageRaw error.
   uint32 width = 3;
-  // Raster height in pixels, used to scale DocTags locations to pixels.
+  // Raster height in pixels, used to scale model boxes to pixels.
   uint32 height = 4;
 }
 
@@ -301,9 +451,20 @@ message PageDocument {
   // markdown/HTML/plaintext responses carry the full-page box only.
   ai.pipestream.document.v1.Document document = 2;
   // Where the fragment is less than it should be: something cut to a
-  // server cap rather than mapped whole, or a Nemotron Parse pass that
-  // fell short. Empty when nothing was lost.
+  // server cap rather than mapped whole, a Nemotron Parse pass that fell
+  // short, or part of the answer the mapper could not read. Empty when
+  // nothing was lost.
   repeated PageWarning warnings = 3;
+  // The model call that produced this page: the model that answered, the
+  // endpoint origin, the stop reason verbatim and classified, the token
+  // cost. The same value rides every item's source list; it is repeated
+  // here so a fragment with no items still says how its answer ended.
+  ai.pipestream.document.v1.GenerationSource generation = 4;
+  // The vision route the page was read on, when the request named one or
+  // the endpoint reported one. Unset when neither did, which for a model
+  // with one route is every page, and for Granite Docling v2 500M comes
+  // with PAGE_WARNING_CODE_DENSITY_ROUTE_UNREPORTED.
+  DensityRouteUsed density_route = 5;
 }
 
 // One place a converted page is less than the model's answer, reported
@@ -319,7 +480,8 @@ message PageWarning {
   string ref = 3;
 }
 
-// What a page can lose: to a server cap, or to a model call that failed.
+// What a page can lose: to a server cap, to a model call that failed or
+// was cut off, or to output the mapper could not read.
 enum PageWarningCode {
   // Not set. Never emitted by the server.
   PAGE_WARNING_CODE_UNSPECIFIED = 0;
@@ -338,10 +500,68 @@ enum PageWarningCode {
   // page under common client message limits), or the page raster is
   // larger than the server decodes. Every PictureItem is still there.
   PAGE_WARNING_CODE_PICTURE_IMAGES_SKIPPED = 3;
-  // A Nemotron Parse double or triple pass fell short: the detection call
-  // or some region crop calls failed, or the raster could not be cropped.
-  // Those regions keep the page pass text; the message gives the counts.
+  // A Nemotron Parse double or triple pass fell short: the page call did
+  // not finish (so nothing was cropped), the detection call or some region
+  // crop calls failed, the raster could not be cropped, or the page held
+  // more regions than the server crops. Those regions keep the page pass
+  // text; the message gives the counts.
   PAGE_WARNING_CODE_NEMOTRON_PASS_INCOMPLETE = 4;
+  // The model returned no text at all for the page, so the fragment has no
+  // items. A model that answers with its format's own empty layout (dots.ocr
+  // "[]", a Chandra Blank-Page block) declared the page empty and raises no
+  // warning; an answer with text that maps to no items is a PageRaw.
+  PAGE_WARNING_CODE_EMPTY_RESPONSE = 5;
+  // The model's answer ended before the model was done: cut off at
+  // max_tokens, or ended by the endpoint's content filter or an inference
+  // error. The fragment holds what mapped from the part that arrived and
+  // the rest of the page is missing. The page's generation says which:
+  // its stop_reason is VLM_STOP_REASON_LENGTH,
+  // VLM_STOP_REASON_CONTENT_FILTERED or VLM_STOP_REASON_INFERENCE_ERROR.
+  PAGE_WARNING_CODE_GENERATION_TRUNCATED = 6;
+  // The answer breaks off inside its own layout: a dots.ocr array with no
+  // closing bracket after an unfinished element, a Nemotron Parse region
+  // or block that opens and never closes. The fragment holds the complete
+  // elements; the unfinished tail is not mapped. The message gives its
+  // size in bytes.
+  PAGE_WARNING_CODE_OUTPUT_TRUNCATED = 7;
+  // The answer holds elements the mapper could not read and built nothing
+  // from: a dots.ocr array entry that is not an object, or one with
+  // neither a usable box nor text; a Nemotron Parse 3.5 block with text
+  // and fewer than two corner tokens; a DocTags <link_> token whose target
+  // is not a number. The message counts them.
+  PAGE_WARNING_CODE_ELEMENTS_SKIPPED = 8;
+  // The model wrote a location the mapper could not read: a dots.ocr
+  // element whose bbox is missing or is not four numbers, a DocTags <loc_>
+  // token that is not a number. The item is in the fragment with its text,
+  // on the full-page box instead of its own. The message counts them.
+  PAGE_WARNING_CODE_LOCATION_UNREADABLE = 9;
+  // The model declared a table and returned no cells for it: a region and
+  // perhaps a caption, no rows or columns (Granite Docling v2 2B does this
+  // when asked for the table and layout tasks together). The TableItem is
+  // in the fragment with its box and captions and an empty TableData; ref
+  // names it. The table's content is not in the fragment: ask again with
+  // the full-page prompt or the table task alone.
+  PAGE_WARNING_CODE_TABLE_CELLS_MISSING = 10;
+  // A Granite Docling v2 500M page (response format DocLang) was read on a
+  // vision route nobody named: the request left the choice to the
+  // endpoint, and the endpoint's answer did not say which route it took. An endpoint that does not run
+  // the model's density router (plain vLLM) reads every page on the coarse
+  // route, dense pages too, so small print, formulas and close columns may
+  // be misread. Serve the model behind an endpoint that routes and reports
+  // the route, or set DocLangOptions.density_route.
+  PAGE_WARNING_CODE_DENSITY_ROUTE_UNREPORTED = 11;
+  // The request asked for one vision route and the endpoint reported the
+  // other. The page's density_route carries the endpoint's; the message
+  // names both.
+  PAGE_WARNING_CODE_DENSITY_ROUTE_NOT_HONORED = 12;
+  // A DocLang answer ended inside an element: cut off at max_tokens in the
+  // middle of a table or a paragraph, so the element and the answer never
+  // close. The elements before it are whole. This one is in the fragment
+  // too, built from the part of it that arrived: a table holds the rows
+  // that came, a text its first words. ref names its item; empty when
+  // nothing of it could be mapped. A page cut this way also carries
+  // PAGE_WARNING_CODE_GENERATION_TRUNCATED when the endpoint said so.
+  PAGE_WARNING_CODE_ELEMENT_INCOMPLETE = 13;
 }
 
 // Unmapped model output or a page failure.
@@ -351,9 +571,70 @@ message PageRaw {
   // The model's raw response text, when the call succeeded but mapping
   // failed. Empty on endpoint failure.
   string text = 2;
-  // What went wrong, when this event reports a failure (endpoint error,
-  // or the mapping failure reason alongside text). Empty when unset.
+  // What went wrong, in words: the endpoint failure, or the mapping
+  // failure reason alongside text. For people and logs; error_code is the
+  // value to branch on.
   string error = 3;
+  // The model call behind text, when the call succeeded but mapping failed:
+  // a stop reason of VLM_STOP_REASON_LENGTH says the answer was cut off,
+  // which is the usual reason it no longer parses. Unset on endpoint
+  // failure.
+  ai.pipestream.document.v1.GenerationSource generation = 4;
+  // Why the page failed, as a value a caller can branch on; error says the
+  // same in words. Set on every PageRaw.
+  PageErrorCode error_code = 5;
+  // What the endpoint answered, when error_code is
+  // PAGE_ERROR_CODE_ENDPOINT_HTTP_ERROR. Unset otherwise.
+  EndpointError endpoint_error = 6;
+  // The vision route behind text, as PageDocument.density_route. Unset on
+  // endpoint failure and when no route is known.
+  DensityRouteUsed density_route = 7;
+}
+
+// Why a page produced a PageRaw instead of a PageDocument.
+enum PageErrorCode {
+  // Not set. Never emitted by the server.
+  PAGE_ERROR_CODE_UNSPECIFIED = 0;
+  // No connection to the VLM endpoint could be made or kept, after the
+  // retries the client makes.
+  PAGE_ERROR_CODE_ENDPOINT_UNREACHABLE = 1;
+  // The endpoint answered with an HTTP status other than 200, after the
+  // retries the client makes for 429 and 5xx. endpoint_error carries the
+  // status and what the endpoint said.
+  PAGE_ERROR_CODE_ENDPOINT_HTTP_ERROR = 2;
+  // The call did not finish within the server's per-page time budget,
+  // retries included.
+  PAGE_ERROR_CODE_TIMEOUT = 3;
+  // The endpoint answered 200 with a body that is not a chat completion
+  // carrying message content.
+  PAGE_ERROR_CODE_MALFORMED_RESPONSE = 4;
+  // The model answered, but not in the response format asked for, so
+  // nothing could be mapped. text holds the answer verbatim.
+  PAGE_ERROR_CODE_UNMAPPABLE_OUTPUT = 5;
+  // The page as sent cannot be converted: it names no width or height and
+  // its PNG header gives none.
+  PAGE_ERROR_CODE_INVALID_PAGE = 6;
+  // The server failed while converting the page, through no fault of the
+  // page or the endpoint.
+  PAGE_ERROR_CODE_INTERNAL = 7;
+}
+
+// The endpoint's own account of a call it refused or failed.
+message EndpointError {
+  // The HTTP status of the reply (the last one, when the call was
+  // retried).
+  uint32 http_status = 1;
+  // The reply's error message: the OpenAI error object's message
+  // ("error.message"), or the text other servers put in its place (an
+  // "error" or "detail" string, a top-level "message", a plain-text body).
+  // Empty when the reply carried none that could be read. At most 2048
+  // bytes; message_truncated says when it was cut.
+  string message = 2;
+  // The reply's error type ("error.type", e.g. "invalid_request_error"),
+  // at most 128 bytes. Empty when the reply named none.
+  string type = 3;
+  // True when the endpoint's message was longer than message holds.
+  bool message_truncated = 4;
 }
 
 // Trailer summarizing the finished conversion.
@@ -364,6 +645,14 @@ message ConvertComplete {
   uint32 pages_ok = 2;
   // Pages that produced a PageRaw (mapping failure or endpoint error).
   uint32 pages_failed = 3;
+  // Pages whose model answer ended before the model was done (cut off at
+  // max_tokens, content filter, inference error), whichever event they
+  // produced: a PageDocument carrying
+  // PAGE_WARNING_CODE_GENERATION_TRUNCATED, or a PageRaw whose generation
+  // names the stop reason. Each is also counted in pages_ok or
+  // pages_failed, so a stream with pages_failed 0 and pages_truncated 2
+  // returned two short pages.
+  uint32 pages_truncated = 4;
 }
 
 // Request for GetServiceInfo. Empty by design.

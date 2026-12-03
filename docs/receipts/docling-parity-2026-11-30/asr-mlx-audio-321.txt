@@ -1,0 +1,29 @@
+Ticket: ai-pipestream/gRParse#321 (Add MLX Audio ASR engine and model ids)
+Host: krick
+Date: 2026-11-30
+Base commit: f8c22c8d019eea804510ba8ce25dc07268a934f5 (plus #321 changes)
+Sister commit: grpc-asr 7bbcfa890109a669194af47aa895142ef2f290b4
+Deps pin: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+
+Changes:
+- grpc-asr (7bbcfa890109a669194af47aa895142ef2f290b4): added ASR_ENGINE_KIND_MLX_AUDIO = 6, AsrModelType tags 30..48 (#5181 MLX Whisper / MLX Audio / Transformers presets), InlineAsrMlxAudioOptions (tags 1..9), and TranscribeOptions.mlx_audio = 22 (tag 21 taken by #392 keep_media) in proto/ai/pipestream/asr/v1/asr_service.proto; updated src/engine/docling_asr_options.cpp and tests/docling_asr_options_test.cpp.
+- gRParse: added matching AsrEngineKind, AsrModelType (30..48), InlineAsrMlxAudioOptions, and AsrPipelineOptions.mlx_audio = 20 (tag 19 taken by #392 keep_media) in parse_types.proto; re-vendored collectors/asr_service.proto byte-identical and updated collectors/PINS.tsv; forwarded all 9 InlineAsrMlxAudioOptions fields and prevented default whisper.cpp model injection in src/collectors/asr_collector.cpp; added descriptor parity, wire round-trip, and loopback UNIMPLEMENTED forwarding tests in tests/asr_mlx_audio_test.cpp; updated CMakeLists.txt, cmake/TestTiers.cmake, and docs/DOCLING-PARITY.md.
+
+grpc-asr verification:
+Command: unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= docker build --target build -f Dockerfile.cpu --progress=plain .
+Relevant output:
+  7/27 Test  #7: docling-asr-options-test .........   Passed    0.01 sec
+ 100% tests passed, 0 tests failed out of 27 (4 model-absent skips)
+
+vendored-protos check:
+Command: sh scripts/test/vendored-protos-test.sh
+Relevant output:
+ vendored-protos: 57 pinned copies match
+
+gRParse verification:
+Command: unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+Relevant output:
+141/146 Test  #73: asr-mlx-audio-test ....................   Passed    0.06 sec
+100% tests passed, 0 tests failed out of 146
+Total Test time (real) =  28.66 sec
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]

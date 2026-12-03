@@ -346,6 +346,8 @@ class LayoutEngine::Impl {
     // precision for both detectors, with TF32 off (GRPARSE_CUDA_TF32), and
     // needs the query detector's free batch dimension fixed: one page per
     // call.  The anchor-free detector's shapes are static in its file.
+    // The Level Zero graph runtime (the Intel image on a GPU device) runs
+    // both in float, one page per call, and takes no precision either.
     const OrtPrecision precision = model == LayoutModel::kHeron
                                        ? OrtPrecision::kFloat32
                                        : OrtPrecision::kProviderDefault;

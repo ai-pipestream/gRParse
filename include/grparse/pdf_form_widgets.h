@@ -8,6 +8,8 @@
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_types.pb.h"
+#include "grparse/collector_cancel.h"
+#include "grparse/warning.h"
 
 namespace grparse {
 
@@ -70,6 +72,13 @@ struct PdfWidgetFetch {
   std::string engine;
   // Pages that carry at least one widget, in page order.
   std::vector<PdfPageWidgets> pages;
+  // What the backend's trailer says about this answer when ok: one
+  // WARNING_CODE_BACKEND_CONTENT_SKIPPED for each thing the engine said it
+  // skipped or repaired (naming the page where the engine named one), and a
+  // WARNING_CODE_BACKEND_COUNT_MISMATCH when the trailer counts a number of
+  // form fields other than the number that arrived. `pages` then holds what
+  // did arrive, not the whole form.
+  std::vector<Warning> warnings;
 };
 
 // One Parse call for PDF_FAMILY_FORM_FIELDS over every page, with the
@@ -83,18 +92,57 @@ PdfWidgetFetch fetch_pdf_form_widgets(const std::string& bytes, const std::strin
 // names backends, asks them in configured order for the widgets (the
 // first that answers wins; consensus mode needs no vote, the widgets are
 // stored state, not a reading) and folds them into `document`. Returns
-// nothing when there was nothing to do or the fold ran, and a warning
-// naming the failure when every backend failed; the document is then left
-// as it was. With GRPARSE_PDF_BACKEND unset no PDF is read at all, so
-// there are no widgets to fold.
+// the warnings the step leaves for the caller:
+// - none when a backend that reads form fields answered cleanly, whether it
+//   sent widgets or said the document has none (FAMILY_SUPPORT_ABSENT_IN_
+//   DOCUMENT), and none when no backend is configured;
+// - the answering backend's own (PdfWidgetFetch::warnings) when it said the
+//   widgets it sent are not the whole form;
+// - one WARNING_CODE_FORM_FIELDS_UNSUPPORTED naming the backends when every
+//   one answered and none reads the family (FAMILY_SUPPORT_UNSUPPORTED_BY_
+//   BACKEND, or no verdict at all): the document may have a form that
+//   nothing here could see, which is not the first case;
+// - one WARNING_CODE_FORM_FIELDS_UNREADABLE naming the failures when no
+//   backend answered for the family and at least one failed (unreachable,
+//   could not load the document, broke off mid-answer, or the setting is
+//   malformed), since the one that failed might have read the form.
+// In the last two the document is left as it was. With GRPARSE_PDF_BACKEND
+// unset no PDF is read at all, so there are no widgets to fold.
 // False when GRPARSE_PDF_BACKEND names no backend, so no PDF is read here
 // and fold_pdf_form_widgets_from_backend has nothing to ask. A malformed
 // setting counts as configured: the fold then names the failure.
 bool pdf_form_widget_backend_configured();
 
+// What the configured backends answered for the form-field family, with
+// nothing folded yet: the half of the step that calls another service. A
+// caller that has the bytes before it has the finished body (the stream,
+// whose legs make their calls off the reactor and fold once the pages are
+// whole) asks here and folds later with fold_pdf_form_widgets.
+struct PdfFormWidgetAnswer {
+  // A backend that reads form fields answered: `pages` is the document's
+  // form as that backend sent it, empty when it said the document has none.
+  // False when no backend is configured, when none of them reads the family
+  // and when none could be asked; `warnings` then says which, and there is
+  // nothing to fold.
+  bool answered = false;
+  // The answering backend's engine name, the model the folded items name.
+  std::string engine;
+  std::vector<PdfPageWidgets> pages;
+  // The warnings fold_pdf_form_widgets_from_backend documents above.
+  std::vector<Warning> warnings;
+};
+
 // `precomputed_sha256`, when non-empty, is the hex SHA-256 of `bytes` a
 // caller already has (the CV leg's), used in place of hashing them again.
-std::optional<std::string> fold_pdf_form_widgets_from_backend(
+// `cancelled` ends the backend call with the inbound call that asked for
+// it; the answer is then an unread form, for a caller that is gone.
+// Never throws.
+PdfFormWidgetAnswer fetch_pdf_form_widgets_from_backend(
+    const std::string& bytes, std::chrono::system_clock::time_point deadline,
+    const std::string& precomputed_sha256 = {}, CollectorCancelled cancelled = {});
+
+// The fetch above, then the fold when a backend answered.
+std::vector<Warning> fold_pdf_form_widgets_from_backend(
     const std::string& bytes, std::chrono::system_clock::time_point deadline,
     ai::pipestream::document::v1::Document* document,
     const std::string& precomputed_sha256 = {});

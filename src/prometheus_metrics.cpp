@@ -117,8 +117,29 @@ struct AtomicCollectorMetrics {
   }
 };
 
+struct AtomicEmbeddingMetrics {
+  std::array<std::atomic<uint64_t>, kEmbeddingFailureStages.size()> failures{};
+
+  EmbeddingMetrics snapshot() const {
+    EmbeddingMetrics out;
+    for (size_t i = 0; i < failures.size(); ++i) {
+      out.failures[i] = failures[i].load(std::memory_order_relaxed);
+    }
+    return out;
+  }
+
+  void reset() {
+    for (auto& count : failures) {
+      count.store(0, std::memory_order_relaxed);
+    }
+  }
+};
+
 std::array<AtomicDoctypeMetrics, kMetricDoctypes.size()> g_doctypes{};
 std::array<AtomicCollectorMetrics, kMetricCollectors.size()> g_collectors{};
+std::array<std::atomic<uint64_t>, kConsensusEvents.size()> g_consensus{};
+std::array<AtomicEmbeddingMetrics, kMetricEmbeddingBackends.size()> g_embeddings{};
+std::atomic<uint64_t> g_executor_task_exceptions{0};
 
 size_t doctype_index(std::string_view name) {
   for (size_t i = 0; i < kMetricDoctypes.size(); ++i) {
@@ -132,6 +153,13 @@ std::optional<size_t> collector_index(std::string_view name) {
   if (name == "confluence-storage") name = "confluence";
   for (size_t i = 0; i < kMetricCollectors.size(); ++i) {
     if (kMetricCollectors[i] == name) return i;
+  }
+  return std::nullopt;
+}
+
+std::optional<size_t> embedding_backend_index(std::string_view name) {
+  for (size_t i = 0; i < kMetricEmbeddingBackends.size(); ++i) {
+    if (kMetricEmbeddingBackends[i] == name) return i;
   }
   return std::nullopt;
 }
@@ -302,6 +330,22 @@ const CollectorMetrics& PipelineTelemetry::collector(std::string_view name) cons
   return collectors[*index];
 }
 
+EmbeddingMetrics& PipelineTelemetry::embedding(std::string_view backend) {
+  const auto index = embedding_backend_index(backend);
+  if (!index.has_value()) {
+    throw std::out_of_range("unknown embedding backend metric label");
+  }
+  return embeddings[*index];
+}
+
+const EmbeddingMetrics& PipelineTelemetry::embedding(std::string_view backend) const {
+  const auto index = embedding_backend_index(backend);
+  if (!index.has_value()) {
+    throw std::out_of_range("unknown embedding backend metric label");
+  }
+  return embeddings[*index];
+}
+
 PipelineTelemetry pipeline_telemetry() {
   PipelineTelemetry out;
   for (size_t i = 0; i < kMetricDoctypes.size(); ++i) {
@@ -310,6 +354,13 @@ PipelineTelemetry pipeline_telemetry() {
   for (size_t i = 0; i < kMetricCollectors.size(); ++i) {
     out.collectors[i] = g_collectors[i].snapshot();
   }
+  for (size_t i = 0; i < kConsensusEvents.size(); ++i) {
+    out.consensus[i] = g_consensus[i].load(std::memory_order_relaxed);
+  }
+  for (size_t i = 0; i < kMetricEmbeddingBackends.size(); ++i) {
+    out.embeddings[i] = g_embeddings[i].snapshot();
+  }
+  out.executor_task_exceptions = g_executor_task_exceptions.load(std::memory_order_relaxed);
   return out;
 }
 
@@ -320,6 +371,17 @@ void reset_pipeline_telemetry() {
   for (auto& collector : g_collectors) {
     collector.reset();
   }
+  for (auto& count : g_consensus) {
+    count.store(0, std::memory_order_relaxed);
+  }
+  for (auto& embedding : g_embeddings) {
+    embedding.reset();
+  }
+  g_executor_task_exceptions.store(0, std::memory_order_relaxed);
+}
+
+void record_executor_task_exception() {
+  g_executor_task_exceptions.fetch_add(1, std::memory_order_relaxed);
 }
 
 void record_document_completion(std::string_view doctype, DocumentCompletionStatus status,
@@ -355,6 +417,17 @@ void record_collector_warnings(std::string_view collector, uint64_t count) {
 
 void record_collector_warnings(ai::pipestream::parse::v1::Collector collector, uint64_t count) {
   record_collector_warnings(metric_collector_name(collector), count);
+}
+
+void record_consensus_event(ConsensusEvent event, uint64_t count) {
+  g_consensus[static_cast<size_t>(event)].fetch_add(count, std::memory_order_relaxed);
+}
+
+void record_embedding_failure(std::string_view backend, EmbeddingFailureStage stage) {
+  const auto index = embedding_backend_index(backend);
+  if (!index.has_value()) return;
+  g_embeddings[*index].failures[static_cast<size_t>(stage)].fetch_add(
+      1, std::memory_order_relaxed);
 }
 
 CollectorCallStatus collector_call_status_for(bool success, grpc::StatusCode code) {
@@ -461,41 +534,6 @@ std::string_view classify_doctype(ai::pipestream::parse::v1::InputFormat format,
   return "other";
 }
 
-namespace {
-
-// Prometheus label values escape backslash, double quote and newline.
-std::string label_value(std::string_view raw) {
-  std::string escaped;
-  escaped.reserve(raw.size());
-  for (const char letter : raw) {
-    if (letter == '\\' || letter == '"') escaped += '\\';
-    if (letter == '\n') {
-      escaped += "\\n";
-      continue;
-    }
-    escaped += letter;
-  }
-  return escaped;
-}
-
-}  // namespace
-
-std::string render_ort_session_placements(const std::vector<OrtPlacement>& placements) {
-  std::ostringstream out;
-  out << "# HELP grparse_ort_sessions Model sessions by model and the backend they run on; "
-         "requested differs from actual for a model pinned to CPU in code (pin says why) and "
-         "for a model native TensorRT runs under a CUDA selection (actual TensorRT, an engine, "
-         "not an ONNX Runtime session).\n"
-         "# TYPE grparse_ort_sessions gauge\n";
-  for (const OrtPlacement& placement : placements) {
-    out << "grparse_ort_sessions{model=\"" << label_value(placement.model) << "\",requested=\""
-        << ort_ep_name(placement.requested) << "\",actual=\"" << ort_ep_name(placement.actual)
-        << "\",device=\"" << label_value(placement.device) << "\",pin=\""
-        << label_value(placement.pin_reason) << "\"} " << placement.sessions << '\n';
-  }
-  return out.str();
-}
-
 std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
                                       const OcrEnginePool::Stats& ocr_pool,
                                       const PageScheduler::Options& options,
@@ -517,7 +555,7 @@ std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
                                       const OfficeCvTotals& office_cv) {
   return render_prometheus_metrics(metrics, ocr_pool, options, repairs, data, office_cv,
                                    ep_fallback_count(), ep_build_retry_count()) +
-         render_ort_session_placements(ort_placements()) +
+         render_ort_session_placements(ort_placements()) + render_model_runs(model_runs()) +
          hailo::render_hailo_metrics(hailo::model_frame_counts());
 }
 
@@ -555,6 +593,10 @@ std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
   counter(out, "grparse_pages_ocr_total", "Pages that went through OCR.", metrics.pages_recognized);
   counter(out, "grparse_pages_layout_total", "Pages that went through layout region detection.",
           metrics.pages_layout_labelled);
+  counter(out, "grparse_pages_picture_ocr_at_page_resolution_total",
+          "Pages whose image areas were read from the page raster because the sharper render "
+          "at the OCR image DPI failed.",
+          metrics.pages_picture_ocr_at_page_resolution);
   counter(out, "grparse_tables_structured_total",
           "Table regions that went through structure recognition.", metrics.tables_structured);
   counter(out, "grparse_figures_classified_total",
@@ -698,6 +740,11 @@ std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
   out << "grparse_page_latency_seconds_sum " << seconds(metrics.page_latency_ns) << '\n'
       << "grparse_page_latency_seconds_count " << cumulative << '\n';
 
+  counter(out, "grparse_executor_task_exceptions_total",
+          "Exceptions a call executor task let escape to its worker; each is a task that "
+          "failed outside its own error handling.",
+          telemetry.executor_task_exceptions);
+
   out << "# HELP grparse_documents_completed_total Completed document conversions by doctype "
          "and status.\n"
          "# TYPE grparse_documents_completed_total counter\n";
@@ -773,6 +820,27 @@ std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
   for (size_t i = 0; i < kMetricCollectors.size(); ++i) {
     out << "grparse_collector_warnings_total{collector=\"" << kMetricCollectors[i] << "\"} "
         << telemetry.collectors[i].warnings << '\n';
+  }
+
+  out << "# HELP grparse_pdf_consensus_events_total What consensus reads of PDFs went "
+         "without, by kind: backends that could not open a document, failed a page or were "
+         "taken out of a vote, page-count disagreements, and pages decided by fewer backends "
+         "than configured.\n"
+         "# TYPE grparse_pdf_consensus_events_total counter\n";
+  for (size_t i = 0; i < kConsensusEvents.size(); ++i) {
+    out << "grparse_pdf_consensus_events_total{kind=\"" << kConsensusEvents[i] << "\"} "
+        << telemetry.consensus[i] << '\n';
+  }
+
+  out << "# HELP grparse_embedding_failures_total Embedding batches that failed, by backend "
+         "and the stage that failed.\n"
+         "# TYPE grparse_embedding_failures_total counter\n";
+  for (size_t i = 0; i < kMetricEmbeddingBackends.size(); ++i) {
+    for (size_t s = 0; s < kEmbeddingFailureStages.size(); ++s) {
+      out << "grparse_embedding_failures_total{backend=\"" << kMetricEmbeddingBackends[i]
+          << "\",stage=\"" << kEmbeddingFailureStages[s] << "\"} "
+          << telemetry.embeddings[i].failures[s] << '\n';
+    }
   }
 
   return out.str();

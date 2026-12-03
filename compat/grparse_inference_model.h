@@ -4,7 +4,11 @@
 // with an ONNX Runtime session (exactly the session make_session and
 // make_rapidocr_session build); the cuda flavor backs it with native TensorRT
 // (src/tensorrt/): one engine per model, built at startup with explicit
-// optimization profiles, and no ONNX Runtime session anywhere.
+// optimization profiles, and no ONNX Runtime session anywhere.  The openvino
+// flavor backs it with its own Level Zero graph runtime on a GPU device
+// (src/levelzero/, src/level_zero_model.cpp), again with no ONNX Runtime
+// session, and with an ONNX Runtime OpenVINO session on the NPU and CPU
+// devices.
 
 #include <cstddef>
 #include <cstdint>
@@ -102,6 +106,18 @@ class InferenceModel {
   virtual ~InferenceModel() = default;
   // Inputs in the model's input order; outputs in its output order.
   virtual std::vector<Tensor> run(std::span<const TensorView> inputs) = 0;
+  // Runs a model whose one input is [count, 3, height, width] float on
+  // `count` images of height x width x 3 bytes each, one after another,
+  // pixel by pixel: input[i][c][y][x] = pixel * norm[c] - mean[c] * norm[c]
+  // in float, RapidOCR's normalization.  Here the host computes that tensor
+  // and calls run(); a backend whose device normalizes overrides it and
+  // must return the same floats in FP32.  `valid_widths`, when given, has
+  // one entry per image: columns from that width on are padding, whatever
+  // their bytes, and the input holds 0.0 there (a batch of text lines of
+  // unequal width).
+  virtual std::vector<Tensor> run_image(const uint8_t* pixels, int count, int height, int width,
+                                        const float mean[3], const float norm[3],
+                                        std::span<const int> valid_widths = {});
   // Runs once every listed input set, so no first-use setup happens under
   // load.  A no-op for ONNX Runtime.
   virtual void prewarm(std::span<const std::vector<TensorSpec>> input_sets) = 0;
@@ -114,10 +130,12 @@ class InferenceModel {
 
 // Builds the model on the process selection (set_ort_ep_selection): native
 // TensorRT when the selection is CUDA in a build that carries TensorRT
-// (native_tensorrt_build), an ONNX Runtime session (make_session's policy)
-// otherwise.  Native TensorRT never falls back: a model that will not build
-// as an engine throws ep_refusal's error with the builder's message, and no
-// ONNX Runtime session is built in its place.
+// (native_tensorrt_build); the Level Zero graph runtime when level_zero_ocr()
+// (the layout detectors and the figure classifier, src/level_zero_model.h);
+// an ONNX Runtime session (make_session's policy) otherwise.  A native
+// runtime never falls back: a model that will not build as an engine, or
+// that the graph runtime does not lower, throws ep_refusal's error with the
+// cause, and no ONNX Runtime session is built in its place.
 std::unique_ptr<InferenceModel> make_inference_model(const ModelSpec& spec);
 
 // Whether CUDA device `cuda_device` exists and initializes, in a build that
@@ -125,8 +143,9 @@ std::unique_ptr<InferenceModel> make_inference_model(const ModelSpec& spec);
 // Always false, with a detail saying so, in a build without TensorRT.
 bool tensorrt_device_present(int cuda_device, std::string* detail);
 
-// An ONNX Runtime session behind the interface (make_cpu_session's result,
-// for the ORT flavors' existing CPU retreat).
+// An ONNX Runtime session behind the interface (make_cpu_session's result):
+// the CPU reference the GPU checks compare a native model against
+// (grparse-tensorrt-check, the Level Zero layout and figure checks).
 std::unique_ptr<InferenceModel> wrap_ort_session(Ort::Session session);
 
 // The three RapidOCR nets (patches/rapidocr-model-backend.patch).
@@ -143,9 +162,25 @@ ModelShapePolicy ocr_net_shapes(OcrNet net);
 // has nothing to warm (ONNX Runtime).
 std::vector<std::vector<TensorSpec>> ocr_prewarm_sets(OcrNet net);
 
-// The ONNX Runtime-backed model the RapidOCR nets used before (built through
-// make_rapidocr_session's retry policy), or native TensorRT under a CUDA
-// selection in a TensorRT build.
+// Whether the image models (the RapidOCR nets, layout, figure classes) run
+// natively through Level Zero under the process selection: a build that
+// carries the graph runtime (the Intel image) with OpenVINO selected on a
+// GPU device.  No shape is compiled in there, so nothing is bucketed or
+// warmed.
+bool level_zero_ocr();
+
+// Whether the recognition net's output arrives reduced on the device: per
+// line and time step four floats, the best class and its score over every
+// class and then over every class but the last, in place of a score per
+// class (patches/rapidocr-reduced-scores.patch decodes them).  True exactly
+// when level_zero_ocr().
+bool ocr_rec_reduced();
+
+// A RapidOCR net on the process selection: native TensorRT under a CUDA
+// selection in a TensorRT build; native Level Zero when level_zero_ocr();
+// otherwise the ONNX Runtime session the nets used before (built through
+// make_rapidocr_session's retry policy).  A native runtime never falls
+// back: a model it will not build throws ep_refusal's error.
 std::unique_ptr<InferenceModel> make_rapidocr_model(Ort::Env& env, const std::filesystem::path& path,
                                                     OcrNet net, int num_thread);
 

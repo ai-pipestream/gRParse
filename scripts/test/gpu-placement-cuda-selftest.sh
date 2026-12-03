@@ -4,7 +4,8 @@
 # GPU: a server that behaves passes, and one that comes up without a GPU,
 # reports a model on ONNX Runtime's CUDA provider, has that provider's
 # library loaded, builds engines on a cached boot, holds no GPU memory,
-# counts a refusal or misreads the page fails with the matching message.
+# counts a refusal, misreads the page, reports a card other than GPU 0 or
+# leaves a model idle on the page fails with the matching message.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -63,15 +64,26 @@ case "$1" in
   *) echo "fake docker: unexpected $*" >&2; exit 2 ;;
 esac
 FAKE
+# The fake metrics: the golden with the card the engines report, and run
+# counters that every model (but FAKE_IDLE_MODEL) advances on each scrape.
 cat > "$work/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
-sed "s/actual=\"TensorRT\"/actual=\"${FAKE_ACTUAL:-TensorRT}\"/" "$FAKE_GOLDEN"
+sed -e "s/actual=\"TensorRT\"/actual=\"${FAKE_ACTUAL:-TensorRT}\"/" \
+    -e "s/name=\"<GPU 0>\",pci=\"<GPU 0>\"/name=\"Fake GPU [x]\",pci=\"${FAKE_ENGINE_PCI:-0000:01:00.0}\"/" \
+  "$FAKE_GOLDEN"
 echo "grparse_ort_ep_fallbacks_total ${FAKE_FALLBACKS:-0}"
+scrapes=$(( $(cat "$FAKE_STATE/scrapes" 2>/dev/null || echo 0) + 1 ))
+echo "$scrapes" > "$FAKE_STATE/scrapes"
+sed -n 's/^grparse_ort_sessions{model="\([^"]*\)".*/\1/p' "$FAKE_GOLDEN" | while IFS= read -r model; do
+  runs=$scrapes; [ "$model" = "${FAKE_IDLE_MODEL:-}" ] && runs=1
+  echo "grparse_model_runs_total{model=\"$model\"} $runs"
+done
 FAKE
 cat > "$work/bin/nvidia-smi" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
   -L) echo "GPU 0: a fake GPU" ;;
+  *pci.bus_id,name*) echo "00000000:01:00.0, Fake GPU [x]" ;;
   *compute-apps*) echo "4242, ${FAKE_GPU_MEMORY:-900}" ;;
 esac
 FAKE
@@ -106,6 +118,8 @@ expect_failure idle-gpu "the server holds no GPU memory" FAKE_GPU_MEMORY=0
 expect_failure refusal "grparse_ort_ep_fallbacks_total is not 0" FAKE_FALLBACKS=1
 expect_failure page "the page did not read as" FAKE_PAGE="page=1 text_items=4 digital_items=0 ocr_items=4 labelled=2 tables=0 cells=0 pictures=1 picture_images=0 barcodes=0"
 expect_failure model-check "grparse-tensorrt-check failed" FAKE_CHECK_EXIT=1
+expect_failure other-card "placement differs from" FAKE_ENGINE_PCI=0000:02:00.0
+expect_failure idle-model "figure classes did not run while the page was read" "FAKE_IDLE_MODEL=figure classes"
 
 [ "$fail" -eq 0 ] && echo "gpu-placement-cuda-selftest: ok"
 exit "$fail"

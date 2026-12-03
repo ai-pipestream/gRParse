@@ -11,16 +11,20 @@
 # skips, so a host that lost its GPU cannot pass.
 #
 # Checks, in order:
-#   1. no /dev/dri in the container: startup must fail with OpenVINO's
-#      "Device GPU is not available" (no CPU session is built);
+#   1. no /dev/dri in the container: startup must fail on the first model
+#      with "Level Zero initialization" (every image model runs on the Level
+#      Zero graph runtime; no CPU session is built in its place);
 #   2. GRPARSE_OPENVINO_DEVICE=AUTO:GPU,CPU: startup must fail (device lists
 #      let OpenVINO move work to CPU on its own);
 #   3. with the GPU, two boots in a row: the grparse_ort_sessions series must
-#      equal tests/data/gpu_placement/openvino.prom on both, the refusal
-#      counter must read 0, and converting tests/data/report_page.png must
-#      advance the server's own xe compute-engine cycles (drm-cycles-ccs in
-#      /proc/1/fdinfo), so a model that silently left the GPU shows up as
-#      either a placement diff or an idle engine.
+#      equal tests/data/gpu_placement/openvino.prom on both, where "<GPU 0>"
+#      stands for the card at the render node's PCI address and the one
+#      device name Level Zero gives every model (#413), the refusal counter
+#      must read 0, and converting tests/data/report_page.png must advance
+#      the server's own xe compute-engine cycles (drm-cycles-ccs in
+#      /proc/1/fdinfo) and every golden model's grparse_model_runs_total, so
+#      a model that left the GPU shows up as a placement diff, an idle
+#      engine or a model that did not run.
 set -euo pipefail
 image=${1:?openvino image}
 models=${2:?models dir}
@@ -42,6 +46,8 @@ fail() { echo "gpu-placement: FAIL: $*" >&2; exit 1; }
 render=$(ls /dev/dri/renderD* 2>/dev/null | head -1 || true)
 [ -n "$render" ] || fail "no /dev/dri/renderD* on this host; this test needs the Intel GPU"
 gid=${GRPARSE_RENDER_GID:-$(stat -c %g "$render")}
+host_pci=$(basename "$(readlink -f "/sys/class/drm/$(basename "$render")/device")")
+echo "render node $render: PCI $host_pci"
 gpu_args=(--device /dev/dri:/dev/dri --group-add "$gid")
 base_env=(-e GRPARSE_ORT_EP=openvino -e GRPARSE_PAGE_WORKERS=2 -e GRPARSE_METRICS_PORT=9464
           -e GRPARSE_OPENVINO_CACHE_DIR=/var/cache/openvino)
@@ -64,9 +70,23 @@ expect_startup_failure() {
   echo "failed as required (exit $code)"
 }
 
-expect_startup_failure "no GPU device" "Device GPU is not available"
+expect_startup_failure "no GPU device" "Level Zero initialization"
 expect_startup_failure "AUTO device list" "AUTO, HETERO, MULTI and BATCH device lists" \
   "${gpu_args[@]}" -e GRPARSE_OPENVINO_DEVICE=AUTO:GPU,CPU
+
+# The placement series with the card written as the golden writes it: the
+# device name Level Zero reported for the first model, at the render node's
+# PCI address. Any other name or address stays as it is and differs.
+as_golden() {
+  local name=$1 line
+  local needle="name=\"$name\",pci=\"$host_pci\"" placeholder='name="<GPU 0>",pci="<GPU 0>"'
+  while IFS= read -r line; do printf '%s\n' "${line//"$needle"/"$placeholder"}"; done
+}
+# grparse_model_runs_total of model $1 in metrics file $2, 0 when absent.
+runs_of() {
+  awk -F'[{}"]' -v model="$1" '$1 == "grparse_model_runs_total" && $3 == model { runs = $NF + 0 }
+    END { print runs + 0 }' "$2"
+}
 
 ccs_cycles() {
   docker exec "$server" sh -c \
@@ -92,7 +112,13 @@ boot_and_check() {
   local port
   port=$(docker port "$server" 9464/tcp | head -1 | sed 's/.*://')
   curl -sf "http://127.0.0.1:$port/metrics" > "$work/metrics-$pass.prom"
-  grep '^grparse_ort_sessions{' "$work/metrics-$pass.prom" > "$work/placement-$pass.prom" || true
+  local name
+  name=$(sed -n '0,/^grparse_ort_sessions{/s/^grparse_ort_sessions{.*,name="\([^"]*\)",pci=.*/\1/p' \
+    "$work/metrics-$pass.prom")
+  [ -n "$name" ] || fail "boot $pass: the first model reports no device name"
+  echo "boot $pass: Level Zero names the card '$name'"
+  { grep '^grparse_ort_sessions{' "$work/metrics-$pass.prom" || true; } | as_golden "$name" \
+    > "$work/placement-$pass.prom"
   if ! diff -u "$golden" "$work/placement-$pass.prom"; then
     fail "boot $pass: placement differs from $golden"
   fi
@@ -107,6 +133,14 @@ boot_and_check() {
   after=$(ccs_cycles)
   echo "boot $pass: compute-engine cycles $before -> $after"
   [ "$after" -gt "$before" ] || fail "boot $pass: the GPU compute engine did no work for this server"
+  curl -sf "http://127.0.0.1:$port/metrics" > "$work/after-$pass.prom"
+  local model ran runs=""
+  while IFS= read -r model; do
+    ran=$(( $(runs_of "$model" "$work/after-$pass.prom") - $(runs_of "$model" "$work/metrics-$pass.prom") ))
+    [ "$ran" -gt 0 ] || fail "boot $pass: $model did not run while the page was read"
+    runs+="${runs:+, }$model $ran"
+  done < <(sed -n 's/^grparse_ort_sessions{model="\([^"]*\)".*/\1/p' "$golden")
+  echo "boot $pass: calls per model on the page: $runs"
   docker rm -f "$server" >/dev/null
 }
 

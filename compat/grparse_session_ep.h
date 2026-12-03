@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -23,14 +24,16 @@
 
 namespace grparse {
 
-// kTensorRt is never a selection: it is where a model actually runs when the
-// selection is kCuda in a build that carries native TensorRT
-// (native_tensorrt_build), and it appears only as a placement's `actual`.
+// kTensorRt and kLevelZero are never selections.  kTensorRt is where a model
+// actually runs when the selection is kCuda in a build that carries native
+// TensorRT (native_tensorrt_build); kLevelZero is where the table structure
+// decoder runs under a kOpenVino GPU selection (src/levelzero/).  Both
+// appear only as a placement's `actual`.
 // kHailo is a selection and not an ONNX Runtime provider: it selects the
 // native HailoRT backend (src/hailo/), which runs HEFs on a Hailo-10H.  No
 // ONNX Runtime session can be built for it, so a model that is neither on
 // the device nor pinned to CPU in code fails startup.
-enum class OrtEp { kCpu, kCuda, kOpenVino, kTensorRt, kHailo };
+enum class OrtEp { kCpu, kCuda, kOpenVino, kTensorRt, kLevelZero, kHailo };
 
 // Numeric precision a session asks its provider for.  kProviderDefault leaves
 // the provider's own choice alone, which for the OpenVINO GPU plugin is half
@@ -75,13 +78,25 @@ int ort_intra_op_threads();
 
 // How many line crops the patched angle and recognition nets run per call
 // (patches/rapidocr-batched-nets.patch).  GRPARSE_OCR_BATCH sets it, 1 to
-// 256; the default is 16 under CUDA and 1 otherwise.  On the CPU provider
-// the padding costs more than the batch saves (0.44 pages per second at 16
-// against 0.74 at 1 on a 32-core host), and the OpenVINO GPU plugin
-// compiles kernels for each new input shape, which a batch dimension
-// multiplies.  1 reads one crop per call, the upstream behavior.  A
-// malformed value throws std::invalid_argument.
+// 256; the default is 16 under CUDA and on the Level Zero runtime
+// (level_zero_ocr()), and 1 otherwise.  On the CPU provider the padding
+// costs more than the batch saves (0.44 pages per second at 16 against 0.74
+// at 1 on a 32-core host), and the OpenVINO GPU plugin compiles kernels for
+// each new input shape, which a batch dimension multiplies.  A batch pads
+// its lines to the widest one, so the recognizer reads some lines a little
+// differently than it does one at a time; the two GPU flavors batch alike.
+// 1 reads one crop per call, the upstream behavior.  A malformed value
+// throws std::invalid_argument.
 size_t ocr_batch_size();
+
+// How many crops the direction net classifies per call
+// (patches/rapidocr-direction-batch.patch).  Every crop is resized to the
+// same 192 x 48, so a batch needs no padding and classifies each crop as a
+// single call would.  GRPARSE_OCR_BATCH sets it when present; otherwise 256
+// on the Level Zero runtime, which takes any batch without compiling for
+// it and pays its launch latency once per call, and ocr_batch_size()
+// elsewhere.
+size_t ocr_direction_batch_size();
 
 // True when this build runs the cuda flavor's models on native TensorRT
 // (src/tensorrt/) instead of ONNX Runtime's CUDA provider.  In such a build
@@ -156,36 +171,96 @@ std::runtime_error ep_refusal(std::string_view what, const std::filesystem::path
 std::runtime_error tensorrt_refusal(std::string_view what, const std::filesystem::path& model_path,
                                     std::string_view detail);
 
+// A GPU as the runtime that runs a model names it, read back after the
+// model was built (#413): the device's own name and its PCI address
+// ("0000:03:00.0"), so a placement can be checked against the card the host
+// has.  Native TensorRT reads both from the CUDA runtime for the device the
+// engine was built on, the Level Zero graph runtime from the device it
+// opened.  Empty for ONNX Runtime sessions and on CPU: ONNX Runtime does not
+// say which device a provider compiled for.
+struct DeviceIdentity {
+  std::string name;
+  std::string pci;
+};
+
 // Where one model's sessions actually run, as the builders recorded them.
 // `requested` is the process selection when the session was built, `actual`
 // the provider the session was built for.  The two differ for a model that
 // pins itself to CPU in code (make_pinned_cpu_session), which carries its
-// reason, and for a model native TensorRT runs under a CUDA selection
-// (actual kTensorRt); there is no other way for them to differ.  `device` is
-// the OpenVINO device type or the CUDA device index; empty on CPU.
+// reason, and for a model a native runtime runs (actual kTensorRt under a
+// CUDA selection, kLevelZero under an OpenVINO GPU selection); there is no
+// other way for them to differ.  `device` is the device the configuration
+// named (the OpenVINO device type or the CUDA device index; empty on CPU),
+// `identity` the device the runtime reports it ran on.  `sessions` counts
+// the model instances alive: a model built through make_inference_model or
+// make_rapidocr_model, or holding its PlacementHandle, takes its count back
+// when it is destroyed (a pool discarding an engine after a device error).
 struct OrtPlacement {
   std::string model;
   OrtEp requested = OrtEp::kCpu;
   OrtEp actual = OrtEp::kCpu;
   std::string device;
+  DeviceIdentity identity;
   std::string pin_reason;
   uint64_t sessions = 0;
 };
 
+// One model instance in the placement list.  Destroying the handle takes its
+// session back from its entry; keep() leaves the session counted for the
+// life of the process, for a model that lives as long as the process does.
+// A handle whose entry reset_ort_placements removed does nothing.
+class PlacementHandle final {
+ public:
+  PlacementHandle() = default;
+  explicit PlacementHandle(uint64_t entry) : entry_(entry) {}
+  PlacementHandle(PlacementHandle&& other) noexcept : entry_(std::exchange(other.entry_, 0)) {}
+  PlacementHandle& operator=(PlacementHandle&& other) noexcept;
+  PlacementHandle(const PlacementHandle&) = delete;
+  PlacementHandle& operator=(const PlacementHandle&) = delete;
+  ~PlacementHandle();
+  void keep() { entry_ = 0; }
+
+ private:
+  uint64_t entry_ = 0;
+};
+
 // Records one model built on the selection's native backend (TensorRT under
 // a CUDA selection, src/inference_model.cpp; the Hailo device under a Hailo
-// selection, src/hailo/) in the same placements as the ONNX Runtime
-// sessions, so grparse_ort_sessions shows every model.
-void record_native_placement(std::string_view what);
+// selection, src/hailo/) in the same placements as the
+// ONNX Runtime sessions, so grparse_ort_sessions shows every model, with the
+// device as the runtime reports it.
+[[nodiscard]] PlacementHandle record_native_placement(std::string_view what,
+                                                      const DeviceIdentity& identity);
+
+// Records one model run by the native Level Zero graph runtime on the
+// selection's OpenVINO GPU device: actual kLevelZero, device the OpenVINO
+// device name, identity the Level Zero device the model runs on.
+[[nodiscard]] PlacementHandle record_level_zero_placement(std::string_view what,
+                                                          const DeviceIdentity& identity);
+
+// Records the embedding model ("embeddings") in the same placements, with
+// its own selection (GRPARSE_EMBEDDING_BACKEND, independent of
+// GRPARSE_ORT_EP): `backend` is kCpu, kOpenVino or kTensorRt, and `device` is
+// what the runtime reports after the build (src/embeddings/tensor_backend.h).
+void record_embedding_placement(OrtEp backend, std::string device);
 
 // Every placement recorded so far, one entry per (model, requested, actual,
-// device), in first-built order.  Deterministic for a fixed build sequence.
+// device, identity, pin), in first-built order.  Deterministic for a fixed
+// build sequence.
 std::vector<OrtPlacement> ort_placements();
 
-// Forgets every recorded placement.  The server calls it before each
-// GRPARSE_ORT_EP=auto attempt, so a provider that built some OCR nets and
-// then refused one leaves no entries behind; tests call it between cases.
+// Forgets every recorded placement.  The server calls it before it builds
+// the OCR pool, so the list holds only this start's models; tests call it
+// between cases.
 void reset_ort_placements();
+
+// How many calls each model has run since the process started, by the
+// placement list's model name.  A placement says where a model was built;
+// this says it ran there.  The counter of `model` lives as long as the
+// process; holders keep the reference and add to it once per call.
+std::atomic<uint64_t>& model_run_counter(std::string_view model);
+// Every counter handed out, by model name, in first-asked order.
+std::vector<std::pair<std::string, uint64_t>> model_runs();
 
 // The session config key that makes ONNX Runtime refuse to place any node
 // on its own CPU provider when another provider was appended.  Without it,
@@ -275,6 +350,12 @@ Ort::Session make_session(Ort::Env& env, const std::filesystem::path& model_path
                           std::string_view what,
                           OrtPrecision precision = OrtPrecision::kProviderDefault,
                           int intra_op_threads = kIntraOpProcessDefault);
+// The same, handing the session's PlacementHandle to the caller, whose
+// session then counts only while the caller keeps the handle.  The form
+// above keeps the session counted for the life of the process.
+Ort::Session make_session(Ort::Env& env, const std::filesystem::path& model_path,
+                          std::string_view what, OrtPrecision precision, int intra_op_threads,
+                          PlacementHandle* placement);
 
 // Builds one Ort::Session for the patched RapidOcrOnnx nets.  On the
 // OpenVINO provider the build retries a bounded number of times with short
@@ -288,6 +369,11 @@ Ort::Session make_session(Ort::Env& env, const std::filesystem::path& model_path
 // null and its destructor is safe.
 Ort::Session* make_rapidocr_session(Ort::Env& env, const std::filesystem::path& model_path,
                                     std::string_view what, int num_thread);
+// The same, handing the session's PlacementHandle to the caller (see
+// make_session).
+Ort::Session* make_rapidocr_session(Ort::Env& env, const std::filesystem::path& model_path,
+                                    std::string_view what, int num_thread,
+                                    PlacementHandle* placement);
 
 // A plain CPU session with the process threading.  Records no placement;
 // the builders above record theirs.  Under a GPU selection use

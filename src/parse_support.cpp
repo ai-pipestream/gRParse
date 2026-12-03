@@ -170,12 +170,18 @@ CollectorOutcome run_remote_collector(
     case pipestream::parse::v1::COLLECTOR_MARKUP: {
       CollectorOutcome outcome = collect_markup_document(
           endpoints->channel(id), filename, content_type, bytes, inbound_deadline, cancelled);
-      // An HTML page's <title> is the document's title; the collector
-      // records it as metadata only. Whole pages only: an epub chapter's
-      // title is the chapter's, and the book folds those on its own.
-      if (outcome.success &&
-          markup_format_for(filename, content_type) == pipestream::markup::v1::MARKUP_FORMAT_HTML) {
-        promote_source_title(&outcome.document);
+      // An HTML page's <title> and a WebVTT file's WEBVTT header description
+      // are the document's title (Docling WebVTTDocumentBackend adds vtt.title
+      // as a body TitleItem); the collector records them on source_meta.title.
+      // Whole documents only: an epub chapter's title is the chapter's, and
+      // the book folds those on its own.
+      if (outcome.success) {
+        const auto fmt = markup_format_for(filename, content_type);
+        if (fmt == pipestream::markup::v1::MARKUP_FORMAT_HTML ||
+            fmt == pipestream::markup::v1::MARKUP_FORMAT_VTT ||
+            outcome.document.origin().mimetype() == "text/vtt") {
+          promote_source_title(&outcome.document);
+        }
       }
       return outcome;
     }
@@ -273,16 +279,28 @@ bool ocr_options_engine_unimplemented(
   return false;
 }
 
+// Names the arm, and docling's embed_render_dpi when a tesseract_cli
+// request sets it, so the caller sees which field this server cannot apply.
+grpc::Status unimplemented_ocr_engine(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options) {
+  if (options.has_tesseract_cli() && options.tesseract_cli().has_embed_render_dpi()) {
+    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                        std::string("option 'ocr_options.tesseract_cli.embed_render_dpi' (") +
+                            (options.tesseract_cli().embed_render_dpi() ? "true" : "false") +
+                            ") is not implemented: this server does not run the tesseract "
+                            "CLI (only ocr_auto and rapidocr are served)");
+  }
+  return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                      "option 'ocr_options' names an OCR engine this server "
+                      "does not run (only ocr_auto and rapidocr are served)");
+}
+
 }  // namespace
 
 grpc::Status resolve_replace_broken_text_layer(
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
     std::optional<bool>* out) {
-  if (ocr_options_engine_unimplemented(options)) {
-    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
-                        "option 'ocr_options' names an OCR engine this server "
-                        "does not run (only ocr_auto and rapidocr are served)");
-  }
+  if (ocr_options_engine_unimplemented(options)) return unimplemented_ocr_engine(options);
   // These messages also describe engines/configuration this implementation
   // cannot apply. Reject every explicitly present unsupported field, including
   // explicit defaults, rather than silently accepting a different request.
@@ -322,11 +340,7 @@ grpc::Status resolve_replace_broken_text_layer(
 grpc::Status resolve_rapidocr_detect_orientation(
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
     std::optional<bool>* out) {
-  if (ocr_options_engine_unimplemented(options)) {
-    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
-                        "option 'ocr_options' names an OCR engine this server "
-                        "does not run (only ocr_auto and rapidocr are served)");
-  }
+  if (ocr_options_engine_unimplemented(options)) return unimplemented_ocr_engine(options);
   std::optional<bool> nested;
   if (options.has_rapidocr() && options.rapidocr().has_detect_orientation()) {
     nested = options.rapidocr().detect_orientation();
@@ -354,6 +368,34 @@ grpc::StatusCode status_code_for(PdfBackendFailure reason) {
 }
 
 }  // namespace
+
+ai::pipestream::parse::v1::PublicFailureInfo public_failure(
+    const grpc::Status& status, ai::pipestream::parse::v1::FailurePhase phase) {
+  ai::pipestream::parse::v1::PublicFailureInfo failure;
+  switch (status.error_code()) {
+    case grpc::StatusCode::INVALID_ARGUMENT:
+    case grpc::StatusCode::PERMISSION_DENIED:
+    case grpc::StatusCode::UNIMPLEMENTED:
+      failure.set_category(ai::pipestream::parse::v1::FAILURE_CATEGORY_POLICY);
+      break;
+    default:
+      failure.set_category(failure_category_for(status.error_code()));
+      break;
+  }
+  switch (status.error_code()) {
+    case grpc::StatusCode::DEADLINE_EXCEEDED:
+    case grpc::StatusCode::RESOURCE_EXHAUSTED:
+    case grpc::StatusCode::UNAVAILABLE:
+    case grpc::StatusCode::ABORTED:
+      failure.set_retryable(true);
+      break;
+    default:
+      break;
+  }
+  failure.set_message(status.error_message());
+  failure.set_phase(phase);
+  return failure;
+}
 
 grpc::Status status_from_exception(std::exception_ptr failure) {
   try {

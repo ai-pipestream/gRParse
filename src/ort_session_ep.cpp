@@ -1,5 +1,8 @@
 #include "grparse_session_ep.h"
 
+#include "grparse_inference_model.h"
+#include "model_placement.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -27,46 +30,9 @@ std::atomic<uint64_t> ep_build_retries{0};
 std::atomic<int> injected_build_failures{0};
 std::atomic<int> intra_op_threads{0};
 
-std::mutex placement_mutex;
-std::vector<OrtPlacement> placements;
-
 OrtEpSelection selection_copy() {
   std::lock_guard<std::mutex> lock(selection_mutex);
   return current_selection;
-}
-
-std::string device_label(OrtEp ep, const OrtEpSelection& selection) {
-  switch (ep) {
-    case OrtEp::kCuda:
-    case OrtEp::kTensorRt: return std::to_string(selection.cuda_device);
-    case OrtEp::kOpenVino: return selection.openvino_device;
-    case OrtEp::kHailo: return selection.hailo_device;
-    case OrtEp::kCpu: break;
-  }
-  return {};
-}
-
-// One more session of `what` placed on `actual`; same key, same entry.
-void record_placement(std::string_view what, OrtEp actual, std::string_view pin_reason) {
-  const OrtEpSelection selection = selection_copy();
-  OrtPlacement entry{
-      .model = std::string(what),
-      .requested = selection.ep,
-      .actual = actual,
-      .device = device_label(actual, selection),
-      .pin_reason = std::string(pin_reason),
-  };
-  std::lock_guard<std::mutex> lock(placement_mutex);
-  for (OrtPlacement& existing : placements) {
-    if (existing.model == entry.model && existing.requested == entry.requested &&
-        existing.actual == entry.actual && existing.device == entry.device &&
-        existing.pin_reason == entry.pin_reason) {
-      ++existing.sessions;
-      return;
-    }
-  }
-  entry.sessions = 1;
-  placements.push_back(std::move(entry));
 }
 
 // One initial build plus two retries for a model on the OpenVINO provider.
@@ -198,6 +164,7 @@ std::string_view ort_ep_name(OrtEp ep) {
     case OrtEp::kCuda: return "CUDA";
     case OrtEp::kTensorRt: return "TensorRT";
     case OrtEp::kOpenVino: return "OpenVINO";
+    case OrtEp::kLevelZero: return "LevelZero";
     case OrtEp::kHailo: return "Hailo";
     case OrtEp::kCpu: break;
   }
@@ -208,6 +175,9 @@ void set_ort_ep_selection(OrtEpSelection selection) {
   if (selection.ep == OrtEp::kTensorRt) {
     throw std::invalid_argument(
         "TensorRT is not a selection: select CUDA in a build that carries native TensorRT");
+  }
+  if (selection.ep == OrtEp::kLevelZero) {
+    throw std::invalid_argument("Level Zero is not a selection: select OpenVINO on a GPU device");
   }
   std::lock_guard<std::mutex> lock(selection_mutex);
   current_selection = std::move(selection);
@@ -235,7 +205,10 @@ OvCompileGate::OvCompileGate() {
 
 OvCompileGate::~OvCompileGate() = default;
 
-size_t ocr_batch_size() {
+namespace {
+
+// GRPARSE_OCR_BATCH when set, 1 to 256; 0 when it is not.
+size_t configured_ocr_batch() {
   static const size_t configured = [] {
     const char* value = std::getenv("GRPARSE_OCR_BATCH");
     if (value == nullptr || *value == '\0') return size_t{0};
@@ -246,8 +219,21 @@ size_t ocr_batch_size() {
     }
     return static_cast<size_t>(parsed);
   }();
+  return configured;
+}
+
+}  // namespace
+
+size_t ocr_batch_size() {
+  const size_t configured = configured_ocr_batch();
   if (configured != 0) return configured;
-  return ort_ep_selection().ep == OrtEp::kCuda ? 16 : 1;
+  return ort_ep_selection().ep == OrtEp::kCuda || level_zero_ocr() ? 16 : 1;
+}
+
+size_t ocr_direction_batch_size() {
+  const size_t configured = configured_ocr_batch();
+  if (configured != 0) return configured;
+  return level_zero_ocr() ? 256 : ocr_batch_size();
 }
 
 void set_ort_intra_op_threads(int threads) { intra_op_threads.store(threads > 0 ? threads : 0); }
@@ -258,8 +244,11 @@ void append_execution_provider(Ort::SessionOptions& options, int legacy_gpu_inde
   // Only the patched RapidOCR nets' setGpuIndex calls this overload, on
   // session options they no longer build from: under native TensorRT the
   // nets run through src/inference_model.cpp, so the hook counts and appends
-  // nothing, and ONNX Runtime's CUDA provider is never loaded.
-  if (native_tensorrt_build() && ort_ep_selection().ep == OrtEp::kCuda) {
+  // nothing, and ONNX Runtime's CUDA provider is never loaded.  The same
+  // where they run on the Level Zero graph runtime: appending the OpenVINO
+  // provider there would load it and its GPU plugin for a session nobody
+  // builds.
+  if ((native_tensorrt_build() && ort_ep_selection().ep == OrtEp::kCuda) || level_zero_ocr()) {
     hook_invocations.fetch_add(1);
     return;
   }
@@ -317,7 +306,8 @@ void append_execution_provider(Ort::SessionOptions& options, int legacy_gpu_inde
       throw std::runtime_error(
           "no ONNX Runtime provider runs on the Hailo device; the model needs a HEF or a CPU "
           "pin with a reason");
-    case OrtEp::kTensorRt:  // never a selection (set_ort_ep_selection refuses it)
+    case OrtEp::kTensorRt:  // never selections (set_ort_ep_selection refuses them)
+    case OrtEp::kLevelZero:
     case OrtEp::kCpu:
       return;
   }
@@ -366,24 +356,29 @@ void apply_strict_placement(Ort::SessionOptions& options, OrtEp ep) {
   if (ep == OrtEp::kOpenVino) options.AddConfigEntry(kDisableCpuEpFallbackKey, "1");
 }
 
-void record_native_placement(std::string_view what) {
-  const OrtEp selected = selection_copy().ep;
-  record_placement(what, selected == OrtEp::kCuda ? OrtEp::kTensorRt : selected, {});
+namespace {
+
+// Hands a session's placement to the caller that asked for it, or keeps it
+// counted for the life of the process.
+void hand_over(PlacementHandle handle, PlacementHandle* placement) {
+  if (placement != nullptr) {
+    *placement = std::move(handle);
+  } else {
+    handle.keep();
+  }
 }
 
-std::vector<OrtPlacement> ort_placements() {
-  std::lock_guard<std::mutex> lock(placement_mutex);
-  return placements;
-}
-
-void reset_ort_placements() {
-  std::lock_guard<std::mutex> lock(placement_mutex);
-  placements.clear();
-}
+}  // namespace
 
 Ort::Session make_session(Ort::Env& env, const std::filesystem::path& model_path,
                           std::string_view what, OrtPrecision precision,
                           int intra_op_threads) {
+  return make_session(env, model_path, what, precision, intra_op_threads, nullptr);
+}
+
+Ort::Session make_session(Ort::Env& env, const std::filesystem::path& model_path,
+                          std::string_view what, OrtPrecision precision, int intra_op_threads,
+                          PlacementHandle* placement) {
   const OrtEp ep = ort_ep_selection().ep;
   refuse_ort_session_under_tensorrt(ep, what, model_path);
   // A CPU failure is a broken model file, deterministic, and the caller wants
@@ -392,7 +387,7 @@ Ort::Session make_session(Ort::Env& env, const std::filesystem::path& model_path
   // without a GPU.
   if (ep == OrtEp::kCpu && !build_failure_injection_pending()) {
     Ort::Session session = make_cpu_session(env, model_path, intra_op_threads);
-    record_placement(what, OrtEp::kCpu, {});
+    hand_over(record_placement(what, OrtEp::kCpu, {}), placement);
     return session;
   }
   Ort::Session session{nullptr};
@@ -418,12 +413,18 @@ Ort::Session make_session(Ort::Env& env, const std::filesystem::path& model_path
     // provider the process selected or the build fails, loudly and counted.
     throw ep_refusal(what, model_path, error.what());
   }
-  record_placement(what, ep, {});
+  hand_over(record_placement(what, ep, {}), placement);
   return session;
 }
 
 Ort::Session* make_rapidocr_session(Ort::Env& env, const std::filesystem::path& model_path,
                                     std::string_view what, int num_thread) {
+  return make_rapidocr_session(env, model_path, what, num_thread, nullptr);
+}
+
+Ort::Session* make_rapidocr_session(Ort::Env& env, const std::filesystem::path& model_path,
+                                    std::string_view what, int num_thread,
+                                    PlacementHandle* placement) {
   const OrtEp ep = ort_ep_selection().ep;
   refuse_ort_session_under_tensorrt(ep, what, model_path);
   const auto cpu_build = [&]() -> Ort::Session* {
@@ -437,7 +438,7 @@ Ort::Session* make_rapidocr_session(Ort::Env& env, const std::filesystem::path& 
   // without a GPU.
   if (ep == OrtEp::kCpu && !build_failure_injection_pending()) {
     Ort::Session* session = cpu_build();
-    record_placement(what, OrtEp::kCpu, {});
+    hand_over(record_placement(what, OrtEp::kCpu, {}), placement);
     return session;
   }
   // After the retries exhaust, the refusal propagates out of the net's
@@ -467,7 +468,7 @@ Ort::Session* make_rapidocr_session(Ort::Env& env, const std::filesystem::path& 
     if (ep == OrtEp::kCpu) throw;
     throw ep_refusal(what, model_path, error.what());
   }
-  record_placement(what, ep, {});
+  hand_over(record_placement(what, ep, {}), placement);
   return session;
 }
 
@@ -490,7 +491,8 @@ Ort::Session make_pinned_cpu_session(Ort::Env& env, const std::filesystem::path&
     std::println(stderr, "gRParse {}: pinned to CPU under the {} execution provider ({})", what,
                  ort_ep_name(requested), reason);
   }
-  record_placement(what, OrtEp::kCpu, requested == OrtEp::kCpu ? std::string_view{} : reason);
+  record_placement(what, OrtEp::kCpu, requested == OrtEp::kCpu ? std::string_view{} : reason)
+      .keep();
   return session;
 }
 

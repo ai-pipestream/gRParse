@@ -13,6 +13,7 @@
 #include "renderer_base.h"
 
 namespace docv1 = ai::pipestream::document::v1;
+namespace parsev1 = ai::pipestream::parse::v1;
 
 namespace grparse {
 namespace {
@@ -93,7 +94,12 @@ class DocTagsRenderer : RendererBase {
     for (const auto& picture : document_.pictures()) {
       for (const auto& ref : picture.footnotes()) footnote_refs_.insert(ref.ref());
     }
+    for (const auto& track : document_.tracks()) {
+      for (const auto& ref : track.footnotes()) footnote_refs_.insert(ref.ref());
+    }
   }
+
+  using RendererBase::report_omissions;
 
   std::string render() {
     std::vector<std::string> parts;
@@ -171,9 +177,67 @@ class DocTagsRenderer : RendererBase {
           return render_key_value(document_.key_value_items(ref.index));
         }
         break;
-      default: break;
+      case ArenaRef::kFieldRegion:
+        if (ref.index < document_.field_regions_size()) {
+          const auto& region = document_.field_regions(ref.index);
+          return render_field_container(region.content_layer(), region.children());
+        }
+        break;
+      case ArenaRef::kFieldItem:
+        if (ref.index < document_.field_items_size()) {
+          const auto& item = document_.field_items(ref.index);
+          return render_field_container(item.content_layer(), item.children());
+        }
+        break;
+      case ArenaRef::kTrack:
+        if (ref.index < document_.tracks_size()) {
+          const auto& track = document_.tracks(ref.index);
+          if (!excluded_layer(track.content_layer())) {
+            std::string body;
+            for (const auto& child : track.children()) {
+              if (footnote_refs_.contains(child.ref()) || !consume(child.ref())) continue;
+              std::string part = render_ref(child.ref());
+              if (!part.empty()) {
+                if (!body.empty()) body.push_back('\n');
+                body.append(part);
+              }
+            }
+            return body + caption_block(track.captions()) + footnote_block(track.footnotes());
+          }
+        }
+        break;
+      // A form item holds graph cells and has no DocTags serialization
+      // upstream either; it renders nothing, as before.
+      case ArenaRef::kForm:
+      case ArenaRef::kUnknown: break;
     }
     return std::string();
+  }
+
+  // A form's field region or field item: DocTags has no token for either,
+  // so each is a transparent container, as in the other exports. The key
+  // and value text items under it render in place under their own label
+  // tokens; dropping the container dropped every field of the form.
+  std::string render_field_container(
+      docv1::ContentLayer layer,
+      const google::protobuf::RepeatedPtrField<docv1::RefItem>& children) {
+    if (excluded_layer(layer)) return std::string();
+    return render_children(children);
+  }
+
+  // The children of a transparent container, joined like top-level parts.
+  std::string render_children(
+      const google::protobuf::RepeatedPtrField<docv1::RefItem>& children) {
+    std::string body;
+    for (const auto& child : children) {
+      if (footnote_refs_.contains(child.ref())) continue;
+      if (!consume(child.ref())) continue;
+      const std::string part = render_ref(child.ref());
+      if (part.empty()) continue;
+      if (!body.empty()) body.push_back('\n');
+      body.append(part);
+    }
+    return body;
   }
 
   std::string render_text(const docv1::BaseTextItem& item) {
@@ -227,16 +291,7 @@ class DocTagsRenderer : RendererBase {
     }
     // Every other group label is a transparent container; its children join
     // like top-level parts.
-    std::string body;
-    for (const auto& child : group.children()) {
-      if (footnote_refs_.contains(child.ref())) continue;
-      if (!consume(child.ref())) continue;
-      const std::string part = render_ref(child.ref());
-      if (part.empty()) continue;
-      if (!body.empty()) body.push_back('\n');
-      body.append(part);
-    }
-    return body;
+    return render_children(group.children());
   }
 
   // docling's list assembly verbatim: every child's serialization wrapped in
@@ -455,7 +510,15 @@ class DocTagsRenderer : RendererBase {
 }  // namespace
 
 std::string render_doctags(const docv1::Document& document) {
-  return DocTagsRenderer(document).render();
+  return render_doctags(document, nullptr);
+}
+
+std::string render_doctags(const docv1::Document& document,
+                           parsev1::RenderOmissions* omissions) {
+  DocTagsRenderer renderer(document);
+  std::string doctags = renderer.render();
+  renderer.report_omissions(omissions);
+  return doctags;
 }
 
 }  // namespace grparse

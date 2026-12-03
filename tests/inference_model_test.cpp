@@ -3,6 +3,7 @@
 // failure maps to UNAVAILABLE, and the shape policy (optimization profiles,
 // line width limits) exists exactly where native TensorRT runs the nets.
 
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <filesystem>
@@ -64,6 +65,38 @@ void verify_ort_model_runs_typed() {
   std::filesystem::remove(path);
 }
 
+// A model from make_inference_model counts its calls and holds its place in
+// the placement list for as long as it lives (#413).
+void verify_factory_models_count_runs_and_give_back_their_session() {
+  grparse::OrtEpSelection selection;
+  selection.ep = grparse::OrtEp::kCpu;
+  grparse::set_ort_ep_selection(selection);
+  grparse::reset_ort_placements();
+  const auto path = write_tiny_model();
+  const auto sessions = [] {
+    for (const auto& placement : grparse::ort_placements()) {
+      if (placement.model == "counted tiny") return placement.sessions;
+    }
+    return uint64_t{999};
+  };
+  std::atomic<uint64_t>& runs = grparse::model_run_counter("counted tiny");
+  const uint64_t before = runs.load();
+  {
+    auto model = grparse::make_inference_model(grparse::ModelSpec{
+        path, "counted tiny", grparse::OrtPrecision::kProviderDefault,
+        grparse::kIntraOpProcessDefault, {}});
+    require_equal(sessions(), uint64_t{1}, "a live model has its session");
+    const float value = 1.0F;
+    const grparse::TensorView input{grparse::TensorElement::kFloat32, &value, {1}};
+    (void)model->run(std::span(&input, 1));
+    (void)model->run(std::span(&input, 1));
+    require_equal(runs.load(), before + 2, "each call counts once");
+  }
+  require_equal(sessions(), uint64_t{0}, "a destroyed model gives its session back");
+  grparse::reset_ort_placements();
+  std::filesystem::remove(path);
+}
+
 void verify_device_error_is_unavailable() {
   const grpc::Status status = grparse::status_from_exception(
       std::make_exception_ptr(grparse::InferenceDeviceError("TensorRT device failed layout")));
@@ -107,8 +140,7 @@ void verify_shape_policy_follows_backend() {
   grparse::set_ort_ep_selection(selection);
 }
 
-// Without TensorRT in the build no CUDA device is ever reported present, so
-// GRPARSE_ORT_EP=auto cannot pick a backend the binary lacks.
+// Without TensorRT in the build no CUDA device is ever reported present.
 void verify_device_probe_without_tensorrt() {
   if (grparse::native_tensorrt_build()) return;
   std::string detail;
@@ -116,14 +148,59 @@ void verify_device_probe_without_tensorrt() {
   require(detail.find("no TensorRT") != std::string::npos, "the detail says why");
 }
 
+// A model that keeps what run() was handed.
+class RecordingModel final : public grparse::InferenceModel {
+ public:
+  std::vector<grparse::Tensor> run(std::span<const grparse::TensorView> inputs) override {
+    shape = inputs[0].shape;
+    const auto* floats = static_cast<const float*>(inputs[0].data);
+    values.assign(floats, floats + shape[0] * shape[1] * shape[2] * shape[3]);
+    return {};
+  }
+  void prewarm(std::span<const std::vector<grparse::TensorSpec>>) override {}
+  const std::vector<std::string>& input_names() const override { return names; }
+  const std::vector<std::string>& output_names() const override { return names; }
+  std::string_view backend_name() const override { return "recording"; }
+
+  std::vector<int64_t> shape;
+  std::vector<float> values;
+  std::vector<std::string> names{"x"};
+};
+
+// A backend without device normalization gets the tensor RapidOCR's
+// substractMeanNormalize builds from the same bytes, bit for bit, image by
+// image.
+void verify_run_image_normalizes_on_the_host() {
+  const int count = 2, height = 2, width = 3;
+  uint8_t pixels[count * height * width * 3];
+  for (size_t i = 0; i < sizeof(pixels); ++i) pixels[i] = static_cast<uint8_t>(i * 37 + (i == 5 ? 255 : 0));
+  const float mean[3] = {0.485F * 255, 0.456F * 255, 0.406F * 255};
+  const float norm[3] = {1.0F / 0.229F / 255.0F, 1.0F / 0.224F / 255.0F, 1.0F / 0.225F / 255.0F};
+  RecordingModel model;
+  model.run_image(pixels, count, height, width, mean, norm);
+  require(model.shape == std::vector<int64_t>({count, 3, height, width}), "the input is [count, 3, height, width]");
+  const size_t plane = size_t{height} * width;
+  for (size_t image = 0; image < count; ++image) {
+    for (size_t pid = 0; pid < plane; ++pid) {
+      for (size_t ch = 0; ch < 3; ++ch) {
+        const float expected = (float)(pixels[(image * plane + pid) * 3 + ch] * norm[ch] - mean[ch] * norm[ch]);
+        require(model.values[(image * 3 + ch) * plane + pid] == expected,
+                std::format("image {} pixel {} channel {} is normalized as RapidOCR does", image, pid, ch));
+      }
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
   return grparse_test::run_test_main("inference-model-test", "all checks passed", {
       verify_ort_model_runs_typed,
+      verify_factory_models_count_runs_and_give_back_their_session,
       verify_device_error_is_unavailable,
       verify_static_profile,
       verify_shape_policy_follows_backend,
       verify_device_probe_without_tensorrt,
+      verify_run_image_normalizes_on_the_host,
   });
 }
