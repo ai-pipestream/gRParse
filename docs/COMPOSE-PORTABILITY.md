@@ -78,6 +78,16 @@ for a server elsewhere; with neither, enrichment requests fail and say so.
 The overlay has been validated as configuration only. It has not been run
 on an NVIDIA or an Intel host yet.
 
+## ASR weights
+
+`compose.stack.asr.yaml` gives grpc-asr (in the `heavy` profile) its whisper
+weights from a volume: a one-shot service downloads them from a pinned
+Hugging Face revision and checks each sha256 before asr starts. Use it in
+place of `compose.stack.standalone.yaml`, which needs the weights in a host
+directory. The default is whisper `base`; the overlay's header says how to
+load others. The image and device still come from the base file (CUDA), the
+OpenVINO overlay (Intel GPU, whole graph on the device) or the CPU overlay.
+
 ## One file per GPU host
 
 `scripts/single-compose.py nvidia` and `scripts/single-compose.py intel`
@@ -94,8 +104,7 @@ docker compose -f compose.intel.yaml up -d      # Intel Arc GPU
 The files are generated, never edited: change an overlay and render again
 (`scripts/test/single-compose-test.sh` checks both). They start every
 parser, both PDF backends of the default stack, enrich, vlm-convert, the
-VLM server and the models volumes. They leave out ASR until its weights
-and GPU image are handled (#487), and grpc-poppler stays behind
+VLM server, ASR and the models volumes. grpc-poppler stays behind
 `--profile poppler`. Like the overlays they come from, they have been
 validated as configuration only and not yet run on either GPU host.
 

@@ -19,10 +19,10 @@ for vendor in nvidia intel; do
   services=$(cd "$work" && docker compose -f "$file" config --services)
   grep -qx "vlm-server-$vendor" <<<"$services" || fail "$vendor: no vlm-server-$vendor"
   grep -q -- "-$other\$" <<<"$services" && fail "$vendor: carries a $other service"
-  for name in grparse pdfium shell proxy enrich vlm-convert models; do
+  for name in grparse pdfium shell proxy enrich vlm-convert models asr asr-models; do
     grep -qx "$name" <<<"$services" || fail "$vendor: service $name missing"
   done
-  grep -qx asr <<<"$services" && fail "$vendor: asr is in the file; update LEFT_OUT and this test (#487)"
+  grep -qx lighton-ocr <<<"$services" && fail "$vendor: lighton-ocr is in the file"
   grep -q '^ *build:' "$file" && fail "$vendor: a build context is left"
   grep -q 'STACK_TAG:-latest' "$file" && fail "$vendor: --tag did not replace the default tag"
   grep -q 'pipestreamai/grparse:${STACK_TAG:-9.9.9}' "$file" || fail "$vendor: grparse image not pinned by --tag"
@@ -32,4 +32,7 @@ done
 grep -q 'gpus:' "$work/compose.nvidia.yaml" || fail "nvidia: no gpus reservation"
 grep -q '/dev/dri' "$work/compose.intel.yaml" || fail "intel: no /dev/dri device"
 grep -q 'gpus:' "$work/compose.intel.yaml" && fail "intel: an NVIDIA gpus reservation is left"
+grep -q 'pipestreamai/grpc-asr:${STACK_TAG:-9.9.9}$' "$work/compose.nvidia.yaml" || fail "nvidia: asr is not the CUDA image"
+grep -q 'pipestreamai/grpc-asr:${STACK_TAG:-9.9.9}-openvino$' "$work/compose.intel.yaml" || fail "intel: asr is not the Intel image"
+grep -q 'asr-openvino-cache:' "$work/compose.intel.yaml" || fail "intel: asr lost its kernel cache volume"
 echo "single-compose-test: OK (config only; no containers, images, or machine tests run)"
