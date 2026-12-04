@@ -1,0 +1,95 @@
+# Runs the Level Zero kernels on a real Intel GPU and compares them with
+# ONNX Runtime on CPU (scripts/test/gpu-gate-intel-test.sh).  ci.yml cannot:
+# its runners have no Intel GPU, so every test of the graph runtime skips
+# there, and a kernel bug passes CI.
+#
+# Forgejo only, on the one runner with the GPU: krick-1 (Arc Pro B70), the
+# only runner that carries the `xpu` label.  Its config passes
+# /dev/dri/renderD128 and /dev/dri/card0 into job containers and mounts the
+# host's Docker socket.  GitHub has no such runner and skips the job.
+#
+# Not on every push.  A kernel that faults or hangs resets the GPU for every
+# process on that host, so this runs only when asked:
+#   - a pull request carrying the `ci:gpu` label (on labelling, and on each
+#     push while the label stays), for changes to src/levelzero/ and the
+#     patches that route the OCR nets through it;
+#   - a manual run (workflow_dispatch) on any branch.
+# One run at a time for the whole repository, never cancelled midway (a
+# cancelled run could leave a kernel on the GPU with nobody reading the
+# kernel log after it); the script holds a host-wide lock besides, refuses
+# to start while something else on the host is resetting the GPU, and stops
+# at the first reset it causes.  A red run that says "THE GPU WAS RESET" is
+# not to be rerun until the kernel that faulted is found.
+name: GPU gate (Intel)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpu-gate-intel
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: >-
+      github.server_url != 'https://github.com' && (
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'ci:gpu'))
+    runs-on: xpu
+    # The job's own container is the fleet's CI image (docker, git,
+    # journalctl); the GPU work happens in containers started from the image
+    # this job builds.  The host's journal is mounted read-only so the gate
+    # can read the kernel log for GPU resets; /tmp is the host's (runner
+    # config), which is where the gate's lock lives.
+    container:
+      image: git.rokkon.com/ai-pipestream/rokkon-ci:latest
+      volumes:
+        - /var/log/journal:/var/log/journal:ro
+    # A warm build is a few minutes and the gate itself about two; a seed
+    # input that changed rebuilds the dependencies first.
+    timeout-minutes: 120
+    env:
+      GATE_IMAGE: grparse-gpu-gate:${{ github.sha }}
+      # Kept between runs: the published model files, about 400 MB.
+      MODELS_VOLUME: grparse-gpu-gate-models
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to Docker Hub (docker.io)
+        # The deps seed and the models image live on Docker Hub; logging in
+        # also lifts the anonymous pull rate limit.
+        uses: docker/login-action@v4
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKER_USER }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+      - name: Find the deps seed for this build
+        id: seed
+        run: sh scripts/find-seed.sh Dockerfile.openvino openvino amd64 >> "$GITHUB_OUTPUT"
+      - name: Build the Intel image
+        # A cache scope of its own, so this build never waits on, or shares
+        # objects with, a developer's build on the same host.
+        run: |
+          docker build --progress=plain -f Dockerfile.openvino \
+            --build-arg GRPARSE_BUILD_JOBS="$(scripts/build-jobs.sh)" \
+            --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
+            --build-arg GRPARSE_BUILD_CACHE_SCOPE=-gpu-gate \
+            --build-arg GRPARSE_REVISION="${{ github.sha }}" -t "$GATE_IMAGE" .
+      - name: Provide the model files
+        # The published models image copies what the volume lacks.  A model
+        # this change adds to models/MANIFEST is not in it until
+        # publish-models.yml has run; the gate then fails naming the file.
+        run: |
+          docker volume create "$MODELS_VOLUME" >/dev/null
+          docker run --rm --pull always -v "$MODELS_VOLUME:/target" docker.io/pipestreamai/grparse-models:latest
+      - name: Run the kernels on the GPU
+        env:
+          GRPARSE_GPU_GATE_JOURNAL_DIR: /var/log/journal
+        run: scripts/test/gpu-gate-intel-test.sh "$GATE_IMAGE" "$MODELS_VOLUME"
+      - name: Remove the built image
+        if: ${{ always() }}
+        run: docker image rm -f "$GATE_IMAGE" >/dev/null 2>&1 || true

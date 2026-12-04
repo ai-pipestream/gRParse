@@ -19,7 +19,13 @@ void ze_check(ze_result_t result, std::string_view step) {
 
 Device& Device::shared(int gpu_index) {
   static std::mutex mutex;
-  static std::map<int, std::unique_ptr<Device>> devices;
+  // Not destroyed at exit. A model owned by some other static (the table
+  // engine's encoder, an OCR session pool) releases kernels and memory
+  // through the device while statics are torn down, and this map, built
+  // after such an owner, would be torn down before it.  The driver
+  // releases the context and whatever is left on the device when the
+  // process ends, as the table decoder's allocations already assume.
+  static auto& devices = *new std::map<int, std::unique_ptr<Device>>();
   std::lock_guard lock(mutex);
   auto& slot = devices[gpu_index];
   if (slot == nullptr) slot = std::make_unique<Device>(gpu_index);
@@ -65,6 +71,8 @@ Device::~Device() {
 }
 
 ze_module_handle_t Device::module(const unsigned char* spirv, size_t size, std::string_view what) {
+  std::lock_guard lock(modules_mutex_);
+  if (const auto found = modules_.find(spirv); found != modules_.end()) return found->second;
   auto desc = ze_desc<ze_module_desc_t>(ZE_STRUCTURE_TYPE_MODULE_DESC);
   desc.format = ZE_MODULE_FORMAT_IL_SPIRV;
   desc.inputSize = size;
@@ -84,6 +92,7 @@ ze_module_handle_t Device::module(const unsigned char* spirv, size_t size, std::
   if (built != ZE_RESULT_SUCCESS) {
     throw std::runtime_error(std::format("the {} kernels did not build ({}): {}", what, ze_name(built), text));
   }
+  modules_.emplace(spirv, module);
   return module;
 }
 
@@ -106,6 +115,10 @@ void* Device::allocate(size_t bytes) {
 }
 
 void Device::upload(void* device_memory, const void* host, size_t bytes) {
+  // Nothing to copy: a graph with no weights of some kind (no dense
+  // convolution, say) uploads an empty block, and a zero-byte copy from a
+  // null pointer aborts inside some builds of the compute runtime.
+  if (bytes == 0) return;
   auto desc = ze_desc<ze_command_queue_desc_t>(ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC);
   desc.mode = ZE_COMMAND_QUEUE_MODE_SYNCHRONOUS;
   ze_command_list_handle_t list = nullptr;

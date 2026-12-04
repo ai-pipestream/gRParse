@@ -3,7 +3,6 @@
 #include <optional>
 #include <string_view>
 
-#include <grpcpp/support/status.h>
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
@@ -45,9 +44,5 @@ void set_analysis_engine(std::string_view raw, Message* message) {
     message->clear_engine_enum();
   }
 }
-
-// Validates that EmbeddingModel uses the sole supported pooling strategy
-// (EMBEDDING_POOLING_ATTENTION_MASK_MEAN) and consistent backend enum when set.
-grpc::Status validate_embedding_model(const ai::pipestream::parse::v1::EmbeddingModel& model);
 
 }  // namespace grparse
