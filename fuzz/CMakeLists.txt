@@ -131,7 +131,8 @@ add_executable(confluence-storage-fuzzer
   "${GRPARSE_ROOT}/src/confluence/storage_parser.cpp"
   "${GRPARSE_ROOT}/src/confluence/storage_table.cpp"
   "${GRPARSE_ROOT}/src/confluence/storage_text.cpp"
-  "${GRPARSE_ROOT}/src/office_fold/integrity_check.cpp")
+  "${GRPARSE_ROOT}/src/office_fold/integrity_check.cpp"
+  "${GRPARSE_ROOT}/src/selector_types.cpp")
 target_link_libraries(confluence-storage-fuzzer PRIVATE fuzz_protos fuzz_flags)
 
 # ---- base64 differential ---------------------------------------------------
