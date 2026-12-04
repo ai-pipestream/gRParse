@@ -278,14 +278,20 @@ class FakeRepository final : public repov2::DocumentService::Service {
     *frame.mutable_manifest()->mutable_address() = request->address();
     frame.mutable_manifest()->set_revision(request->revision().revision());
     writer->Write(frame);
-    constexpr size_t kFrame = 7;  // small, so even a short part crosses frames
-    for (size_t offset = 0; offset < parsed.size(); offset += kFrame) {
+    // Small frames, so even a short part crosses several, but never more
+    // than kMaxFrames of them: a stored part that holds a whole Document
+    // (the sample's runs to 700 KiB) in 7-byte frames is some 100,000
+    // writes, which under the sanitizers outran the fixture's deadline.
+    constexpr size_t kMinFrame = 7;
+    constexpr size_t kMaxFrames = 64;
+    const size_t frame = std::max(kMinFrame, (parsed.size() + kMaxFrames - 1) / kMaxFrames);
+    for (size_t offset = 0; offset < parsed.size(); offset += frame) {
       repov2::ReadDocumentResponse data;
       auto* part = data.mutable_part_data();
       part->mutable_selector()->set_part(repov2::DOCUMENT_PART_PARSED);
       part->set_offset(static_cast<int64_t>(offset));
-      part->set_data(parsed.substr(offset, kFrame));
-      part->set_last(offset + kFrame >= parsed.size());
+      part->set_data(parsed.substr(offset, frame));
+      part->set_last(offset + frame >= parsed.size());
       writer->Write(data);
     }
     if (end_early) return grpc::Status::OK;
