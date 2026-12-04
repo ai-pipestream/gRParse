@@ -11,10 +11,11 @@
 #              (a native shell tab, no UI container of its own).
 #   heavy    - asr (CPU whisper image; mount ggml weights into ./models of
 #              grpc-asr or point ASR models elsewhere), enrich and
-#              vlm-convert. Both need a VLM server: layer
+#              vlm-convert. Both need a VLM server. For enrich, layer
 #              compose.stack.vlm.yaml with --profile vlm-nvidia or
 #              --profile vlm-intel for one inside the stack, or export
-#              ENRICH_VLM_URL / VLM_ENDPOINT for one elsewhere.
+#              ENRICH_VLM_URL. For vlm-convert export VLM_ENDPOINT (a
+#              Granite Docling v2 server; none ships in the stack yet).
 #   lighton  - experimental LightOnOCR-3 service on 50074. Build locally
 #              with verified CPU 0.8B GGUF weights. gRParse routes a VLM
 #              request naming the LightOnOCR model to it only when

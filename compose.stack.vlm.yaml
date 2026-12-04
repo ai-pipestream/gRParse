@@ -1,7 +1,14 @@
-# VLM overlay: a vision language model server inside the stack, for the
-# enrich service (formulas, charts, picture descriptions) and vlm-convert
-# (the VLM pipeline). Without it both dial whatever ENRICH_VLM_URL and
-# VLM_ENDPOINT name, and a fresh machine has nothing there.
+# VLM overlay: a vision language model server inside the stack for the
+# enrich service (formulas, charts, picture descriptions). Without it enrich
+# dials whatever ENRICH_VLM_URL names, and a fresh machine has nothing there.
+#
+# The stack uses two vision models. This overlay serves the general one,
+# Qwen2.5-VL-7B-Instruct, to enrich. Page conversion (vlm-convert, the VLM
+# pipeline) goes to Granite Docling v2 2B, which has no published serving
+# image or model export yet (#543): until it has, vlm-convert keeps the base
+# file's VLM_ENDPOINT, and with that unset a VLM pipeline request fails
+# FAILED_PRECONDITION and says no endpoint is configured. It is not sent to
+# this server in its place.
 #
 #   docker compose -f compose.stack.yaml -f compose.stack.vlm.yaml \
 #     --profile heavy --profile vlm-nvidia up
@@ -23,21 +30,21 @@
 # weights and the vision projector went.
 #
 # The model is Qwen2.5-VL-7B-Instruct (Apache-2.0) at Q4_K_M with its Q8_0
-# vision projector, 5.5 GB together. A one-shot service downloads both from
-# one pinned Hugging Face revision into the `vlm-models` volume and checks
-# each sha256 before the server may start: a file that hashes differently
-# never gets its name and the start fails. A second start downloads nothing.
+# vision projector, 5.5 GB together: the two files, at the same revision,
+# that the llama.cpp server on the Arc Pro B70 loaded for the formula runs.
+# A one-shot service downloads both from one pinned Hugging Face revision
+# into the `vlm-models` volume and checks each sha256 before the server may
+# start: a file that hashes differently never gets its name and the start
+# fails. A second start downloads nothing.
 #
-# What the overlay sets on the other services:
-#   - enrich: ENRICH_VLM_URL and ENRICH_VLM_MODEL, so a formula image gets
-#     the LaTeX prompt with the text layer as a hint (a general VLM does
-#     not know the <formula> token),
-#   - vlm-convert: GRPC_VLM_ENDPOINT.
-# Exporting ENRICH_VLM_URL or VLM_ENDPOINT still wins.
+# What the overlay sets on enrich: ENRICH_VLM_URL and ENRICH_VLM_MODEL, so a
+# formula image gets the LaTeX prompt with the text layer as a hint (a
+# general VLM does not know the <formula> token). An exported ENRICH_VLM_URL
+# still wins.
 #
 # Nothing is published on the host. To reach the server from outside, add a
 # ports entry and put a key in front of it (llama-server reads
-# LLAMA_API_KEY; ENRICH_VLM_API_KEY and GRPC_VLM_API_KEY send it).
+# LLAMA_API_KEY; ENRICH_VLM_API_KEY sends it).
 #
 # Memory: the weights are 5.5 GB before the context; on a 16 GB card the
 # server shares the card with gRParse's TensorRT engines (#489 measures it).
@@ -154,10 +161,6 @@ services:
     environment:
       ENRICH_VLM_URL: "${ENRICH_VLM_URL:-http://vlm-server:8080}"
       ENRICH_VLM_MODEL: "${ENRICH_VLM_MODEL:-Qwen2.5-VL-7B-Instruct}"
-
-  vlm-convert:
-    environment:
-      GRPC_VLM_ENDPOINT: "${VLM_ENDPOINT:-http://vlm-server:8080}"
 
 configs:
   # Downloads each file of VLM_MODEL_FILES (name=sha256) from one revision
