@@ -24,11 +24,14 @@
 #   6. a cache volume, two boots: the first builds and stores every engine,
 #      the second loads every one and builds none.
 #   On each of the three good boots the grparse_ort_sessions series must
-#   equal tests/data/gpu_placement/cuda.prom, the refusal counter must read
+#   equal tests/data/gpu_placement/cuda.prom, where "<GPU 0>" stands for the
+#   name and PCI address nvidia-smi gives for GPU 0 (each model's engine
+#   reports the card CUDA built it on, #413), the refusal counter must read
 #   0, the server process must hold GPU memory, ONNX Runtime's CUDA provider
-#   library must not be mapped into it, and tests/data/report_page.png must
+#   library must not be mapped into it, tests/data/report_page.png must
 #   read as it does on every other backend (its OCR items, layout labels,
-#   table cells and pictures counted).
+#   table cells and pictures counted), and every model in the golden must
+#   have run while the page was read (grparse_model_runs_total).
 #   7. grparse-tensorrt-check in the image: every model file as a TensorRT
 #      engine against the ONNX Runtime CPU reference on that page.
 #
@@ -57,6 +60,13 @@ fail() { echo "gpu-placement-cuda: FAIL: $*" >&2; exit 1; }
 
 command -v nvidia-smi >/dev/null 2>&1 || fail "no nvidia-smi on this host; this test needs the NVIDIA GPU"
 nvidia-smi -L | grep -q '^GPU 0' || fail "nvidia-smi lists no GPU 0"
+# GPU 0 as the driver names it: nvidia-smi writes an eight-digit PCI
+# domain, CUDA and sysfs four.
+host_gpu=$(nvidia-smi --query-gpu=pci.bus_id,name --format=csv,noheader -i 0)
+host_pci=$(printf '%s' "${host_gpu%%,*}" | tr 'A-F' 'a-f')
+host_pci=${host_pci: -12}
+host_name=${host_gpu#*, }
+echo "GPU 0: $host_name at PCI $host_pci"
 base_env=(-e GRPARSE_ORT_EP=cuda -e GRPARSE_PAGE_WORKERS=2 -e GRPARSE_METRICS_PORT=9464)
 docker volume create "$cache" >/dev/null
 
@@ -95,6 +105,18 @@ expect_startup_failure "an unwritable engine cache" "GRPARSE_TENSORRT_CACHE_DIR=
 page_read="page=1 text_items=4 digital_items=0 ocr_items=4 labelled=2 tables=1 cells=20 pictures=1 picture_images=0 barcodes=0"
 engine_lines() { docker logs "$server" 2>&1 | grep -c "gRParse TensorRT: .* engine $1" || true; }
 
+# The placement series with GPU 0's name and PCI address written as the
+# golden writes them. A model on any other device keeps its own and differs.
+as_golden() {
+  local needle="name=\"$host_name\",pci=\"$host_pci\"" placeholder='name="<GPU 0>",pci="<GPU 0>"' line
+  while IFS= read -r line; do printf '%s\n' "${line//"$needle"/"$placeholder"}"; done
+}
+# grparse_model_runs_total of model $1 in metrics file $2, 0 when absent.
+runs_of() {
+  awk -F'[{}"]' -v model="$1" '$1 == "grparse_model_runs_total" && $3 == model { runs = $NF + 0 }
+    END { print runs + 0 }' "$2"
+}
+
 # Boots the server with the given extra docker arguments and holds it to the
 # golden; $2 and $3 are how many engines the log must say were built and
 # loaded from the cache ("some" for at least one).
@@ -129,7 +151,7 @@ boot_and_check() {
   local port
   port=$(docker port "$server" 9464/tcp | head -1 | sed 's/.*://')
   curl -sf "http://127.0.0.1:$port/metrics" > "$work/metrics-$pass.prom"
-  grep '^grparse_ort_sessions{' "$work/metrics-$pass.prom" > "$work/placement-$pass.prom" || true
+  { grep '^grparse_ort_sessions{' "$work/metrics-$pass.prom" || true; } | as_golden > "$work/placement-$pass.prom"
   diff -u "$golden" "$work/placement-$pass.prom" || fail "boot $pass: placement differs from $golden"
   grep -qx 'grparse_ort_ep_fallbacks_total 0' "$work/metrics-$pass.prom" ||
     fail "boot $pass: grparse_ort_ep_fallbacks_total is not 0"
@@ -141,6 +163,14 @@ boot_and_check() {
   # of them labelled by layout, one table of twenty cells, one picture.
   grep -q "^$page_read " "$work/convert-$pass.out" ||
     { cat "$work/convert-$pass.out"; fail "boot $pass: the page did not read as '$page_read'"; }
+  curl -sf "http://127.0.0.1:$port/metrics" > "$work/after-$pass.prom"
+  local model ran runs=""
+  while IFS= read -r model; do
+    ran=$(( $(runs_of "$model" "$work/after-$pass.prom") - $(runs_of "$model" "$work/metrics-$pass.prom") ))
+    [ "$ran" -gt 0 ] || fail "boot $pass: $model did not run while the page was read"
+    runs+="${runs:+, }$model $ran"
+  done < <(sed -n 's/^grparse_ort_sessions{model="\([^"]*\)".*/\1/p' "$golden")
+  echo "boot $pass: calls per model on the page: $runs"
 
   local pid memory
   pid=$(docker inspect -f '{{.State.Pid}}' "$server")

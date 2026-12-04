@@ -110,7 +110,9 @@ accepted.
   and R-tree overlap resolution are not ported, so co-located duplicates (a
   caption and a text over the same box, say) can both survive.
 
-  On the OpenVINO execution provider this session is pinned to single
+  On an Intel GPU the Intel image runs this model on its own Level Zero
+  graph runtime, in float (README "Intel GPUs"). On the OpenVINO execution
+  provider (the `NPU` and `CPU` devices) the session is pinned to single
   precision. The GPU plugin otherwise runs it at half precision, which costs
   real detections (on a measured page a section header at 0.815 and a title at
   0.511 disappear) and drifts boxes by up to 37 pixels; at single precision

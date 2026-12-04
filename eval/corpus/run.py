@@ -112,6 +112,7 @@ class CorpusConfig:
     wait_seconds: float = 0.0
     document_passwords: tuple[str, ...] = field(default=(), repr=False)
     calamine_leg: bool = True
+    formula_enrichment: bool = False
 
     @property
     def max_in_flight(self) -> int:
@@ -182,6 +183,8 @@ class CorpusConfig:
             "--no-calamine-leg for a stack without the calamine profile)",
         )
         parser.add_argument("--passwords-file", help="optional UTF-8 file of candidate document passwords")
+        parser.add_argument("--formula-enrichment", action="store_true",
+                            help="request do_formula_enrichment (formula LaTeX) on every conversion")
         parser.add_argument(
             "--compose-project",
             help="compose project the stack runs as; every container's image is recorded in run.json "
@@ -298,6 +301,7 @@ class CorpusConfig:
             wait_seconds=wait_seconds,
             document_passwords=passwords,
             calamine_leg=calamine_leg,
+            formula_enrichment=args.formula_enrichment,
         )
 
 
@@ -507,6 +511,7 @@ def evaluate_corpus_entry(
         layout=layout,
         timeout=config.deadline_for(pages_hint),
         passwords=config.document_passwords,
+        formula_enrichment=config.formula_enrichment,
     )
     note = None
     if dropped:

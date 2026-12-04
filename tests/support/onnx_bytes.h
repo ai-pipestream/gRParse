@@ -81,6 +81,17 @@ inline std::string node(const std::string& op, const std::vector<std::string>& i
   return out;
 }
 
+// The same with several outputs (a Split, a TopK).
+inline std::string node_of(const std::string& op, const std::vector<std::string>& inputs,
+                           const std::vector<std::string>& outputs, const std::vector<std::string>& attributes = {}) {
+  std::string out;
+  for (const std::string& input : inputs) out += bytes_field(1, input);
+  for (const std::string& output : outputs) out += bytes_field(2, output);
+  out += bytes_field(4, op);
+  for (const std::string& attribute : attributes) out += bytes_field(5, attribute);
+  return out;
+}
+
 // A ModelProto of initializers and nodes alone: ir_version (1), graph (7).
 inline std::string model_with(const std::vector<std::string>& tensors, const std::vector<std::string>& nodes = {}) {
   std::string graph;

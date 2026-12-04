@@ -4,10 +4,15 @@
 // builds from them (default, allowed built-ins, custom presets), and every
 // startup rejection naming its variable.
 
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
 
+#include <google/protobuf/descriptor.h>
+
+#include "../src/source_parse.h"
+#include "google/rpc/status.pb.h"
 #include "grparse/chart_extraction_policy.h"
 #include "support/check.h"
 
@@ -199,6 +204,104 @@ void verify_engine_names_match_docling() {
           "wire engine types map to Docling's VlmEngineType values");
 }
 
+void verify_chart_scale_option() {
+  namespace parsev1 = ai::pipestream::parse::v1;
+
+  // Tag assignment and wire round-trip.
+  const auto* opts_desc = parsev1::ChartExtractionVlmEngineOptions::descriptor();
+  const auto* scale_field = opts_desc->FindFieldByNumber(9);
+  require(scale_field != nullptr && scale_field->name() == "scale",
+          "ChartExtractionVlmEngineOptions.scale sits at tag 9");
+
+  parsev1::ChartExtractionVlmEngineOptions original;
+  original.mutable_engine_options()->set_engine_type(parsev1::VLM_ENGINE_TYPE_API_OPENAI);
+  original.mutable_model_spec()->set_name("custom");
+  original.mutable_model_spec()->set_default_repo_id("example/chart");
+  original.set_scale(4.0);
+
+  std::string bytes;
+  require(original.SerializeToString(&bytes), "ChartExtractionVlmEngineOptions serializes");
+  parsev1::ChartExtractionVlmEngineOptions decoded;
+  require(decoded.ParseFromString(bytes), "ChartExtractionVlmEngineOptions parses");
+  require(decoded.has_scale() && decoded.scale() == 4.0, "scale 4.0 round-trips on wire");
+
+  // Built-in granite_vision_v4 preset default moved 2.0 -> 4.0; custom config unset stays 2.0.
+  const grparse::ChartExtractionPolicy policy = policy_with({});
+  require(policy.resolve("default")->scale == 4.0 &&
+              policy.resolve("granite_vision_v4")->scale == 4.0,
+          "granite_vision_v4 preset uses 4.0 scale");
+
+  parsev1::ChartExtractionVlmEngineOptions non_granite;
+  non_granite.mutable_engine_options()->set_engine_type(parsev1::VLM_ENGINE_TYPE_API_OPENAI);
+  non_granite.mutable_model_spec()->set_name("custom-chart");
+  non_granite.mutable_model_spec()->set_default_repo_id("example/chart");
+  require(grparse::chart_preset_from_custom_config(non_granite).scale == 2.0,
+          "unset scale on non-granite custom config keeps 2.0 default");
+  non_granite.set_scale(3.5);
+  require(grparse::chart_preset_from_custom_config(non_granite).scale == 3.5,
+          "explicit scale on custom config overrides default");
+
+  // Admin preset accepts positive scale and rejects <= 0 at startup.
+  const auto scaled_admin = grparse::parse_chart_extraction_presets(
+      R"(presets { key: "hi" value { scale: 3.0 } })");
+  require(scaled_admin.at("hi").scale == 3.0, "admin preset keeps configured scale");
+  require_startup_failure(
+      {{"GRPARSE_CUSTOM_CHART_EXTRACTION_PRESETS", R"(presets { key: "p" value { scale: 0 } })"}},
+      "scale must be > 0");
+  require_startup_failure(
+      {{"GRPARSE_CUSTOM_CHART_EXTRACTION_PRESETS", R"(presets { key: "p" value { scale: -1 } })"}},
+      "scale must be > 0");
+
+  // validate_options rejects scale <= 0 / non-finite, leaves table_structure_custom_config intact.
+  for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity()}) {
+    parsev1::ConvertDocumentOptions req;
+    auto* cfg = req.mutable_chart_extraction_custom_config();
+    cfg->mutable_engine_options()->set_engine_type(parsev1::VLM_ENGINE_TYPE_API_OPENAI);
+    cfg->mutable_model_spec()->set_name("custom");
+    cfg->mutable_model_spec()->set_default_repo_id("example/chart");
+    cfg->set_scale(bad);
+    const grpc::Status status = grparse::validate_options(req, "ConvertSource");
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+            "bad chart scale fails INVALID_ARGUMENT");
+    google::rpc::Status rich;
+    require(rich.ParseFromString(status.error_details()) && rich.details_size() == 1,
+            "rich status carries OptionRejection");
+    parsev1::OptionRejection rej;
+    require(rich.details(0).UnpackTo(&rej) &&
+                rej.option_path() == "chart_extraction_custom_config.scale" &&
+                rej.reason() == parsev1::OPTION_REJECTION_REASON_OUT_OF_RANGE,
+            "bad chart scale is OUT_OF_RANGE on chart_extraction_custom_config.scale");
+  }
+
+  parsev1::ConvertDocumentOptions valid;
+  auto* cfg = valid.mutable_chart_extraction_custom_config();
+  *cfg = decoded;
+  require(grparse::validate_options(valid, "ConvertSource").ok(),
+          "chart_extraction_custom_config with positive scale passes validation");
+
+  // Table structure scale stays in the existing ScalarValue map (tag 36).
+  const auto* ts_field = parsev1::ConvertDocumentOptions::descriptor()->FindFieldByNumber(36);
+  require(ts_field != nullptr && ts_field->name() == "table_structure_custom_config" &&
+              ts_field->is_map(),
+          "table_structure_custom_config stays a map at tag 36");
+  (*valid.mutable_table_structure_custom_config())["scale"].set_double_value(3.0);
+  require(valid.chart_extraction_custom_config().scale() == 4.0 &&
+              valid.table_structure_custom_config().at("scale").double_value() == 3.0,
+          "chart scale and table structure ScalarValue scale stay independent");
+  const grpc::Status ts_status = grparse::validate_options(valid, "ConvertSource");
+  require(ts_status.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+          "non-empty table_structure_custom_config still rejects INVALID_ARGUMENT");
+  google::rpc::Status ts_rich;
+  require(ts_rich.ParseFromString(ts_status.error_details()) && ts_rich.details_size() == 1,
+          "table_structure_custom_config rejection carries OptionRejection");
+  parsev1::OptionRejection ts_rej;
+  require(ts_rich.details(0).UnpackTo(&ts_rej) &&
+              ts_rej.option_path() == "table_structure_custom_config" &&
+              ts_rej.reason() == parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED,
+          "non-empty table_structure_custom_config rejects with NOT_IMPLEMENTED");
+}
+
 }  // namespace
 
 int main() {
@@ -209,5 +312,6 @@ int main() {
       verify_registry_follows_jobkit,
       verify_startup_rejections_name_the_setting,
       verify_engine_names_match_docling,
+      verify_chart_scale_option,
   });
 }

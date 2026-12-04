@@ -1,0 +1,36 @@
+Ticket: ai-pipestream/gRParse#324 (Type ConvertDocumentOptions preset id strings as enums)
+Host: krick
+Date: 2026-11-30
+Base commit: 4c199edd1273057670a061eccd610fc628e3e756 (plus #324 changes on feat/preset-enums-324)
+Deps pin: pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1
+
+Changes:
+- parse_types.proto: added 8 preset enums matching docling-serve enum numbers (PictureDescriptionPreset, CodeFormulaPreset, OcrPreset, TableStructurePreset, LayoutPreset, PictureClassificationPreset, ChunkingPreset, ChartExtractionPreset) and optional enum fields 78..85 on ConvertDocumentOptions while preserving published string companion names at tags 30, 31, 32, 38, 40, 41, 42, 52, 56 and keeping CodeFormulaPresetId untouched for buf breaking compatibility.
+- src/preset_options.h, src/preset_options.cpp, CMakeLists.txt: added preset enum mapping and validation helpers for all 8 families plus conflict detection between typed *_preset_enum and raw string companion fields.
+- src/source_parse.cpp, src/ocr_preset_policy.cpp: wired kImplemented[], validate_convert_preset_enums, validate_unread_options, validate_custom_configs, resolve_code_formula_preset, option_notices, resolve_chart_extraction, picture_description_repo_id, options_digest, and OcrPresetPolicy::resolve.
+- tests/preset_enums_test.cpp, CMakeLists.txt, cmake/TestTiers.cmake: added preset-enums-test covering enum-to-string mappings, custom/raw conflicts, OcrPresetPolicy enum resolution/rejection, chart_extraction_preset notices, options_digest canonicalization, and gRPC loopback round-trip.
+- docs/DOCLING-PARITY.md: recorded #324 parity mapping and numbering deviations.
+
+Commands:
+1. Buf breaking check against main (4c199edd):
+BASE_DIR=$(mktemp -d) && HEAD_DIR=$(mktemp -d) && trap 'rm -rf "$BASE_DIR" "$HEAD_DIR"' EXIT && python3 /work/worktrees/docling-grpc-updates/grparse-preset-enums-324/scripts/stage-protos.py /work/main/grpc-services/gRParse "$BASE_DIR" && python3 /work/worktrees/docling-grpc-updates/grparse-preset-enums-324/scripts/stage-protos.py /work/worktrees/docling-grpc-updates/grparse-preset-enums-324 "$HEAD_DIR" && buf breaking "$HEAD_DIR" --against "$BASE_DIR" && echo "buf breaking PASSED"
+
+Output:
+stage-protos: 48 files staged
+stage-protos: 48 files staged
+buf breaking PASSED
+
+2. CPU Docker build (-DGRPARSE_WERROR=ON) and CTest suite:
+unset HF_TOKEN && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= ./scripts/build-image.sh cpu --progress=plain --build-arg GRPARSE_DEPS_IMAGE=pipestreamai/grparse-deps@sha256:1da6c2835d4314ed374a8de9f7e8292d84d0a99a54d4569aea9da7e7d59597d1 --build-arg GRPARSE_BUILD_CACHE_SCOPE=-parity
+
+Relevant output:
+  1/147 Test  #16: preset-enums-test .....................   Passed    0.03 sec
+ 48/147 Test  #14: convert-options-test ..................   Passed    0.03 sec
+ 59/147 Test  #17: slim-2155-options-test ................   Passed    0.02 sec
+ 63/147 Test  #15: vlm-custom-options-test ...............   Passed    0.02 sec
+ 73/147 Test  #94: chart-extraction-policy-test ..........   Passed    0.01 sec
+ 86/147 Test  #96: ocr-preset-policy-test ................   Passed    0.01 sec
+147/147 Test  #63: streaming-service-test ................   Passed   26.09 sec
+100% tests passed, 0 tests failed out of 147
+Total Test time (real) =  26.10 sec
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]

@@ -43,6 +43,9 @@ struct VlmConvertOptions {
   // Nemotron Parse 3.5 passes (docling's NemotronParseOptions), forwarded
   // as ConvertOptions.nemotron_parse; unset keeps the single page pass.
   std::optional<ai::pipestream::vlm::v1::NemotronParseOptions> nemotron_parse;
+  // DocLang page tasks (docling's DocLangOptions), forwarded as
+  // ConvertOptions.doclang; unset or without doclang_tasks converts the full page.
+  std::optional<ai::pipestream::vlm::v1::DocLangOptions> doclang;
   // Rasterization DPI for PDF pages; rasters ignore it. Zero keeps 200 DPI.
   double render_dpi = 0.0;
   // Optional ConvertOptions.scale hint forwarded to the peer.
@@ -164,6 +167,12 @@ ai::pipestream::document::v1::VlmStopReason vlm_stop_reason(std::string_view fin
 // fields are not walked: no map value in the document schema carries a
 // GenerationSource.
 void type_generation_stop_reasons(ai::pipestream::document::v1::Document* document);
+
+// The page's fragment, moved out of its event (#529): the event is dropped
+// once the page is merged, so its Document is taken, not copied, and the
+// event is left with an empty one.
+ai::pipestream::document::v1::Document take_page_fragment(
+    ai::pipestream::vlm::v1::PageDocument* page);
 
 // The formats whose collector mappers keep the model's raw heading depth
 // per page (docling's _RAW_HEADING_DEPTH_FORMATS): Chandra HTML,

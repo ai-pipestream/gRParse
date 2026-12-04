@@ -244,9 +244,9 @@ enum ChartExtractionOutputFormat {
   CHART_EXTRACTION_OUTPUT_FORMAT_GRANITE_VISION_CHART2CSV = 2;
 }
 
-// Code/formula enrichment presets, typed. The Docling preset ids are the
-// string field ConvertDocumentOptions.code_formula_preset; the server maps
-// that string onto this enum and rejects a name it does not know.
+// Legacy typed code/formula enrichment presets retained for wire compatibility.
+// ConvertDocumentOptions.code_formula_preset_enum (field 79) uses
+// CodeFormulaPreset with the same member numbers.
 enum CodeFormulaPresetId {
   CODE_FORMULA_PRESET_ID_UNSPECIFIED = 0;
   // Docling preset "codeformulav2" (docling-project/CodeFormulaV2), the
@@ -334,8 +334,8 @@ enum ResponseFormat {
   RESPONSE_FORMAT_NEMOTRON_PARSE_V3_5 = 12;
   // "mineru2"
   RESPONSE_FORMAT_MINERU2 = 13;
-  // "surya_html" (docling-core schema 1.11 / slim 2.150). The VLM convert
-  // collector does not carry this member yet, so a VLM leg that names it is
+  // "surya_html" (docling-core schema 1.11 / slim 2.150, #5141). Not yet
+  // served by the VLM convert collector, so a VLM leg that names it is
   // refused NOT_IMPLEMENTED rather than sent.
   RESPONSE_FORMAT_SURYA_HTML = 14;
   // "lightonocr_markdown"
@@ -1204,12 +1204,12 @@ enum NemotronParseTripleRegions {
 }
 
 // Multi-pass options for the nemotron_parse_v3_5 response format.
-// Tags match docling-serve 16713d5. An unknown value stays in *_raw.
+// Tags match docling-serve 16713d5. Both fields are closed enums.
 message NemotronParseOptions {
+  reserved 2, 4;
+  reserved "passes_raw", "triple_regions_raw";
   optional NemotronParsePasses passes = 1;
-  optional string passes_raw = 2;
   optional NemotronParseTripleRegions triple_regions = 3;
-  optional string triple_regions_raw = 4;
   optional int32 crop_batch_size = 5;
 }
 
@@ -1258,6 +1258,168 @@ message VlmConvertOptions {
   // collector, which runs docling's page, detection and crop calls. Omitted
   // fields keep the model defaults (single pass).
   optional NemotronParseOptions nemotron_parse = 7;
+  // docling VlmConvertOptions.doclang (slim 2.155.0, serve tag 8): the page
+  // tasks for a model with the doclang response format (Granite Docling
+  // v2). Unset, or set without doclang_tasks, converts the full page.
+  optional DocLangOptions doclang = 8;
+}
+
+// docling DocLangTask (slim 2.155.0): a task Granite Docling v2 does on a
+// page, prompted as "<doclang> [<task>, ...]". Value numbers match serve.
+enum DocLangTask {
+  DOCLANG_TASK_UNSPECIFIED = 0;
+  DOCLANG_TASK_OCR = 1;
+  DOCLANG_TASK_LAYOUT = 2;
+  DOCLANG_TASK_TABLE = 3;
+  DOCLANG_TASK_PICTURE = 4;
+  DOCLANG_TASK_DETAILED = 5;
+  DOCLANG_TASK_FORMULA = 6;
+  DOCLANG_TASK_CODE = 7;
+  DOCLANG_TASK_CAPTION = 8;
+  DOCLANG_TASK_SECTION_HEADER = 9;
+  DOCLANG_TASK_LIST = 10;
+  DOCLANG_TASK_FOOTNOTE = 11;
+  DOCLANG_TASK_PAGE_HEADER = 12;
+  DOCLANG_TASK_PAGE_FOOTER = 13;
+  DOCLANG_TASK_SMILES = 14;
+  DOCLANG_TASK_CLASSIFICATION = 15;
+  DOCLANG_TASK_DESCRIPTION = 16;
+}
+
+// docling DocLangOptions.tasks (list[DocLangTask] | None). The message is
+// the list: present means a list, absent means None. values and values_raw
+// are mutually exclusive, and a present selection with neither is the
+// empty list docling rejects. values_raw holds docling's task names
+// ("section_header") for a client that forwards them verbatim; a name this
+// enum does not have is kept here and rejected, never dropped. Order has no
+// effect and duplicates collapse.
+message DocLangTaskSelection {
+  repeated DocLangTask values = 1;
+  repeated string values_raw = 2;
+}
+
+// docling DocLangOptions (slim 2.155.0).
+message DocLangOptions {
+  // Unset is docling's None: the full page.
+  DocLangTaskSelection doclang_tasks = 1;
+}
+
+// VlmPipelinePreset is docling VlmConvertOptions.list_preset_ids() on slim
+// 2.155.0. Value numbers match serve's VlmPipelinePreset. A preset id this
+// enum does not have travels in ConvertDocumentOptions.vlm_pipeline_preset
+// (field 30), the raw id.
+enum VlmPipelinePreset {
+  VLM_PIPELINE_PRESET_UNSPECIFIED = 0;
+  VLM_PIPELINE_PRESET_SMOLDOCLING = 1;
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING = 2;
+  VLM_PIPELINE_PRESET_DEEPSEEK_OCR = 3;
+  VLM_PIPELINE_PRESET_GRANITE_VISION = 4;
+  VLM_PIPELINE_PRESET_PIXTRAL = 5;
+  VLM_PIPELINE_PRESET_GOT_OCR = 6;
+  VLM_PIPELINE_PRESET_PHI4 = 7;
+  VLM_PIPELINE_PRESET_QWEN = 8;
+  VLM_PIPELINE_PRESET_NANONETS_OCR2 = 9;
+  VLM_PIPELINE_PRESET_NEMOTRON_PARSE_V2 = 10;
+  VLM_PIPELINE_PRESET_NEMOTRON_PARSE_V3_5 = 11;
+  VLM_PIPELINE_PRESET_MINERU2_PRO = 12;
+  VLM_PIPELINE_PRESET_GEMMA_12B = 13;
+  VLM_PIPELINE_PRESET_GEMMA_27B = 14;
+  VLM_PIPELINE_PRESET_DOLPHIN = 15;
+  VLM_PIPELINE_PRESET_GLM_OCR = 16;
+  VLM_PIPELINE_PRESET_MINICPM_OCR = 17;
+  VLM_PIPELINE_PRESET_LIGHTONOCR = 18;
+  VLM_PIPELINE_PRESET_LIGHTONOCR3_08B = 19;
+  VLM_PIPELINE_PRESET_LIGHTONOCR3_4B = 20;
+  VLM_PIPELINE_PRESET_FALCON_OCR = 21;
+  VLM_PIPELINE_PRESET_CHANDRA_OCR2 = 22;
+  VLM_PIPELINE_PRESET_SURYA_OCR2_5 = 23;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR = 24;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR2 = 25;
+  VLM_PIPELINE_PRESET_UNLIMITED_OCR2_MLX = 26;
+  VLM_PIPELINE_PRESET_DOTS_OCR = 27;
+  VLM_PIPELINE_PRESET_DOTS_MOCR = 28;
+  // ibm-granite/granite-docling-v2-500m, doclang output (slim 2.155.0).
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_500M = 29;
+  // ibm-granite/granite-docling-v2-2b, doclang output (slim 2.155.0).
+  VLM_PIPELINE_PRESET_GRANITE_DOCLING_V2_2B = 30;
+}
+
+// Built-in picture description presets (docling stage_model_specs).
+// Value numbers match serve's PictureDescriptionPreset.
+enum PictureDescriptionPreset {
+  PICTURE_DESCRIPTION_PRESET_UNSPECIFIED = 0;
+  PICTURE_DESCRIPTION_PRESET_SMOLVLM = 1;
+  PICTURE_DESCRIPTION_PRESET_GRANITE_VISION = 2;
+  PICTURE_DESCRIPTION_PRESET_PIXTRAL = 3;
+  PICTURE_DESCRIPTION_PRESET_QWEN = 4;
+}
+
+// Built-in code/formula enrichment presets (docling stage_model_specs).
+// Value numbers match serve's CodeFormulaPreset.
+enum CodeFormulaPreset {
+  CODE_FORMULA_PRESET_UNSPECIFIED = 0;
+  CODE_FORMULA_PRESET_CODEFORMULAV2 = 1;
+  CODE_FORMULA_PRESET_GRANITE_DOCLING = 2;
+}
+
+// Built-in OCR presets (docling factory kinds + "auto"). Value numbers match
+// serve's OcrPreset. Custom preset ids travel on ConvertDocumentOptions.ocr_preset.
+enum OcrPreset {
+  OCR_PRESET_UNSPECIFIED = 0;
+  OCR_PRESET_AUTO = 1;
+  OCR_PRESET_EASYOCR = 2;
+  OCR_PRESET_KSERVE_V2_OCR = 3;
+  OCR_PRESET_NEMOTRON_OCR = 4;
+  OCR_PRESET_OCRMAC = 5;
+  OCR_PRESET_RAPIDOCR = 6;
+  OCR_PRESET_TESSEROCR = 7;
+  OCR_PRESET_TESSERACT = 8;
+}
+
+// Built-in table structure presets (docling TableFormer mode presets).
+// Value numbers match serve's TableStructurePreset.
+enum TableStructurePreset {
+  TABLE_STRUCTURE_PRESET_UNSPECIFIED = 0;
+  TABLE_STRUCTURE_PRESET_TABLEFORMER_V1_ACCURATE = 1;
+  TABLE_STRUCTURE_PRESET_TABLEFORMER_V1_FAST = 2;
+  TABLE_STRUCTURE_PRESET_TABLEFORMER_V2 = 3;
+}
+
+// Built-in layout presets (docling LayoutObjectDetectionOptions.list_preset_ids).
+// Value numbers match serve's LayoutPreset.
+enum LayoutPreset {
+  LAYOUT_PRESET_UNSPECIFIED = 0;
+  LAYOUT_PRESET_LAYOUT_HERON_DEFAULT = 1;
+  LAYOUT_PRESET_LAYOUT_HERON_101 = 2;
+  LAYOUT_PRESET_LAYOUT_EGRET_MEDIUM = 3;
+  LAYOUT_PRESET_LAYOUT_EGRET_LARGE = 4;
+  LAYOUT_PRESET_LAYOUT_EGRET_XLARGE = 5;
+}
+
+// Built-in picture classification presets (docling stage_model_specs).
+// Value numbers match serve's PictureClassificationPreset.
+enum PictureClassificationPreset {
+  PICTURE_CLASSIFICATION_PRESET_UNSPECIFIED = 0;
+  PICTURE_CLASSIFICATION_PRESET_DOCUMENT_FIGURE_CLASSIFIER_V2 = 1;
+}
+
+// Built-in chunking presets (docling-jobkit CHUNKING_PRESETS). Value numbers
+// match serve's ChunkingPreset.
+enum ChunkingPreset {
+  CHUNKING_PRESET_UNSPECIFIED = 0;
+  CHUNKING_PRESET_GRANITE_EMBEDDING_278M = 1;
+  CHUNKING_PRESET_MULTILINGUAL_E5_LARGE = 2;
+  CHUNKING_PRESET_MINILM_L6 = 3;
+  CHUNKING_PRESET_HIERARCHICAL = 4;
+}
+
+// Built-in chart extraction presets (docling ChartExtractionVlmEngineOptions).
+// Value numbers match serve's ChartExtractionPreset.
+enum ChartExtractionPreset {
+  CHART_EXTRACTION_PRESET_UNSPECIFIED = 0;
+  CHART_EXTRACTION_PRESET_GRANITE_VISION_V3_3 = 1;
+  CHART_EXTRACTION_PRESET_GRANITE_VISION_V4 = 2;
+  CHART_EXTRACTION_PRESET_GRANITE_VISION_V4_MLX = 3;
 }
 
 message PictureDescriptionVlmEngineOptions {
@@ -1313,6 +1475,8 @@ message ChartExtractionPresetSpec {
   // Natural-language prompts instead of the Granite Vision tokens. Unset
   // means false.
   optional bool use_natural_language_prompts = 7;
+  // Render scale for chart crops (1.0 = 72 dpi); gt 0, unset means 2.0.
+  optional double scale = 8;
 }
 
 // The admin chart-extraction presets by id.
@@ -1369,6 +1533,8 @@ message ChartExtractionVlmEngineOptions {
   optional ChartExtractionOutputFormat output_format = 6;
   optional string output_format_raw = 7;
   optional bool use_natural_language_prompts = 8;
+  // Render scale for chart crops (1.0 = 72 dpi); gt 0, unset means 2.0.
+  optional double scale = 9;
 }
 
 // One rule a converted Document breaks, at one item.
@@ -1458,6 +1624,25 @@ enum AsrModelType {
   ASR_MODEL_TYPE_WHISPER_MEDIUM_TRANSFORMERS = 27;
   ASR_MODEL_TYPE_WHISPER_LARGE_TRANSFORMERS = 28;
   ASR_MODEL_TYPE_WHISPER_TURBO_TRANSFORMERS = 29;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX_WHISPER = 30;
+  ASR_MODEL_TYPE_WHISPER_SMALL_MLX_WHISPER = 31;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_MLX_WHISPER = 32;
+  ASR_MODEL_TYPE_WHISPER_BASE_MLX_WHISPER = 33;
+  ASR_MODEL_TYPE_WHISPER_LARGE_MLX_WHISPER = 34;
+  ASR_MODEL_TYPE_WHISPER_TURBO_MLX_WHISPER = 35;
+  ASR_MODEL_TYPE_WHISPER_TINY_MLX_AUDIO = 36;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS_MLX_AUDIO = 37;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B_MLX_AUDIO = 38;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_MLX_AUDIO = 39;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_MLX_AUDIO = 40;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_MLX_AUDIO = 41;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_MLX_AUDIO = 42;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_4_1_2B_PLUS_TRANSFORMERS = 43;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B_TRANSFORMERS = 44;
+  ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_470M_TURBOCTC_TRANSFORMERS = 45;
+  ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_TRANSFORMERS = 46;
+  ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_TRANSFORMERS = 47;
+  ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_TRANSFORMERS = 48;
 }
 
 // Engine arm for ASR (docling AsrEngineConfig / inline vs API).
@@ -1468,6 +1653,7 @@ enum AsrEngineKind {
   ASR_ENGINE_KIND_MLX_WHISPER = 3;      // not served: UNIMPLEMENTED
   ASR_ENGINE_KIND_NATIVE_WHISPER = 4;   // not served: UNIMPLEMENTED
   ASR_ENGINE_KIND_REMOTE = 5;           // OpenAI-compatible remote (typed on grpc-asr)
+  ASR_ENGINE_KIND_MLX_AUDIO = 6;        // not served: UNIMPLEMENTED
 }
 
 message InlineAsrTransformersOptions {
@@ -1489,6 +1675,18 @@ message InlineAsrMlxWhisperOptions {
 
 message InlineAsrNativeWhisperOptions {
   optional bool condition_on_previous_text = 1;
+}
+
+message InlineAsrMlxAudioOptions {
+  optional string language = 1;
+  optional int32 max_new_tokens = 2;  // default 1024
+  optional string prompt = 3;
+  optional string revision = 4;       // default "main"
+  repeated string supported_devices = 5;  // device names, open
+  optional AsrTask task = 6;
+  optional string task_raw = 7;
+  optional bool transformers_fallback = 8;
+  optional bool trust_remote_code = 9;
 }
 
 // Options gRParse forwards to grpc-asr for audio/video. Fields the peer
@@ -1521,6 +1719,13 @@ message AsrPipelineOptions {
   // Multi-channel handling (downmix to mono vs independent per-channel
   // transcription with C1, C2, ... speaker attribution).
   optional ai.pipestream.asr.v1.ChannelMode channel_mode = 18;
+  // Keep a reference to the input media on the transcript track (Docling
+  // AsrPipelineOptions.keep_media). Unset or false keeps Docling's default
+  // of not keeping media; forwarded to grpc-asr.
+  optional bool keep_media = 19;
+  // MLX Audio inline options (docling InlineAsrMlxAudioOptions), forwarded
+  // to grpc-asr TranscribeOptions.mlx_audio = 22.
+  optional InlineAsrMlxAudioOptions mlx_audio = 20;
 }
 
 // OcrMode mirrors docling slim OcrOptions.mode / serve OcrMode.
@@ -1611,6 +1816,12 @@ message TesseractCliOcrOptions {
   optional string tesseract_cmd = 2;
   optional string path = 3;
   optional int32 psm = 4;
+  // docling TesseractCliOcrOptions.embed_render_dpi (slim 2.154.0, serve tag
+  // 5). Unset keeps docling's default of true (the rendered 72 * scale DPI
+  // is written into the image sent to the CLI); false writes none. This
+  // server does not run the tesseract CLI, so a request that names the arm
+  // is UNIMPLEMENTED and the rejection names this field when it is set.
+  optional bool embed_render_dpi = 5;
 }
 
 message RapidOcrOptions {
@@ -1750,11 +1961,18 @@ message ConvertDocumentOptions {
   optional VlmModelApi vlm_pipeline_model_api = 28;
   // Enable chart extraction
   optional bool do_chart_extraction = 29;
-  // Preset for VLM pipeline configuration
+  // Preset for VLM pipeline configuration: docling's preset id, the raw
+  // value (serve's vlm_pipeline_preset_raw, same tag). An id that
+  // VlmPipelinePreset names must agree with vlm_pipeline_preset_enum when
+  // both are set; any other id is forwarded as the model name.
   optional string vlm_pipeline_preset = 30;
-  // Preset for picture description configuration
+  // Raw preset id for picture description (serve's
+  // picture_description_preset_raw, same tag). Must agree with
+  // picture_description_preset_enum when both are set.
   optional string picture_description_preset = 31;
-  // Preset for code/formula enrichment configuration
+  // Raw preset id for code/formula enrichment (serve's
+  // code_formula_preset_raw, same tag). Must agree with
+  // code_formula_preset_enum when both are set.
   optional string code_formula_preset = 32;
   // Custom VLM pipeline configuration (typed; serve parity)
   optional VlmConvertOptions vlm_pipeline_custom_config = 33;
@@ -1766,15 +1984,22 @@ message ConvertDocumentOptions {
   map<string, ScalarValue> table_structure_custom_config = 36;
   // Custom layout configuration (open scalar map)
   map<string, ScalarValue> layout_custom_config = 37;
-  // Preset for OCR configuration
+  // Raw preset id for OCR configuration (serve's ocr_preset_raw, same tag).
+  // Must agree with ocr_preset_enum when both are set; custom or "default"
+  // ids travel here.
   optional string ocr_preset = 38;
   // Custom OCR configuration (open scalar map)
   map<string, ScalarValue> ocr_custom_config = 39;
-  // Preset for table structure extraction configuration
+  // Raw preset id for table structure extraction (serve's
+  // table_structure_preset_raw, same tag). Must agree with
+  // table_structure_preset_enum when both are set.
   optional string table_structure_preset = 40;
-  // Preset for layout configuration
+  // Raw preset id for layout configuration (serve's layout_preset_raw, same
+  // tag). Must agree with layout_preset_enum when both are set.
   optional string layout_preset = 41;
-  // Preset for picture classification configuration
+  // Raw preset id for picture classification (serve's
+  // picture_classification_preset_raw, same tag). Must agree with
+  // picture_classification_preset_enum when both are set.
   optional string picture_classification_preset = 42;
   // Custom picture classification configuration (open scalar map)
   map<string, ScalarValue> picture_classification_custom_config = 43;
@@ -1815,9 +2040,9 @@ message ConvertDocumentOptions {
   optional bool do_pdf_heading_hierarchy = 50;
   // Tunables for the pass do_pdf_heading_hierarchy turns on.
   optional HeadingHierarchyOptions pdf_heading_hierarchy_options = 51;
-  // Preset id when OUTPUT_FORMAT_CHUNKS is requested (mutually exclusive with
-  // chunking_options). gRParse field tags start at 52 because 44–51 are fleet
-  // collectors / render / heading fields; serve places these at 48–50.
+  // Raw preset id when OUTPUT_FORMAT_CHUNKS is requested (mutually exclusive
+  // with chunking_options; serve's chunking_preset_raw at tag 48). Must agree
+  // with chunking_preset_enum when both are set.
   optional string chunking_preset = 52;
   // Chunker configuration for OUTPUT_FORMAT_CHUNKS; mutually exclusive with
   // chunking_preset.
@@ -1828,8 +2053,9 @@ message ConvertDocumentOptions {
   // Markdown caption order (docling-core CaptionPlacement). Unset keeps the
   // per-type standard order.
   optional CaptionPlacement caption_placement = 55;
-  // Preset id for chart extraction. Mutually exclusive with
-  // chart_extraction_custom_config.
+  // Raw preset id for chart extraction (mutually exclusive with
+  // chart_extraction_custom_config; serve's chart_extraction_preset_raw at
+  // tag 52). Must agree with chart_extraction_preset_enum when both are set.
   optional string chart_extraction_preset = 56;
   optional ChartExtractionVlmEngineOptions chart_extraction_custom_config = 57;
   // Declare the DocLang namespace on the root element of the DocLang exports
@@ -1899,6 +2125,41 @@ message ConvertDocumentOptions {
   // gRParse field 76 is reserved for it (serve's 62-70 are preset enums
   // that this message cannot use).
   optional FormattingFallbackMode formatting_fallback_mode = 76;
+  // Serve's typed vlm_pipeline_preset (serve tag 62, which is
+  // structure_repairs here). Field 30 stays the raw id.
+  optional VlmPipelinePreset vlm_pipeline_preset_enum = 77;
+  // Serve's typed picture_description_preset (serve tag 63). Field 31 stays
+  // the raw id.
+  optional PictureDescriptionPreset picture_description_preset_enum = 78;
+  // Serve's typed code_formula_preset (serve tag 64). Field 32 stays the
+  // raw id.
+  optional CodeFormulaPreset code_formula_preset_enum = 79;
+  // Serve's typed ocr_preset (serve tag 65). Field 38 stays the raw id.
+  optional OcrPreset ocr_preset_enum = 80;
+  // Serve's typed table_structure_preset (serve tag 66). Field 40 stays the
+  // raw id.
+  optional TableStructurePreset table_structure_preset_enum = 81;
+  // Serve's typed layout_preset (serve tag 67). Field 41 stays the raw id.
+  optional LayoutPreset layout_preset_enum = 82;
+  // Serve's typed picture_classification_preset (serve tag 68). Field 42
+  // stays the raw id.
+  optional PictureClassificationPreset picture_classification_preset_enum = 83;
+  // Serve's typed chunking_preset (serve tag 69). Field 52 stays the raw id.
+  optional ChunkingPreset chunking_preset_enum = 84;
+  // Serve's typed chart_extraction_preset (serve tag 70). Field 56 stays
+  // the raw id.
+  optional ChartExtractionPreset chart_extraction_preset_enum = 85;
+}
+
+// Extra keyword markers for one heading-numbering family (Docling
+// HeadingHierarchyOptions.numbering_keywords).
+message HeadingNumberingKeywords {
+  // Built-in keyword family ("part", "chapter", "division", "subdivision",
+  // "article") or a custom family listed in numbering_schemes_raw.
+  string family = 1;
+  // Case-insensitive keyword spellings for that family (include abbreviation
+  // dots as part of the word, e.g. "art.").
+  repeated string words = 2;
 }
 
 // HeadingHierarchyOptions mirrors the upstream PdfHeadingHierarchyOptions.
@@ -1941,6 +2202,14 @@ message HeadingHierarchyOptions {
   // built-in vocabulary (dotted decimals, letters, roman, Appendix).
   // Unspecified or unknown values are rejected.
   repeated HeadingNumberingScheme numbering_schemes = 10;
+  // Extra keyword markers per family for non-English headings (Docling
+  // HeadingHierarchyOptions.numbering_keywords). Each family must be one of
+  // the five built-in keyword families or a custom family also listed in
+  // numbering_schemes_raw.
+  repeated HeadingNumberingKeywords numbering_keywords = 11;
+  // Extra number words accepted as the enumerator after a keyword marker
+  // (Docling HeadingHierarchyOptions.numbering_number_words, case-insensitive).
+  repeated string numbering_number_words = 12;
 }
 
 // ============================================================================
@@ -2374,15 +2643,33 @@ message EmbeddingOptions {
   // With enabled=false, all other options must be absent/default.
 }
 
+// Local embedding runtime backend.
+enum EmbeddingBackend {
+  EMBEDDING_BACKEND_UNSPECIFIED = 0;
+  EMBEDDING_BACKEND_CPU = 1;
+  EMBEDDING_BACKEND_OPENVINO = 2;
+  EMBEDDING_BACKEND_TENSORRT = 3;
+}
+
+// Local embedding pooling strategy. Only attention-mask-mean is supported.
+enum EmbeddingPooling {
+  EMBEDDING_POOLING_UNSPECIFIED = 0;
+  EMBEDDING_POOLING_ATTENTION_MASK_MEAN = 1;
+}
+
 message EmbeddingModel {
+  reserved 5;
+  reserved "pooling";
   string model_id = 1;
   // Immutable artifact revision covering weights and tokenizer.
   string revision = 2;
+  // Raw backend spelling (cpu, openvino, tensorrt); prefer `backend_enum` when set.
   string backend = 3; // cpu (ORT), openvino (native), tensorrt (native).
   uint32 dimensions = 4; // 384 for all-MiniLM-L6-v2.
-  string pooling = 5; // attention-mask-mean
   bool normalized = 6; // L2 normalization, always true for the supported model.
   uint32 max_input_tokens = 7; // 256, including CLS/SEP.
+  optional EmbeddingBackend backend_enum = 8;
+  optional EmbeddingPooling pooling_mode = 9;
 }
 
 message ChunkEmbedding {

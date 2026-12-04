@@ -41,6 +41,8 @@
 #include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
 #include "grparse/stream_delta.h"
+#include "grparse/table_cell_offsets.h"
+#include "grparse/track_validation.h"
 #include "model_pass_report.h"
 #include "parse_support.h"
 #include "source_parse.h"
@@ -870,6 +872,8 @@ class DocumentStreamReactor final
                       pipestream::parse::v1::Collector id, CollectorOutcome outcome,
                       bool pages_streamed = false, uint64_t duration_ns = 0,
                       std::optional<PdfFormWidgetAnswer> form_widgets = std::nullopt) {
+    reject_invalid_table_cells(&outcome);
+    reject_invalid_tracks(&outcome);
     PreparedOutcome prepared;
     if (outcome.success) {
       std::optional<OutcomePrep> prep;

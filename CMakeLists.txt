@@ -472,6 +472,7 @@ target_link_options(grparse_curl INTERFACE "LINKER:--exclude-libs,ALL")
 # engine cache's naming, the OCR profiles) and build in every flavor, and
 # cmake/TensorRt.cmake adds the ones that do under GRPARSE_NATIVE_TENSORRT.
 add_library(grparse_ort_ep STATIC src/ort_session_ep.cpp src/ocr_shape_buckets.cpp
+  src/model_placement.cpp
   src/inference_model.cpp
   src/tensorrt/engine_cache.cpp
   src/tensorrt/ocr_profiles.cpp
@@ -893,12 +894,14 @@ add_library(grparse_core STATIC
   src/render/gdocs_renderer.cpp
   src/render/doctags_renderer.cpp
   src/render/doclang_renderer.cpp
+  src/render/doclang_track.cpp
   src/render/dclx_renderer.cpp
   src/render/picture_image.cpp
   src/render/vtt_renderer.cpp
   src/render/latex_renderer.cpp
   src/chunking/token_counter.cpp
   src/chunking/sentence_rules.cpp
+  src/chunking/heading_content.cpp
   src/chunking/chunker.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
@@ -918,6 +921,15 @@ add_library(grparse_core STATIC
   src/conversion_outputs.cpp
   src/task_registry.cpp
   src/vlm_custom_options.cpp
+  src/preset_options.cpp
+  src/selector_types.cpp
+  src/table_cell_offsets.cpp
+  src/track_validation.cpp
+  src/iwork/cell_format.cpp
+  src/iwork/iwa_stream.cpp
+  src/iwork/iwa_tables.cpp
+  src/iwork/legacy_tables.cpp
+  src/iwork/iwork_tables.cpp
   src/option_rejection.cpp
   src/model_pass_report.cpp
   src/service_health.cpp
@@ -940,6 +952,7 @@ add_library(grparse_core STATIC
   src/in_memory_document.cpp
   src/consensus_page_source.cpp
   src/remote_page_source.cpp
+  src/raster_adopt.cpp
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
   src/pdf_backend_trailer.cpp
@@ -955,6 +968,7 @@ add_library(grparse_core STATIC
   src/stream_delta.cpp
   src/page_scheduler.cpp
   src/prometheus_metrics.cpp
+  src/placement_metrics.cpp
   src/reading_order.cpp
   src/region_geometry.cpp
   src/table_column_anchor.cpp
@@ -970,6 +984,7 @@ add_library(grparse_core STATIC
   src/document_geometry.cpp
   src/document_reading_order.cpp
   src/heading_hierarchy.cpp
+  src/heading_numbering_lexicon.cpp
   src/paragraph_split.cpp)
 target_include_directories(grparse_core PUBLIC include)
 # The served version string is "grparse-<version>-<flavor>": the version is
@@ -1022,6 +1037,15 @@ if(BUILD_TESTING)
     assembly-floats-test
     convert-options-test
     vlm-custom-options-test
+    preset-enums-test
+    selector-enums-test
+    slim-2155-options-test
+    table-cell-offsets-test
+    track-schema-112-test
+    webvtt-parity-test
+    dclx-archive-parity-test
+    iwork-cell-values-test
+    renderer-parity-518-test
     engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test
@@ -1054,6 +1078,7 @@ if(BUILD_TESTING)
     page-scheduler-test
     pdf-source-test
     remote-pdf-source-test
+    raster-adopt-test
     consensus-page-source-test
     prometheus-metrics-test
     raster-source-test
@@ -1070,6 +1095,9 @@ if(BUILD_TESTING)
     warc-stub-wire-test
     document-reading-order-test
     heading-hierarchy-test
+    heading-numbering-keywords-test
+    asr-keep-media-test
+    asr-mlx-audio-test
     list-marker-test
     input-format-test
     paragraph-split-test
@@ -1115,6 +1143,7 @@ if(BUILD_TESTING)
   set_tests_properties(source-digest-script PROPERTIES TIMEOUT 60 LABELS grparse)
   # The YAML export test loads its output back to check the scalar tags.
   target_link_libraries(document-render-test PRIVATE yaml-cpp::yaml-cpp)
+  target_link_libraries(iwork-cell-values-test PRIVATE miniz)
   # The image builds stage the runtime library closure with
   # scripts/stage-runtime-closure.sh (the runtime bases carry nothing but
   # glibc). Its own check runs with the suite, so a build stage whose ldd
@@ -1128,6 +1157,21 @@ if(BUILD_TESTING)
   add_test(NAME gpu-placement-cuda-script
     COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/gpu-placement-cuda-selftest.sh)
   set_tests_properties(gpu-placement-cuda-script PROPERTIES TIMEOUT 300 LABELS grparse)
+  # Every service of compose.stack.yaml restarts after a crash or a reboot,
+  # and the one-shot model loader does not (scripts/test/stack-restart-policy-test.sh).
+  add_test(NAME stack-restart-policy
+    COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/stack-restart-policy-test.sh)
+  set_tests_properties(stack-restart-policy PROPERTIES TIMEOUT 60 LABELS grparse)
+  # compose.stack.embeddings.yaml requires a named embedding backend (#395,
+  # scripts/test/stack-embeddings-backend-test.sh).
+  add_test(NAME stack-embeddings-backend
+    COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/stack-embeddings-backend-test.sh)
+  set_tests_properties(stack-embeddings-backend PROPERTIES TIMEOUT 60 LABELS grparse)
+  # grpc-asr asks for the same device as gRParse in the CUDA, cpu and
+  # openvino variants of the stack (scripts/test/stack-asr-device-test.sh).
+  add_test(NAME stack-asr-device
+    COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/test/stack-asr-device-test.sh)
+  set_tests_properties(stack-asr-device PROPERTIES TIMEOUT 60 LABELS grparse)
   # The checker every image build runs after ctest, over synthetic JUnit
   # files: a skip outside the allowed tiers fails it (scripts/check-skips.sh).
   add_test(NAME check-skips-script

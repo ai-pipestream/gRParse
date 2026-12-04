@@ -4,6 +4,7 @@
 // independent tokenizer/model reference remains a separate requirement.
 // Set GRPARSE_EMBEDDING_TEST_MODELS to the downloaded model directory. An
 // absent directory skips (77), unless GRPARSE_EMBEDDING_TEST_REQUIRE=1.
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -14,17 +15,42 @@
 #include <vector>
 
 #include "grparse/embedding.h"
+#include "grparse_session_ep.h"
 #include "support/check.h"
 
 namespace fs = std::filesystem;
 
 namespace {
 
+using grparse_test::require;
+
+// The engine is listed with the image models (#395): model "embeddings",
+// the selected backend as requested and actual, and the device read back
+// from the runtime (empty on the CPU backend, a GPU on the others).
+void verify_embedding_placement(const std::string& backend) {
+  const grparse::OrtEp expected = backend == "openvino" ? grparse::OrtEp::kOpenVino
+                                  : backend == "tensorrt" ? grparse::OrtEp::kTensorRt
+                                                          : grparse::OrtEp::kCpu;
+  const auto placements = grparse::ort_placements();
+  const auto found = std::find_if(placements.begin(), placements.end(), [&](const auto& entry) {
+    return entry.model == "embeddings" && entry.actual == expected;
+  });
+  require(found != placements.end(),
+          "the " + backend + " embedding engine is in the placement list");
+  require(found->requested == expected, "the embedding placement records its own selection");
+  if (backend == "openvino") {
+    require(found->device.starts_with("GPU"),
+            "OpenVINO reports a GPU for the embedding model, not '" + found->device + "'");
+  } else if (backend == "tensorrt") {
+    require(!found->device.empty(), "TensorRT reports the CUDA device of the embedding engine");
+  } else {
+    require(found->device.empty(), "the CPU backend reports no device");
+  }
+}
+
 constexpr int kSkipExitCode = 77;
 constexpr char kModelId[] = "sentence-transformers/all-MiniLM-L6-v2";
 constexpr char kRevision[] = "826711e54e001c83835913827a843d8dd0a1def9";
-
-using grparse_test::require;
 
 bool required() {
   const char* value = std::getenv("GRPARSE_EMBEDDING_TEST_REQUIRE");
@@ -163,6 +189,7 @@ int run(const fs::path& model_dir) {
   config.max_batch_bytes = 1024 * 1024;
   const auto engine = grparse::make_embedding_engine(config);
   require(engine != nullptr, "an explicitly selected factory returns an engine");
+  verify_embedding_placement(backend);
   verify_identity_and_short_batch(engine, backend);
   verify_determinism_and_padding_invariance(engine);
   verify_retrieval_ordering(engine);

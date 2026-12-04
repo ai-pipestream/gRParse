@@ -54,7 +54,6 @@ docv1::PictureItem* add_picture(docv1::Document* document, const std::string& ve
   if (!verdict.empty()) {
     docv1::PictureClassificationData* classification =
         picture->add_annotations()->mutable_classification();
-    classification->set_kind("classification");
     classification->set_provenance("figure-classifier");
     docv1::PictureClassificationClass* top = classification->add_predicted_classes();
     top->set_class_name(verdict);
@@ -84,7 +83,7 @@ docv1::Document sample_document() {
   add_picture(&document, "other", true);
   docv1::PictureItem* office = add_picture(&document, "", true);
   office->set_label(docv1::DOC_ITEM_LABEL_CHART);
-  office->add_annotations()->mutable_tabular_chart()->set_kind("tabular_chart_data");
+  office->add_annotations()->mutable_tabular_chart()->set_title("Office chart");
   add_picture(&document, "pie_chart", false);
   return document;
 }
@@ -345,7 +344,7 @@ void verify_fold_attributes_the_table_to_the_model() {
   for (const docv1::PictureAnnotation& one : picture.annotations()) {
     if (one.has_tabular_chart()) tabular = &one.tabular_chart();
   }
-  require(tabular != nullptr && tabular->kind() == "tabular_chart_data" &&
+  require(tabular != nullptr && tabular->kind().empty() &&
               tabular->title() == "Revenue by region" && tabular->chart_data().num_rows() == 3 &&
               tabular->chart_data().num_cols() == 2 && tabular->chart_data().table_cells_size() == 6,
           "the typed annotation carries the title and the cells with the extent stated");

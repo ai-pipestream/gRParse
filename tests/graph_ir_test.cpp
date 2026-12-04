@@ -180,11 +180,11 @@ void keeps_shape_arithmetic_on_the_host_and_prunes_the_unread() {
 void refuses_an_unknown_op_by_name() {
   std::string message;
   try {
-    (void)lower({node("Erf", {"x"}, "y")}, {});
+    (void)lower({node("Einsum", {"x"}, "y")}, {});
   } catch (const std::runtime_error& error) {
     message = error.what();
   }
-  require_equal(message, "test graph: node y (Erf) is not an op the graph lowering knows",
+  require_equal(message, "test graph: node y (Einsum) is not an op the graph lowering knows",
                 "an unknown op fails naming the graph, the node and the op");
 }
 
@@ -193,7 +193,7 @@ void refuses_a_dilated_convolution() {
   try {
     (void)lower({node("Conv", {"x", "w"}, "y", {ints_attribute("dilations", {2, 2})})}, {conv_weights()});
   } catch (const std::runtime_error& error) {
-    threw = std::string(error.what()).find("y is not a symmetrically padded, undilated convolution") !=
+    threw = std::string(error.what()).find("y is not an undilated convolution") !=
             std::string::npos;
   }
   require(threw, "a dilated convolution is refused by name");

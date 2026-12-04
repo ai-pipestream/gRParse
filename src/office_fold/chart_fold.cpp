@@ -61,7 +61,6 @@ void add_bar_annotations(const officev1::EmbeddedChart& chart,
   for (const officev1::EmbeddedChartSeries& one : chart.series()) {
     docv1::PictureBarChartData* bars =
         picture->add_annotations()->mutable_bar_chart();
-    bars->set_kind("bar_chart_data");
     bars->set_title(chart.title());
     bars->set_x_axis_label(chart.x_axis_title());
     bars->set_y_axis_label(chart.y_axis_title());
@@ -87,7 +86,6 @@ void add_line_annotation(const officev1::EmbeddedChart& chart,
                          docv1::PictureItem* picture) {
   docv1::PictureLineChartData* lines =
       picture->add_annotations()->mutable_line_chart();
-  lines->set_kind("line_chart_data");
   lines->set_title(chart.title());
   lines->set_x_axis_label(chart.x_axis_title());
   lines->set_y_axis_label(chart.y_axis_title());
@@ -118,7 +116,6 @@ void add_pie_annotations(const officev1::EmbeddedChart& chart,
   for (const officev1::EmbeddedChartSeries& one : chart.series()) {
     docv1::PicturePieChartData* pie =
         picture->add_annotations()->mutable_pie_chart();
-    pie->set_kind("pie_chart_data");
     pie->set_title(chart.title());
     if (!one.label().empty()) pie->set_series_name(one.label());
     for (int i = 0; i < one.values_y_size(); i++) {
@@ -152,7 +149,6 @@ void add_scatter_annotations(const officev1::EmbeddedChart& chart,
   for (const officev1::EmbeddedChartSeries& one : chart.series()) {
     docv1::PictureScatterChartData* scatter =
         picture->add_annotations()->mutable_scatter_chart();
-    scatter->set_kind("scatter_chart_data");
     scatter->set_title(chart.title());
     scatter->set_x_axis_label(chart.x_axis_title());
     scatter->set_y_axis_label(chart.y_axis_title());
@@ -401,7 +397,6 @@ void ChartFold::add_annotations(const officev1::EmbeddedChart& chart,
   // representable, including kinds with no typed variant above.
   docv1::PictureTabularChartData* tabular =
       picture->add_annotations()->mutable_tabular_chart();
-  tabular->set_kind("tabular_chart_data");
   tabular->set_title(chart.title());
   docv1::TableItem scratch;
   arena_.fold_table(chart.tabular(), &scratch);

@@ -270,7 +270,7 @@ void verify_markdown_renders_every_item_type() {
       "|--------|------------------|\n"
       "| Diesel |              0.9 |\n"
       "\n"
-      "```\nprint('hi')\n```\n"
+      "```python\nprint('hi')\n```\n"
       "\n"
       "$$E = mc^2$$\n"
       "\n"
@@ -899,7 +899,7 @@ void verify_html_renders_structure_and_escapes() {
                    "figure with attribute-escaped alt and figcaption");
   require_contains(html, "<figure><!-- image --></figure>",
                    "figure with no reference degrades to the image placeholder");
-  require_contains(html, "<pre><code>&lt;tag&gt;&amp;&lt;/tag&gt;</code></pre>",
+  require_contains(html, "<pre><code class=\"language-xml\">&lt;tag&gt;&amp;&lt;/tag&gt;</code></pre>",
                    "escaped code block");
   require_contains(html, "<div class=\"formula\">x &lt; y</div>", "escaped formula block");
 }
@@ -1013,7 +1013,6 @@ void verify_picture_descriptions_surface_in_exports() {
   docv1::Document annotation_only = base_document("annotation.pdf");
   auto* annotated = add_picture(&annotation_only, "#/body", "fig.png");
   auto* annotation = annotated->add_annotations()->mutable_description();
-  annotation->set_kind("description");
   annotation->set_text("An annotated diagram");
   // Markdown does not: the wire annotation list is a projection of meta that
   // the exports drop, exactly as the canonical JSON export drops it.

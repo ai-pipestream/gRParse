@@ -330,10 +330,12 @@ void verify_captured_figure_bytes_become_image_refs() {
   classified.regions = {figure};
   ai::pipestream::parse::v1::PageData classified_data;
   grparse::append_page_data(classified, 1, &classified_cursor, &classified_data);
+  require(classified_data.pictures(0).annotations(0).has_classification(),
+          "classification uses the oneof arm");
   const auto& annotation = classified_data.pictures(0).annotations(0).classification();
-  require(annotation.kind() == "classification" &&
+  require(annotation.kind().empty() &&
               annotation.provenance() == "figure-classifier",
-          "classification annotation carries its provenance");
+          "classification annotation carries its provenance without deprecated field 1");
   require(annotation.predicted_classes_size() == 2 &&
               annotation.predicted_classes(0).class_name() == "bar_chart" &&
               annotation.predicted_classes(0).confidence() > 0.89,

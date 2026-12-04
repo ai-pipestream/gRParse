@@ -190,6 +190,10 @@ struct DoclangOptions {
   // DocLang readers sniff. False writes a bare `<doclang>` root for byte
   // parity with docling's default output.
   bool include_namespace = true;
+  // Emit `<page_break/>` elements aligned with declared pages in
+  // Document.pages (docling-core #993). Unset defaults to false for
+  // render_doclang and true for render_dclx.
+  std::optional<bool> add_page_breaks;
 };
 
 std::string render_doclang(const ai::pipestream::document::v1::Document& document,
@@ -259,8 +263,11 @@ std::string render_latex(const ai::pipestream::document::v1::Document& document,
 // Packs a DocLang OPC archive (`.dclx`) in the layout docling-core's
 // save_as_doclang_archive writes: `[Content_Types].xml` and `_rels/.rels`
 // (the OPC parts the doclang packager writes), root `document.xml` holding
-// the DocLang export plus a final newline, every page image as
-// `pages/<page_no>.<ext>`, and in kReferenced mode (the archive's default)
+// the DocLang export (with `<page_break/>` elements aligned to declared
+// pages) plus a final newline, every page image as
+// `pages/<archive_page_no>.<ext>` numbered consecutively from 1 in ascending
+// declared-page order (docling-core #993), and in kReferenced mode (the
+// archive's default)
 // every picture image as `assets/image_<NNNNNN>_<sha256>.<ext>`, numbered
 // in body order, which the picture's uri names. Image bytes are kept as
 // they are when they are PNG, JPEG or WebP (the types the content-types part

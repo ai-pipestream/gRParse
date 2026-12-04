@@ -532,41 +532,6 @@ std::string_view classify_doctype(ai::pipestream::parse::v1::InputFormat format,
   return "other";
 }
 
-namespace {
-
-// Prometheus label values escape backslash, double quote and newline.
-std::string label_value(std::string_view raw) {
-  std::string escaped;
-  escaped.reserve(raw.size());
-  for (const char letter : raw) {
-    if (letter == '\\' || letter == '"') escaped += '\\';
-    if (letter == '\n') {
-      escaped += "\\n";
-      continue;
-    }
-    escaped += letter;
-  }
-  return escaped;
-}
-
-}  // namespace
-
-std::string render_ort_session_placements(const std::vector<OrtPlacement>& placements) {
-  std::ostringstream out;
-  out << "# HELP grparse_ort_sessions Model sessions by model and the backend they run on; "
-         "requested differs from actual for a model pinned to CPU in code (pin says why) and "
-         "for a model native TensorRT runs under a CUDA selection (actual TensorRT, an engine, "
-         "not an ONNX Runtime session).\n"
-         "# TYPE grparse_ort_sessions gauge\n";
-  for (const OrtPlacement& placement : placements) {
-    out << "grparse_ort_sessions{model=\"" << label_value(placement.model) << "\",requested=\""
-        << ort_ep_name(placement.requested) << "\",actual=\"" << ort_ep_name(placement.actual)
-        << "\",device=\"" << label_value(placement.device) << "\",pin=\""
-        << label_value(placement.pin_reason) << "\"} " << placement.sessions << '\n';
-  }
-  return out.str();
-}
-
 std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
                                       const OcrEnginePool::Stats& ocr_pool,
                                       const PageScheduler::Options& options,
@@ -588,7 +553,7 @@ std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
                                       const OfficeCvTotals& office_cv) {
   return render_prometheus_metrics(metrics, ocr_pool, options, repairs, data, office_cv,
                                    ep_fallback_count(), ep_build_retry_count()) +
-         render_ort_session_placements(ort_placements());
+         render_ort_session_placements(ort_placements()) + render_model_runs(model_runs());
 }
 
 std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,

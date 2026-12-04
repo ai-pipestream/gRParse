@@ -9,6 +9,7 @@
 #include "grparse/office_fold/grid_cells.h"
 #include "grparse/office_fold/sheet_header_band.h"
 #include "grparse/office_fold/value_convert.h"
+#include "selector_types.h"
 
 namespace grparse::office_fold {
 
@@ -213,7 +214,7 @@ void SheetFold::on_sheet_row(const officev1::SheetRow& row) {
 void SheetFold::on_named_range(const officev1::SheetNamedRange& range) {
   docv1::NamedRange* out = arena_.document().add_named_ranges();
   out->set_name(range.name());
-  out->set_kind("named");
+  set_named_range_kind("named", out);
   // The office core's NamedRangeFlag bits (com.sun.star.sheet), one typed
   // field each: what the workbook uses the name for.
   constexpr int32_t kFilterCriteria = 1;
@@ -244,7 +245,7 @@ void SheetFold::on_named_range(const officev1::SheetNamedRange& range) {
 void SheetFold::on_database_range(const officev1::SheetDatabaseRange& range) {
   docv1::NamedRange* out = arena_.document().add_named_ranges();
   out->set_name(range.name());
-  out->set_kind("database");
+  set_named_range_kind("database", out);
   set_grid_span(range.range(), std::string(), out->mutable_range());
   if (range.sheet_index() >= 0) {
     pending_range_sheets_.emplace_back(

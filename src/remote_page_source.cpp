@@ -29,6 +29,7 @@
 #include "grparse/document_parser_service.h"
 #include "grparse/pdf_backend_trailer.h"
 #include "grparse/pdf_page_frame.h"
+#include "raster_adopt.h"
 #include "targets/sha256.h"
 
 namespace grparse {
@@ -599,13 +600,13 @@ class RemotePdfPageSource final : public PageSource {
       render->set_pixel_format(pdfv1::PIXEL_FORMAT_BGR8);
       render->mutable_pages()->set_begin(static_cast<uint32_t>(page_number - 1));
       render->mutable_pages()->set_end(static_cast<uint32_t>(page_number));
-      const StreamAnswer answer =
+      StreamAnswer answer =
           stream_call(std::move(request), kRenderDeadline, "PDF backend render failed");
       cv::Mat rendered;
       google::protobuf::RepeatedPtrField<pdfv1::ParseWarning> said;
-      for (const auto& message : answer.messages) {
+      for (auto& message : answer.messages) {
         if (!message.has_render()) continue;
-        const auto& frame = message.render();
+        auto& frame = *message.mutable_render();
         if (frame.has_head() && frame.head().load_status() != pdfv1::LOAD_STATUS_OK) {
           throw InvalidDocument(
               "PDF backend could not load the document: " +
@@ -613,7 +614,7 @@ class RemotePdfPageSource final : public PageSource {
               (frame.head().load_detail().empty() ? "" : " (" + frame.head().load_detail() + ")"));
         }
         if (!frame.has_raster()) continue;
-        cv::Mat page = page_raster(frame.raster(), page_number);
+        cv::Mat page = page_raster(frame.mutable_raster(), page_number);
         if (page.empty()) continue;
         rendered = std::move(page);
         // The raster kept is the one whose warnings are kept.
@@ -650,7 +651,7 @@ class RemotePdfPageSource final : public PageSource {
           head_load_detail = message.head().load_detail();
           continue;
         }
-        cv::Mat page = page_raster(message.raster(), page_number);
+        cv::Mat page = page_raster(message.mutable_raster(), page_number);
         if (page.empty()) continue;
         rendered = std::move(page);
         // The raster kept is the one whose warnings are kept.
@@ -1010,14 +1011,22 @@ class RemotePdfPageSource final : public PageSource {
 
   // One raster of the requested page in the fold's BGR at render_dpi; empty
   // for a zero-sized one, which the caller skips.
-  cv::Mat page_raster(const pdfv1::PageRaster& raster, int page_number) const {
-    if (raster.width_px() == 0 || raster.height_px() == 0) return {};
-    if (raster.page_index() != static_cast<uint32_t>(page_number - 1)) {
+  // The page in `raster`, as BGR at the render DPI. A BGR8 raster (what
+  // gRParse asks for) keeps the bytes that arrived: its pixels move out of
+  // the response into the image instead of being copied (#528).
+  cv::Mat page_raster(pdfv1::PageRaster* raster, int page_number) const {
+    if (raster->width_px() == 0 || raster->height_px() == 0) return {};
+    if (raster->page_index() != static_cast<uint32_t>(page_number - 1)) {
       throw InvalidDocument("PDF backend answered with a raster for page " +
-                            std::to_string(raster.page_index() + 1) + " instead of page " +
+                            std::to_string(raster->page_index() + 1) + " instead of page " +
                             std::to_string(page_number));
     }
-    return at_render_dpi(to_bgr(raster_view(raster), raster.pixel_format()), raster.dpi());
+    const cv::Mat view = raster_view(*raster);  // checks the raster's layout
+    cv::Mat bgr = raster->pixel_format() == pdfv1::PIXEL_FORMAT_BGR8
+                      ? adopt_raster_pixels(raster->mutable_pixels(), view.rows, view.cols,
+                                            view.type(), view.step)
+                      : to_bgr(view, raster->pixel_format());
+    return at_render_dpi(std::move(bgr), raster->dpi());
   }
 
   // The raster is the backend's word on its own layout; a short or
