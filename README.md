@@ -1477,7 +1477,22 @@ differently. `grparse-ocr-check` in the image is the receipt on a host with
 an Intel GPU (models in `GRPARSE_TEST_MODELS_DIR`, `tests/data` in
 `GRPARSE_TEST_DATA_DIR`): the three nets against ONNX Runtime on CPU, with
 the runtime's working memory filled with NaN before every call, so a kernel
-that reads what it was not given fails the check.
+that reads what it was not given fails the check. It runs every net and the
+table encoder at several shapes, odd ones included, in float and in half.
+`grparse-exact-conv-check` needs the GPU and no model: every convolution
+kernel on single-convolution models with small integer weights and inputs,
+where each sum is exact in float and in half and the output must equal a
+plain loop's bit for bit.
+
+`scripts/test/gpu-gate-intel-test.sh <image> <models>` wraps that check and
+`grparse-table-decoder-check` for a host with an Intel GPU, and is what the
+"GPU gate (Intel)" workflow runs on the runner that has one (Forgejo only,
+on a pull request labelled `ci:gpu` or on a manual run): CI's other runners
+have no Intel GPU and skip every test of these kernels. A kernel that faults
+resets the GPU for every process on the host, so the gate runs one at a
+time under a host lock, refuses to start while the kernel log shows a recent
+reset by something else, reads the kernel log after each step, and stops at
+the first reset without retrying. It never skips.
 
 Table structure does not fit a graph: `slanet_plus.onnx` decodes inside one
 ONNX `Loop` whose carried tensors grow each step, which OpenVINO's ONNX
