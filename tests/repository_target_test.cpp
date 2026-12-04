@@ -284,14 +284,14 @@ class FakeRepository final : public repov2::DocumentService::Service {
     // writes, which under the sanitizers outran the fixture's deadline.
     constexpr size_t kMinFrame = 7;
     constexpr size_t kMaxFrames = 64;
-    const size_t frame = std::max(kMinFrame, (parsed.size() + kMaxFrames - 1) / kMaxFrames);
-    for (size_t offset = 0; offset < parsed.size(); offset += frame) {
+    const size_t frame_bytes = std::max(kMinFrame, (parsed.size() + kMaxFrames - 1) / kMaxFrames);
+    for (size_t offset = 0; offset < parsed.size(); offset += frame_bytes) {
       repov2::ReadDocumentResponse data;
       auto* part = data.mutable_part_data();
       part->mutable_selector()->set_part(repov2::DOCUMENT_PART_PARSED);
       part->set_offset(static_cast<int64_t>(offset));
-      part->set_data(parsed.substr(offset, frame));
-      part->set_last(offset + frame >= parsed.size());
+      part->set_data(parsed.substr(offset, frame_bytes));
+      part->set_last(offset + frame_bytes >= parsed.size());
       writer->Write(data);
     }
     if (end_early) return grpc::Status::OK;
