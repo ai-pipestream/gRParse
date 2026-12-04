@@ -205,10 +205,38 @@ void GraphModel::build_pointwise_weights() {
   device_.upload(pointwise_, packed.data(), packed.size() * sizeof(float));
 }
 
+// Everything the model created on the device goes with it: its plans, its
+// kernels (the module they came from stays with the device), its weights,
+// arena and staging memory.  A process that builds models one after another
+// (a session rebuilt after a device failure, a test of many graphs) would
+// otherwise fill the device.
 GraphModel::~GraphModel() {
   if (fence_ != nullptr) zeFenceDestroy(fence_);
   drop_plans();
+  for (ze_event_handle_t event : profile_events_) zeEventDestroy(event);
+  if (profile_pool_ != nullptr) zeEventPoolDestroy(profile_pool_);
   if (queue_ != nullptr) zeCommandQueueDestroy(queue_);
+  if (kernels_ != nullptr) {
+    // Kernels holds kernel handles and nothing else.
+    static_assert(sizeof(Kernels) % sizeof(ze_kernel_handle_t) == 0);
+    auto* handles = reinterpret_cast<ze_kernel_handle_t*>(kernels_.get());
+    for (size_t i = 0; i < sizeof(Kernels) / sizeof(ze_kernel_handle_t); ++i) {
+      if (handles[i] != nullptr) zeKernelDestroy(handles[i]);
+    }
+  }
+  if (more_ != nullptr) {
+    // MoreKernels likewise.
+    static_assert(sizeof(MoreKernels) % sizeof(ze_kernel_handle_t) == 0);
+    auto* handles = reinterpret_cast<ze_kernel_handle_t*>(more_.get());
+    for (size_t i = 0; i < sizeof(MoreKernels) / sizeof(ze_kernel_handle_t); ++i) {
+      if (handles[i] != nullptr) zeKernelDestroy(handles[i]);
+    }
+  }
+  for (void* memory : {static_cast<void*>(weights_), weights_real_, static_cast<void*>(xmx_), static_cast<void*>(planes_),
+                       static_cast<void*>(pointwise_), static_cast<void*>(split_), static_cast<void*>(arena_),
+                       static_cast<void*>(io_in_), static_cast<void*>(io_out_)}) {
+    if (memory != nullptr) zeMemFree(device_.context(), memory);
+  }
 }
 
 std::vector<HostTensor> GraphModel::run(const float* input, const std::vector<int64_t>& shape) {
@@ -1075,15 +1103,20 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
   }
   // Grow the arena and the float staging buffers to this shape's peak, then
   // record.  A buffer that grows moves, and the kept plans hold its old
-  // address: they are dropped.
-  bool moved = false;
+  // address: they are dropped before it is freed, and the member is cleared
+  // before the new allocation, so an allocation that throws leaves no plan
+  // to replay against freed memory and no freed address for ~GraphModel.
   const auto grow = [&](char** memory, size_t* have, size_t want, size_t element, bool host) {
     if (want <= *have) return;
-    if (*memory != nullptr) zeMemFree(device_.context(), *memory);
-    *have = want + want / 2;
-    const size_t bytes = *have * element;
-    *memory = static_cast<char*>(host ? device_.allocate_host(bytes) : device_.allocate(bytes));
-    moved = true;
+    if (*memory != nullptr) {
+      drop_plans();
+      zeMemFree(device_.context(), *memory);
+      *memory = nullptr;
+      *have = 0;
+    }
+    const size_t grown = want + want / 2;
+    *memory = static_cast<char*>(host ? device_.allocate_host(grown * element) : device_.allocate(grown * element));
+    *have = grown;
   };
   size_t output_floats = 0;
   for (int id : ir_.outputs) {
@@ -1093,7 +1126,6 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
   grow(&arena_, &arena_elements_, arena_end + kArenaSlack + arena_tail, esize_, false);
   grow(&io_in_, &io_in_floats_, numel(input_shape), sizeof(float), true);
   grow(&io_out_, &io_out_floats_, output_floats, sizeof(float), true);
-  if (moved) drop_plans();
   if (plan->list == nullptr) {
     auto list_desc = ze_desc<ze_command_list_desc_t>(ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC);
     ze_check(zeCommandListCreate(device_.context(), device_.device(), &list_desc, &plan->list), "command list");
