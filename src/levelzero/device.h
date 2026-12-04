@@ -8,6 +8,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -48,14 +50,19 @@ class Device {
   const std::string& pci_address() const { return pci_address_; }
 
   // A module from SPIR-V, built for this device; throws with the build log.
+  // Built once for each SPIR-V blob and kept with the device: every model
+  // that asks for the same blob shares the module and creates kernels of
+  // its own from it.  The build runs under a lock of this device alone,
+  // which nothing else takes, so it cannot deadlock with the OpenVINO
+  // compile gate or a session's own lock.
   ze_module_handle_t module(const unsigned char* spirv, size_t size, std::string_view what);
   // A kernel of `module` with its group size set.
   ze_kernel_handle_t kernel(ze_module_handle_t module, const char* name, uint32_t x, uint32_t y, uint32_t z);
-  // Device memory freed with the device.
+  // Device memory, freed with the device or sooner by its owner (zeMemFree).
   void* allocate(size_t bytes);
   // Copies `bytes` from host memory to device memory and waits for it.
   void upload(void* device_memory, const void* host, size_t bytes);
-  // Host memory the device reads and writes directly, freed with the device.
+  // Host memory the device reads and writes directly, freed with the device or sooner by its owner.
   void* allocate_host(size_t bytes);
 
  private:
@@ -65,6 +72,8 @@ class Device {
   std::string description_;
   std::string name_;
   std::string pci_address_;
+  std::mutex modules_mutex_;
+  std::map<const unsigned char*, ze_module_handle_t> modules_;  // by SPIR-V blob
 };
 
 }  // namespace grparse::levelzero
