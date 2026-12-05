@@ -721,6 +721,9 @@ std::optional<RepairOptions> configure_repair() {
 
 std::unique_ptr<OcrEnginePool> build_engine_pool(const std::filesystem::path& models,
                                                  size_t worker_count, int gpu_index) {
+  // Validate on every provider so a malformed setting fails startup loudly.
+  const std::string_view conv_search =
+      grparse::cuda_conv_search_name(grparse::cuda_conv_search());
   const char* configured = std::getenv("GRPARSE_ORT_EP");
   const std::string ep = configured == nullptr || *configured == '\0' ? "cuda" : configured;
   // In a build that carries native TensorRT a CUDA selection runs the image
@@ -734,8 +737,12 @@ std::unique_ptr<OcrEnginePool> build_engine_pool(const std::filesystem::path& mo
           "(available: " + available_providers() + ")");
     }
     auto pool = build_pool_with(grparse::OrtEp::kCuda, models, worker_count, gpu_index);
-    std::println("gRParse OCR execution provider: {} (device {})",
-                 tensorrt ? "TensorRT on CUDA" : "CUDA", gpu_index);
+    if (tensorrt) {
+      std::println("gRParse OCR execution provider: TensorRT on CUDA (device {})", gpu_index);
+    } else {
+      std::println("gRParse OCR execution provider: CUDA (device {}, cuDNN conv search {})",
+                   gpu_index, conv_search);
+    }
     return pool;
   }
   if (ep == "openvino") {
