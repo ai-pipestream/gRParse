@@ -931,7 +931,17 @@ minute after the ping instead of after the keepalive timeout.
 The server's own port pings an idle client after 30 s (10 s timeout) and
 accepts client pings as often as every 20 s, with or without calls open.
 
-The `PROCESSING_PIPELINE_VLM` body comes from one of two peers. A request
+The `PROCESSING_PIPELINE_VLM` body comes from one of two peers. The
+grpc-vlm-convert leg (`GRPARSE_VLM_CONVERT_TARGET`) gets
+`GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS` (default `120000`, up to `3600000`)
+for every page in its span, never more than
+`GRPARSE_VLM_CONVERT_TIMEOUT_MS` (default `3600000`, up to `86400000`) for
+the document, and never past the request's own deadline: a VLM endpoint
+decodes one page at a time, so a fixed leg time would either fail long
+documents or wait out a dead peer on short ones. When that time runs out
+the request fails `DEADLINE_EXCEEDED` with an error naming the setting that
+ran out and how many sent pages were answered; no partial document is
+returned. A request
 whose selection resolves to the LightOnOCR model (`VLM_MODEL_TYPE_LIGHTONOCR`)
 goes to grpc-lighton-ocr when `GRPARSE_LIGHTON_TARGET` names it
 (`GRPARSE_LIGHTON_TIMEOUT_MS`, default `300000`, caps the leg;

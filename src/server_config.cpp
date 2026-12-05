@@ -454,8 +454,13 @@ CollectorTargets read_collector_targets() {
   }
   VlmConvertOptions vlm;
   vlm.target = collector_env("GRPARSE_VLM_CONVERT_TARGET");
+  // The leg gets the per-page budget for every page it sends, up to the
+  // whole-leg ceiling (vlm_leg_budget). A VLM endpoint decodes one page at a
+  // time, so a long document needs far longer than a short one.
   vlm.timeout = std::chrono::milliseconds(
-      configured_size("GRPARSE_VLM_CONVERT_TIMEOUT_MS", 120000, 600000));
+      configured_size("GRPARSE_VLM_CONVERT_TIMEOUT_MS", 3600000, 86400000));
+  vlm.page_timeout = std::chrono::milliseconds(
+      configured_size("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS", 120000, 3600000));
   vlm.endpoint = collector_env("GRPARSE_VLM_CONVERT_ENDPOINT");
   LightonOcrOptions lighton;
   lighton.target = collector_env("GRPARSE_LIGHTON_TARGET");
@@ -579,8 +584,9 @@ void report_collector_targets(const CollectorTargets& targets, bool layout_activ
                  policy.settings().allow_custom_config ? "allowed" : "disabled");
   }
   if (targets.vlm.enabled()) {
-    std::println("gRParse vlm convert: {} ({} ms{})", targets.vlm.target,
-                 targets.vlm.timeout.count(),
+    std::println("gRParse vlm convert: {} ({} ms a page (GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS), "
+                 "at most {} ms a document (GRPARSE_VLM_CONVERT_TIMEOUT_MS){})",
+                 targets.vlm.target, targets.vlm.page_timeout.count(), targets.vlm.timeout.count(),
                  targets.vlm.endpoint.empty()
                      ? std::string()
                      : ", endpoint " + redacted_endpoint(targets.vlm.endpoint));
