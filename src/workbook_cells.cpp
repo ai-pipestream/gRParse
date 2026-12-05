@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -216,18 +217,19 @@ void adopt_table(const docv1::TableData& calamine, docv1::TableData* libre) {
   office_fold::cut_to_used_range(libre, libre_origin.column);
 }
 
-}  // namespace
-
 // Whether `position` lies inside `area`, other than at its top-left cell.
 // The sums are 64-bit: an area reported across the 32-bit grid must not
 // wrap.
 bool covered_by(const MergedArea& area, Position position) {
   const auto [row, column] = position;
   if (row == area.row && column == area.column) return false;
-  return row >= area.row && static_cast<int64_t>(row) < static_cast<int64_t>(area.row) + area.rows &&
+  return row >= area.row &&
+         static_cast<int64_t>(row) < static_cast<int64_t>(area.row) + area.rows &&
          column >= area.column &&
          static_cast<int64_t>(column) < static_cast<int64_t>(area.column) + area.columns;
 }
+
+}  // namespace
 
 void apply_merged_areas(docv1::TableData* data, const std::vector<MergedArea>& areas) {
   if (areas.empty()) return;
@@ -235,17 +237,38 @@ void apply_merged_areas(docv1::TableData* data, const std::vector<MergedArea>& a
   for (int index = 0; index < data->table_cells_size(); ++index) {
     index_at.emplace(position_of(data->table_cells(index)), index);
   }
-  // The cells placed are visited, never the area's positions: a collector
-  // can size an area across the grid, and the work must stay proportional
-  // to the sheet's cells.
+  // Bound each area's scan by min(area size, placed cells): small areas look
+  // up their coordinates directly; vast areas scan only placed cells in row
+  // range so neither many tiny areas nor one huge area stalls.
+  constexpr int64_t kRowCap = static_cast<int64_t>(std::numeric_limits<int>::max()) + 1;
   std::set<int> covered;
   for (const MergedArea& area : areas) {
     if (area.rows < 1 || area.columns < 1 || (area.rows == 1 && area.columns == 1)) continue;
     const auto top_left = index_at.find({area.row, area.column});
     if (top_left == index_at.end()) continue;
     set_spans(data->mutable_table_cells(top_left->second), area.rows, area.columns);
-    for (const auto& [position, index] : index_at) {
-      if (covered_by(area, position)) covered.insert(index);
+    const int64_t end_row = static_cast<int64_t>(area.row) + area.rows;
+    const int64_t end_col = static_cast<int64_t>(area.column) + area.columns;
+    const uint64_t area_rows = static_cast<uint64_t>(area.rows);
+    const uint64_t area_cols = static_cast<uint64_t>(area.columns);
+    const bool iterate_area =
+        area_rows <= index_at.size() && area_cols <= index_at.size() / area_rows;
+    if (iterate_area) {
+      const int64_t row_limit = std::min(end_row, kRowCap);
+      const int64_t col_limit = std::min(end_col, kRowCap);
+      for (int64_t r = area.row; r < row_limit; ++r) {
+        for (int64_t c = area.column; c < col_limit; ++c) {
+          if (r == area.row && c == area.column) continue;
+          const auto found = index_at.find({static_cast<int>(r), static_cast<int>(c)});
+          if (found != index_at.end()) covered.insert(found->second);
+        }
+      }
+    } else {
+      for (auto it = index_at.lower_bound({area.row, area.column});
+           it != index_at.end() && static_cast<int64_t>(it->first.first) < end_row;
+           ++it) {
+        if (covered_by(area, it->first)) covered.insert(it->second);
+      }
     }
   }
   if (covered.empty()) return;

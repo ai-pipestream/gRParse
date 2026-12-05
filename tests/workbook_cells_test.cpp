@@ -8,6 +8,7 @@
 // land in is named, not dropped silently, and a sheet calamine did not read
 // to its end keeps libreoffice's cells under a typed warning.
 
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <print>
@@ -219,6 +220,29 @@ void verify_vast_merged_area_visits_only_its_cells() {
   require_equal(data.table_cells_size(), 1, "every other cell lies inside the area");
   require_equal(at(data, 0, 0)->row_span(), kEdge, "the title takes the area's row span");
   require_equal(at(data, 0, 0)->col_span(), kEdge, "and its column span");
+}
+
+void verify_many_small_merged_areas_stay_fast() {
+  constexpr int kRows = 10000;
+  docv1::TableData data;
+  std::vector<grparse::MergedArea> areas;
+  areas.reserve(kRows);
+  for (int row = 0; row < kRows; ++row) {
+    text(&data, row, 0, "k");
+    text(&data, row, 1, "");
+    areas.push_back({row, 0, 1, 2});
+  }
+  const auto started = std::chrono::steady_clock::now();
+  grparse::apply_merged_areas(&data, areas);
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  require(elapsed < std::chrono::seconds(5), "many small merged areas stay fast");
+  require_equal(data.table_cells_size(), kRows, "one kept cell per merged row");
+  for (int row : {0, 5000, kRows - 1}) {
+    const docv1::TableCell* kept = at(data, row, 0);
+    require(kept != nullptr && kept->row_span() == 1 && kept->col_span() == 2,
+            "row keeps top-left 1x2 spans");
+    require(at(data, row, 1) == nullptr, "covered right cell is removed");
+  }
 }
 
 void verify_sheet_without_table_is_named() {
@@ -676,6 +700,7 @@ int main() {
       verify_calamine_merges_win,
       verify_apply_merged_areas,
       verify_vast_merged_area_visits_only_its_cells,
+      verify_many_small_merged_areas_stay_fast,
       verify_sheet_without_table_is_named,
       verify_incomplete_sheet_keeps_the_first_reader_cells,
       verify_coordinator_holds_back_an_incomplete_sheet,
