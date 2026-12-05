@@ -594,13 +594,25 @@ jobs:
           fetch-depth: 2
       - name: Install buf
         env:
-          BUF_VERSION: 1.59.0
-          BUF_SHA256: d7462609e3814629c642ac10f0e7e27ec7e8e21d1dd75742f4434c31619e986b
+          BUF_VERSION: 1.76.0
+          BUF_SHA256: a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/buf" \
             "https://github.com/bufbuild/buf/releases/download/v$BUF_VERSION/buf-Linux-x86_64"
           echo "$BUF_SHA256  $RUNNER_TEMP/buf" | sha256sum -c
           chmod +x "$RUNNER_TEMP/buf"
+      # Every proto gRParse owns is buf-formatted, so the sibling repos that
+      # copy document.proto byte for byte receive a file their own buf format
+      # gates accept. Vendored copies (PINS.tsv, the peer-protos trees) stay
+      # byte-identical to their owners and are formatted there; document.proto
+      # is in PINS.tsv as the owner its siblings are pinned against.
+      - name: buf format (the protos gRParse owns)
+        run: |
+          vendored=$(awk -F'\t' '!/^#/ && $1 != "document.proto" {print $1}' collectors/PINS.tsv)
+          git ls-files '*.proto' ':!:collectors/' ':!:backends/' ':!:repository/' \
+              ':!:examples/web-demo/peer-protos/' \
+            | grep -vxF "$vendored" \
+            | xargs -r -n1 "$RUNNER_TEMP/buf" format --diff --exit-code
       - name: Stage this tree and its base the way the build does
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

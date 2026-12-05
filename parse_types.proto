@@ -2,8 +2,8 @@ syntax = "proto3";
 
 package ai.pipestream.parse.v1;
 
-import "ai/pipestream/document/v1/document.proto";
 import "ai/pipestream/asr/v1/asr_service.proto";
+import "ai/pipestream/document/v1/document.proto";
 import "ai/pipestream/ebcdic/v1/ebcdic.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
@@ -1489,12 +1489,12 @@ message ChartExtractionPresetRegistry {
 // so a preset naming them is refused by name rather than misread.
 enum OcrEngineKind {
   OCR_ENGINE_KIND_UNSPECIFIED = 0;
-  OCR_ENGINE_KIND_AUTO = 1;        // "auto"
-  OCR_ENGINE_KIND_RAPIDOCR = 2;    // "rapidocr"
-  OCR_ENGINE_KIND_EASYOCR = 3;     // "easyocr"
-  OCR_ENGINE_KIND_TESSEROCR = 4;   // "tesserocr"
-  OCR_ENGINE_KIND_TESSERACT = 5;   // "tesseract" (the CLI)
-  OCR_ENGINE_KIND_OCRMAC = 6;      // "ocrmac"
+  OCR_ENGINE_KIND_AUTO = 1; // "auto"
+  OCR_ENGINE_KIND_RAPIDOCR = 2; // "rapidocr"
+  OCR_ENGINE_KIND_EASYOCR = 3; // "easyocr"
+  OCR_ENGINE_KIND_TESSEROCR = 4; // "tesserocr"
+  OCR_ENGINE_KIND_TESSERACT = 5; // "tesseract" (the CLI)
+  OCR_ENGINE_KIND_OCRMAC = 6; // "ocrmac"
 }
 
 // One admin-defined OCR preset, docling-serve's custom_ocr_presets entry
@@ -1648,12 +1648,12 @@ enum AsrModelType {
 // Engine arm for ASR (docling AsrEngineConfig / inline vs API).
 enum AsrEngineKind {
   ASR_ENGINE_KIND_UNSPECIFIED = 0;
-  ASR_ENGINE_KIND_WHISPER_CPP = 1;       // grpc-asr local whisper.cpp
-  ASR_ENGINE_KIND_TRANSFORMERS = 2;     // not served: UNIMPLEMENTED
-  ASR_ENGINE_KIND_MLX_WHISPER = 3;      // not served: UNIMPLEMENTED
-  ASR_ENGINE_KIND_NATIVE_WHISPER = 4;   // not served: UNIMPLEMENTED
-  ASR_ENGINE_KIND_REMOTE = 5;           // OpenAI-compatible remote (typed on grpc-asr)
-  ASR_ENGINE_KIND_MLX_AUDIO = 6;        // not served: UNIMPLEMENTED
+  ASR_ENGINE_KIND_WHISPER_CPP = 1; // grpc-asr local whisper.cpp
+  ASR_ENGINE_KIND_TRANSFORMERS = 2; // not served: UNIMPLEMENTED
+  ASR_ENGINE_KIND_MLX_WHISPER = 3; // not served: UNIMPLEMENTED
+  ASR_ENGINE_KIND_NATIVE_WHISPER = 4; // not served: UNIMPLEMENTED
+  ASR_ENGINE_KIND_REMOTE = 5; // OpenAI-compatible remote (typed on grpc-asr)
+  ASR_ENGINE_KIND_MLX_AUDIO = 6; // not served: UNIMPLEMENTED
 }
 
 message InlineAsrTransformersOptions {
@@ -1679,10 +1679,10 @@ message InlineAsrNativeWhisperOptions {
 
 message InlineAsrMlxAudioOptions {
   optional string language = 1;
-  optional int32 max_new_tokens = 2;  // default 1024
+  optional int32 max_new_tokens = 2; // default 1024
   optional string prompt = 3;
-  optional string revision = 4;       // default "main"
-  repeated string supported_devices = 5;  // device names, open
+  optional string revision = 4; // default "main"
+  repeated string supported_devices = 5; // device names, open
   optional AsrTask task = 6;
   optional string task_raw = 7;
   optional bool transformers_fallback = 8;
@@ -1702,7 +1702,7 @@ message AsrPipelineOptions {
   optional bool emit_keyframes = 8;
   optional uint32 keyframe_interval_seconds = 9;
   optional bool diarize = 10;
-  optional string model = 11;  // whisper.cpp model id when engine is whisper_cpp
+  optional string model = 11; // whisper.cpp model id when engine is whisper_cpp
   optional InlineAsrTransformersOptions transformers = 12;
   optional InlineAsrMlxWhisperOptions mlx_whisper = 13;
   optional InlineAsrNativeWhisperOptions native_whisper = 14;
@@ -2628,7 +2628,7 @@ message ConvertDocumentResponse {
 // StreamChunks, and their async and watch tasks.
 enum EmbeddingTextMode {
   EMBEDDING_TEXT_MODE_UNSPECIFIED = 0; // Same as TEXT.
-  EMBEDDING_TEXT_MODE_TEXT = 1;        // Chunk.text verbatim.
+  EMBEDDING_TEXT_MODE_TEXT = 1; // Chunk.text verbatim.
   EMBEDDING_TEXT_MODE_CONTEXTUALIZED = 2; // Each heading + "\n", then Chunk.text.
 }
 
