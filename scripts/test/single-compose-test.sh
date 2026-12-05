@@ -28,6 +28,9 @@ for vendor in nvidia intel; do
   grep -q 'pipestreamai/grparse:${STACK_TAG:-9.9.9}' "$file" || fail "$vendor: grparse image not pinned by --tag"
   grep -qi 'ts\.net' "$file" && fail "$vendor: a tailnet host name is left"
   grep -q 'set \$\$shell' "$file" || fail "$vendor: nginx.conf not inlined with its variables escaped"
+  # The fetch scripts must keep their doubled dollars, or compose would fill
+  # them from the host's environment at `up` and the download URL would be empty.
+  grep -qF '$${VLM_MODEL_REPO}' "$file" || fail "$vendor: vlm-fetch script lost its escaped variables"
 done
 grep -q 'gpus:' "$work/compose.nvidia.yaml" || fail "nvidia: no gpus reservation"
 grep -q '/dev/dri' "$work/compose.intel.yaml" || fail "intel: no /dev/dri device"
