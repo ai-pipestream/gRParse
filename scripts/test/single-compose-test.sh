@@ -31,6 +31,7 @@ for vendor in nvidia intel; do
   # The fetch scripts must keep their doubled dollars, or compose would fill
   # them from the host's environment at `up` and the download URL would be empty.
   grep -qF '$${VLM_MODEL_REPO}' "$file" || fail "$vendor: vlm-fetch script lost its escaped variables"
+  grep -qF '$${ASR_MODEL_REPO}' "$file" || fail "$vendor: asr-fetch script lost its escaped variables"
 done
 grep -q 'gpus:' "$work/compose.nvidia.yaml" || fail "nvidia: no gpus reservation"
 grep -q '/dev/dri' "$work/compose.intel.yaml" || fail "intel: no /dev/dri device"
