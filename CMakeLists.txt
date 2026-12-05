@@ -923,6 +923,7 @@ add_library(grparse_core STATIC
   src/vlm_custom_options.cpp
   src/preset_options.cpp
   src/selector_types.cpp
+  src/embedding_model_validation.cpp
   src/table_cell_offsets.cpp
   src/track_validation.cpp
   src/iwork/cell_format.cpp

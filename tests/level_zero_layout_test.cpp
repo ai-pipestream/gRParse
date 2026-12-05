@@ -163,8 +163,10 @@ int main() {
       },
        [&] {
          const fs::path grid_path = model_path.parent_path() / "layout_publaynet.onnx";
+         // A deployment carries the detector GRPARSE_LAYOUT_MODEL names (the published
+         // models image holds the query detector alone), so this file may be absent
+         // where models are otherwise required.
          if (!fs::is_regular_file(grid_path)) {
-           require(!grparse_test::models_required(), "no " + grid_path.string());
            std::println("level-zero-layout-test: the anchor-free detector is not checked, no {}", grid_path.string());
            return;
          }
