@@ -114,11 +114,12 @@ full-device execution.
 
 Env knobs:
 
-- `GRPARSE_ORT_EP=cuda|openvino|cpu` — `cuda` is the default and fails
+- `GRPARSE_ORT_EP=cuda|openvino|hailo|cpu` — `cuda` is the default and fails
   loud (native TensorRT in the CUDA image); `openvino` targets Intel devices
-  through the OpenVINO build; `cpu` is an explicit choice, never a silent
-  fallback. `auto` fails startup by name (#409): it started on the CPU when
-  a GPU failed to initialize.
+  through the OpenVINO build; `hailo` runs HEFs on a Hailo-10H through HailoRT
+  (`src/hailo/`, README "Hailo-10H"); `cpu` is an explicit choice, never a
+  silent fallback. `auto` fails startup by name (#409): it started on the CPU
+  when a GPU failed to initialize.
 - `GRPARSE_TENSORRT_CACHE_DIR=<dir>` — where built TensorRT engines are kept
   between starts; unset (the default) builds them at every start. Requesting a provider the linked
   ONNX Runtime does not offer fails with the list that is available.

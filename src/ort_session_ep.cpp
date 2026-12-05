@@ -165,6 +165,7 @@ std::string_view ort_ep_name(OrtEp ep) {
     case OrtEp::kTensorRt: return "TensorRT";
     case OrtEp::kOpenVino: return "OpenVINO";
     case OrtEp::kLevelZero: return "LevelZero";
+    case OrtEp::kHailo: return "Hailo";
     case OrtEp::kCpu: break;
   }
   return "CPU";
@@ -298,6 +299,13 @@ void append_execution_provider(Ort::SessionOptions& options, int legacy_gpu_inde
       options.AppendExecutionProvider_OpenVINO_V2(openvino_options);
       return;
     }
+    case OrtEp::kHailo:
+      // The device runs HEFs through HailoRT, never an ONNX Runtime session.
+      // A model reaches this line only when it is neither on the device
+      // (src/hailo/hailo_placement.cpp) nor pinned to CPU with a reason.
+      throw std::runtime_error(
+          "no ONNX Runtime provider runs on the Hailo device; the model needs a HEF or a CPU "
+          "pin with a reason");
     case OrtEp::kTensorRt:  // never selections (set_ort_ep_selection refuses them)
     case OrtEp::kLevelZero:
     case OrtEp::kCpu:

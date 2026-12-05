@@ -58,6 +58,7 @@ std::string device_label(OrtEp ep, const OrtEpSelection& selection) {
     case OrtEp::kTensorRt: return std::to_string(selection.cuda_device);
     case OrtEp::kOpenVino:
     case OrtEp::kLevelZero: return selection.openvino_device;
+    case OrtEp::kHailo: return selection.hailo_device;
     case OrtEp::kCpu: break;
   }
   return {};

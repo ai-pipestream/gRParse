@@ -29,7 +29,11 @@ namespace grparse {
 // TensorRT (native_tensorrt_build); kLevelZero is where the table structure
 // decoder runs under a kOpenVino GPU selection (src/levelzero/).  Both
 // appear only as a placement's `actual`.
-enum class OrtEp { kCpu, kCuda, kOpenVino, kTensorRt, kLevelZero };
+// kHailo is a selection and not an ONNX Runtime provider: it selects the
+// native HailoRT backend (src/hailo/), which runs HEFs on a Hailo-10H.  No
+// ONNX Runtime session can be built for it, so a model that is neither on
+// the device nor pinned to CPU in code fails startup.
+enum class OrtEp { kCpu, kCuda, kOpenVino, kTensorRt, kLevelZero, kHailo };
 
 // Numeric precision a session asks its provider for.  kProviderDefault leaves
 // the provider's own choice alone, which for the OpenVINO GPU plugin is half
@@ -48,6 +52,10 @@ struct OrtEpSelection {
   // create reuses the previous compile instead of repeating it.  Empty
   // disables the cache.
   std::string openvino_cache_dir = {};
+  // The Hailo device as it identified itself (HAILO10H), for the ledger.
+  std::string hailo_device = {};
+  // Directory holding the HEFs (GRPARSE_HAILO_HEF_DIR).
+  std::string hailo_hef_dir = {};
 };
 
 // Human-readable name of a provider, for logs.
@@ -217,7 +225,8 @@ class PlacementHandle final {
 };
 
 // Records one model built on the selection's native backend (TensorRT under
-// a CUDA selection, src/inference_model.cpp) in the same placements as the
+// a CUDA selection, src/inference_model.cpp; the Hailo device under a Hailo
+// selection, src/hailo/) in the same placements as the
 // ONNX Runtime sessions, so grparse_ort_sessions shows every model, with the
 // device as the runtime reports it.
 [[nodiscard]] PlacementHandle record_native_placement(std::string_view what,

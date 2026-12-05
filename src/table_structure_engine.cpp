@@ -18,6 +18,7 @@
 
 #include "grparse_inference_model.h"
 #include "grparse_session_ep.h"
+#include "hailo/hailo_placement.h"
 #include "levelzero/table_gpu.h"
 #ifdef GRPARSE_TABLE_LEVEL_ZERO
 #include "level_zero_model.h"
@@ -236,8 +237,14 @@ class TableStructureEngine::Impl {
   // Returns the token vocabulary, which rides in the model metadata, one
   // token per line, exactly as the reference reads it.
   std::string load_released_model(const std::filesystem::path& model_path) {
-    session_ = make_session(env_, model_path, "table structure", OrtPrecision::kProviderDefault,
-                            kIntraOpProcessDefault, &session_placement_);
+    if (ort_ep_selection().ep == OrtEp::kHailo) {
+      // The decoder's Loop stops the Hailo compiler at the parser.
+      session_ = make_pinned_cpu_session(env_, model_path, "table structure",
+                                         hailo::cpu_pin_reason(hailo::ModelId::kTableStructure));
+    } else {
+      session_ = make_session(env_, model_path, "table structure", OrtPrecision::kProviderDefault,
+                              kIntraOpProcessDefault, &session_placement_);
+    }
     session_runs_ = &model_run_counter("table structure");
     Ort::AllocatorWithDefaultOptions allocator;
     input_name_ = session_.GetInputNameAllocated(0, allocator).get();
