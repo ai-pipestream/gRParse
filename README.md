@@ -579,7 +579,9 @@ one of it. Select the NVIDIA device with
 `GRPARSE_CUDA_DEVICE`. `GRPARSE_ORT_EP` picks where the image models run:
 `cuda` (default, fails startup if CUDA cannot initialize; in the CUDA image
 this is native TensorRT, not an ONNX Runtime provider, see "NVIDIA GPUs
-(TensorRT)" below), `openvino` (Intel GPU/CPU/NPU through the OpenVINO
+(TensorRT)" below; on ONNX Runtime CUDA builds `GRPARSE_CUDA_CONV_SEARCH`
+selects cuDNN convolution search: `heuristic` (default), `exhaustive`, or
+`default`, rejected at startup if malformed), `openvino` (Intel GPU/CPU/NPU through the OpenVINO
 build, see below) or `cpu` (explicit CPU inference on ONNX Runtime). `auto`
 fails startup by name: it used to start on the CPU when a GPU failed to
 initialize. The `gRParse listening on` line names the runtimes the models
