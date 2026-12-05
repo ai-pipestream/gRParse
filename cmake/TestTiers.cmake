@@ -7,7 +7,10 @@
 #   models     the model files under models/ (skip 77 without them, a
 #              failure under GRPARSE_TEST_REQUIRE_MODELS=1); tensorrt-model-test
 #              also needs an NVIDIA GPU and runs from the shipped image
-#              (grparse-tensorrt-check, scripts/test/gpu-placement-cuda-test.sh)
+#              (grparse-tensorrt-check, scripts/test/gpu-placement-cuda-test.sh);
+#              the level-zero-* tests need an Intel GPU, one of them no model
+#              at all, and run from the shipped image
+#              (scripts/test/gpu-gate-intel-test.sh)
 #   embeddings the embedding model bundle (GRPARSE_EMBEDDING_TEST_MODELS);
 #              skip 77 inside every image build, run after the openvino build
 #              through the shipped grparse-embedding-check binaries
