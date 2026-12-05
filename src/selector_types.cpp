@@ -132,26 +132,4 @@ void set_admonition_kind(std::string_view raw, docv1::TextItemBase* base) {
   }
 }
 
-grpc::Status validate_embedding_model(const parsev1::EmbeddingModel& model) {
-  if (!model.has_pooling_mode() ||
-      model.pooling_mode() != parsev1::EMBEDDING_POOLING_ATTENTION_MASK_MEAN) {
-    return {grpc::StatusCode::INVALID_ARGUMENT,
-            "EmbeddingModel.pooling_mode must be EMBEDDING_POOLING_ATTENTION_MASK_MEAN"};
-  }
-  if (model.has_backend_enum()) {
-    if (!parsev1::EmbeddingBackend_IsValid(model.backend_enum()) ||
-        model.backend_enum() == parsev1::EMBEDDING_BACKEND_UNSPECIFIED) {
-      return {grpc::StatusCode::INVALID_ARGUMENT, "invalid EmbeddingModel.backend_enum"};
-    }
-    if (!model.backend().empty()) {
-      const auto expected = parse_embedding_backend(model.backend());
-      if (!expected.has_value() || *expected != model.backend_enum()) {
-        return {grpc::StatusCode::INVALID_ARGUMENT,
-                "EmbeddingModel.backend_enum conflicts with EmbeddingModel.backend"};
-      }
-    }
-  }
-  return grpc::Status::OK;
-}
-
 }  // namespace grparse
