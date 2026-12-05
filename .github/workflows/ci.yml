@@ -580,7 +580,10 @@ jobs:
   # pull request that renumbers, removes or retypes anything in the protos
   # gRParse stages (document.proto, parse*.proto, office_service.proto,
   # collectors/, backends/) against its base; buf lint only reports, since
-  # the files predate buf. scripts/stage-protos.py stages both trees with the
+  # the files predate buf. buf format --diff --exit-code gates the protos
+  # gRParse owns (not the vendored copies, which their owners format), and
+  # fails if that list comes up empty or without document.proto.
+  # scripts/stage-protos.py stages both trees with the
   # same configure_file mapping the build uses. vendored-protos-test.sh then
   # proves every vendored copy, and every sibling's document.proto, is
   # byte-identical to its owner at the commit collectors/PINS.tsv names.
@@ -608,11 +611,25 @@ jobs:
       # is in PINS.tsv as the owner its siblings are pinned against.
       - name: buf format (the protos gRParse owns)
         run: |
-          vendored=$(awk -F'\t' '!/^#/ && $1 != "document.proto" {print $1}' collectors/PINS.tsv)
+          # An empty or broken file list must fail, not pass with nothing
+          # checked: the list has to name document.proto, the file the
+          # siblings copy.
+          awk -F'\t' '!/^#/ && NF && $1 != "document.proto" {print $1}' \
+            collectors/PINS.tsv > "$RUNNER_TEMP/vendored-protos.txt"
           git ls-files '*.proto' ':!:collectors/' ':!:backends/' ':!:repository/' \
               ':!:examples/web-demo/peer-protos/' \
-            | grep -vxF "$vendored" \
-            | xargs -r -n1 "$RUNNER_TEMP/buf" format --diff --exit-code
+            | awk 'NR == FNR { v[$0]; next } !($0 in v)' "$RUNNER_TEMP/vendored-protos.txt" - \
+            > "$RUNNER_TEMP/owned-protos.txt"
+          if [ ! -s "$RUNNER_TEMP/owned-protos.txt" ]; then
+            echo "buf format: the list of owned protos is empty" >&2
+            exit 1
+          fi
+          if ! grep -qxF document.proto "$RUNNER_TEMP/owned-protos.txt"; then
+            echo "buf format: document.proto is missing from the list of owned protos" >&2
+            exit 1
+          fi
+          echo "buf format: checking $(wc -l < "$RUNNER_TEMP/owned-protos.txt") owned protos"
+          xargs -n1 "$RUNNER_TEMP/buf" format --diff --exit-code < "$RUNNER_TEMP/owned-protos.txt"
       - name: Stage this tree and its base the way the build does
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
