@@ -157,6 +157,26 @@ void verify_collector_channels_setting() {
 // (issue #250 follow-up): unset, 330 s and 20 s, above every default server
 // ping policy; set, milliseconds inside 10 s..2 h and 1 s..10 min, shown in
 // the startup report; anything else refuses startup naming the variable.
+// GRPARSE_CHART_EXTRACTION is the chart leg's default for a request that does
+// not say: unset is on, off turns it off, anything else refuses startup.
+void verify_chart_extraction_default() {
+  ::unsetenv("GRPARSE_CHART_EXTRACTION");
+  require(grparse::read_collector_targets().derender.do_chart_extraction,
+          "unset, charts are extracted by default");
+  ::setenv("GRPARSE_CHART_EXTRACTION", "off", 1);
+  require(!grparse::read_collector_targets().derender.do_chart_extraction,
+          "off turns the default off");
+  ::setenv("GRPARSE_CHART_EXTRACTION", "maybe", 1);
+  bool threw = false;
+  try {
+    grparse::read_collector_targets();
+  } catch (const std::invalid_argument& error) {
+    threw = std::string(error.what()).contains("GRPARSE_CHART_EXTRACTION");
+  }
+  require(threw, "a value other than on or off is refused, naming the variable");
+  ::unsetenv("GRPARSE_CHART_EXTRACTION");
+}
+
 void verify_collector_keepalive_settings() {
   ::unsetenv("GRPARSE_COLLECTOR_KEEPALIVE_TIME_MS");
   ::unsetenv("GRPARSE_COLLECTOR_KEEPALIVE_TIMEOUT_MS");
@@ -502,6 +522,7 @@ int main() {
       verify_remote_fetch_concurrency_setting,
       verify_collector_channels_setting,
       verify_collector_keepalive_settings,
+      verify_chart_extraction_default,
       verify_openvino_device_setting,
       verify_model_placements_are_reported,
       verify_placement_line_names_the_card,
