@@ -227,6 +227,55 @@ void verify_collector_keepalive_settings() {
   ::unsetenv("GRPARSE_COLLECTOR_KEEPALIVE_TIMEOUT_MS");
 }
 
+// The VLM leg's time (issue #539): unset, two minutes a page and one hour a
+// document; set, a page budget of up to one hour and a document ceiling of
+// up to one day, both in the startup report; anything else refuses startup
+// naming the variable.
+void verify_vlm_convert_timeout_settings() {
+  ::unsetenv("GRPARSE_VLM_CONVERT_TIMEOUT_MS");
+  ::unsetenv("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS");
+  ::setenv("GRPARSE_VLM_CONVERT_TARGET", "vlm-convert:50058", 1);
+  const grparse::CollectorTargets defaults = grparse::read_collector_targets();
+  require(defaults.vlm.page_timeout == std::chrono::milliseconds{120000},
+          "unset, a page gets 120 s");
+  require(defaults.vlm.timeout == std::chrono::milliseconds{3600000},
+          "unset, a document gets at most one hour");
+
+  ::setenv("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS", "300000", 1);
+  ::setenv("GRPARSE_VLM_CONVERT_TIMEOUT_MS", "7200000", 1);
+  const grparse::CollectorTargets set = grparse::read_collector_targets();
+  require(set.vlm.page_timeout == std::chrono::milliseconds{300000} &&
+              set.vlm.timeout == std::chrono::milliseconds{7200000},
+          "the settings are the leg's page budget and ceiling");
+  const std::string out =
+      captured_stdout([&] { grparse::report_collector_targets(set, false, false); });
+  require(out.contains("gRParse vlm convert: vlm-convert:50058 (300000 ms a page "
+                       "(GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS), at most 7200000 ms a document "
+                       "(GRPARSE_VLM_CONVERT_TIMEOUT_MS))"),
+          "the startup report shows both settings:\n" + out);
+
+  const auto refused = [](const char* name, const char* value) {
+    ::setenv(name, value, 1);
+    bool threw = false;
+    try {
+      grparse::read_collector_targets();
+    } catch (const std::invalid_argument& error) {
+      threw = std::string(error.what()).contains(name);
+    }
+    require(threw, std::string(name) + "='" + value + "' is refused, naming the variable");
+  };
+  ::unsetenv("GRPARSE_VLM_CONVERT_TIMEOUT_MS");
+  for (const char* value : {"0", "-1", "120s", "", "3600001"}) {
+    refused("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS", value);
+  }
+  ::unsetenv("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS");
+  for (const char* value : {"0", "-1", "1h", "", "86400001"}) {
+    refused("GRPARSE_VLM_CONVERT_TIMEOUT_MS", value);
+  }
+  ::unsetenv("GRPARSE_VLM_CONVERT_TIMEOUT_MS");
+  ::unsetenv("GRPARSE_VLM_CONVERT_TARGET");
+}
+
 // One device, never a list that lets OpenVINO move work to its CPU plugin.
 void verify_openvino_device_setting() {
   ::unsetenv("GRPARSE_OPENVINO_DEVICE");
@@ -513,6 +562,39 @@ void verify_off_is_the_only_way_to_run_without_a_pass() {
   std::filesystem::remove_all(models);
 }
 
+// Compiled-blob caching for OpenVINO embeddings honors
+// GRPARSE_OPENVINO_CACHE_DIR only when the OpenVINO backend is active.
+void verify_embedding_openvino_cache_dir_setting() {
+  constexpr const char* kVars[] = {
+      "GRPARSE_EMBEDDING_BACKEND",
+      "GRPARSE_EMBEDDING_MODEL_DIR",
+      "GRPARSE_EMBEDDING_DEVICE",
+      "GRPARSE_OPENVINO_CACHE_DIR",
+  };
+  const auto clear_vars = [&] {
+    for (const char* name : kVars) ::unsetenv(name);
+  };
+  clear_vars();
+
+  ::setenv("GRPARSE_EMBEDDING_BACKEND", "openvino", 1);
+  require(grparse::read_embedding_config("/models").openvino_cache_dir.empty(),
+          "openvino cache dir defaults to empty when GRPARSE_OPENVINO_CACHE_DIR is unset");
+
+  ::setenv("GRPARSE_OPENVINO_CACHE_DIR", "/tmp/grparse-ov-cache", 1);
+  require(grparse::read_embedding_config("/models").openvino_cache_dir == "/tmp/grparse-ov-cache",
+          "openvino backend propagates GRPARSE_OPENVINO_CACHE_DIR");
+
+  ::setenv("GRPARSE_EMBEDDING_BACKEND", "cpu", 1);
+  require(grparse::read_embedding_config("/models").openvino_cache_dir.empty(),
+          "cpu embedding backend leaves openvino_cache_dir empty");
+
+  ::setenv("GRPARSE_EMBEDDING_BACKEND", "off", 1);
+  require(grparse::read_embedding_config("/models").openvino_cache_dir.empty(),
+          "disabled embedding backend leaves openvino_cache_dir empty");
+
+  clear_vars();
+}
+
 }  // namespace
 
 int main() {
@@ -523,6 +605,7 @@ int main() {
       verify_collector_channels_setting,
       verify_collector_keepalive_settings,
       verify_chart_extraction_default,
+      verify_vlm_convert_timeout_settings,
       verify_openvino_device_setting,
       verify_model_placements_are_reported,
       verify_placement_line_names_the_card,
@@ -531,5 +614,6 @@ int main() {
       verify_engine_inventory_tells_switched_off_from_not_built,
       verify_a_missing_model_file_stops_startup_by_default,
       verify_off_is_the_only_way_to_run_without_a_pass,
+      verify_embedding_openvino_cache_dir_setting,
   });
 }
