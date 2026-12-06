@@ -88,6 +88,27 @@ fails `FAILED_PRECONDITION`.
 The overlay has been validated as configuration only. It has not been run
 on an NVIDIA or an Intel host yet.
 
+## One file per GPU host
+
+`scripts/single-compose.py nvidia` and `scripts/single-compose.py intel`
+render the overlays above into one file that needs nothing beside it: no
+checkout, no host directories, no profile flags. Every release attaches
+both as `compose.nvidia.yaml` and `compose.intel.yaml`, pinned to that
+release.
+
+```sh
+docker compose -f compose.nvidia.yaml up -d     # NVIDIA GPU
+docker compose -f compose.intel.yaml up -d      # Intel Arc GPU
+```
+
+The files are generated, never edited: change an overlay and render again
+(`scripts/test/single-compose-test.sh` checks both). They start every
+parser, both PDF backends of the default stack, enrich, vlm-convert, the
+VLM server and the models volumes. They leave out ASR until its weights
+and GPU image are handled (#487), and grpc-poppler stays behind
+`--profile poppler`. Like the overlays they come from, they have been
+validated as configuration only and not yet run on either GPU host.
+
 ## Platform recipes
 
 | Host | Overlay order and expected accelerator | Status |
