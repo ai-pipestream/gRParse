@@ -442,6 +442,11 @@ CollectorTargets read_collector_targets() {
   derender.timeout = std::chrono::milliseconds(
       configured_size("GRPARSE_ENRICH_TIMEOUT_MS", 5000, 600000));
   derender.vlm_endpoint = collector_env("GRPARSE_ENRICH_VLM_ENDPOINT");
+  // What a request that does not say gets. on is the behaviour before this
+  // setting; a deployment whose VLM cannot read charts sets off, and a
+  // request can still ask with do_chart_extraction = true.
+  derender.do_chart_extraction =
+      configured_mode("GRPARSE_CHART_EXTRACTION", "on", {"on", "off"}) == "on";
   // auto lets the enrich service pick the formula prompt by model; the others
   // pin it (codeformula = Docling's "<formula>" token, for like-for-like runs).
   namespace enrichv1 = ai::pipestream::enrich::v1;
