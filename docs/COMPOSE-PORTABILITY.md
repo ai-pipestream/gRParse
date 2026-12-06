@@ -61,7 +61,11 @@ model over HTTP, and they use different models. `compose.stack.vlm.yaml`
 runs the one enrich uses inside the stack: llama.cpp serving
 Qwen2.5-VL-7B-Instruct, with the weights (5.5 GB)
 downloaded once from a pinned Hugging Face revision into a volume and
-checked by sha256 before the server starts. Layer it anywhere after the
+checked by sha256 before the server starts. Chart tables are off in the
+stack by default (`GRPARSE_CHART_EXTRACTION=off`): Qwen answered 0 of 12
+chart images in `eval/chart_derender`, so a request has to ask for them or
+the deployment has to export `GRPARSE_CHART_EXTRACTION=on` next to a server
+that passes that run. Layer it anywhere after the
 base file and name the profile for the host's GPU:
 
 ```sh

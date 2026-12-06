@@ -137,15 +137,18 @@ services:
       # profile). A target whose service is down fails PDF uploads loudly
       # (UNAVAILABLE); unset, PDFs fail FAILED_PRECONDITION.
       GRPARSE_PDF_BACKEND: "${GRPARSE_PDF_BACKEND:-pdfium:50069}"
-      # Raster charts: pictures the classifier calls a chart go to the enrich
-      # service for a table (opt-in; unset turns the call off). The endpoint
-      # is named per request and defaults to the stack's own VLM server
-      # (compose.stack.vlm.yaml); with that server down the leg fails loudly,
-      # like any collector whose profile is down. Export
-      # GRPARSE_ENRICH_VLM_ENDPOINT to name another server: in
-      # eval/chart_derender/README.md Qwen answered 0 of 12 chart images
-      # through enrich and North Micro Vision 12 of 12, and that run has not
-      # been repeated on the in-stack server.
+      # Raster charts: pictures the classifier calls a chart can go to the
+      # enrich service for a table. The stack leaves that off unless a
+      # request asks (do_chart_extraction) or GRPARSE_CHART_EXTRACTION=on is
+      # exported: in eval/chart_derender/README.md Qwen, the model the stack's
+      # own VLM server runs, answered 0 of 12 chart images through enrich
+      # (North Micro Vision 12 of 12), and enrich reports such a chart as
+      # answered with no table. Turn it on with a server that passes that
+      # run. The endpoint is named per request and defaults to the stack's
+      # own VLM server (compose.stack.vlm.yaml); export
+      # GRPARSE_ENRICH_VLM_ENDPOINT to name another. Formulas, code and
+      # picture descriptions use the same endpoint and are not affected.
+      GRPARSE_CHART_EXTRACTION: "${GRPARSE_CHART_EXTRACTION:-off}"
       GRPARSE_ENRICH_TARGET: "enrich:50056"
       GRPARSE_ENRICH_TIMEOUT_MS: "5000"
       GRPARSE_ENRICH_VLM_ENDPOINT: "${GRPARSE_ENRICH_VLM_ENDPOINT:-http://vlm-server:8080}"
