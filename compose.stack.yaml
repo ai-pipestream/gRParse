@@ -150,7 +150,7 @@ services:
       # picture descriptions use the same endpoint and are not affected.
       GRPARSE_CHART_EXTRACTION: "${GRPARSE_CHART_EXTRACTION:-off}"
       GRPARSE_ENRICH_TARGET: "enrich:50056"
-      GRPARSE_ENRICH_TIMEOUT_MS: "5000"
+      GRPARSE_ENRICH_TIMEOUT_MS: "${GRPARSE_ENRICH_TIMEOUT_MS:-5000}"
       GRPARSE_ENRICH_VLM_ENDPOINT: "${GRPARSE_ENRICH_VLM_ENDPOINT:-http://vlm-server:8080}"
       # Chart extraction policy. North Micro Vision is a general VLM without
       # the Granite Vision <chart2csv> tokens, so the stack's default preset
@@ -161,7 +161,13 @@ services:
       GRPARSE_DEFAULT_CHART_EXTRACTION_PRESET: "${GRPARSE_DEFAULT_CHART_EXTRACTION_PRESET:-stack_vlm}"
       # PROCESSING_PIPELINE_VLM dials grpc-vlm-convert with full-page PNGs.
       GRPARSE_VLM_CONVERT_TARGET: "vlm-convert:50058"
-      GRPARSE_VLM_CONVERT_TIMEOUT_MS: "120000"
+      # The VLM leg gets the page budget for every page it sends, up to the
+      # document ceiling: a VLM endpoint decodes one page at a time (Granite
+      # Docling V2 2B on the B70: 26.5 s a page on average, 93.6 s at worst),
+      # so the leg's time grows with the document. Running out fails the
+      # request DEADLINE_EXCEEDED naming the setting that ran out.
+      GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS: "${GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS:-120000}"
+      GRPARSE_VLM_CONVERT_TIMEOUT_MS: "${GRPARSE_VLM_CONVERT_TIMEOUT_MS:-3600000}"
       # A VLM request naming the LightOnOCR model goes to grpc-lighton-ocr
       # instead of vlm-convert's LightOnOCR preset when this names it. Unlike
       # the targets above it is empty unless exported, because once set a

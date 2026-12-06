@@ -350,6 +350,50 @@ void apply_vlm_convert_options(const parsev1::ConvertDocumentOptions& convert,
   }
 }
 
+std::chrono::milliseconds vlm_leg_budget(const VlmConvertOptions& options, int pages) {
+  const std::chrono::milliseconds ceiling = options.timeout;
+  if (pages <= 0 || options.page_timeout.count() <= 0) return ceiling;
+  // Compared by division first, so a long span cannot overflow the product.
+  if (options.page_timeout.count() > ceiling.count() / pages) return ceiling;
+  return std::min(ceiling, options.page_timeout * pages);
+}
+
+namespace {
+
+// A millisecond length as seconds for an error message: "360 s", "0.25 s".
+std::string seconds_text(std::chrono::milliseconds length) {
+  const long long ms = length.count();
+  std::string text = std::to_string(ms / 1000);
+  if (const long long rest = ms % 1000; rest != 0) {
+    std::string fraction = std::to_string(1000 + rest).substr(1);
+    while (fraction.back() == '0') fraction.pop_back();
+    text += "." + fraction;
+  }
+  return text + " s";
+}
+
+// Why the leg's stream ran out of time, naming the limit that ended it.
+std::string leg_timeout_error(const VlmConvertOptions& options, int span_pages,
+                              std::chrono::milliseconds budget, bool leg_budget_binds) {
+  if (!leg_budget_binds) {
+    return "vlm convert: the request's deadline passed before the leg finished";
+  }
+  const std::string per_page = seconds_text(options.page_timeout) +
+                               " a page (GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS)";
+  const std::string ceiling =
+      seconds_text(options.timeout) + " for the leg (GRPARSE_VLM_CONVERT_TIMEOUT_MS)";
+  // page_timeout * span_pages > timeout, without forming the product.
+  const bool ceiling_binds = span_pages > 0 &&
+                             options.page_timeout.count() > options.timeout.count() / span_pages;
+  return "vlm convert: the leg ran out of its " + seconds_text(budget) + " budget for " +
+         std::to_string(span_pages) + (span_pages == 1 ? " page" : " pages") + " (" +
+         (ceiling_binds ? ceiling + ", which caps " + per_page
+                        : per_page + ", capped at " + ceiling) +
+         ")";
+}
+
+}  // namespace
+
 VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel,
                                    const VlmConvertOptions& options,
                                    std::shared_ptr<const std::string> bytes, bool pdf,
@@ -436,6 +480,18 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
     }
     if (last > page_count) last = page_count;
   }
+  // The leg's time is set by the span it will send: page_timeout for each
+  // page, up to the ceiling. It starts when the stream opens.
+  const int span_pages = last - first + 1;
+  const std::chrono::milliseconds budget = vlm_leg_budget(options, span_pages);
+  // The instant the open stream must end by, and whether the budget rather
+  // than the request's deadline set it. Until the stream opens the request's
+  // deadline is the only one.
+  CollectorDeadline stream_deadline = inbound_deadline;
+  bool leg_budget_binds = false;
+  const auto timeout_error = [&] {
+    return leg_timeout_error(options, span_pages, budget, leg_budget_binds);
+  };
 
   // Pages render, encode and go out one at a time, so memory holds one page's
   // raster and PNG, not the whole document's. The stream opens on the first
@@ -634,9 +690,12 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
     if (cancelled && cancelled()) {
       return abandon(grpc::StatusCode::CANCELLED, "vlm convert: request cancelled");
     }
-    if (std::chrono::system_clock::now() >= inbound_deadline) {
+    if (std::chrono::system_clock::now() >= stream_deadline) {
       return abandon(grpc::StatusCode::DEADLINE_EXCEEDED,
-                     "vlm convert: deadline exceeded before page " + std::to_string(page_no));
+                     stream ? timeout_error() + "; page " + std::to_string(page_no) +
+                                  " was not sent"
+                            : "vlm convert: deadline exceeded before page " +
+                                  std::to_string(page_no));
     }
     cv::Mat raster;
     try {
@@ -667,7 +726,9 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
       continue;
     }
     if (!stream) {
-      context.set_deadline(capped_collector_deadline(inbound_deadline, options.timeout));
+      stream_deadline = capped_collector_deadline(inbound_deadline, budget);
+      leg_budget_binds = stream_deadline < inbound_deadline;
+      context.set_deadline(stream_deadline);
       context.set_wait_for_ready(false);
       stream = stub->ConvertPages(&context);
       watch.emplace(context, cancelled);
@@ -738,6 +799,17 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
   }
   if (answers.protocol_error.has_value()) {
     return fail(grpc::StatusCode::INTERNAL, std::move(*answers.protocol_error));
+  }
+  // This side's deadline ended the stream: the error names the limit that
+  // ran out, not gRPC's bare "Deadline Exceeded". A DEADLINE_EXCEEDED the
+  // peer returns while time is left is the peer's own and keeps its words.
+  const bool out_of_time = status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED &&
+                           std::chrono::system_clock::now() >= stream_deadline;
+  if (out_of_time) {
+    report.error = timeout_error() + "; " + std::to_string(report.pages_ok + report.pages_failed) +
+                   " of " + std::to_string(report.pages_sent) + " sent pages were answered";
+    report.code = grpc::StatusCode::DEADLINE_EXCEEDED;
+    return report;
   }
   if (!written) {
     report.error = "vlm convert: failed to write ConvertPages stream: " + status.error_message();

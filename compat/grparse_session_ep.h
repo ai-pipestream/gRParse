@@ -101,6 +101,22 @@ bool native_tensorrt_build();
 // std::invalid_argument.
 bool cuda_tf32_enabled();
 
+// How ONNX Runtime's CUDA provider chooses a cuDNN convolution algorithm
+// (GRPARSE_CUDA_CONV_SEARCH).  kHeuristic asks cuDNN heuristics (default);
+// kExhaustive benchmarks every algorithm on each new shape; kDefault picks
+// cuDNN's default algorithm.  Not used when native_tensorrt_build() is true.
+enum class CudaConvSearch { kHeuristic, kExhaustive, kDefault };
+
+std::string_view cuda_conv_search_name(CudaConvSearch search);
+CudaConvSearch parse_cuda_conv_search(const char* value);
+CudaConvSearch cuda_conv_search();
+
+// Key/value pairs passed to Ort::CUDAProviderOptions::Update for CUDA V2
+// sessions, exposed so policy and defaults are testable without a GPU.
+std::vector<std::pair<std::string, std::string>> cuda_provider_options(int device,
+                                                                      CudaConvSearch search,
+                                                                      bool use_tf32);
+
 // Fixed input shapes for the OCR nets (patches/rapidocr-shape-buckets.patch,
 // src/ocr_shape_buckets.cpp).  The OpenVINO GPU plugin compiles the network
 // for every new input shape; with dynamic page and line sizes one 101-paper
