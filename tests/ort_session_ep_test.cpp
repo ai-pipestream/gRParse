@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <unistd.h>
 
@@ -167,6 +168,83 @@ std::string refusal_message(Build&& build) {
   }
   require(false, "a refused provider must throw, never return a session");
   return {};
+}
+
+// GRPARSE_CUDA_CONV_SEARCH takes heuristic, exhaustive, or default; unset or
+// empty is heuristic, and anything else throws at startup on every provider.
+void verify_cuda_conv_search_parses_strictly() {
+  using grparse::CudaConvSearch;
+  require(std::getenv("GRPARSE_CUDA_CONV_SEARCH") == nullptr,
+          "the test runs without GRPARSE_CUDA_CONV_SEARCH");
+  require(grparse::cuda_conv_search() == CudaConvSearch::kHeuristic,
+          "unset defaults to heuristic");
+  require(grparse::parse_cuda_conv_search(nullptr) == CudaConvSearch::kHeuristic,
+          "null parses to heuristic");
+  require(grparse::parse_cuda_conv_search("") == CudaConvSearch::kHeuristic,
+          "empty parses to heuristic");
+  require(grparse::parse_cuda_conv_search("heuristic") == CudaConvSearch::kHeuristic,
+          "heuristic parses");
+  require(grparse::parse_cuda_conv_search("exhaustive") == CudaConvSearch::kExhaustive,
+          "exhaustive parses");
+  require(grparse::parse_cuda_conv_search("default") == CudaConvSearch::kDefault,
+          "default parses");
+  for (const CudaConvSearch search :
+       {CudaConvSearch::kHeuristic, CudaConvSearch::kExhaustive, CudaConvSearch::kDefault}) {
+    const std::string name(grparse::cuda_conv_search_name(search));
+    require(grparse::parse_cuda_conv_search(name.c_str()) == search,
+            "mode round-trips through name: " + name);
+  }
+  for (const char* malformed : {"Heuristic", "HEURISTIC", " heuristic", "heuristic ", "fast",
+                                "0", "1", "heuristic,exhaustive", "exhaustive\n"}) {
+    const std::string message =
+        refusal_message([&] { (void)grparse::parse_cuda_conv_search(malformed); });
+    require(message.find("GRPARSE_CUDA_CONV_SEARCH") != std::string::npos,
+            std::format("{:?} must be refused naming GRPARSE_CUDA_CONV_SEARCH",
+                        std::string(malformed)));
+  }
+}
+
+// Verify the ORT CUDA V2 option table preserves arena/TF32 policy and sets
+// cudnn_conv_algo_search + cudnn_conv_use_max_workspace.
+void verify_cuda_provider_options() {
+  using grparse::CudaConvSearch;
+  const auto value_of = [](const std::vector<std::pair<std::string, std::string>>& options,
+                           const std::string& key) {
+    std::string found;
+    int count = 0;
+    for (const auto& [name, value] : options) {
+      if (name == key) {
+        found = value;
+        ++count;
+      }
+    }
+    require_equal(count, 1, "CUDA options set " + key + " once");
+    return found;
+  };
+  const auto heuristic = grparse::cuda_provider_options(3, CudaConvSearch::kHeuristic, false);
+  require_equal(heuristic.size(), size_t{7}, "CUDA options set seven keys");
+  require_equal(value_of(heuristic, "device_id"), "3", "selected CUDA device");
+  require_equal(value_of(heuristic, "arena_extend_strategy"), "kNextPowerOfTwo",
+                "main arena extend strategy preserved");
+  require_equal(value_of(heuristic, "gpu_mem_limit"), "2147483648", "2 GiB arena limit");
+  require_equal(value_of(heuristic, "cudnn_conv_algo_search"), "HEURISTIC",
+                "heuristic cuDNN search");
+  require_equal(value_of(heuristic, "cudnn_conv_use_max_workspace"), "1",
+                "max workspace enabled");
+  require_equal(value_of(heuristic, "do_copy_in_default_stream"), "1",
+                "default stream copies");
+  require_equal(value_of(heuristic, "use_tf32"), "0", "TF32 disabled when false");
+  require_equal(
+      value_of(grparse::cuda_provider_options(0, CudaConvSearch::kExhaustive, true), "use_tf32"),
+      "1", "TF32 enabled when true");
+  require_equal(
+      value_of(grparse::cuda_provider_options(0, CudaConvSearch::kExhaustive, false),
+               "cudnn_conv_algo_search"),
+      "EXHAUSTIVE", "exhaustive cuDNN search");
+  require_equal(
+      value_of(grparse::cuda_provider_options(0, CudaConvSearch::kDefault, false),
+               "cudnn_conv_algo_search"),
+      "DEFAULT", "default cuDNN search");
 }
 
 const grparse::OrtPlacement* find_placement(const std::vector<grparse::OrtPlacement>& placements,
@@ -547,6 +625,8 @@ int main() {
       verify_level_zero_hook_loads_no_provider,
       verify_ocr_batch_size_follows_provider,
       verify_direction_batch_follows_line_batch,
+      verify_cuda_conv_search_parses_strictly,
+      verify_cuda_provider_options,
       verify_make_session_refuses_and_counts,
       verify_cpu_selection_failure_does_not_count,
       verify_make_session_retries_on_openvino_then_refuses,
