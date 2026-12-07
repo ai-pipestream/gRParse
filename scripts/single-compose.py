@@ -20,7 +20,8 @@ What the rewrite does:
   - keeps the VLM server for this vendor and drops the other one,
   - inlines compose/nginx.conf as a compose config in place of its bind,
   - publishes gRParse's gRPC port on 127.0.0.1 (GRPARSE_PUBLISH_ADDRESS
-    widens it) beside the proxy on 8080,
+    widens it) beside the proxy on 8080; GRPARSE_GRPC_PORT and
+    GRPARSE_HTTP_PORT move the two host ports when they are taken,
   - gives long-running services `restart: unless-stopped`.
 
 What it leaves out, and says so in the file's header:
@@ -75,6 +76,7 @@ HEADER = """\
 # Needs Docker with Compose 2.30 or newer and
 # {driver}.
 # Opens http://localhost:8080 (demo shell) and gRPC on 127.0.0.1:50051.
+# GRPARSE_HTTP_PORT and GRPARSE_GRPC_PORT move those host ports.
 # First start downloads the parsing models (220 MB) and the VLM weights
 # (5.5 GB) into volumes{first_start}.
 # Nothing in this file runs a model on CPU in place of the GPU: a missing
@@ -163,7 +165,7 @@ def rewrite(document: dict, vendor: str) -> dict:
         if name not in ONE_SHOT and "restart" not in service:
             service["restart"] = "unless-stopped"
     services["grparse"].setdefault("ports", []).append(
-        "${GRPARSE_PUBLISH_ADDRESS:-127.0.0.1}:50051:50051")
+        "${GRPARSE_PUBLISH_ADDRESS:-127.0.0.1}:${GRPARSE_GRPC_PORT:-50051}:50051")
     inline_nginx(document)
     for key in [k for k in document if k.startswith("x-")]:
         del document[key]

@@ -27,6 +27,8 @@ for vendor in nvidia intel; do
   grep -q 'STACK_TAG:-latest' "$file" && fail "$vendor: --tag did not replace the default tag"
   grep -q 'pipestreamai/grparse:${STACK_TAG:-9.9.9}' "$file" || fail "$vendor: grparse image not pinned by --tag"
   grep -qi 'ts\.net' "$file" && fail "$vendor: a tailnet host name is left"
+  grep -qF '${GRPARSE_HTTP_PORT:-8080}:8080' "$file" || fail "$vendor: proxy host port is fixed"
+  grep -qF '${GRPARSE_GRPC_PORT:-50051}:50051' "$file" || fail "$vendor: gRPC host port is fixed"
   grep -q 'set \$\$shell' "$file" || fail "$vendor: nginx.conf not inlined with its variables escaped"
   # The fetch scripts must keep their doubled dollars, or compose would fill
   # them from the host's environment at `up` and the download URL would be empty.

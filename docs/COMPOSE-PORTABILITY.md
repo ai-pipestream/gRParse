@@ -101,6 +101,10 @@ docker compose -f compose.nvidia.yaml up -d     # NVIDIA GPU
 docker compose -f compose.intel.yaml up -d      # Intel Arc GPU
 ```
 
+The demo shell answers on host port 8080 and gRPC on 127.0.0.1:50051.
+When a port is taken, `GRPARSE_HTTP_PORT` and `GRPARSE_GRPC_PORT` move
+them.
+
 The files are generated, never edited: change an overlay and render again
 (`scripts/test/single-compose-test.sh` checks both). They start every
 parser, both PDF backends of the default stack, enrich, vlm-convert, the
