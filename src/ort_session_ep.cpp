@@ -50,16 +50,13 @@ constexpr int kEpBuildMaxAttempts = 3;
 std::mutex compile_mutex;
 
 void append_cuda(Ort::SessionOptions& options, int device) {
-  // The settings upstream RapidOcrOnnx used (the 2 GiB arena limit computed in
-  // 64 bits, since the upstream int expression wrapped), set through the V2
-  // struct, which has the use_tf32 key.
   Ort::CUDAProviderOptions cuda_options;
-  cuda_options.Update({{"device_id", std::to_string(device)},
-                       {"arena_extend_strategy", "kNextPowerOfTwo"},
-                       {"gpu_mem_limit", std::to_string(2ULL * 1024ULL * 1024ULL * 1024ULL)},
-                       {"cudnn_conv_algo_search", "EXHAUSTIVE"},
-                       {"do_copy_in_default_stream", "1"},
-                       {"use_tf32", cuda_tf32_enabled() ? "1" : "0"}});
+  std::unordered_map<std::string, std::string> settings;
+  for (auto& [key, value] :
+       cuda_provider_options(device, cuda_conv_search(), cuda_tf32_enabled())) {
+    settings.emplace(std::move(key), std::move(value));
+  }
+  cuda_options.Update(settings);
   options.AppendExecutionProvider_CUDA_V2(*cuda_options);
 }
 
@@ -157,6 +154,52 @@ bool cuda_tf32_enabled() {
   if (mode == "on") return true;
   if (mode == "off") return false;
   throw std::invalid_argument("GRPARSE_CUDA_TF32 must be on or off");
+}
+
+std::string_view cuda_conv_search_name(CudaConvSearch search) {
+  switch (search) {
+    case CudaConvSearch::kHeuristic: return "heuristic";
+    case CudaConvSearch::kExhaustive: return "exhaustive";
+    case CudaConvSearch::kDefault: return "default";
+  }
+  throw std::invalid_argument("Unknown CudaConvSearch value");
+}
+
+CudaConvSearch parse_cuda_conv_search(const char* value) {
+  if (value == nullptr || *value == '\0') return CudaConvSearch::kHeuristic;
+  const std::string_view configured(value);
+  for (const CudaConvSearch search :
+       {CudaConvSearch::kHeuristic, CudaConvSearch::kExhaustive, CudaConvSearch::kDefault}) {
+    if (configured == cuda_conv_search_name(search)) return search;
+  }
+  throw std::invalid_argument("GRPARSE_CUDA_CONV_SEARCH must be heuristic, exhaustive, or default");
+}
+
+CudaConvSearch cuda_conv_search() {
+  return parse_cuda_conv_search(std::getenv("GRPARSE_CUDA_CONV_SEARCH"));
+}
+
+std::vector<std::pair<std::string, std::string>> cuda_provider_options(int device,
+                                                                      CudaConvSearch search,
+                                                                      bool use_tf32) {
+  std::string algo_search;
+  switch (search) {
+    case CudaConvSearch::kHeuristic: algo_search = "HEURISTIC"; break;
+    case CudaConvSearch::kExhaustive: algo_search = "EXHAUSTIVE"; break;
+    case CudaConvSearch::kDefault: algo_search = "DEFAULT"; break;
+  }
+  if (algo_search.empty()) {
+    throw std::invalid_argument("Unknown CudaConvSearch value");
+  }
+  return {
+      {"device_id", std::to_string(device)},
+      {"arena_extend_strategy", "kNextPowerOfTwo"},
+      {"gpu_mem_limit", std::to_string(2ULL * 1024ULL * 1024ULL * 1024ULL)},
+      {"cudnn_conv_algo_search", std::move(algo_search)},
+      {"cudnn_conv_use_max_workspace", "1"},
+      {"do_copy_in_default_stream", "1"},
+      {"use_tf32", use_tf32 ? "1" : "0"},
+  };
 }
 
 std::string_view ort_ep_name(OrtEp ep) {
