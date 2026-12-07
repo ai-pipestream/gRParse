@@ -148,6 +148,20 @@ if(BUILD_TESTING)
       ENVIRONMENT
         "GRPARSE_TEST_MODELS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/models;GRPARSE_TEST_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     add_dependencies(grparse-tests level-zero-ocr-test)
+    # Every convolution kernel on integer convolutions that have one right
+    # answer in every bit, in float and in half, and every fused activation
+    # after every kind of convolution.  Needs the GPU, no model.
+    add_executable(level-zero-exact-conv-test tests/level_zero_exact_conv_test.cpp)
+    target_include_directories(level-zero-exact-conv-test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(level-zero-exact-conv-test SYSTEM PRIVATE "${GRPARSE_LEVEL_ZERO_INCLUDE}")
+    target_link_libraries(level-zero-exact-conv-test PRIVATE grparse_core grparse_ort_ep grparse_flags)
+    add_test(NAME level-zero-exact-conv-test COMMAND level-zero-exact-conv-test)
+    # In the models tier with the two checks above: it is skipped in an image
+    # build for want of a GPU and runs from the shipped image.
+    set_tests_properties(level-zero-exact-conv-test PROPERTIES
+      LABELS "grparse;models" TIMEOUT ${GRPARSE_TEST_TIMEOUT} SKIP_RETURN_CODE 77)
+    add_dependencies(grparse-tests level-zero-exact-conv-test)
     # Development utility: a model's time per call and per operation on the GPU.
     add_executable(grparse-graph-profile tests/level_zero_profile_tool.cpp)
     target_include_directories(grparse-graph-profile PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

@@ -23,6 +23,7 @@
 #include <grpcpp/grpcpp.h>
 #include <opencv2/core/mat.hpp>
 
+#include "../src/embedding_model_validation.h"
 #include "../src/selector_types.h"
 #include "ai/pipestream/asr/v1/asr_service.pb.h"
 #include "ai/pipestream/document/v1/document.pb.h"

@@ -71,6 +71,8 @@ struct GraphModel::Value {
   bool live = false;
 };
 
+// Kernel handles and nothing else: ~GraphModel walks this struct, and
+// MoreKernels below, as an array of handles to destroy them, null ones skipped.
 struct GraphModel::Kernels {
   ze_kernel_handle_t gemm, conv_gemm, conv_depthwise, conv_direct, conv_transpose, pool2d, row_mean, layer_norm, softmax_rows,
       binary, unary, gather_nd, copy_blocks, resize_nearest, global_average_pool, to_real, from_real, gemm_xmx,

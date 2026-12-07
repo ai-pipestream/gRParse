@@ -579,7 +579,9 @@ one of it. Select the NVIDIA device with
 `GRPARSE_CUDA_DEVICE`. `GRPARSE_ORT_EP` picks where the image models run:
 `cuda` (default, fails startup if CUDA cannot initialize; in the CUDA image
 this is native TensorRT, not an ONNX Runtime provider, see "NVIDIA GPUs
-(TensorRT)" below), `openvino` (Intel GPU/CPU/NPU through the OpenVINO
+(TensorRT)" below; on ONNX Runtime CUDA builds `GRPARSE_CUDA_CONV_SEARCH`
+selects cuDNN convolution search: `heuristic` (default), `exhaustive`, or
+`default`, rejected at startup if malformed), `openvino` (Intel GPU/CPU/NPU through the OpenVINO
 build, see below) or `cpu` (explicit CPU inference on ONNX Runtime). `auto`
 fails startup by name: it used to start on the CPU when a GPU failed to
 initialize. The `gRParse listening on` line names the runtimes the models
@@ -931,7 +933,17 @@ minute after the ping instead of after the keepalive timeout.
 The server's own port pings an idle client after 30 s (10 s timeout) and
 accepts client pings as often as every 20 s, with or without calls open.
 
-The `PROCESSING_PIPELINE_VLM` body comes from one of two peers. A request
+The `PROCESSING_PIPELINE_VLM` body comes from one of two peers. The
+grpc-vlm-convert leg (`GRPARSE_VLM_CONVERT_TARGET`) gets
+`GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS` (default `120000`, up to `3600000`)
+for every page in its span, never more than
+`GRPARSE_VLM_CONVERT_TIMEOUT_MS` (default `3600000`, up to `86400000`) for
+the document, and never past the request's own deadline: a VLM endpoint
+decodes one page at a time, so a fixed leg time would either fail long
+documents or wait out a dead peer on short ones. When that time runs out
+the request fails `DEADLINE_EXCEEDED` with an error naming the setting that
+ran out and how many sent pages were answered; no partial document is
+returned. A request
 whose selection resolves to the LightOnOCR model (`VLM_MODEL_TYPE_LIGHTONOCR`)
 goes to grpc-lighton-ocr when `GRPARSE_LIGHTON_TARGET` names it
 (`GRPARSE_LIGHTON_TIMEOUT_MS`, default `300000`, caps the leg;
@@ -1149,7 +1161,9 @@ Raster charts are a different story: the CV path classifies a figure as a
 `bar_chart`, `line_chart` or `pie_chart` but cannot read its numbers, and
 gRParse has no VLM client of its own. The opt-in chart derender leg hands
 that to grpc-enrich, the fleet's VLM face: set `GRPARSE_ENRICH_TARGET`
-(unset means the leg does not exist; `GRPARSE_ENRICH_TIMEOUT_MS`, default
+(unset means the leg does not exist; `GRPARSE_CHART_EXTRACTION` = `on`
+(default) or `off` is what a request that does not set `do_chart_extraction`
+gets, and the compose stack sets `off`; `GRPARSE_ENRICH_TIMEOUT_MS`, default
 5000, bounds the whole leg per parse; `GRPARSE_ENRICH_VLM_ENDPOINT`
 optionally overrides the enrich service's VLM per request;
 `GRPARSE_ENRICH_FORMULA_PROMPT` = `auto` (default: grpc-enrich picks the
@@ -1477,7 +1491,22 @@ differently. `grparse-ocr-check` in the image is the receipt on a host with
 an Intel GPU (models in `GRPARSE_TEST_MODELS_DIR`, `tests/data` in
 `GRPARSE_TEST_DATA_DIR`): the three nets against ONNX Runtime on CPU, with
 the runtime's working memory filled with NaN before every call, so a kernel
-that reads what it was not given fails the check.
+that reads what it was not given fails the check. It runs every net and the
+table encoder at several shapes, odd ones included, in float and in half.
+`grparse-exact-conv-check` needs the GPU and no model: every convolution
+kernel on single-convolution models with small integer weights and inputs,
+where each sum is exact in float and in half and the output must equal a
+plain loop's bit for bit.
+
+`scripts/test/gpu-gate-intel-test.sh <image> <models>` wraps that check and
+`grparse-table-decoder-check` for a host with an Intel GPU, and is what the
+"GPU gate (Intel)" workflow runs on the runner that has one (Forgejo only,
+on a pull request labelled `ci:gpu` or on a manual run): CI's other runners
+have no Intel GPU and skip every test of these kernels. A kernel that faults
+resets the GPU for every process on the host, so the gate runs one at a
+time under a host lock, refuses to start while the kernel log shows a recent
+reset by something else, reads the kernel log after each step, and stops at
+the first reset without retrying. It never skips.
 
 Table structure does not fit a graph: `slanet_plus.onnx` decodes inside one
 ONNX `Loop` whose carried tensors grow each step, which OpenVINO's ONNX
