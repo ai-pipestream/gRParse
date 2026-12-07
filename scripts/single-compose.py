@@ -25,9 +25,6 @@ What the rewrite does:
   - gives long-running services `restart: unless-stopped`.
 
 What it leaves out, and says so in the file's header:
-  - asr: its whisper weights are still a host directory and the base file
-    pins the CPU image (#487). GRPARSE_ASR_TARGET stays wired, so audio
-    fails UNAVAILABLE until asr is back.
   - lighton-ocr: experimental, local build, outside the release fleet.
 
 The script refuses to write a file that still holds a bind mount or a
@@ -45,15 +42,14 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 OVERLAYS = {
-    "nvidia": ["compose.stack.yaml", "compose.stack.standalone.yaml",
-               "compose.stack.vlm.yaml", "compose.stack.models.yaml"],
+    "nvidia": ["compose.stack.yaml", "compose.stack.vlm.yaml",
+               "compose.stack.asr.yaml", "compose.stack.models.yaml"],
     "intel": ["compose.stack.yaml", "compose.stack.openvino.yaml",
-              "compose.stack.standalone.yaml", "compose.stack.vlm.yaml",
+              "compose.stack.vlm.yaml", "compose.stack.asr.yaml",
               "compose.stack.models.yaml"],
 }
 # Services no single file carries yet, with the reason printed in its header.
 LEFT_OUT = {
-    "asr": "whisper weights are a host directory and the image is not chosen per GPU (#487)",
     "lighton-ocr": "experimental local build, outside the release fleet",
 }
 # Profiles that stay opt-in in the rendered file.
@@ -77,8 +73,8 @@ HEADER = """\
 # {driver}.
 # Opens http://localhost:8080 (demo shell) and gRPC on 127.0.0.1:50051.
 # GRPARSE_HTTP_PORT and GRPARSE_GRPC_PORT move those host ports.
-# First start downloads the parsing models (220 MB) and the VLM weights
-# (5.5 GB) into volumes{first_start}.
+# First start downloads the parsing models (220 MB), the whisper weights
+# (148 MB) and the VLM weights (5.5 GB) into volumes{first_start}.
 # Nothing in this file runs a model on CPU in place of the GPU: a missing
 # GPU or driver stops the service that needs it.
 #
@@ -174,9 +170,8 @@ def rewrite(document: dict, vendor: str) -> dict:
     inline_nginx(document)
     for key in [k for k in document if k.startswith("x-")]:
         del document[key]
-    for literal in ("vlm-fetch",):
-        config = document.get("configs", {}).get(literal)
-        if config and "content" in config:
+    for config in document.get("configs", {}).values():
+        if "content" in config:
             config["content"] = Literal(config["content"])
     used = {v.split(":")[0] if isinstance(v, str) else v.get("source")
             for s in services.values() for v in s.get("volumes", [])}
