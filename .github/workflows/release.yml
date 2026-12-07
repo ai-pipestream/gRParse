@@ -33,6 +33,9 @@ on:
       - scripts/release-stack.py
       - scripts/test/release-test.sh
       - scripts/test/lighton-compose-test.sh
+      - scripts/single-compose.py
+      - scripts/test/single-compose-test.sh
+      - compose/nginx.conf
       - compose.stack*.yaml
       - .github/workflows/release.yml
   push:
@@ -44,6 +47,9 @@ on:
       - scripts/release-stack.py
       - scripts/test/release-test.sh
       - scripts/test/lighton-compose-test.sh
+      - scripts/single-compose.py
+      - scripts/test/single-compose-test.sh
+      - compose/nginx.conf
       - compose.stack*.yaml
       - .github/workflows/release.yml
   workflow_run:
@@ -76,6 +82,12 @@ jobs:
           shellcheck scripts/release.sh scripts/release-notes.sh scripts/test/release-test.sh
       - name: Check optional LightOn compose wiring
         run: scripts/test/lighton-compose-test.sh
+      # The one-file stacks the release attaches: render both and let compose
+      # read them back. PyYAML ships with GitHub's runner image.
+      - name: Render the single-file stacks
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || { apt-get update && apt-get install -y --no-install-recommends python3-yaml; }
+          scripts/test/single-compose-test.sh
       - name: Tag a throwaway fleet
         run: scripts/test/release-test.sh
 
@@ -164,6 +176,8 @@ jobs:
             echo
             echo "Drop \`-f compose.stack.cpu.yaml\` for the NVIDIA image, or use \`compose.stack.openvino.yaml\` for Intel. \`stack-$VERSION.lock\` lists every image of this release by digest."
             echo
+            echo "On a GPU host no checkout is needed: download \`compose.nvidia.yaml\` or \`compose.intel.yaml\` from this release and run \`docker compose -f <file> up -d\`."
+            echo
             if [ -n "$previous" ]; then
               ./scripts/release-notes.sh "$previous" "v$VERSION"
             else
@@ -190,14 +204,16 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$VERSION"
+          python3 scripts/single-compose.py nvidia --tag "$VERSION" --out compose.nvidia.yaml
+          python3 scripts/single-compose.py intel --tag "$VERSION" --out compose.intel.yaml
           draft=true
           if [ "$TAGS_OK" = true ] && [ "$IMAGES_OK" = true ]; then draft=false; fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" --title "gRParse fleet $VERSION" --notes-file notes.md --draft="$draft"
-            gh release upload "$tag" "stack-$VERSION.lock" --clobber
+            gh release upload "$tag" "stack-$VERSION.lock" compose.nvidia.yaml compose.intel.yaml --clobber
           else
             gh release create "$tag" --verify-tag --title "gRParse fleet $VERSION" \
-              --notes-file notes.md --draft="$draft" "stack-$VERSION.lock"
+              --notes-file notes.md --draft="$draft" "stack-$VERSION.lock" compose.nvidia.yaml compose.intel.yaml
           fi
           if [ "$draft" = true ]; then
             echo "::error::left $tag as a draft: a fleet tag or image is missing (see the notes)"
