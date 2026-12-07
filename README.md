@@ -1161,7 +1161,9 @@ Raster charts are a different story: the CV path classifies a figure as a
 `bar_chart`, `line_chart` or `pie_chart` but cannot read its numbers, and
 gRParse has no VLM client of its own. The opt-in chart derender leg hands
 that to grpc-enrich, the fleet's VLM face: set `GRPARSE_ENRICH_TARGET`
-(unset means the leg does not exist; `GRPARSE_ENRICH_TIMEOUT_MS`, default
+(unset means the leg does not exist; `GRPARSE_CHART_EXTRACTION` = `on`
+(default) or `off` is what a request that does not set `do_chart_extraction`
+gets, and the compose stack sets `off`; `GRPARSE_ENRICH_TIMEOUT_MS`, default
 5000, bounds the whole leg per parse; `GRPARSE_ENRICH_VLM_ENDPOINT`
 optionally overrides the enrich service's VLM per request;
 `GRPARSE_ENRICH_FORMULA_PROMPT` = `auto` (default: grpc-enrich picks the
