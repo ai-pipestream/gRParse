@@ -11,7 +11,11 @@
 #              (a native shell tab, no UI container of its own).
 #   heavy    - asr (CPU whisper image; mount ggml weights into ./models of
 #              grpc-asr or point ASR models elsewhere), enrich and
-#              vlm-convert (need ENRICH_VLM_URL / VLM_ENDPOINT).
+#              vlm-convert. Both need a VLM server. For enrich, layer
+#              compose.stack.vlm.yaml with --profile vlm-nvidia or
+#              --profile vlm-intel for one inside the stack, or export
+#              ENRICH_VLM_URL. For vlm-convert export VLM_ENDPOINT (a
+#              Granite Docling v2 server; none ships in the stack yet).
 #   lighton  - experimental LightOnOCR-3 service on 50074. Build locally
 #              with verified CPU 0.8B GGUF weights. gRParse routes a VLM
 #              request naming the LightOnOCR model to it only when
@@ -133,14 +137,21 @@ services:
       # profile). A target whose service is down fails PDF uploads loudly
       # (UNAVAILABLE); unset, PDFs fail FAILED_PRECONDITION.
       GRPARSE_PDF_BACKEND: "${GRPARSE_PDF_BACKEND:-pdfium:50069}"
-      # Raster charts: pictures the classifier calls a chart go to the enrich
-      # service for a table (opt-in; unset turns the call off). The endpoint
-      # is named per request because the enrich default (ENRICH_VLM_URL,
-      # Qwen on :8085) answered 0 of 12 chart images through enrich while
-      # North on :8086 answered 12 of 12 (eval/chart_derender/README.md).
+      # Raster charts: pictures the classifier calls a chart can go to the
+      # enrich service for a table. The stack leaves that off unless a
+      # request asks (do_chart_extraction) or GRPARSE_CHART_EXTRACTION=on is
+      # exported: in eval/chart_derender/README.md Qwen, the model the stack's
+      # own VLM server runs, answered 0 of 12 chart images through enrich
+      # (North Micro Vision 12 of 12), and enrich reports such a chart as
+      # answered with no table. Turn it on with a server that passes that
+      # run. The endpoint is named per request and defaults to the stack's
+      # own VLM server (compose.stack.vlm.yaml); export
+      # GRPARSE_ENRICH_VLM_ENDPOINT to name another. Formulas, code and
+      # picture descriptions use the same endpoint and are not affected.
+      GRPARSE_CHART_EXTRACTION: "${GRPARSE_CHART_EXTRACTION:-off}"
       GRPARSE_ENRICH_TARGET: "enrich:50056"
-      GRPARSE_ENRICH_TIMEOUT_MS: "5000"
-      GRPARSE_ENRICH_VLM_ENDPOINT: "${GRPARSE_ENRICH_VLM_ENDPOINT:-http://krick-1.taild24b1c.ts.net:8086}"
+      GRPARSE_ENRICH_TIMEOUT_MS: "${GRPARSE_ENRICH_TIMEOUT_MS:-5000}"
+      GRPARSE_ENRICH_VLM_ENDPOINT: "${GRPARSE_ENRICH_VLM_ENDPOINT:-http://vlm-server:8080}"
       # Chart extraction policy. North Micro Vision is a general VLM without
       # the Granite Vision <chart2csv> tokens, so the stack's default preset
       # asks with Docling's natural-language prompts and leaves the model
@@ -150,7 +161,13 @@ services:
       GRPARSE_DEFAULT_CHART_EXTRACTION_PRESET: "${GRPARSE_DEFAULT_CHART_EXTRACTION_PRESET:-stack_vlm}"
       # PROCESSING_PIPELINE_VLM dials grpc-vlm-convert with full-page PNGs.
       GRPARSE_VLM_CONVERT_TARGET: "vlm-convert:50058"
-      GRPARSE_VLM_CONVERT_TIMEOUT_MS: "120000"
+      # The VLM leg gets the page budget for every page it sends, up to the
+      # document ceiling: a VLM endpoint decodes one page at a time (Granite
+      # Docling V2 2B on the B70: 26.5 s a page on average, 93.6 s at worst),
+      # so the leg's time grows with the document. Running out fails the
+      # request DEADLINE_EXCEEDED naming the setting that ran out.
+      GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS: "${GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS:-120000}"
+      GRPARSE_VLM_CONVERT_TIMEOUT_MS: "${GRPARSE_VLM_CONVERT_TIMEOUT_MS:-3600000}"
       # A VLM request naming the LightOnOCR model goes to grpc-lighton-ocr
       # instead of vlm-convert's LightOnOCR preset when this names it. Unlike
       # the targets above it is empty unless exported, because once set a
@@ -402,7 +419,7 @@ services:
       ENRICH_VLM_URL: "${ENRICH_VLM_URL:-}"
       # grpc-enrich refuses a per-request vlm_endpoint unless its origin is
       # listed here; gRParse names GRPARSE_ENRICH_VLM_ENDPOINT on every call.
-      ENRICH_VLM_ENDPOINT_ALLOWLIST: "${GRPARSE_ENRICH_VLM_ENDPOINT:-http://krick-1.taild24b1c.ts.net:8086}"
+      ENRICH_VLM_ENDPOINT_ALLOWLIST: "${GRPARSE_ENRICH_VLM_ENDPOINT:-http://vlm-server:8080}"
     read_only: true
     tmpfs:
       - /tmp:size=64m
@@ -644,7 +661,7 @@ services:
     image: nginx:1.31-alpine
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "${GRPARSE_HTTP_PORT:-8080}:8080"
       # - "8443:8443"   # TLS, once compose/certs/ holds a cert and key
     volumes:
       - ./compose/nginx.conf:/etc/nginx/nginx.conf:ro

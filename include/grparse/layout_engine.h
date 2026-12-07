@@ -81,6 +81,13 @@ class LayoutEngine final : public RegionDetector {
   LayoutModel model_;
 };
 
+// The detectors' CHW input tensors built from a BGR raster already at the
+// model's input size into `planes` (3 * rows * cols elements).  Exposed so
+// tests hold vectorised preprocessing bit-identical to the scalar loops.
+// Both throw std::invalid_argument for anything but a non-empty CV_8UC3 image.
+void layout_query_planes(const cv::Mat& resized, uint8_t* planes);
+void layout_anchor_free_planes(const cv::Mat& resized, float* planes);
+
 // Test-only: makes the next `failures` construction probes throw, standing in
 // for a provider whose first inference fails, so the refusal (construction
 // throws under a GPU selection; there is no CPU retreat) is testable without

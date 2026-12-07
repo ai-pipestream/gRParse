@@ -66,6 +66,10 @@ if [[ "$mode" == preflight ]]; then
     "openvino-models|compose.stack.yaml compose.stack.openvino.yaml compose.stack.models.yaml"
     "standalone-cpu-models|compose.stack.yaml compose.stack.cpu.yaml compose.stack.standalone.yaml compose.stack.models.yaml"
     "cpu-expose-grpc|compose.stack.yaml compose.stack.cpu.yaml compose.stack.expose-grpc.yaml"
+    "vlm|compose.stack.yaml compose.stack.vlm.yaml"
+    "asr|compose.stack.yaml compose.stack.asr.yaml"
+    "openvino-asr|compose.stack.yaml compose.stack.openvino.yaml compose.stack.asr.yaml"
+    "openvino-vlm-models|compose.stack.yaml compose.stack.openvino.yaml compose.stack.vlm.yaml compose.stack.models.yaml"
   )
   for matrix in "${matrices[@]}"; do
     IFS='|' read -r label paths <<<"$matrix"

@@ -24,9 +24,16 @@ namespace grparse {
 // only annotates after merge). Empty target means the leg does not exist.
 struct VlmConvertOptions {
   std::string target;
-  // Whole-leg ceiling (GRPARSE_VLM_CONVERT_TIMEOUT_MS). VLM pages are slow;
-  // default is two minutes.
-  std::chrono::milliseconds timeout{120000};
+  // Whole-leg ceiling (GRPARSE_VLM_CONVERT_TIMEOUT_MS), however many pages
+  // the document has; default one hour.
+  std::chrono::milliseconds timeout{3600000};
+  // Per-page budget (GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS): the leg gets this
+  // much for every page in its span, up to `timeout`. A VLM endpoint decodes
+  // one page at a time (Granite Docling V2 2B on the B70: 26.5 s a page on
+  // average, 93.6 s at worst), so a fixed leg time either fails long
+  // documents or waits out a dead peer on short ones. Default two minutes,
+  // what the whole leg had before, so a one-page document keeps its budget.
+  std::chrono::milliseconds page_timeout{120000};
   // Optional per-request VLM endpoint override (GRPARSE_VLM_CONVERT_ENDPOINT
   // or Convert picture/api URL); empty leaves the peer on its configured default.
   std::string endpoint;
@@ -187,6 +194,11 @@ bool raw_heading_depth_format(ai::pipestream::vlm::v1::ResponseFormat format);
 // format is a raw-heading-depth one.
 void normalize_section_header_levels(ai::pipestream::document::v1::Document* document);
 
+// How long the leg may run for a span of `pages` pages: page_timeout for
+// each page, never more than the whole-leg ceiling `timeout`. The request's
+// own deadline can still end it sooner.
+std::chrono::milliseconds vlm_leg_budget(const VlmConvertOptions& options, int pages);
+
 // Rasterize `bytes` and run ConvertPages through `channel`. Merges every
 // PageDocument into `document` under claimant "vlm-convert", and keeps a
 // PageRaw's model output as a Document.generation_traces entry for its page.
@@ -199,7 +211,11 @@ void normalize_section_header_levels(ai::pipestream::document::v1::Document* doc
 // COLLECTOR_COUNT_MISMATCH warning. Pages are
 // rendered and streamed one at a time; `cancelled` and `inbound_deadline` are
 // checked before each page, and either ends the dial (CANCELLED or
-// DEADLINE_EXCEEDED) instead of rasterizing the rest of the document.
+// DEADLINE_EXCEEDED) instead of rasterizing the rest of the document. The
+// stream runs under the sooner of `inbound_deadline` and vlm_leg_budget for
+// the page span; running out of either fails the leg DEADLINE_EXCEEDED with
+// an error that names which one ran out, its length, and how many pages had
+// been answered. Nothing converted before that is returned as a document.
 VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel,
                                    const VlmConvertOptions& options,
                                    std::shared_ptr<const std::string> bytes, bool pdf,

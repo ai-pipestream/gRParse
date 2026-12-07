@@ -2406,9 +2406,8 @@ void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& co
                                    const ParseInputs& inputs, CoordinatorResult* result) {
   if (collectors == nullptr || !collectors->has_derender() || call.cancelled()) return;
   ChartDerenderOptions enrich = collectors->derender();
-  // Explicit false on the request turns chart extraction off even when enrich
-  // is wired. Unset keeps the historical env opt-in (do_chart_extraction true
-  // on ChartDerenderOptions).
+  // The request decides when it says; unset takes the server's default
+  // (GRPARSE_CHART_EXTRACTION, on unless the deployment turned it off).
   if (inputs.do_chart_extraction.has_value()) {
     enrich.do_chart_extraction = *inputs.do_chart_extraction;
   }
@@ -2864,6 +2863,7 @@ constexpr std::string_view kIdentitySettings[] = {
     "GRPARSE_ASR_TARGET",
     "GRPARSE_BARCODES",
     "GRPARSE_CALAMINE_TARGET",
+    "GRPARSE_CHART_EXTRACTION",
     "GRPARSE_CUSTOM_CHART_EXTRACTION_PRESETS",
     "GRPARSE_DEFAULT_CHART_EXTRACTION_PRESET",
     "GRPARSE_EBCDIC_TARGET",
