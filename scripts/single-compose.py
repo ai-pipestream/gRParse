@@ -141,6 +141,11 @@ def inline_nginx(document: dict) -> None:
         proxy.pop("volumes", None)
     proxy.setdefault("configs", []).append(
         {"source": "nginx-conf", "target": "/etc/nginx/nginx.conf"})
+    # Compose writes inline config content into the container, which a
+    # read-only root file system refuses ("`file` is the sole supported
+    # option"), and the proxy would never start. The capability drops,
+    # tmpfs mounts and no-new-privileges stay.
+    proxy.pop("read_only", None)
     text = (ROOT / NGINX_CONF).read_text()
     # compose interpolates config content; nginx's own $variables must survive.
     document.setdefault("configs", {})["nginx-conf"] = {
