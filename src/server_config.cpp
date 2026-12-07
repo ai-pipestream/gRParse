@@ -319,6 +319,9 @@ EmbeddingConfig read_embedding_config(const std::filesystem::path& models_dir) {
       throw std::invalid_argument("GRPARSE_EMBEDDING_DEVICE must be GPU or GPU.<index>");
     }
   }
+  if (config.backend == EmbeddingBackend::openvino) {
+    config.openvino_cache_dir = configured_openvino_cache_dir();
+  }
   config.gpu_index = configured_index("GRPARSE_EMBEDDING_GPU_INDEX", 0);
   config.max_batch_size = configured_size("GRPARSE_EMBEDDING_BATCH_SIZE", 32, 1024);
   config.max_batch_bytes = configured_size("GRPARSE_EMBEDDING_BATCH_BYTES", 1024 * 1024,
@@ -442,6 +445,11 @@ CollectorTargets read_collector_targets() {
   derender.timeout = std::chrono::milliseconds(
       configured_size("GRPARSE_ENRICH_TIMEOUT_MS", 5000, 600000));
   derender.vlm_endpoint = collector_env("GRPARSE_ENRICH_VLM_ENDPOINT");
+  // What a request that does not say gets. on is the behaviour before this
+  // setting; a deployment whose VLM cannot read charts sets off, and a
+  // request can still ask with do_chart_extraction = true.
+  derender.do_chart_extraction =
+      configured_mode("GRPARSE_CHART_EXTRACTION", "on", {"on", "off"}) == "on";
   // auto lets the enrich service pick the formula prompt by model; the others
   // pin it (codeformula = Docling's "<formula>" token, for like-for-like runs).
   namespace enrichv1 = ai::pipestream::enrich::v1;
@@ -454,8 +462,13 @@ CollectorTargets read_collector_targets() {
   }
   VlmConvertOptions vlm;
   vlm.target = collector_env("GRPARSE_VLM_CONVERT_TARGET");
+  // The leg gets the per-page budget for every page it sends, up to the
+  // whole-leg ceiling (vlm_leg_budget). A VLM endpoint decodes one page at a
+  // time, so a long document needs far longer than a short one.
   vlm.timeout = std::chrono::milliseconds(
-      configured_size("GRPARSE_VLM_CONVERT_TIMEOUT_MS", 120000, 600000));
+      configured_size("GRPARSE_VLM_CONVERT_TIMEOUT_MS", 3600000, 86400000));
+  vlm.page_timeout = std::chrono::milliseconds(
+      configured_size("GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS", 120000, 3600000));
   vlm.endpoint = collector_env("GRPARSE_VLM_CONVERT_ENDPOINT");
   LightonOcrOptions lighton;
   lighton.target = collector_env("GRPARSE_LIGHTON_TARGET");
@@ -579,8 +592,9 @@ void report_collector_targets(const CollectorTargets& targets, bool layout_activ
                  policy.settings().allow_custom_config ? "allowed" : "disabled");
   }
   if (targets.vlm.enabled()) {
-    std::println("gRParse vlm convert: {} ({} ms{})", targets.vlm.target,
-                 targets.vlm.timeout.count(),
+    std::println("gRParse vlm convert: {} ({} ms a page (GRPARSE_VLM_CONVERT_PAGE_TIMEOUT_MS), "
+                 "at most {} ms a document (GRPARSE_VLM_CONVERT_TIMEOUT_MS){})",
+                 targets.vlm.target, targets.vlm.page_timeout.count(), targets.vlm.timeout.count(),
                  targets.vlm.endpoint.empty()
                      ? std::string()
                      : ", endpoint " + redacted_endpoint(targets.vlm.endpoint));
@@ -712,6 +726,9 @@ std::optional<RepairOptions> configure_repair() {
 
 std::unique_ptr<OcrEnginePool> build_engine_pool(const std::filesystem::path& models,
                                                  size_t worker_count, int gpu_index) {
+  // Validate on every provider so a malformed setting fails startup loudly.
+  const std::string_view conv_search =
+      grparse::cuda_conv_search_name(grparse::cuda_conv_search());
   const char* configured = std::getenv("GRPARSE_ORT_EP");
   const std::string ep = configured == nullptr || *configured == '\0' ? "cuda" : configured;
   // In a build that carries native TensorRT a CUDA selection runs the image
@@ -725,8 +742,12 @@ std::unique_ptr<OcrEnginePool> build_engine_pool(const std::filesystem::path& mo
           "(available: " + available_providers() + ")");
     }
     auto pool = build_pool_with(grparse::OrtEp::kCuda, models, worker_count, gpu_index);
-    std::println("gRParse OCR execution provider: {} (device {})",
-                 tensorrt ? "TensorRT on CUDA" : "CUDA", gpu_index);
+    if (tensorrt) {
+      std::println("gRParse OCR execution provider: TensorRT on CUDA (device {})", gpu_index);
+    } else {
+      std::println("gRParse OCR execution provider: CUDA (device {}, cuDNN conv search {})",
+                   gpu_index, conv_search);
+    }
     return pool;
   }
   if (ep == "openvino") {

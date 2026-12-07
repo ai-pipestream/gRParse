@@ -173,6 +173,7 @@ RUN --mount=type=cache,id=grparse-openvino-ubuntu26-grpc1.84.1-ort1.24.1-cxx23-s
  && cp /build/embedding-reference-test /out/grparse-embedding-reference \
  && cp /build/level-zero-table-decoder-test /out/grparse-table-decoder-check \
  && cp /build/level-zero-ocr-test /out/grparse-ocr-check \
+ && cp /build/level-zero-exact-conv-test /out/grparse-exact-conv-check \
  && cp /build/level-zero-layout-test /out/grparse-layout-check \
  && cp /build/level-zero-figure-test /out/grparse-figure-check \
  && cp -a /build/ort-openvino/onnxruntime/capi /out/ort-libs \
@@ -203,7 +204,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && LD_LIBRARY_PATH=/out/ort-libs:/opt/opencv/lib \
        STAGE_KEEP_ON_BASE='^/out/ort-libs/' \
        sh scripts/stage-runtime-closure.sh /out/runtime-libs \
-         /out/grparse-server /out/grparse-stream-client /out/grparse-embed-text /out/grparse-embedding-check /out/grparse-embedding-reference /out/grparse-table-decoder-check /out/grparse-ocr-check /out/grparse-layout-check /out/grparse-figure-check /out/ort-libs/*.so* \
+         /out/grparse-server /out/grparse-stream-client /out/grparse-embed-text /out/grparse-embedding-check /out/grparse-embedding-reference /out/grparse-table-decoder-check /out/grparse-ocr-check /out/grparse-exact-conv-check /out/grparse-layout-check /out/grparse-figure-check /out/ort-libs/*.so* \
          /usr/lib/x86_64-linux-gnu/intel-opencl/libigdrcl.so $neo_libs \
     && for lib in $neo_libs; do cp -L "$lib" /out/runtime-libs/; done \
     && mkdir -p /out/openvino-cache \
@@ -247,6 +248,9 @@ COPY --from=build /out/grparse-embedding-reference /usr/local/bin/grparse-embedd
 COPY --from=build /out/grparse-table-decoder-check /usr/local/bin/grparse-table-decoder-check
 # The native OCR nets against ONNX Runtime on CPU, same environment.
 COPY --from=build /out/grparse-ocr-check /usr/local/bin/grparse-ocr-check
+# Every convolution kernel on integer convolutions with one right answer in
+# every bit; needs the GPU and no model file.
+COPY --from=build /out/grparse-exact-conv-check /usr/local/bin/grparse-exact-conv-check
 # The native layout detector and figure classifier likewise.
 COPY --from=build /out/grparse-layout-check /usr/local/bin/grparse-layout-check
 COPY --from=build /out/grparse-figure-check /usr/local/bin/grparse-figure-check
