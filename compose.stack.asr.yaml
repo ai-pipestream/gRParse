@@ -1,0 +1,109 @@
+# ASR weights overlay: grpc-asr reads its whisper weights from a named volume
+# that a one-shot service fills, instead of the ../grpc-asr/models bind
+# mount. For hosts with no grpc-asr checkout, which is every host that runs
+# the stack from published images.
+#
+#   docker compose -f compose.stack.yaml -f compose.stack.asr.yaml \
+#     --profile heavy up
+#   docker compose -f compose.stack.yaml -f compose.stack.openvino.yaml \
+#     -f compose.stack.asr.yaml --profile heavy up
+#
+# It replaces compose.stack.standalone.yaml for asr; do not layer both, the
+# standalone overlay would put its bind mount back (and, after the openvino
+# overlay, drop asr's kernel cache volume).
+#
+# The overlay leaves the image and the device alone: the base file runs the
+# CUDA image, compose.stack.openvino.yaml the Intel one with the whole
+# whisper graph on the GPU (GRPC_ASR_OPENVINO_MODE=full needs the ggml file
+# only), compose.stack.cpu.yaml the CPU one. grpc-asr never substitutes a
+# backend and stops at startup when its device or a weight file is missing.
+#
+# What it changes:
+#   - adds `asr-models`, which downloads each file of ASR_MODEL_FILES from
+#     one pinned revision of ggerganov/whisper.cpp on Hugging Face into the
+#     `asr-models` volume and checks its sha256; a file that hashes
+#     differently never gets its name and the start fails. A second start
+#     downloads nothing,
+#   - mounts that volume at /models in asr and starts asr only after the
+#     download verified,
+#   - names the loaded model to grpc-asr (GRPC_ASR_MODELS) and to gRParse as
+#     the model of a request that names none (GRPARSE_ASR_MODEL).
+#
+# The default is whisper `base` (148 MB), the file and hash grpc-asr's own
+# CI fetches. grpc-asr loads every listed model at startup and holds it in
+# GPU memory, so the list is short on purpose; a request that names a model
+# not loaded fails INVALID_ARGUMENT and says so. For more, export all three
+# together, with the sha256 of each file at the pinned revision:
+#
+#   ASR_MODEL_FILES="ggml-base.bin=<sha256> ggml-large-v3.bin=<sha256>"
+#   ASR_MODELS=base,large-v3
+#   GRPARSE_ASR_MODEL=large-v3
+services:
+  asr-models:
+    profiles: ["heavy"]
+    # curlimages/curl 8.23.0: curl, sh and sha256sum, nothing else.
+    image: curlimages/curl@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    # The volume is created root-owned; the files only need to be readable
+    # by asr's user (65532), which curl's default mode makes them.
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/asr-fetch.sh"]
+    command: []
+    configs:
+      - source: asr-fetch
+        target: /asr-fetch.sh
+    environment:
+      ASR_MODEL_REPO: ggerganov/whisper.cpp
+      ASR_MODEL_REVISION: 5359861c739e955e79d9a303bcbc70fb988958b1
+      ASR_MODEL_FILES: "${ASR_MODEL_FILES:-ggml-base.bin=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe}"
+    volumes:
+      - asr-models:/models
+    restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  asr:
+    environment:
+      GRPC_ASR_MODELS: "${ASR_MODELS:-base}"
+    # Same container path as the base file's bind mount, so this entry takes
+    # its place and the other volumes (the Intel kernel cache) stay.
+    volumes:
+      - asr-models:/models:ro
+    depends_on:
+      asr-models:
+        condition: service_completed_successfully
+
+  grparse:
+    environment:
+      GRPARSE_ASR_MODEL: "${GRPARSE_ASR_MODEL:-base}"
+
+configs:
+  # Same shape as compose.stack.vlm.yaml's vlm-fetch: name=sha256 entries,
+  # fetched to a .part name, checked, then renamed.
+  asr-fetch:
+    content: |
+      set -eu
+      base="https://huggingface.co/$${ASR_MODEL_REPO}/resolve/$${ASR_MODEL_REVISION}"
+      for entry in $${ASR_MODEL_FILES}; do
+        name=$${entry%%=*}
+        want=$${entry#*=}
+        path="/models/$${name}"
+        if [ -f "$${path}" ] && [ "$$(sha256sum "$${path}" | cut -d' ' -f1)" = "$${want}" ]; then
+          echo "asr-fetch: $${name} present and verified"
+          continue
+        fi
+        echo "asr-fetch: downloading $${name}"
+        curl -fL --retry 5 --retry-delay 5 -o "$${path}.part" "$${base}/$${name}"
+        got=$$(sha256sum "$${path}.part" | cut -d' ' -f1)
+        if [ "$${got}" != "$${want}" ]; then
+          echo "asr-fetch: $${name} sha256 $${got}, expected $${want}; leaving $${name}.part unused" >&2
+          exit 1
+        fi
+        mv -f "$${path}.part" "$${path}"
+        echo "asr-fetch: $${name} verified"
+      done
+
+volumes:
+  # Whisper weights, filled once by the asr-models service.
+  asr-models:

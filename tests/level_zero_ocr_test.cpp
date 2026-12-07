@@ -1,8 +1,9 @@
-// The three RapidOCR nets on the Level Zero graph runtime against ONNX
-// Runtime's CPU provider, in process, on inputs cut from a real image: the
-// float module must reproduce the reference within float noise, and the
-// recognizer's reduced output must name the reference's best class at every
-// time step, in float and in half.  Each model runs with poison_arena on (the
+// The three RapidOCR nets and the table encoder on the Level Zero graph
+// runtime against ONNX Runtime's CPU provider, in process, on inputs cut
+// from a real image, at several shapes each and in both precisions: the
+// float module must reproduce the reference within float noise, the half
+// one within half's, and the recognizer's reduced output must name the
+// reference's best class at every time step.  Each model runs with poison_arena on (the
 // arena is NaN before a call), so a kernel that reads memory it was not given
 // fails here instead of passing on stale data.  Needs the models and an
 // Intel GPU (skip 77 without either).
@@ -30,6 +31,15 @@ namespace lz = grparse::levelzero;
 using grparse_test::require;
 
 constexpr lz::graph::GraphOptions kPoisoned{.poison_arena = true};
+
+// The largest difference from the reference a net's whole output may show,
+// in float and in half: three to twenty times what an Arc Pro B70 gives on
+// this image (float 4e-5, 3e-6, 6e-6 and 7e-6; half 0.076 on the detector's
+// probability map, 0.005, 0.008 and 0.008).
+constexpr float kDetFloat = 1e-3F, kDetHalf = 0.25F;
+constexpr float kClsFloat = 1e-4F, kClsHalf = 2e-2F;
+constexpr float kRecFloat = 1e-4F, kRecHalf = 3e-2F;
+constexpr float kEncoderFloat = 1e-4F, kEncoderHalf = 5e-2F;
 
 struct Reference {
   std::vector<int64_t> shape;
@@ -90,8 +100,8 @@ int main() {
   const char* data_env = std::getenv("GRPARSE_TEST_DATA_DIR");
   const fs::path models = models_env ? models_env : "models";
   const fs::path det = models / "ch_PP-OCRv3_det_infer.onnx", cls = models / "ch_ppocr_mobile_v2.0_cls_infer.onnx",
-                 rec = models / "ch_PP-OCRv3_rec_infer.onnx";
-  for (const fs::path& model : {det, cls, rec}) {
+                 rec = models / "ch_PP-OCRv3_rec_infer.onnx", encoder = models / "slanet_plus_encoder.onnx";
+  for (const fs::path& model : {det, cls, rec, encoder}) {
     if (fs::is_regular_file(model)) continue;
     std::println("level-zero-ocr-test: skipped, no {}", model.string());
     return grparse_test::missing_model_exit_code();
@@ -115,26 +125,50 @@ int main() {
     Ort::Session session = grparse::make_cpu_session(env, model, grparse::kIntraOpProcessDefault);
     return run_reference(session, input, shape);
   };
+  struct Shape {
+    int count, height, width;
+  };
+  struct Net {
+    const char* name;
+    fs::path model;
+    float float_limit, half_limit;
+    std::vector<Shape> shapes;
+  };
+  // The table encoder runs on the same runtime and is the one model here
+  // whose convolutions use the HardSwish operator.
+  const std::vector<Net> nets{
+      {"detection", det, kDetFloat, kDetHalf, {{1, 320, 480}, {1, 352, 288}, {1, 960, 736}}},
+      {"direction", cls, kClsFloat, kClsHalf, {{5, 48, 192}, {6, 48, 192}, {17, 48, 192}}},
+      {"recognition", rec, kRecFloat, kRecHalf,
+       {{6, 48, 320}, {3, 48, 417}, {1, 48, 33}, {2, 48, 878}, {16, 48, 1203}}},
+      {"table encoder", encoder, kEncoderFloat, kEncoderHalf, {{1, 488, 488}}},
+  };
   return grparse_test::run_test_main(
       "level-zero-ocr-test", "the native OCR nets match ONNX Runtime on CPU",
       {[&] {
-         // Detection at two sizes through one model: the second shape needs nothing rebuilt.
-         lz::graph::GraphModel model(*device, det, kPoisoned);
-         for (const auto& [h, w] : {std::pair{320, 480}, std::pair{352, 288}}) {
-           const std::vector<int64_t> shape{1, 3, h, w};
-           const std::vector<float> input = crops(image, 1, h, w);
-           const float worst = max_difference(reference_for(det, input, shape), model.run(input.data(), shape)[0],
-                                              std::format("detection {}x{}", h, w));
-           require(worst < 1e-3F, std::format("detection {}x{}: max difference {}", h, w, worst));
+         // Every net at several shapes, the odd ones included (a width that
+         // halves to an odd plane, a batch that fills no tile, a line
+         // narrower than a tile), through one model a precision: a new shape
+         // needs nothing rebuilt.  The whole output against the reference,
+         // within float noise in float and within half's in half.
+         for (const Net& net : nets) {
+           for (const bool fp16 : {false, true}) {
+             lz::graph::GraphModel model(*device, net.model,
+                                         lz::graph::GraphOptions{.fp16 = fp16, .poison_arena = true});
+             for (const Shape& shape : net.shapes) {
+               const std::vector<int64_t> dims{shape.count, 3, shape.height, shape.width};
+               const std::vector<float> input = crops(image, shape.count, shape.height, shape.width);
+               const std::string what = std::format("{} {}x{}x{} {}", net.name, shape.count, shape.height,
+                                                    shape.width, fp16 ? "half" : "float");
+               const float worst =
+                   max_difference(reference_for(net.model, input, dims), model.run(input.data(), dims)[0], what);
+               std::println("level-zero-ocr-test: {} max difference {}", what, worst);
+               require(worst <= (fp16 ? net.half_limit : net.float_limit),
+                       std::format("{}: max difference {} is over {}", what, worst,
+                                   fp16 ? net.half_limit : net.float_limit));
+             }
+           }
          }
-       },
-       [&] {
-         lz::graph::GraphModel model(*device, cls, kPoisoned);
-         const std::vector<int64_t> shape{5, 3, 48, 192};
-         const std::vector<float> input = crops(image, 5, 48, 192);
-         const float worst =
-             max_difference(reference_for(cls, input, shape), model.run(input.data(), shape)[0], "direction");
-         require(worst < 1e-4F, std::format("direction: max difference {}", worst));
        },
        [&] {
          // Recognition: the full scores in float, then the reduced output in float and in half.

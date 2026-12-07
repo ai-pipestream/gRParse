@@ -53,6 +53,75 @@ grpc-pdfium, the PDF backend gRParse reads every PDF through. The base's
 collector target variables are deliberately wired to profile services, so
 requesting a format whose profile is down fails loudly.
 
+## VLM server
+
+Formula, chart and picture enrichment (grpc-enrich) and the VLM pipeline
+(grpc-vlm-convert), both in the `heavy` profile, call a vision language
+model over HTTP, and they use different models. `compose.stack.vlm.yaml`
+runs the one enrich uses inside the stack: llama.cpp serving
+Qwen2.5-VL-7B-Instruct, with the weights (5.5 GB)
+downloaded once from a pinned Hugging Face revision into a volume and
+checked by sha256 before the server starts. Chart tables are off in the
+stack by default (`GRPARSE_CHART_EXTRACTION=off`): Qwen answered 0 of 12
+chart images in `eval/chart_derender`, so a request has to ask for them or
+the deployment has to export `GRPARSE_CHART_EXTRACTION=on` next to a server
+that passes that run. Layer it anywhere after the
+base file and name the profile for the host's GPU:
+
+```sh
+docker compose -f compose.stack.yaml -f compose.stack.standalone.yaml \
+  -f compose.stack.vlm.yaml -f compose.stack.models.yaml \
+  --profile heavy --profile vlm-nvidia up
+docker compose -f compose.stack.yaml -f compose.stack.openvino.yaml \
+  -f compose.stack.standalone.yaml -f compose.stack.vlm.yaml \
+  -f compose.stack.models.yaml --profile heavy --profile vlm-intel up
+```
+
+There is no CPU profile, and the server refuses to start when its GPU is
+not there. Without the overlay, export `ENRICH_VLM_URL` for a server
+elsewhere; with neither, enrichment requests fail and say so.
+
+Page conversion uses Granite Docling v2 2B, which the stack cannot serve
+yet: there is no published image or model export for it (#543). Export
+`VLM_ENDPOINT` for a server that has it; unset, a VLM pipeline request
+fails `FAILED_PRECONDITION`.
+The overlay has been validated as configuration only. It has not been run
+on an NVIDIA or an Intel host yet.
+
+## ASR weights
+
+`compose.stack.asr.yaml` gives grpc-asr (in the `heavy` profile) its whisper
+weights from a volume: a one-shot service downloads them from a pinned
+Hugging Face revision and checks each sha256 before asr starts. Use it in
+place of `compose.stack.standalone.yaml`, which needs the weights in a host
+directory. The default is whisper `base`; the overlay's header says how to
+load others. The image and device still come from the base file (CUDA), the
+OpenVINO overlay (Intel GPU, whole graph on the device) or the CPU overlay.
+
+## One file per GPU host
+
+`scripts/single-compose.py nvidia` and `scripts/single-compose.py intel`
+render the overlays above into one file that needs nothing beside it: no
+checkout, no host directories, no profile flags. Every release attaches
+both as `compose.nvidia.yaml` and `compose.intel.yaml`, pinned to that
+release.
+
+```sh
+docker compose -f compose.nvidia.yaml up -d     # NVIDIA GPU
+docker compose -f compose.intel.yaml up -d      # Intel Arc GPU
+```
+
+The demo shell answers on host port 8080 and gRPC on 127.0.0.1:50051.
+When a port is taken, `GRPARSE_HTTP_PORT` and `GRPARSE_GRPC_PORT` move
+them.
+
+The files are generated, never edited: change an overlay and render again
+(`scripts/test/single-compose-test.sh` checks both). They start every
+parser, both PDF backends of the default stack, enrich, vlm-convert, the
+VLM server, ASR and the models volumes. grpc-poppler stays behind
+`--profile poppler`. Like the overlays they come from, they have been
+validated as configuration only and not yet run on either GPU host.
+
 ## Platform recipes
 
 | Host | Overlay order and expected accelerator | Status |
