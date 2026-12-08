@@ -283,9 +283,9 @@ struct PdfRouteDecision {
 PdfRouteDecision route_pdf_by_classification(const PdfClassification& classification);
 
 // The route for a request: route_pdf_by_classification, except that a request whose
-// enrichment reads layout items (formula or code enrichment) never takes the fast path.
-// The collector's own Document has no layout labels, so its formulas and code arrive as
-// paragraphs and the enrichment asked for would find nothing to rewrite.
+// enrichment needs layout items the collector's Document lacks (formula enrichment with
+// no formula item, code enrichment with no code item) never takes the fast path: without
+// them the enrichment asked for would find nothing to rewrite.
 PdfRouteDecision route_pdf_for_request(const PdfClassification& classification,
                                        bool needs_layout_items);
 

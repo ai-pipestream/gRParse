@@ -2240,6 +2240,20 @@ CollectorOutcome take_inspector_extraction(const ParseInputs& inputs,
   return fast.outcome;
 }
 
+// Whether the enrichment the request asked for needs layout items the inspector's own
+// Document does not carry: formula enrichment with no formula item in it, or code
+// enrichment with no code item. The inspector labels neither today, so such a request
+// goes through layout; an extraction that already has them keeps the fast path.
+bool enrichment_needs_layout(const ParseInputs& inputs,
+                             const pipestream::document::v1::Document& extraction) {
+  using pipestream::document::v1::BaseTextItem;
+  const bool has_formula = std::ranges::any_of(
+      extraction.texts(), [](const BaseTextItem& item) { return item.has_formula(); });
+  const bool has_code = std::ranges::any_of(
+      extraction.texts(), [](const BaseTextItem& item) { return item.has_code(); });
+  return (inputs.do_formula_enrichment && !has_formula) || (inputs.do_code_enrichment && !has_code);
+}
+
 // The pdf routing leg: the inspector's classification decides between the
 // collector's own fast-path Document and a CV run restricted to the pages it
 // named as needing OCR. A failed classification degrades to the unrouted CV
@@ -2253,7 +2267,7 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
                   *inputs.bytes, inputs.inbound_deadline, inputs.tuning.page_range,
                   [call = inputs.call] { return call.cancelled(); });
   const PdfRouteDecision route = route_pdf_for_request(
-      parsed.classification, inputs.do_formula_enrichment || inputs.do_code_enrichment);
+      parsed.classification, enrichment_needs_layout(inputs, parsed.outcome.document));
   if (parsed.outcome.success && (route.fast_path || inputs.native_pipeline)) {
     return take_inspector_extraction(inputs, parsed, route);
   }
