@@ -13,7 +13,7 @@ export interface DocumentFixture {
   // Which parser the routing table sends this format to, for the report.
   parser: string;
   // Collector name the viewer's legend must list (CollectorSource.collector).
-  collector: string;
+  collector: string | RegExp;
   structure: DocumentStructure[];
   // Upper bound for the parse; OCR rows get more.
   timeoutMs?: number;
@@ -24,7 +24,9 @@ export interface DocumentFixture {
 export const DOCUMENT_FIXTURES: DocumentFixture[] = [
   { id: "pdf", file: "two-column.pdf", parser: "pdf-inspector", collector: "pdf", structure: ["headings"] },
   { id: "docx", file: "figures.docx", parser: "libreoffice", collector: "libreoffice", structure: ["picture"] },
-  { id: "xlsx", file: "sample3.xlsx", parser: "libreoffice", collector: "libreoffice", structure: ["table"] },
+  // Workbooks fan out to calamine beside libreoffice; when calamine is up,
+  // adopt_calamine_cells promotes calamine to source[0] on sheet tables.
+  { id: "xlsx", file: "sample3.xlsx", parser: "libreoffice + calamine", collector: /\b(libreoffice|calamine)\b/, structure: ["table"] },
   { id: "pptx", file: "notes.pptx", parser: "libreoffice", collector: "libreoffice", structure: ["headings", "table"] },
   // HTML with no selector routes to markup; lol-html is explicit-only.
   { id: "html", file: "entities.html", parser: "markup", collector: "markup", structure: ["headings"] },
