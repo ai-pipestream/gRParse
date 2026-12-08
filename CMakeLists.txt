@@ -1043,6 +1043,7 @@ if(BUILD_TESTING)
     slim-2155-options-test
     table-cell-offsets-test
     track-schema-112-test
+    track-schema-113-test
     webvtt-parity-test
     dclx-archive-parity-test
     iwork-cell-values-test

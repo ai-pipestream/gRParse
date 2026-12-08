@@ -357,8 +357,21 @@ std::string first_src_uri(const XmlNode& container) {
   return std::string();
 }
 
+// Cue times in seconds. nullopt marks an untimed cue (DocLang 0.11 cue block
+// without timestamps, schema 1.13): the TrackSource times are left unset.
+struct CueTimes {
+  double start = 0.0;
+  double end = 0.0;
+};
+
+void set_cue_times(docv1::TrackSource& ts, const std::optional<CueTimes>& times) {
+  if (!times.has_value()) return;
+  ts.set_start_time(times->start);
+  ts.set_end_time(times->end);
+}
+
 docv1::TextItemBase* add_cue_text(docv1::Document& doc, docv1::TrackItem& track,
-                                  const std::string& text, double start_time, double end_time,
+                                  const std::string& text, const std::optional<CueTimes>& times,
                                   const std::optional<std::string>& voice) {
   const int index = doc.texts_size();
   const std::string ref = "#/texts/" + std::to_string(index);
@@ -370,15 +383,14 @@ docv1::TextItemBase* add_cue_text(docv1::Document& doc, docv1::TrackItem& track,
   base->set_label_raw("text");
   base->set_text(text);
   auto* ts = base->add_source()->mutable_track();
-  ts->set_start_time(start_time);
-  ts->set_end_time(end_time);
+  set_cue_times(*ts, times);
   if (voice.has_value() && !voice->empty()) ts->set_voice(*voice);
   track.add_children()->set_ref(ref);
   return base;
 }
 
 void add_cue_frame(docv1::Document& doc, docv1::TrackItem& track, const XmlNode& frame_node,
-                   double start_time) {
+                   const std::optional<CueTimes>& times) {
   const int index = doc.pictures_size();
   const std::string ref = "#/pictures/" + std::to_string(index);
   auto* pic = doc.add_pictures();
@@ -391,8 +403,8 @@ void add_cue_frame(docv1::Document& doc, docv1::TrackItem& track, const XmlNode&
     pic->mutable_image()->set_uri(uri);
   }
   auto* ts = pic->add_source()->mutable_track();
-  ts->set_start_time(start_time);
-  ts->set_end_time(start_time);
+  // A frame is an instant at the start of its cue block.
+  if (times.has_value()) set_cue_times(*ts, CueTimes{times->start, times->start});
   track.add_children()->set_ref(ref);
 }
 
@@ -441,16 +453,18 @@ std::optional<std::string> parse_cue_block(const std::vector<const XmlNode*>& no
   }
   flush_run();
 
-  if (runs.empty()) return "<track> cue block is missing a start timestamp";
-  const long long start_ms = runs[0];
-  const long long end_ms = runs.size() > 1 ? runs[1] : start_ms;
-  if (end_ms < start_ms) {
-    return "<track> cue block end_time (" + std::to_string(end_ms) +
-           "ms) must be >= start_time (" + std::to_string(start_ms) + "ms)";
+  // DocLang 0.11: a cue block without timestamps is an untimed cue.
+  std::optional<CueTimes> times;
+  if (!runs.empty()) {
+    const long long start_ms = runs[0];
+    const long long end_ms = runs.size() > 1 ? runs[1] : start_ms;
+    if (end_ms < start_ms) {
+      return "<track> cue block end_time (" + std::to_string(end_ms) +
+             "ms) must be >= start_time (" + std::to_string(start_ms) + "ms)";
+    }
+    times = CueTimes{static_cast<double>(start_ms) / 1000.0,
+                     static_cast<double>(end_ms) / 1000.0};
   }
-
-  const double start_sec = static_cast<double>(start_ms) / 1000.0;
-  const double end_sec = static_cast<double>(end_ms) / 1000.0;
   std::optional<std::string> voice;
   std::vector<const XmlNode*> turn;
   bool in_turn = false;
@@ -459,7 +473,7 @@ std::optional<std::string> parse_cue_block(const std::vector<const XmlNode*>& no
   const auto flush_turn = [&](bool force) {
     const std::string text = track_turn_text(turn);
     if (force || !text.empty() || in_turn) {
-      add_cue_text(doc, track, text, start_sec, end_sec, voice);
+      add_cue_text(doc, track, text, times, voice);
       has_items = true;
     }
   };
@@ -468,7 +482,7 @@ std::optional<std::string> parse_cue_block(const std::vector<const XmlNode*>& no
     if (node->kind == XmlNode::Kind::kElement) {
       const std::string_view name = local_name(node->tag);
       if (name == "frame") {
-        add_cue_frame(doc, track, *node, start_sec);
+        add_cue_frame(doc, track, *node, times);
         has_items = true;
         continue;
       }

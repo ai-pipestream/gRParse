@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -27,17 +28,19 @@ struct TrackTurn {
   const docv1::TrackSource* source = nullptr;
 };
 
+// Cue times in milliseconds. Both are nullopt for an untimed cue (schema
+// 1.13 TrackSource with neither time set); never defaulted to 0.
 struct TrackCue {
-  long long start_ms = 0;
-  long long end_ms = 0;
+  std::optional<long long> start_ms;
+  std::optional<long long> end_ms;
   const docv1::PictureItem* frame = nullptr;
   const docv1::TrackSource* source = nullptr;
   std::string text;
 };
 
 struct TrackCueBlock {
-  long long start_ms = 0;
-  long long end_ms = 0;
+  std::optional<long long> start_ms;
+  std::optional<long long> end_ms;
   const docv1::PictureItem* frame = nullptr;
   std::vector<TrackTurn> turns;
 };
@@ -62,8 +65,58 @@ long long to_ms(double seconds) {
   return std::llround(std::max(seconds, 0.0) * 1000.0);
 }
 
+// The start of a cue in ms, or nullopt when the source carries no times.
+// A source with only one time is rejected by track validation; here it is
+// treated as untimed rather than defaulting the missing time to 0.
+std::optional<long long> start_ms_of(const docv1::TrackSource& source) {
+  if (!source.has_start_time() || !source.has_end_time()) return std::nullopt;
+  return to_ms(source.start_time());
+}
+
+std::optional<long long> end_ms_of(const docv1::TrackSource& source) {
+  if (!source.has_start_time() || !source.has_end_time()) return std::nullopt;
+  return to_ms(source.end_time());
+}
+
+bool same_timing(const docv1::TrackSource& a, const docv1::TrackSource& b) {
+  if (a.has_start_time() != b.has_start_time() || a.has_end_time() != b.has_end_time()) {
+    return false;
+  }
+  return (!a.has_start_time() || a.start_time() == b.start_time()) &&
+         (!a.has_end_time() || a.end_time() == b.end_time());
+}
+
+// Groups cues into DocLang cue blocks. When every cue is timed, blocks are
+// ordered by start time (frames join the text block with their start). When
+// any cue is untimed (schema 1.13), there is no timeline to sort on, so
+// blocks follow document order, as docling-core #1125 writes them, and
+// consecutive cues with the same timing share a block.
+std::vector<TrackCueBlock> group_untimed_track_cue_blocks(const std::vector<TrackCue>& cues) {
+  std::vector<TrackCueBlock> blocks;
+  for (const auto& cue : cues) {
+    if (cue.frame != nullptr) {
+      if (!blocks.empty() && blocks.back().frame == nullptr &&
+          blocks.back().start_ms == cue.start_ms && blocks.back().end_ms == cue.end_ms) {
+        blocks.back().frame = cue.frame;
+      } else {
+        blocks.push_back(TrackCueBlock{cue.start_ms, cue.end_ms, cue.frame, {}});
+      }
+      continue;
+    }
+    if (blocks.empty() || blocks.back().start_ms != cue.start_ms ||
+        blocks.back().end_ms != cue.end_ms) {
+      blocks.push_back(TrackCueBlock{cue.start_ms, cue.end_ms, nullptr, {}});
+    }
+    blocks.back().turns.push_back(TrackTurn{cue.text, cue.source});
+  }
+  return blocks;
+}
+
 std::vector<TrackCueBlock> group_track_cue_blocks(std::vector<TrackCue> cues) {
-  std::ranges::stable_sort(cues, {}, &TrackCue::start_ms);
+  if (std::ranges::any_of(cues, [](const TrackCue& cue) { return !cue.start_ms.has_value(); })) {
+    return group_untimed_track_cue_blocks(cues);
+  }
+  std::ranges::stable_sort(cues, {}, [](const TrackCue& cue) { return *cue.start_ms; });
   std::vector<TrackCueBlock> blocks;
   for (const auto& cue : cues) {
     if (cue.frame != nullptr) continue;
@@ -88,7 +141,7 @@ std::vector<TrackCueBlock> group_track_cue_blocks(std::vector<TrackCue> cues) {
       target->frame = cue.frame;
     }
   }
-  std::ranges::stable_sort(blocks, {}, &TrackCueBlock::start_ms);
+  std::ranges::stable_sort(blocks, {}, [](const TrackCueBlock& block) { return *block.start_ms; });
   return blocks;
 }
 
@@ -687,8 +740,7 @@ class DoclangRenderer : RendererBase {
       if (base == nullptr || excluded_layer(base->content_layer())) return;
       const docv1::TrackSource* ts = first_track_source(base->source());
       if (ts == nullptr) return;
-      if (!runs.empty() && runs.back().source->start_time() == ts->start_time() &&
-          runs.back().source->end_time() == ts->end_time() &&
+      if (!runs.empty() && same_timing(*runs.back().source, *ts) &&
           runs.back().source->voice() == ts->voice()) {
         runs.back().text.append(base->text());
       } else {
@@ -696,8 +748,8 @@ class DoclangRenderer : RendererBase {
       }
     }
     for (auto& run : runs) {
-      cues.push_back(TrackCue{to_ms(run.source->start_time()), to_ms(run.source->end_time()),
-                              nullptr, run.source, std::move(run.text)});
+      cues.push_back(TrackCue{start_ms_of(*run.source), end_ms_of(*run.source), nullptr,
+                              run.source, std::move(run.text)});
     }
   }
 
@@ -742,7 +794,7 @@ class DoclangRenderer : RendererBase {
         const docv1::TrackSource* ts = first_track_source(picture.source());
         if (ts != nullptr) {
           cues.push_back(
-              TrackCue{to_ms(ts->start_time()), to_ms(ts->end_time()), &picture, nullptr, {}});
+              TrackCue{start_ms_of(*ts), end_ms_of(*ts), &picture, nullptr, {}});
         }
       } else if (ref.kind == ArenaRef::kText && ref.index < document_.texts_size()) {
         const auto& item = document_.texts(ref.index);
@@ -750,7 +802,7 @@ class DoclangRenderer : RendererBase {
         if (base == nullptr || excluded_layer(base->content_layer())) continue;
         const docv1::TrackSource* ts = first_track_source(base->source());
         if (ts != nullptr) {
-          cues.push_back(TrackCue{to_ms(ts->start_time()), to_ms(ts->end_time()), nullptr, ts,
+          cues.push_back(TrackCue{start_ms_of(*ts), end_ms_of(*ts), nullptr, ts,
                                   text_cue_payload(item, *base)});
         }
       } else if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
@@ -797,9 +849,12 @@ class DoclangRenderer : RendererBase {
     }
     for (const auto& block : blocks) {
       line(depth + 1, "<bdiv/>");
-      emit_timestamp_tokens(block.start_ms, depth + 1);
-      if (block.end_ms > block.start_ms) {
-        emit_timestamp_tokens(block.end_ms, depth + 1);
+      // An untimed cue block (DocLang 0.11) has no timestamp tokens.
+      if (block.start_ms.has_value()) {
+        emit_timestamp_tokens(*block.start_ms, depth + 1);
+        if (block.end_ms.has_value() && *block.end_ms > *block.start_ms) {
+          emit_timestamp_tokens(*block.end_ms, depth + 1);
+        }
       }
       if (block.frame != nullptr) {
         const std::string furi =
