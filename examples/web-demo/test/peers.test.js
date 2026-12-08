@@ -61,6 +61,25 @@ test("vendored document.proto copies are identical to each other", () => {
   for (const copy of copies) assert.ok(copy.equals(copies[0]));
 });
 
+// The demo-shell job of PR #103 (#551) failed here: the sibling pins moved to
+// the optional TrackSource document.proto, but the shell's peer-protos mirror
+// kept the old bytes. Compares every vendored document.proto copy straight
+// against gRParse's own document.proto (the fleet source of truth), names
+// each stale peer, and does not depend on a PINS.tsv row existing for it.
+test("every vendored peer-protos document.proto copy is gRParse's document.proto byte-for-byte (#551)", () => {
+  const source = fs.readFileSync(path.resolve(demoDir, "../../document.proto"));
+  const stale = [];
+  let copies = 0;
+  for (const tree of peers.includeTrees()) {
+    const copy = path.join(peers.PEER_PROTOS_DIR, tree.repo, tree.include, "ai/pipestream/document/v1/document.proto");
+    if (!fs.existsSync(copy)) continue;
+    copies++;
+    if (!fs.readFileSync(copy).equals(source)) stale.push(`${tree.repo}/${tree.include}`);
+  }
+  assert.ok(copies >= 8, `the Document-plane peers carry a copy (found ${copies})`);
+  assert.deepEqual(stale, [], `refresh with sync-peer-protos.sh: stale document.proto in ${stale.join(", ")}`);
+});
+
 test("every collectors/PINS.tsv file for a demo-shell peer matches peer-protos byte-for-byte", () => {
   const repoRoot = path.resolve(demoDir, "../..");
   const pinsPath = path.join(repoRoot, "collectors/PINS.tsv");
