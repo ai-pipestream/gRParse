@@ -282,6 +282,13 @@ struct PdfRouteDecision {
 
 PdfRouteDecision route_pdf_by_classification(const PdfClassification& classification);
 
+// The route for a request: route_pdf_by_classification, except that a request whose
+// enrichment reads layout items (formula or code enrichment) never takes the fast path.
+// The collector's own Document has no layout labels, so its formulas and code arrive as
+// paragraphs and the enrichment asked for would find nothing to rewrite.
+PdfRouteDecision route_pdf_for_request(const PdfClassification& classification,
+                                       bool needs_layout_items);
+
 // Whether the info event alone already settles force_ocr: `info` is the
 // classification as the info event left it, before any page or the
 // trailer. True when it recommends OCR for reasons that are not only the

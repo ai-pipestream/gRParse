@@ -2252,7 +2252,8 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
       collect_pdf(inputs.endpoints->channel(pipestream::parse::v1::COLLECTOR_PDF),
                   *inputs.bytes, inputs.inbound_deadline, inputs.tuning.page_range,
                   [call = inputs.call] { return call.cancelled(); });
-  const PdfRouteDecision route = route_pdf_by_classification(parsed.classification);
+  const PdfRouteDecision route = route_pdf_for_request(
+      parsed.classification, inputs.do_formula_enrichment || inputs.do_code_enrichment);
   if (parsed.outcome.success && (route.fast_path || inputs.native_pipeline)) {
     return take_inspector_extraction(inputs, parsed, route);
   }

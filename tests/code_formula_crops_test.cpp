@@ -1,9 +1,10 @@
 // Proves the code/formula crop recipe: Docling's box (the item's boxes on
 // its first page, grown by 0.18 of the union's size on each side), both
 // coordinate origins, the page-to-raster mapping and its clamp, which items
-// get a crop and under which self_ref, one render per page, the non-PDF
-// path that renders nothing, and that every item left without a crop is
-// named in a typed warning instead of being dropped.
+// get a crop and under which self_ref, one render per page, image inputs
+// cut from their own raster, other inputs that render nothing, and that
+// every item left without a crop is named in a typed warning instead of
+// being dropped.
 
 #include <chrono>
 #include <cstdlib>
@@ -276,6 +277,32 @@ void verify_a_document_that_does_not_open_is_reported_once_with_its_item_count()
           "no item to crop, no open, no warning");
 }
 
+// An image input has no PDF to render: its formulas are cut from the decoded
+// image itself, scaled from the page size to the image's pixels.
+void verify_image_input_crops_from_its_own_raster() {
+  docv1::Document document = two_page_document();
+  document.mutable_origin()->set_mimetype("image/png");
+  auto* formula = document.add_texts()->mutable_formula();
+  formula->mutable_base()->set_self_ref("#/texts/0");
+  add_box(formula->mutable_base()->mutable_prov(), 1, 100, 100, 300, 140);
+  // The page is 1000 x 2000; the image is half that in each direction.
+  const cv::Mat page(1000, 500, CV_8UC3, cv::Scalar(255, 255, 255));
+  std::vector<unsigned char> png;
+  require(cv::imencode(".png", page, png), "the fixture page encodes");
+  const auto bytes = std::make_shared<const std::string>(png.begin(), png.end());
+  const grparse::CodeFormulaCrops cropped = grparse::render_code_formula_crops(
+      bytes, document, false, true, 0.18, {}, std::chrono::system_clock::time_point::max());
+  require(cropped.warnings.empty(), "an image input that decodes leaves no item without a crop");
+  require_equal(cropped.crops.size(), size_t{1}, "the formula gets its crop");
+  require_equal(cropped.crops[0].self_ref, std::string("#/texts/0"), "under its own self_ref");
+  const cv::Mat decoded = cv::imdecode(
+      std::vector<unsigned char>(cropped.crops[0].bytes.begin(), cropped.crops[0].bytes.end()),
+      cv::IMREAD_COLOR);
+  require(decoded.cols == 136 && decoded.rows == 28,
+          "the box grown by 0.18 at half the page scale: " + std::to_string(decoded.cols) + "x" +
+              std::to_string(decoded.rows));
+}
+
 void verify_non_pdf_bytes_render_nothing() {
   const docv1::Document document = two_page_document();
   const auto bytes = std::make_shared<const std::string>("not a pdf");
@@ -301,6 +328,7 @@ int main() {
       verify_an_item_off_the_render_is_named,
       verify_a_stopped_request_reports_no_missing_crops,
       verify_a_document_that_does_not_open_is_reported_once_with_its_item_count,
+      verify_image_input_crops_from_its_own_raster,
       verify_non_pdf_bytes_render_nothing,
   });
 }
