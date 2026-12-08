@@ -4,7 +4,7 @@
 # sha256 check and with it the grparse-models build. Bump these together and
 # rebuild the image to confirm the patched file still hashes the same.
 flatbuffers==25.12.19
-ml_dtypes==0.6.0
+ml_dtypes==0.7.0
 numpy==2.5.5
 onnx==1.23.2
 onnxruntime==1.32.0
