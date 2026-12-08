@@ -191,8 +191,10 @@ class CanonicalJsonParts {
     for (const auto* track : tracks) {
       writer_.begin_object();
       writer_.member_string("kind", "track");
-      writer_.member_double("start_time", track->start_time());
-      writer_.member_double("end_time", track->end_time());
+      // An untimed cue (schema 1.13) has neither time; like docling's
+      // export_to_dict (exclude_none), unset members are left out.
+      if (track->has_start_time()) writer_.member_double("start_time", track->start_time());
+      if (track->has_end_time()) writer_.member_double("end_time", track->end_time());
       if (track->has_identifier()) writer_.member_string("identifier", track->identifier());
       if (track->has_voice()) writer_.member_string("voice", track->voice());
       writer_.end_object();

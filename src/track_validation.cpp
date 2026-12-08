@@ -95,6 +95,12 @@ std::optional<std::string> media_ref_error(const docv1::MediaRef& ref, const std
 
 std::optional<std::string> track_source_error(const docv1::TrackSource& source,
                                               const std::string& path) {
+  // Schema 1.13: a cue has both times or neither (an untimed cue). Presence
+  // is tracked, so an unset time is absent and a set 0 is the origin.
+  if (source.has_start_time() != source.has_end_time()) {
+    return path + " must have both start_time and end_time, or neither";
+  }
+  if (!source.has_start_time()) return std::nullopt;
   if (!std::isfinite(source.start_time())) {
     return path + ".start_time must be finite";
   }

@@ -576,7 +576,8 @@ jobs:
           if-no-files-found: ignore
 
   # The fleet contracts (#246). buf breaking (FILE category; a field may
-  # leave only with its number and name reserved) fails a
+  # leave only with its number and name reserved; scripts/buf-breaking-gate.py
+  # lets through only the exact accepted breaks it lists) fails a
   # pull request that renumbers, removes or retypes anything in the protos
   # gRParse stages (document.proto, parse*.proto, office_service.proto,
   # collectors/, backends/) against its base; buf lint only reports, since
@@ -615,8 +616,13 @@ jobs:
         run: |
           "$RUNNER_TEMP/buf" build "$RUNNER_TEMP/proto-head"
           "$RUNNER_TEMP/buf" lint "$RUNNER_TEMP/proto-head" || echo "buf lint: findings above are reported, not gating"
-      - name: buf breaking against the base (additive only)
-        run: '"$RUNNER_TEMP/buf" breaking "$RUNNER_TEMP/proto-head" --against "$RUNNER_TEMP/proto-base"'
+      # Every finding fails except the exact field-level breaks listed in
+      # scripts/buf-breaking-gate.py ACCEPTED, each tied to the issue that
+      # decided it (buf has no per-field ignore for breaking rules).
+      - name: buf breaking against the base (additive only, accepted breaks listed)
+        run: |
+          python3 scripts/buf-breaking-gate.py --self-test
+          python3 scripts/buf-breaking-gate.py "$RUNNER_TEMP/buf" "$RUNNER_TEMP/proto-head" "$RUNNER_TEMP/proto-base"
       - name: Vendored copies match their pinned owners
         run: |
           sh scripts/test/vendored-protos-test.sh --self-test

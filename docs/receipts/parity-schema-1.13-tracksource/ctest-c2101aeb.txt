@@ -1,0 +1,335 @@
+Test project /build
+        Start   1: barcode-decoder-test
+        Start   2: base64-test
+        Start   3: call-executor-test
+        Start   4: canonical-json-test
+        Start   5: chunking-test
+        Start   6: chunk-hf-tokenizer-test
+        Start   7: chunk-hf-model-test
+        Start   8: collector-coordinator-test
+  1/153 Test   #7: chunk-hf-model-test ...................***Skipped   0.00 sec
+        Start   9: confidence-test
+  2/153 Test   #9: confidence-test .......................   Passed    0.00 sec
+        Start  10: confluence-storage-test
+  3/153 Test   #4: canonical-json-test ...................   Passed    0.02 sec
+        Start  11: docling-map-test
+  4/153 Test   #2: base64-test ...........................   Passed    0.04 sec
+        Start  12: document-assembly-test
+  5/153 Test  #11: docling-map-test ......................   Passed    0.02 sec
+        Start  13: assembly-floats-test
+  6/153 Test  #13: assembly-floats-test ..................   Passed    0.00 sec
+        Start  14: convert-options-test
+  7/153 Test   #6: chunk-hf-tokenizer-test ...............   Passed    0.04 sec
+        Start  15: vlm-custom-options-test
+  8/153 Test  #12: document-assembly-test ................   Passed    0.01 sec
+        Start  16: preset-enums-test
+  9/153 Test   #1: barcode-decoder-test ..................   Passed    0.11 sec
+        Start  17: selector-enums-test
+ 10/153 Test  #10: confluence-storage-test ...............   Passed    0.11 sec
+        Start  18: slim-2155-options-test
+ 11/153 Test   #3: call-executor-test ....................   Passed    0.12 sec
+ 12/153 Test   #8: collector-coordinator-test ............   Passed    0.12 sec
+        Start  19: table-cell-offsets-test
+        Start  20: track-schema-112-test
+ 13/153 Test   #5: chunking-test .........................   Passed    0.12 sec
+ 14/153 Test  #15: vlm-custom-options-test ...............   Passed    0.08 sec
+ 15/153 Test  #16: preset-enums-test .....................   Passed    0.07 sec
+        Start  21: track-schema-113-test
+        Start  22: webvtt-parity-test
+        Start  23: dclx-archive-parity-test
+ 16/153 Test  #18: slim-2155-options-test ................   Passed    0.01 sec
+        Start  24: iwork-cell-values-test
+ 17/153 Test  #17: selector-enums-test ...................   Passed    0.02 sec
+        Start  25: renderer-parity-518-test
+ 18/153 Test  #21: track-schema-113-test .................   Passed    0.01 sec
+        Start  26: engine-model-config-wire-test
+ 19/153 Test  #26: engine-model-config-wire-test .........   Passed    0.01 sec
+        Start  27: docling-parity-golden-test
+ 20/153 Test  #22: webvtt-parity-test ....................   Passed    0.02 sec
+        Start  28: document-collectors-test
+ 21/153 Test  #20: track-schema-112-test .................   Passed    0.03 sec
+        Start  29: document-merge-test
+ 22/153 Test  #19: table-cell-offsets-test ...............   Passed    0.03 sec
+ 23/153 Test  #27: docling-parity-golden-test ............   Passed    0.01 sec
+        Start  30: document-render-test
+        Start  31: document-repair-test
+ 24/153 Test  #24: iwork-cell-values-test ................   Passed    0.02 sec
+        Start  32: structure-rules-test
+ 25/153 Test  #25: renderer-parity-518-test ..............   Passed    0.02 sec
+ 26/153 Test  #29: document-merge-test ...................   Passed    0.01 sec
+        Start  33: structure-repair-test
+        Start  34: epub-book-test
+ 27/153 Test  #31: document-repair-test ..................   Passed    0.01 sec
+        Start  35: figure-classifier-test
+ 28/153 Test  #23: dclx-archive-parity-test ..............   Passed    0.03 sec
+        Start  36: gdocs-renderer-test
+ 29/153 Test  #33: structure-repair-test .................   Passed    0.01 sec
+        Start  37: layout-decode-test
+ 30/153 Test  #37: layout-decode-test ....................   Passed    0.00 sec
+        Start  38: layout-engine-test
+ 31/153 Test  #14: convert-options-test ..................   Passed    0.12 sec
+        Start  39: office-collector-test
+ 32/153 Test  #32: structure-rules-test ..................   Passed    0.02 sec
+        Start  40: office-fallback-test
+ 33/153 Test  #36: gdocs-renderer-test ...................   Passed    0.02 sec
+        Start  41: image-bytes-e2e-test
+ 34/153 Test  #39: office-collector-test .................   Passed    0.04 sec
+        Start  42: office-cv-enrichment-test
+ 35/153 Test  #34: epub-book-test ........................   Passed    0.06 sec
+ 36/153 Test  #41: image-bytes-e2e-test ..................   Passed    0.03 sec
+        Start  43: ocr-shape-buckets-test
+        Start  44: ort-session-ep-test
+ 37/153 Test  #43: ocr-shape-buckets-test ................   Passed    0.00 sec
+        Start  45: inference-model-test
+ 38/153 Test  #42: office-cv-enrichment-test .............   Passed    0.02 sec
+        Start  46: tensorrt-profiles-test
+ 39/153 Test  #40: office-fallback-test ..................   Passed    0.06 sec
+        Start  47: tensorrt-engine-cache-test
+ 40/153 Test  #46: tensorrt-profiles-test ................   Passed    0.00 sec
+        Start  48: onnx-dim-names-test
+ 41/153 Test  #48: onnx-dim-names-test ...................   Passed    0.00 sec
+        Start  49: code-formula-crops-test
+ 42/153 Test  #49: code-formula-crops-test ...............   Passed    0.01 sec
+        Start  50: ocr-image-regions-test
+ 43/153 Test  #50: ocr-image-regions-test ................   Passed    0.00 sec
+        Start  51: ocr-rect-render-test
+ 44/153 Test  #51: ocr-rect-render-test ..................   Passed    0.01 sec
+        Start  52: page-previews-test
+ 45/153 Test  #47: tensorrt-engine-cache-test ............   Passed    0.09 sec
+        Start  53: page-projection-test
+ 46/153 Test  #53: page-projection-test ..................   Passed    0.00 sec
+        Start  54: stream-delta-test
+ 47/153 Test  #54: stream-delta-test .....................   Passed    0.01 sec
+        Start  55: page-scheduler-test
+ 48/153 Test  #35: figure-classifier-test ................***Skipped   0.31 sec
+        Start  56: pdf-source-test
+ 49/153 Test  #45: inference-model-test ..................   Passed    0.39 sec
+        Start  57: remote-pdf-source-test
+ 50/153 Test  #38: layout-engine-test ....................***Skipped   0.54 sec
+        Start  58: raster-adopt-test
+ 51/153 Test  #58: raster-adopt-test .....................   Passed    0.00 sec
+        Start  59: consensus-page-source-test
+ 52/153 Test  #56: pdf-source-test .......................   Passed    0.38 sec
+        Start  60: prometheus-metrics-test
+ 53/153 Test  #60: prometheus-metrics-test ...............   Passed    0.01 sec
+        Start  61: raster-source-test
+ 54/153 Test  #61: raster-source-test ....................   Passed    0.01 sec
+        Start  62: reading-order-test
+ 55/153 Test  #59: consensus-page-source-test ............   Passed    0.17 sec
+        Start  63: assembly-blocks-test
+ 56/153 Test  #62: reading-order-test ....................   Passed    0.00 sec
+        Start  64: region-geometry-test
+ 57/153 Test  #63: assembly-blocks-test ..................   Passed    0.00 sec
+        Start  65: resource-pool-test
+ 58/153 Test  #64: region-geometry-test ..................   Passed    0.00 sec
+        Start  66: streaming-service-test
+ 59/153 Test  #65: resource-pool-test ....................   Passed    0.04 sec
+        Start  67: table-structure-engine-test
+ 60/153 Test  #67: table-structure-engine-test ...........***Skipped   0.05 sec
+        Start  68: table-structure-test
+ 61/153 Test  #68: table-structure-test ..................   Passed    0.00 sec
+        Start  69: table-column-anchor-test
+ 62/153 Test  #69: table-column-anchor-test ..............   Passed    0.00 sec
+        Start  70: targets-test
+ 63/153 Test  #52: page-previews-test ....................   Passed    0.86 sec
+        Start  71: text-geometry-test
+ 64/153 Test  #71: text-geometry-test ....................   Passed    0.01 sec
+        Start  72: warc-stub-wire-test
+ 65/153 Test  #72: warc-stub-wire-test ...................   Passed    0.00 sec
+        Start  73: document-reading-order-test
+ 66/153 Test  #73: document-reading-order-test ...........   Passed    0.01 sec
+        Start  74: heading-hierarchy-test
+ 67/153 Test  #74: heading-hierarchy-test ................   Passed    0.04 sec
+        Start  75: heading-numbering-keywords-test
+ 68/153 Test  #75: heading-numbering-keywords-test .......   Passed    0.01 sec
+        Start  76: asr-keep-media-test
+ 69/153 Test  #76: asr-keep-media-test ...................   Passed    0.02 sec
+        Start  77: asr-mlx-audio-test
+ 70/153 Test  #70: targets-test ..........................   Passed    0.23 sec
+        Start  78: list-marker-test
+ 71/153 Test  #78: list-marker-test ......................   Passed    0.00 sec
+        Start  79: input-format-test
+ 72/153 Test  #79: input-format-test .....................   Passed    0.00 sec
+        Start  80: paragraph-split-test
+ 73/153 Test  #80: paragraph-split-test ..................   Passed    0.00 sec
+        Start  81: service-identity-test
+ 74/153 Test  #81: service-identity-test .................   Passed    0.00 sec
+        Start  82: service-health-test
+ 75/153 Test  #77: asr-mlx-audio-test ....................   Passed    0.02 sec
+        Start  83: ocr-box-rescue-test
+ 76/153 Test  #83: ocr-box-rescue-test ...................   Passed    0.00 sec
+        Start  84: source-digest-script
+ 77/153 Test  #84: source-digest-script ..................   Passed    0.02 sec
+        Start  85: stage-runtime-closure-script
+ 78/153 Test  #85: stage-runtime-closure-script ..........   Passed    0.10 sec
+        Start  86: gpu-placement-cuda-script
+ 79/153 Test  #55: page-scheduler-test ...................   Passed    1.09 sec
+        Start  87: stack-restart-policy
+ 80/153 Test  #87: stack-restart-policy ..................   Passed    0.02 sec
+        Start  88: stack-embeddings-backend
+ 81/153 Test  #88: stack-embeddings-backend ..............   Passed    0.01 sec
+        Start  89: stack-asr-device
+ 82/153 Test  #89: stack-asr-device ......................   Passed    0.01 sec
+        Start  90: check-skips-script
+ 83/153 Test  #90: check-skips-script ....................   Passed    0.01 sec
+        Start  91: content-sniff-test
+ 84/153 Test  #91: content-sniff-test ....................   Passed    0.02 sec
+        Start  92: unary-response-cap-test
+ 85/153 Test  #92: unary-response-cap-test ...............   Passed    0.01 sec
+        Start  93: assembly-determinism-test
+ 86/153 Test  #93: assembly-determinism-test .............   Passed    0.01 sec
+        Start  94: geometry-order-determinism-test
+ 87/153 Test  #94: geometry-order-determinism-test .......   Passed    0.04 sec
+        Start  95: repair-idempotence-test
+ 88/153 Test  #95: repair-idempotence-test ...............   Passed    0.01 sec
+        Start  96: data-contract-map-test
+ 89/153 Test  #96: data-contract-map-test ................   Passed    0.01 sec
+        Start  97: data-contract-origin-test
+ 90/153 Test  #97: data-contract-origin-test .............   Passed    0.02 sec
+        Start  98: chart-composite-test
+ 91/153 Test  #98: chart-composite-test ..................   Passed    0.01 sec
+        Start  99: chart-derender-test
+ 92/153 Test  #30: document-render-test ..................   Passed    1.59 sec
+        Start 100: chart-extraction-policy-test
+ 93/153 Test #100: chart-extraction-policy-test ..........   Passed    0.01 sec
+        Start 101: chart-outputs-e2e-test
+ 94/153 Test #101: chart-outputs-e2e-test ................***Skipped   0.01 sec
+        Start 102: ocr-preset-policy-test
+ 95/153 Test #102: ocr-preset-policy-test ................   Passed    0.01 sec
+        Start 103: storage-connectors-test
+ 96/153 Test #103: storage-connectors-test ...............   Passed    0.12 sec
+        Start 104: storage-connectors-e2e-test
+ 97/153 Test #104: storage-connectors-e2e-test ...........***Skipped   0.01 sec
+        Start 105: remote-sources-test
+ 98/153 Test #105: remote-sources-test ...................   Passed    0.22 sec
+        Start 106: remote-sources-e2e-test
+ 99/153 Test #106: remote-sources-e2e-test ...............***Skipped   0.01 sec
+        Start 107: vlm-convert-test
+100/153 Test  #82: service-health-test ...................   Passed    1.06 sec
+        Start 108: lighton-ocr-test
+101/153 Test  #44: ort-session-ep-test ...................   Passed    2.29 sec
+        Start 109: orientation-recovery-test
+102/153 Test #109: orientation-recovery-test .............   Passed    0.00 sec
+        Start 110: document-merge-value-fields-test
+103/153 Test  #99: chart-derender-test ...................   Passed    0.91 sec
+        Start 111: docling-integrity-destinations-test
+104/153 Test #110: document-merge-value-fields-test ......   Passed    0.00 sec
+        Start 112: docling-map-sheet-shape-test
+105/153 Test #111: docling-integrity-destinations-test ...   Passed    0.00 sec
+        Start 113: sheet-header-band-test
+106/153 Test #112: docling-map-sheet-shape-test ..........   Passed    0.00 sec
+        Start 114: workbook-cells-test
+107/153 Test #113: sheet-header-band-test ................   Passed    0.00 sec
+        Start 115: docling-map-trailing-pictures-test
+108/153 Test #115: docling-map-trailing-pictures-test ....   Passed    0.00 sec
+        Start 116: docling-map-office-layout-test
+109/153 Test #116: docling-map-office-layout-test ........   Passed    0.00 sec
+        Start 117: collector-route-by-bytes-test
+110/153 Test #114: workbook-cells-test ...................   Passed    0.01 sec
+        Start 118: content-sniff-precedence-test
+111/153 Test #117: collector-route-by-bytes-test .........   Passed    0.01 sec
+        Start 119: document-collectors-status-test
+112/153 Test #118: content-sniff-precedence-test .........   Passed    0.00 sec
+        Start 120: collector-channel-limits-test
+113/153 Test #119: document-collectors-status-test .......   Passed    0.00 sec
+        Start 121: content-sniff-ladder-test
+114/153 Test #121: content-sniff-ladder-test .............   Passed    0.00 sec
+        Start 122: display-width-test
+115/153 Test #122: display-width-test ....................   Passed    0.00 sec
+        Start 123: doclang-renderer-test
+116/153 Test #123: doclang-renderer-test .................   Passed    0.01 sec
+        Start 124: doctags-renderer-test
+117/153 Test #124: doctags-renderer-test .................   Passed    0.01 sec
+        Start 125: document-geometry-test
+118/153 Test #125: document-geometry-test ................   Passed    0.00 sec
+        Start 126: html-renderer-test
+119/153 Test #126: html-renderer-test ....................   Passed    0.00 sec
+        Start 127: image-ref-test
+120/153 Test #127: image-ref-test ........................   Passed    0.00 sec
+        Start 128: json-key-order-test
+121/153 Test #128: json-key-order-test ...................   Passed    0.00 sec
+        Start 129: json-reader-test
+122/153 Test #129: json-reader-test ......................   Passed    0.00 sec
+        Start 130: latex-renderer-test
+123/153 Test #130: latex-renderer-test ...................   Passed    0.00 sec
+        Start 131: markdown-renderer-test
+124/153 Test #131: markdown-renderer-test ................   Passed    0.00 sec
+        Start 132: load-normalization-test
+125/153 Test #132: load-normalization-test ...............   Passed    0.00 sec
+        Start 133: pdf-form-widgets-test
+126/153 Test #108: lighton-ocr-test ......................   Passed    0.41 sec
+        Start 134: render-determinism-test
+127/153 Test #134: render-determinism-test ...............   Passed    0.02 sec
+        Start 135: render-map-order-test
+128/153 Test #133: pdf-form-widgets-test .................   Passed    0.14 sec
+        Start 136: renderer-base-test
+129/153 Test #135: render-map-order-test .................   Passed    0.01 sec
+        Start 137: server-config-test
+130/153 Test #136: renderer-base-test ....................   Passed    0.07 sec
+        Start 138: structured-data-test
+131/153 Test #138: structured-data-test ..................   Passed    0.00 sec
+        Start 139: target-step-test
+132/153 Test #139: target-step-test ......................   Passed    0.02 sec
+        Start 140: vtt-renderer-test
+133/153 Test #140: vtt-renderer-test .....................   Passed    0.00 sec
+        Start 141: warning-test
+134/153 Test #141: warning-test ..........................   Passed    0.00 sec
+        Start 143: bench-baseline-test
+135/153 Test #143: bench-baseline-test ...................   Passed    0.01 sec
+        Start 144: embedding-reference-test
+136/153 Test #144: embedding-reference-test ..............***Skipped   0.01 sec
+        Start 145: embedding-test
+137/153 Test #137: server-config-test ....................   Passed    0.12 sec
+        Start 146: embedding-model-test
+138/153 Test #145: embedding-test ........................   Passed    0.00 sec
+        Start 147: onnx-initializers-test
+139/153 Test #147: onnx-initializers-test ................   Passed    0.00 sec
+        Start 148: graph-ir-test
+140/153 Test #146: embedding-model-test ..................***Skipped   0.01 sec
+        Start 149: graph-fold-test
+141/153 Test #148: graph-ir-test .........................   Passed    0.00 sec
+        Start 150: graph-lowering-model-test
+142/153 Test #149: graph-fold-test .......................   Passed    0.00 sec
+        Start 151: golden-corpus-test
+143/153 Test #150: graph-lowering-model-test .............***Skipped   0.00 sec
+        Start 152: repository-target-test
+144/153 Test #151: golden-corpus-test ....................   Passed    0.02 sec
+        Start 153: repository-target-e2e-test
+145/153 Test #153: repository-target-e2e-test ............***Skipped   0.00 sec
+        Start 162: ctest-tiers
+146/153 Test #152: repository-target-test ................   Passed    0.31 sec
+147/153 Test  #86: gpu-placement-cuda-script .............   Passed    1.94 sec
+148/153 Test #120: collector-channel-limits-test .........   Passed    1.08 sec
+149/153 Test  #28: document-collectors-test ..............   Passed    3.69 sec
+150/153 Test #162: ctest-tiers ...........................   Passed    1.58 sec
+151/153 Test  #57: remote-pdf-source-test ................   Passed    4.52 sec
+152/153 Test #107: vlm-convert-test ......................   Passed    3.37 sec
+153/153 Test  #66: streaming-service-test ................   Passed   24.14 sec
+
+100% tests passed, 0 tests failed out of 153
+
+Label Time Summary:
+embedding-model        =   0.01 sec*proc (1 test)
+embedding-reference    =   0.01 sec*proc (1 test)
+embeddings             =   0.01 sec*proc (2 tests)
+emulators              =   0.04 sec*proc (4 tests)
+grparse                =  53.90 sec*proc (153 tests)
+loopback               =  43.42 sec*proc (25 tests)
+models                 =   0.90 sec*proc (5 tests)
+unit                   =   9.53 sec*proc (117 tests)
+
+Total Test time (real) =  25.26 sec
+
+The following tests did not run:
+	  7 - chunk-hf-model-test (Skipped)
+	 35 - figure-classifier-test (Skipped)
+	 38 - layout-engine-test (Skipped)
+	 67 - table-structure-engine-test (Skipped)
+	101 - chart-outputs-e2e-test (Skipped)
+	104 - storage-connectors-e2e-test (Skipped)
+	106 - remote-sources-e2e-test (Skipped)
+	144 - embedding-reference-test (Skipped)
+	146 - embedding-model-test (Skipped)
+	150 - graph-lowering-model-test (Skipped)
+	153 - repository-target-e2e-test (Skipped)
+check-skips: 11 skipped, all in allowed tiers [models,embeddings,emulators]

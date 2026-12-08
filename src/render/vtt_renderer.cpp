@@ -155,6 +155,9 @@ class VttRenderer : RendererBase {
     if (base->text().empty()) return;
     const docv1::TrackSource* track = track_source(*base);
     if (track == nullptr) return;
+    // WebVTT cues need timing. Like docling-core #1125, an untimed cue
+    // (schema 1.13) is left out of the WebVTT output.
+    if (!track->has_start_time() || !track->has_end_time()) return;
 
     std::string text = vtt_cue_text(base->text());
     if (text.empty()) return;
