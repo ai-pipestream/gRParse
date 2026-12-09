@@ -943,7 +943,10 @@ decodes one page at a time, so a fixed leg time would either fail long
 documents or wait out a dead peer on short ones. When that time runs out
 the request fails `DEADLINE_EXCEEDED` with an error naming the setting that
 ran out and how many sent pages were answered; no partial document is
-returned. A request
+returned. grpc-vlm-convert may work on several pages at once and answer them
+as they finish; the page documents still merge in page order, so the body,
+every export, the generation traces of unmapped pages and the page warnings
+read by page whatever order the answers came in. A request
 whose selection resolves to the LightOnOCR model (`VLM_MODEL_TYPE_LIGHTONOCR`)
 goes to grpc-lighton-ocr when `GRPARSE_LIGHTON_TARGET` names it
 (`GRPARSE_LIGHTON_TIMEOUT_MS`, default `300000`, caps the leg;
