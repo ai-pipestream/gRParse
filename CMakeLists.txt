@@ -1452,7 +1452,7 @@ target_sources(grparse_proto PRIVATE
   "${GENERATED_DIR}/ai/pipestream/vlm/v1/vlm_convert.grpc.pb.cc")
 target_sources(grparse_core PRIVATE src/vlm_convert.cpp)
 if(BUILD_TESTING)
-  set(GRPARSE_VLM_TESTS vlm-convert-test)
+  set(GRPARSE_VLM_TESTS vlm-convert-test vlm-page-order-test)
   foreach(test_name IN LISTS GRPARSE_VLM_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")
