@@ -1726,6 +1726,24 @@ message AsrPipelineOptions {
   // MLX Audio inline options (docling InlineAsrMlxAudioOptions), forwarded
   // to grpc-asr TranscribeOptions.mlx_audio = 22.
   optional InlineAsrMlxAudioOptions mlx_audio = 20;
+  // The audio models grpc-asr can run beside the transcript, each asked for
+  // by setting its message (an empty message is a complete request: every
+  // field has a server default). The messages are grpc-asr's own and are
+  // forwarded as they are to the TranscribeOptions field of the same name
+  // (23 to 26); what each model heard is folded into Document.media. A
+  // server without the named model, or with none of that kind, fails the
+  // ASR leg with grpc-asr's own message; a model that was asked for is
+  // never skipped. None can be combined with `remote`.
+  //
+  // Sound event tags (speech, music, an alarm): MediaMeta.sound_events.
+  optional ai.pipestream.asr.v1.AudioEventOptions audio_events = 21;
+  // A voice print per window: MediaMeta.speaker_embeddings.
+  optional ai.pipestream.asr.v1.SpeakerEmbeddingOptions speaker_embeddings = 22;
+  // The language the audio sounds like, a second reading that never changes
+  // the transcript's language: MediaMeta.spoken_languages.
+  optional ai.pipestream.asr.v1.LanguageIdOptions language_id = 23;
+  // A general audio embedding per window: MediaMeta.audio_embeddings.
+  optional ai.pipestream.asr.v1.AudioEmbeddingOptions audio_embeddings = 24;
 }
 
 // OcrMode mirrors docling slim OcrOptions.mode / serve OcrMode.

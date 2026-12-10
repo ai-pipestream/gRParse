@@ -10,6 +10,7 @@
 #include "ai/pipestream/asr/v1/asr_service.grpc.pb.h"
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
+#include "asr_audio_fold.h"
 #include "collector_support.h"
 
 namespace asrv1 = ai::pipestream::asr::v1;
@@ -108,6 +109,13 @@ void apply_asr_pipeline_options(const parsev1::AsrPipelineOptions& in,
     }
     if (src.has_trust_remote_code()) dst->set_trust_remote_code(src.trust_remote_code());
   }
+  // The audio models beside the transcript (#554). Each message is grpc-asr's
+  // own and a set one is the request, empty or not, so presence is what is
+  // forwarded.
+  if (in.has_audio_events()) *out->mutable_audio_events() = in.audio_events();
+  if (in.has_speaker_embeddings()) *out->mutable_speaker_embeddings() = in.speaker_embeddings();
+  if (in.has_language_id()) *out->mutable_language_id() = in.language_id();
+  if (in.has_audio_embeddings()) *out->mutable_audio_embeddings() = in.audio_embeddings();
 }
 
 // One finding of grpc-asr's decoder, from the transcript's trailer, as a
@@ -183,15 +191,22 @@ CollectorOutcome collect_asr_document(
       [&bytes](asrv1::TranscribeRequest& frame, size_t offset, size_t length, bool /*last*/) {
         frame.mutable_chunk()->set_data(bytes.data() + offset, length);
       });
-  return drain_stream<asrv1::TranscribeResponse>(
+  // grpc-asr folds the transcript into the Document it sends. What its audio
+  // models heard stays on the typed stream, so those events are folded here,
+  // onto the Document's MediaMeta, once the stream has ended well.
+  AsrAudioFold audio;
+  CollectorOutcome outcome = drain_stream<asrv1::TranscribeResponse>(
       "asr", *stream, upload,
-      [](const asrv1::TranscribeResponse& event, std::vector<Warning>& warnings) {
+      [&audio](const asrv1::TranscribeResponse& event, std::vector<Warning>& warnings) {
+        audio.consume(event);
         if (!event.has_complete()) return false;
         for (const asrv1::DecodeWarning& finding : event.complete().decode_warnings()) {
           warnings.push_back(decode_warning(finding));
         }
         return true;
       });
+  if (outcome.success) audio.apply(&outcome.document, &outcome.warnings);
+  return outcome;
 }
 
 }  // namespace grparse
