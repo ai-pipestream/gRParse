@@ -1,7 +1,6 @@
 #pragma once
 
-// Candidate key-value associations and their costs (docling
-// keying/candidates.py).
+// Candidate key-value associations and their costs .
 
 #include <vector>
 
@@ -21,7 +20,7 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
                         const std::vector<Value>& values, double h);
 
 // Every candidate of the page: single keys, inline clauses, composite
-// fields and choice groups, in docling's order.
+// fields and choice groups, in a fixed order.
 std::vector<Candidate> candidates_for(const std::vector<Value>& values,
                                       const std::vector<KeyText>& key_texts, double h);
 

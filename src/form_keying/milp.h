@@ -1,8 +1,8 @@
 #pragma once
 
 // The solver call of the keying: the page's 0/1 program handed to HiGHS
-// the way scipy.optimize.milp hands it over for docling (column-wise
-// matrix, every column an integer in [0, 1], mip_rel_gap 0, a time limit).
+// the way scipy.optimize.milp hands one over (column-wise matrix, every
+// column an integer in [0, 1], mip_rel_gap 0, a time limit).
 
 #include <string>
 #include <vector>

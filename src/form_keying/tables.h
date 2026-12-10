@@ -1,7 +1,6 @@
 #pragma once
 
-// Field keys from detected table cells, and hints for value grids (docling
-// keying/tables.py).
+// Field keys from detected table cells, and hints for value grids .
 
 #include <map>
 #include <span>

@@ -1,9 +1,9 @@
 """Regenerate src/form_keying/unicode_letters_table.h.
 
 The ranges are the code points for which Python's str.isalpha() holds
-(general categories Lu, Ll, Lt, Lm, Lo), which is what docling's keying
-means by "lettered" text. Run with the Python docling runs on, so the
-Unicode version matches:
+(general categories Lu, Ll, Lt, Lm, Lo), which is what the form keying
+means by "lettered" text. Run with the Python the reference fixtures are
+recorded on (tests/form_keying/reference), so the Unicode version matches:
 
     python scripts/form_keying/gen_unicode_letters.py > src/form_keying/unicode_letters_table.h
 """

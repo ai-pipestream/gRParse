@@ -1,7 +1,7 @@
 #pragma once
 
 // Values and candidate keys of one page: widgets, text atoms and joined
-// key text (docling keying/inputs.py).
+// key text.
 
 #include <span>
 #include <vector>

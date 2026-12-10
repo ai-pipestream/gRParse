@@ -102,7 +102,7 @@ class Builder {
 void one_side_per_structure(const std::vector<std::vector<int>>& groups,
                             const std::map<int, std::vector<int>>& facing, Builder* builder) {
   for (const std::vector<int>& group : groups) {
-    // Keyed by the side's name, so the sides come out in docling's order.
+    // Keyed by the side's name, so the sides come out in a fixed order.
     std::map<std::string_view, std::vector<int>> by_side;
     for (const int i : group) {
       const auto found = facing.find(i);

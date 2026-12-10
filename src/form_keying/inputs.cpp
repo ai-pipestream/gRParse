@@ -25,7 +25,7 @@ bool paints_value(const Box& box, std::string_view text, const std::vector<Value
   });
 }
 
-// docling's key_texts dict: keyed by (atoms, scope), in first-insertion
+// The key texts by (atoms, scope), in first-insertion
 // order; a later insert under the same key replaces the value in place.
 class KeyTextIndex {
  public:
@@ -152,7 +152,7 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
   std::vector<double> heights;
   for (const Region& region : regions) {
     if (never_keys(region.label)) continue;
-    // docling's by_scope dict: scopes in first-seen order.
+    // Scopes in first-seen order.
     std::vector<std::pair<Scope, std::vector<AtomCell>>> by_scope;
     for (const TextCell& cell : region.cells) {
       const std::string_view text = strip(cell.text);

@@ -1,7 +1,7 @@
 #pragma once
 
-// Symmetry of repeated fields: alternating runs and one side per structure
-// (docling keying/symmetry.py). Both rules read the geometry of like
+// Symmetry of repeated fields: alternating runs and one side per structure.
+// Both rules read the geometry of like
 // fields laid out along rows and columns, and both only add costs: strong
 // local evidence can still win.
 
@@ -37,7 +37,7 @@ std::vector<std::vector<int>> structures(const std::vector<Value>& values,
                                          const std::vector<const Candidate*>& candidates,
                                          double null_cost);
 
-// docling's UnionFind.get_groups(): the groups in the order of their first
+// Union-find groups: the groups in the order of their first
 // element, each in element order.
 std::vector<std::vector<int>> union_groups(const std::vector<int>& elements,
                                            const std::vector<std::pair<int, int>>& unions);

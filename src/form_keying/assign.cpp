@@ -117,7 +117,7 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   std::vector<bool> taken(values.size(), false);
   for (const Candidate& c : in_blocks) taken[c.members.front()] = true;
   // `pool` holds every candidate found, then the block keys; `proposed`
-  // points at the ones still in play, in docling's order.
+  // points at the ones still in play, in proposal order.
   std::vector<Candidate> pool = candidates_for(values, key_texts, read.h);
   const size_t found = pool.size();
   std::vector<int> proposed_index;

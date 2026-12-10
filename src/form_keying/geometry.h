@@ -1,7 +1,6 @@
 #pragma once
 
-// Box geometry shared by the keying steps (docling keying/geometry.py and
-// the docling_core BoundingBox methods it calls).
+// Box geometry shared by the keying steps.
 
 #include <array>
 #include <map>
@@ -13,16 +12,15 @@
 
 namespace grparse::form_keying {
 
-// BoundingBox.intersection_area_with, x_overlap_with, y_overlap_with,
-// intersection_over_self and enclosing_bbox.
+// Overlap measures of two boxes, and the smallest box around several.
 double intersection_area(const Box& a, const Box& b);
 double x_overlap(const Box& a, const Box& b);
 double y_overlap(const Box& a, const Box& b);
 double intersection_over_self(const Box& self, const Box& other);
 Box enclosing(std::span<const Box> boxes);
 
-// CPython's sum() over floats: Neumaier's compensated summation, as every
-// Python docling supports since 3.12 computes it.
+// CPython's sum() over floats: Neumaier's compensated summation (Python
+// 3.12 and later), which is how the reference adds up a cost.
 double py_sum(std::span<const double> terms);
 
 // Whether `outer` encloses `inner`, edges included (1e-6 tolerance).

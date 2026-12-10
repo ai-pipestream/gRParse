@@ -1,7 +1,6 @@
 #pragma once
 
-// Printed rules of a page and the printed cell they draw around a value
-// (docling keying/rules.py).
+// Printed rules of a page and the printed cell they draw around a value.
 
 #include <optional>
 #include <span>

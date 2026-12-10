@@ -1,9 +1,8 @@
 #pragma once
 
-// The integer program that chooses one association per value (the model
-// half of docling keying/solver.py): one 0/1 column per active candidate,
-// then auxiliary columns for blanks, shared keys, penalties and sides, in
-// docling's construction order.
+// The integer program that chooses one association per value: one 0/1
+// column per active candidate, then auxiliary columns for blanks, shared
+// keys, penalties and sides, always built in the same order.
 
 #include <vector>
 

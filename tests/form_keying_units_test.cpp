@@ -2,7 +2,7 @@
 // CPython's set iteration order, its compensated float sum and its notion of
 // letters and whitespace, plus the solver call. The expected values were
 // produced by CPython 3.13 and scipy 1.18.1 (HiGHS 1.12.0); the page-level
-// comparison with docling is form_keying_parity_test.
+// comparison with the reference is form_keying_parity_test.
 
 #include <cmath>
 #include <limits>

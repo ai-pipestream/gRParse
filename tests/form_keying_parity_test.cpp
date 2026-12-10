@@ -1,8 +1,8 @@
-// The geometric form field keying against docling v2.157.0, page by page.
+// The geometric form field keying against its reference, page by page.
 //
 // Each fixture under tests/form_keying/fixtures holds page inputs and what
-// docling's keying.assign made of them (tests/form_keying/reference): the
-// values, every key text with its atoms in docling's iteration order, every
+// the reference implementation made of them (tests/form_keying/reference): the
+// values, every key text with its atoms in the reference's iteration order, every
 // candidate with its cost terms, the integer program handed to the solver
 // row by row, and the selection. The port must reproduce all of it, and
 // exactly: every count, order, text, coordinate and cost bit for bit.
@@ -170,7 +170,7 @@ void compare_candidates(const fk::Assignment& got, const Json& want, Diff* diff)
 void compare_program(const fk::Assignment& got, const Json& want, Diff* diff) {
   const Json& model = at(want, "model");
   if (is_null(model)) {
-    diff->same(got.program.costs.size(), size_t{0}, "program without a model in docling");
+    diff->same(got.program.costs.size(), size_t{0}, "program without a model in the reference");
     return;
   }
   const auto& costs = at(model, "costs").elements;
@@ -308,10 +308,10 @@ int main(int argc, char** argv) {
     grparse_test::require(!paths.empty(), "no fixture files found");
     for (const std::string& path : paths) run_fixture(path, &totals);
     std::println("form-keying-parity-test: {} pages, {} values ({} keyed), {} integer "
-                 "programs, {} pages differ from docling",
+                 "programs, {} pages differ from the reference",
                  totals.pages, totals.values, totals.keyed, totals.programs, totals.failed);
     grparse_test::require(totals.failed == 0,
-                          std::format("{} of {} pages differ from docling v2.157.0",
+                          std::format("{} of {} pages differ from the reference",
                                       totals.failed, totals.pages));
   }});
 }

@@ -1,8 +1,7 @@
 #pragma once
 
-// Geometric association of native AcroForm widget values with printed keys:
-// a C++ port of docling v2.157.0's keying.assign (the "geometric" member of
-// PdfPipelineOptions.form_field_keying).
+// Geometric association of native AcroForm widget values with printed keys
+// (FORM_FIELD_KEYING_GEOMETRIC).
 
 #include <span>
 #include <vector>

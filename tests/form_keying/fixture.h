@@ -1,6 +1,6 @@
-// Reads the docling-parity fixtures of the geometric form keying
+// Reads the reference fixtures of the geometric form keying
 // (tests/form_keying/reference/README.md): page inputs as the C++ port
-// takes them, and small accessors over the JSON docling's results are in.
+// takes them, and small accessors over the JSON the reference results are in.
 // Test-only.
 #ifndef GRPARSE_TESTS_FORM_KEYING_FIXTURE_H
 #define GRPARSE_TESTS_FORM_KEYING_FIXTURE_H

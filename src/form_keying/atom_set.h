@@ -1,11 +1,11 @@
 #pragma once
 
 // A set of text atoms (small non-negative integers) that iterates in the
-// order CPython's set would. docling holds a key text's atoms in a
-// frozenset and walks it when it builds the integer program; the order of
-// that walk decides the order of the program's rows, so the port keeps the
-// same hash table: open addressing, nine linear probes, then the perturbed
-// jump (CPython Objects/setobject.c).
+// order CPython's set would. The reference implementation holds a key
+// text's atoms in a frozenset and walks it when it builds the integer
+// program; the order of that walk decides the order of the program's rows,
+// so this is the same hash table: open addressing, nine linear probes, then
+// the perturbed jump.
 
 #include <cstddef>
 #include <cstdint>

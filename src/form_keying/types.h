@@ -1,7 +1,6 @@
 #pragma once
 
-// Data of the geometric AcroForm keying: a C++ port of docling v2.157.0's
-// docling/models/stages/form_field/keying (MIT, The Docling Contributors).
+// Data of the geometric AcroForm keying.
 //
 // One page's widgets, layout regions with their text cells, detected table
 // cells and printed rules go in; an Assignment comes out: for every widget
@@ -9,9 +8,11 @@
 // candidates. Every box is in top-left page coordinates (y grows downward).
 // Nothing here reads files, keeps state or knows about protobuf.
 //
-// The port keeps docling's order of every list and its arithmetic to the
-// bit, because the integer program is handed to the same solver (HiGHS) and
-// a different row or column order can pick a different optimum among equals.
+// The keying is held to a reference implementation result for result (NOTICE
+// in this directory, tests/form_keying). That fixes the order of every list
+// and the arithmetic to the bit: the integer program goes to the same solver
+// (HiGHS), and another row or column order can pick another optimum among
+// equals.
 
 #include <cmath>
 #include <compare>
@@ -33,7 +34,7 @@ inline constexpr double kWidgetCoverage = 0.8;
 // Field flag bit 17 of a /Btn widget (PDF 32000-1, table 226): a push button.
 inline constexpr uint32_t kPushButtonFlag = 1U << 16;
 
-// docling_core's BoundingBox with a top-left origin.
+// A box with a top-left origin.
 struct Box {
   double l = 0.0;
   double t = 0.0;

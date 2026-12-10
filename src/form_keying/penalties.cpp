@@ -1,6 +1,5 @@
 // Pairwise penalties between candidates: key lines that cross, and keys
-// that move against their values (docling keying/solver.py, crossing,
-// transition_penalty and penalized_pairs).
+// that move against their values.
 
 #include <algorithm>
 #include <cmath>

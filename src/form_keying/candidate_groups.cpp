@@ -1,6 +1,5 @@
 // Candidates that key several values at once: inline clauses, composite
-// fields and the shared prompts of choice groups (the second half of
-// docling keying/candidates.py).
+// fields and the shared prompts of choice groups.
 
 #include <algorithm>
 #include <cmath>

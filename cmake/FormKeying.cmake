@@ -1,12 +1,11 @@
-# Geometric form field keying (#561): docling's keying, which picks the printed
-# text that names each PDF form widget by solving a small integer program per
-# page, ported to C++ in src/form_keying.
+# Geometric form field keying (#561): src/form_keying picks the printed text
+# that names each PDF form widget by solving a small integer program per page.
 #
-# docling solves that program with scipy.optimize.milp, which is HiGHS, and
-# scipy 1.18.1 (docling 2.157.0's pin) bundles HiGHS 1.12.0. The same solver
-# at the same version, fed the same rows and columns in the same order, picks
-# the same optimum among ties, so the pin moves only together with the
-# reference fixtures under tests/form_keying.
+# The reference implementation it is held to (tests/form_keying/reference)
+# solves that program with HiGHS 1.12.0. The same solver at the same version,
+# fed the same rows and columns in the same order, picks the same optimum
+# among ties, so the pin moves only together with the reference fixtures
+# under tests/form_keying.
 #
 # HiGHS is added EXCLUDE_FROM_ALL so only the library builds: not its command
 # line tool, examples or install rules. Its own tests are switched off around
@@ -30,9 +29,9 @@ set_target_properties(highs PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
   "$<TARGET_PROPERTY:highs,INTERFACE_INCLUDE_DIRECTORIES>")
 
 # A library of its own: it knows boxes and text, not protobuf or gRPC, and
-# every number in it has to come out as CPython computes it. GCC contracts
+# every number in it has to come out as the reference computes it. GCC contracts
 # a*b+c into one fused instruction where the target has one (aarch64 always),
-# which rounds once where CPython rounds twice, so contraction is off.
+# which rounds once where the reference rounds twice, so contraction is off.
 add_library(grparse_form_keying STATIC
   src/form_keying/assign.cpp
   src/form_keying/atom_set.cpp
@@ -54,9 +53,9 @@ target_link_libraries(grparse_form_keying PRIVATE highs::highs grparse_flags)
 target_link_libraries(grparse_core PUBLIC grparse_form_keying)
 
 if(BUILD_TESTING)
-  # The units test pins what CPython and scipy do (set order, sum, str
-  # predicates, solver messages). The parity test replays every page under
-  # tests/form_keying/fixtures, each recorded from docling's own assign() by
+  # The units test pins the pieces that stand in for the reference's
+  # runtime (set order, sum, str predicates, solver messages). The parity test replays every page under
+  # tests/form_keying/fixtures, each recorded from the reference implementation by
   # tests/form_keying/reference, and compares the whole answer.
   set(GRPARSE_FORM_KEYING_TESTS
     form-keying-units-test
