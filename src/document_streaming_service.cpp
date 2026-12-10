@@ -36,6 +36,7 @@
 #include "grparse/document_passwords.h"
 #include "grparse/document_repair.h"
 #include "grparse/image_ref.h"
+#include "grparse/input_format.h"
 #include "grparse/page_previews.h"
 #include "grparse/page_projection.h"
 #include "grparse/pdf_form_widgets.h"
@@ -486,6 +487,9 @@ class DocumentStreamReactor final
     bool want_cv = false;
     bool pdf_routing = false;
     bool started = false;
+    // The upload's resolved type, decided once: the format refusal reads it
+    // and the terminal event's origin stamps it (read_origin).
+    MimetypeResolution mimetype;
   };
 
   // The request's content hash and sniffed mimetype, stamped on the
@@ -543,21 +547,20 @@ class DocumentStreamReactor final
     }
   }
 
-  // The plan resolves under the gate; the linear passes over the bytes run
-  // outside it, so OnDone on a gRPC event thread never waits behind a hash
-  // of the whole upload; the gate is taken again only to stamp and spawn.
+  // The plan resolves under the gate. No pass over the whole upload runs
+  // there: the digests were fed chunk by chunk, and the plan's byte checks
+  // (the sniff, the format probe, the PDF and encryption checks) read
+  // bounded parts of it, so OnDone on a gRPC event thread never waits behind a
+  // hash of the whole upload. The gate is taken again only to stamp and spawn.
   static void process(const std::weak_ptr<CallbackGate>& weak_gate) {
     std::optional<StreamPlan> plan;
-    std::string content_type;
     fs::path filename;
     with_reactor(weak_gate, [&](DocumentStreamReactor& reactor) {
       plan = reactor.resolve_plan();
-      content_type = reactor.content_type_;
       filename = reactor.filename_;
     });
     if (!plan.has_value() || !plan->started) return;
-    const DocumentOrigin origin =
-        read_origin(plan->content_hash, *plan->bytes, content_type, filename);
+    const DocumentOrigin origin = read_origin(plan->content_hash, plan->mimetype, filename);
     with_reactor(weak_gate, [&](DocumentStreamReactor& reactor) {
       reactor.launch(*plan, origin);
     });
@@ -675,6 +678,19 @@ class DocumentStreamReactor final
           "(it maps to PROCESSING_PIPELINE_VLM on ConvertSource)"));
       return plan;
     }
+    // The sniff reads bounded parts of the upload (the text probe, the zip
+    // tail, the compound-file directory), so it runs here with the plan's
+    // other byte checks.
+    plan.mimetype = resolve_mimetype(content_type_, *plan.bytes, filename_);
+    // The format refusal ConvertSource gives (source_parse.cpp), before any
+    // route: no leg starts on a document no collector reads, and a stack
+    // without the collector its bytes would route to says the same.
+    if (const auto detected =
+            detect_input_format(plan.mimetype.mimetype, filename_, *plan.bytes);
+        detected.has_value() && input_format_unparsed(*detected)) {
+      request_finish_locked(unparsed_input_rejected("data", *detected, kStreamSurface));
+      return plan;
+    }
     auto routed = route_document(filename_.string(), content_type_, *plan.bytes);
     if (requested_collectors_.empty() && plan.pdf &&
         routed == pipestream::parse::v1::COLLECTOR_GRPARSE_CV && endpoints_ != nullptr &&
@@ -730,15 +746,14 @@ class DocumentStreamReactor final
     }
   }
 
-  // Stamps the request's hash, which the chunks already fed, and sniffs the
-  // mimetype once, before the legs start and outside every lock: the bytes
-  // are gone by the time the completion event is built.
-  static DocumentOrigin read_origin(uint64_t hash, const std::string& bytes,
-                                    const std::string& content_type,
+  // Stamps the request's hash, which the chunks already fed, and the
+  // mimetype the plan resolved, before the legs start: the bytes are gone by
+  // the time the completion event is built.
+  static DocumentOrigin read_origin(uint64_t hash, const MimetypeResolution& mimetype,
                                     const fs::path& filename) {
     DocumentOrigin origin;
     origin.hash = hash;
-    origin.mimetype = resolve_mimetype(content_type, bytes, filename);
+    origin.mimetype = mimetype;
     if (origin.mimetype.evidence == "magic") {
       data_counters().mimetypes_sniffed.fetch_add(1, std::memory_order_relaxed);
       data_log("origin " + filename.string() + " mimetype " + origin.mimetype.mimetype +

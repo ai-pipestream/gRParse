@@ -1,0 +1,2 @@
+== Golden corpus ==
+'''MediaWiki''' wikitext written for the golden corpus, with a [[Main Page|link]].

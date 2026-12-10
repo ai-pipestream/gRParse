@@ -67,6 +67,13 @@ enum InputFormat {
   // No collector reads it. A detected calendar input is NOT_IMPLEMENTED.
   // Naming it in from_formats does not reject other formats.
   INPUT_FORMAT_CALENDAR = 37;
+  // MediaWiki wikitext and XML exports (Docling InputFormat.MEDIAWIKI,
+  // docling #5536, released in v2.157.0). A .wiki or .wikitext name, the
+  // same names gzipped, and an XML export whose root element is mediawiki
+  // (bare or gzipped) map to it. No collector reads wikitext yet, so a
+  // detected MediaWiki input is NOT_IMPLEMENTED, before any collector sees
+  // the bytes. Naming it in from_formats does not reject other formats.
+  INPUT_FORMAT_MEDIAWIKI = 38;
 }
 
 // Output format types for converted documents.
@@ -2167,6 +2174,52 @@ message ConvertDocumentOptions {
   // Serve's typed chart_extraction_preset (serve tag 70). Field 56 stays
   // the raw id.
   optional ChartExtractionPreset chart_extraction_preset_enum = 85;
+  // Docling's MediaWikiBackendOptions (docling #5536). No collector reads
+  // wikitext yet, so setting it is NOT_IMPLEMENTED like a MediaWiki input
+  // itself; it is typed now so a client can send the request it will send
+  // once one does.
+  optional MediaWikiBackendOptions mediawiki_backend_options = 86;
+}
+
+// How the MediaWiki backend renders <ref> footnotes (Docling
+// MediaWikiBackendOptions.reference_mode). Unset is Docling's default, OMIT.
+enum MediaWikiReferenceMode {
+  MEDIAWIKI_REFERENCE_MODE_UNSPECIFIED = 0;
+  // "omit": references are dropped.
+  MEDIAWIKI_REFERENCE_MODE_OMIT = 1;
+  // "inline": each reference is rendered where it is cited.
+  MEDIAWIKI_REFERENCE_MODE_INLINE = 2;
+  // "list": references are rendered as a numbered list.
+  MEDIAWIKI_REFERENCE_MODE_LIST = 3;
+}
+
+// Docling's MediaWikiBackendOptions (docling #5536, v2.157.0). Every field
+// is optional; an unset one is Docling's default, given beside it. The
+// limits are positive byte, character or work-unit counts.
+message MediaWikiBackendOptions {
+  // Docling default OMIT.
+  optional MediaWikiReferenceMode reference_mode = 1;
+  // Keep bold inline formatting. Docling default true.
+  optional bool preserve_bold = 2;
+  // Keep italic inline formatting. Docling default true.
+  optional bool preserve_italic = 3;
+  // Largest input after decompression, in bytes. Docling default 512 MiB.
+  optional uint64 max_total_bytes = 4;
+  // Largest standalone wikitext file, in bytes. Docling default 16 MiB.
+  optional uint64 max_file_bytes = 5;
+  // Most wikitext characters in one page revision. Docling default 4 MiB
+  // (4194304 characters).
+  optional uint64 max_page_chars = 6;
+  // Most tokenizer work units over one input file. Docling default 32 MiB
+  // (33554432 units).
+  optional uint64 max_total_tokenizer_work = 7;
+  // Most rendered inline reference bytes over one input file. Docling
+  // default 16 MiB.
+  optional uint64 max_inline_reference_bytes = 8;
+  // BaseBackendOptions.enable_remote_fetch. Docling default false.
+  optional bool enable_remote_fetch = 9;
+  // BaseBackendOptions.enable_local_fetch. Docling default false.
+  optional bool enable_local_fetch = 10;
 }
 
 // Extra keyword markers for one heading-numbering family (Docling

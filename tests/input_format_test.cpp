@@ -2,6 +2,7 @@
 #include <print>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "grparse/input_format.h"
 #include "support/check.h"
@@ -56,6 +57,35 @@ void verify_common_mime_mappings() {
   require_format("application/x-iwork-numbers-sffnumbers", "a.numbers",
                  parsev1::INPUT_FORMAT_IWORK_NUMBERS, "numbers-sffnumbers");
   require(parsev1::INPUT_FORMAT_IWORK_NUMBERS == 36, "IWORK_NUMBERS keeps serve tag 36");
+  require_format("text/plain", "Page.WIKI", parsev1::INPUT_FORMAT_MEDIAWIKI, ".wiki");
+  require_format("image/png", "notes.wikitext", parsev1::INPUT_FORMAT_MEDIAWIKI,
+                 "a wikitext name over any type");
+  require(parsev1::INPUT_FORMAT_MEDIAWIKI == 38, "MEDIAWIKI is InputFormat 38");
+}
+
+// What only the bytes tell: a MediaWiki export in XML, bare or gzipped
+// (the probe itself is mediawiki-input-test's).
+void verify_detected_formats() {
+  const std::string export_xml =
+      "<mediawiki xmlns=\"http://www.mediawiki.org/xml/export-0.11/\"><page/></mediawiki>";
+  const auto detected = [](std::string_view mime, const std::string& name, std::string_view bytes) {
+    const auto format = grparse::detect_input_format(mime, name, bytes);
+    return format.has_value() ? parsev1::InputFormat_Name(*format) : std::string("none");
+  };
+  require(detected("text/plain", "dump.xml", export_xml) == "INPUT_FORMAT_MEDIAWIKI",
+          "an export named .xml, which the text ladder calls text/plain");
+  require(detected("application/xml", "paper.nxml", "<article/>") == "INPUT_FORMAT_XML_JATS",
+          "other XML keeps its mapping");
+  require(detected("text/plain", "page.wiki", "anything") == "INPUT_FORMAT_MEDIAWIKI",
+          "a wikitext name");
+  require(detected("application/octet-stream", "blob", "\x01\x02") == "none",
+          "bytes nothing maps");
+  require(grparse::input_format_unparsed(parsev1::INPUT_FORMAT_MEDIAWIKI) &&
+              grparse::input_format_unparsed(parsev1::INPUT_FORMAT_CALENDAR),
+          "no collector reads MediaWiki or iCalendar");
+  require(!grparse::input_format_unparsed(parsev1::INPUT_FORMAT_MD) &&
+              !grparse::input_format_unparsed(parsev1::INPUT_FORMAT_XML_JATS),
+          "Markdown and JATS have collectors");
 }
 
 // Formats only the name tells apart from their container, the OOXML macro
@@ -111,6 +141,11 @@ void verify_allowlist() {
           "CALENDAR beside MD allows the parsed format");
   require(grparse::from_formats_allows(calendar_only, parsev1::INPUT_FORMAT_CALENDAR),
           "the same list still allows CALENDAR");
+
+  google::protobuf::RepeatedField<int> mediawiki_only;
+  mediawiki_only.Add(parsev1::INPUT_FORMAT_MEDIAWIKI);
+  require(!grparse::from_formats_allows(mediawiki_only, parsev1::INPUT_FORMAT_MD),
+          "naming MEDIAWIKI alone does not allow a parsed format");
 }
 
 }  // namespace
@@ -119,6 +154,7 @@ int main() {
   try {
     verify_common_mime_mappings();
     verify_container_and_variant_mappings();
+    verify_detected_formats();
     verify_allowlist();
   } catch (const std::exception& ex) {
     std::println(stderr, "{}", ex.what());
