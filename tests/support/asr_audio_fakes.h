@@ -171,6 +171,22 @@ inline ai::pipestream::asr::v1::TranscribeResponse audio_window(
   return event;
 }
 
+inline ai::pipestream::asr::v1::TranscribeResponse caption_window(
+    const char* model, uint32_t index, uint64_t start_ms, uint64_t end_ms, const char* text,
+    uint32_t prompt_tokens, uint32_t generated_tokens, bool truncated) {
+  ai::pipestream::asr::v1::TranscribeResponse event;
+  auto* window = event.mutable_audio_caption();
+  window->set_model(model);
+  window->set_index(index);
+  window->set_start_ms(start_ms);
+  window->set_end_ms(end_ms);
+  window->set_text(text);
+  window->set_prompt_tokens(prompt_tokens);
+  window->set_generated_tokens(generated_tokens);
+  window->set_truncated(truncated);
+  return event;
+}
+
 }  // namespace grparse_test
 
 #endif

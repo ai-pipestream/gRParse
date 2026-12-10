@@ -64,6 +64,15 @@ void on_window(const asrv1::LanguageIdWindow& event, docv1::SpokenLanguageAnalys
   }
 }
 
+void on_window(const asrv1::AudioCaptionWindow& event, docv1::AudioCaptionAnalysis* analysis) {
+  docv1::AudioCaptionWindow* window = analysis->add_windows();
+  place_window(event, window);
+  window->set_text(event.text());
+  window->set_prompt_tokens(event.prompt_tokens());
+  window->set_generated_tokens(event.generated_tokens());
+  window->set_truncated(event.truncated());
+}
+
 // Both embedding events have one shape and fold into one window message.
 template <typename Event, typename Analysis>
 void on_embedding_window(const Event& event, Analysis* analysis) {
@@ -116,6 +125,16 @@ void on_summary(const asrv1::AudioEmbeddingSummary& summary,
   analysis->set_embedded_duration_ms(static_cast<double>(summary.embedded_duration_ms()));
   analysis->set_hop_ms(summary.hop_ms());
   analysis->set_sample_rate_hz(summary.sample_rate_hz());
+}
+
+void on_summary(const asrv1::AudioCaptionSummary& summary,
+                docv1::AudioCaptionAnalysis* analysis) {
+  analysis->set_window_count(summary.window_count());
+  analysis->set_captioned_duration_ms(static_cast<double>(summary.captioned_duration_ms()));
+  analysis->set_window_ms(summary.window_ms());
+  analysis->set_max_tokens(summary.max_tokens());
+  analysis->set_generated_tokens(summary.generated_tokens());
+  analysis->set_truncated_count(summary.truncated_count());
 }
 
 // Moves the readings of one kind onto their MediaMeta list, checking each
@@ -172,6 +191,10 @@ void AsrAudioFold::consume(const asrv1::TranscribeResponse& event) {
           event.audio_embedding(),
           &reading_of(audio_embeddings_, event.audio_embedding().model()).analysis);
       return;
+    case asrv1::TranscribeResponse::kAudioCaption:
+      on_window(event.audio_caption(),
+                &reading_of(audio_captions_, event.audio_caption().model()).analysis);
+      return;
     case asrv1::TranscribeResponse::kComplete: {
       // A summary is set only for a model that was asked for, and it is
       // there even when the media had no audio for a single window.
@@ -198,6 +221,11 @@ void AsrAudioFold::consume(const asrv1::TranscribeResponse& event) {
         on_summary(complete.audio_embedding_summary(), &reading.analysis);
         reading.summarized = true;
       }
+      if (complete.has_audio_caption_summary()) {
+        auto& reading = reading_of(audio_captions_, complete.audio_caption_summary().model());
+        on_summary(complete.audio_caption_summary(), &reading.analysis);
+        reading.summarized = true;
+      }
       return;
     }
     default:
@@ -207,7 +235,7 @@ void AsrAudioFold::consume(const asrv1::TranscribeResponse& event) {
 
 void AsrAudioFold::apply(docv1::Document* document, std::vector<Warning>* warnings) {
   if (sound_events_.empty() && speaker_embeddings_.empty() && spoken_languages_.empty() &&
-      audio_embeddings_.empty()) {
+      audio_embeddings_.empty() && audio_captions_.empty()) {
     return;
   }
   docv1::MediaMeta* media = document->mutable_media();
@@ -218,6 +246,7 @@ void AsrAudioFold::apply(docv1::Document* document, std::vector<Warning>* warnin
                  warnings);
   place_readings(audio_embeddings_, "audio embedding", media->mutable_audio_embeddings(),
                  warnings);
+  place_readings(audio_captions_, "audio caption", media->mutable_audio_captions(), warnings);
 }
 
 }  // namespace grparse

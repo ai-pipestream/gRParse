@@ -116,6 +116,7 @@ void apply_asr_pipeline_options(const parsev1::AsrPipelineOptions& in,
   if (in.has_speaker_embeddings()) *out->mutable_speaker_embeddings() = in.speaker_embeddings();
   if (in.has_language_id()) *out->mutable_language_id() = in.language_id();
   if (in.has_audio_embeddings()) *out->mutable_audio_embeddings() = in.audio_embeddings();
+  if (in.has_audio_captions()) *out->mutable_audio_captions() = in.audio_captions();
 }
 
 // One finding of grpc-asr's decoder, from the transcript's trailer, as a

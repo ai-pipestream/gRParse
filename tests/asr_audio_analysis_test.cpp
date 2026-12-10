@@ -1,5 +1,5 @@
 // Proves the audio models beside the transcript end to end on the ASR leg:
-// the four AsrPipelineOptions messages sit at their tags and reach
+// the five AsrPipelineOptions messages sit at their tags and reach
 // grpc-asr's TranscribeOptions over a real loopback call, and what the
 // stream says the models heard (window events, the trailer's summaries) is
 // folded onto the Document's typed MediaMeta slots, with a count that does
@@ -60,6 +60,7 @@ void verify_tags() {
       {22, 24, "speaker_embeddings", asrv1::SpeakerEmbeddingOptions::descriptor()},
       {23, 25, "language_id", asrv1::LanguageIdOptions::descriptor()},
       {24, 26, "audio_embeddings", asrv1::AudioEmbeddingOptions::descriptor()},
+      {25, 27, "audio_captions", asrv1::AudioCaptionOptions::descriptor()},
   };
   for (const Row& row : rows) {
     require_field(options, row.option_tag, row.name, row.type, false);
@@ -71,6 +72,7 @@ void verify_tags() {
                 true);
   require_field(media, 12, "spoken_languages", docv1::SpokenLanguageAnalysis::descriptor(), true);
   require_field(media, 13, "audio_embeddings", docv1::AudioEmbeddingAnalysis::descriptor(), true);
+  require_field(media, 14, "audio_captions", docv1::AudioCaptionAnalysis::descriptor(), true);
 }
 
 void verify_nothing_asked_nothing_sent() {
@@ -84,7 +86,8 @@ void verify_nothing_asked_nothing_sent() {
     require(!service.last_options.has_audio_events() &&
                 !service.last_options.has_speaker_embeddings() &&
                 !service.last_options.has_language_id() &&
-                !service.last_options.has_audio_embeddings(),
+                !service.last_options.has_audio_embeddings() &&
+                !service.last_options.has_audio_captions(),
             "no audio model is asked for unless the request names one");
     require(outcome.document.SerializeAsString() ==
                 grparse_test::document_event().document().SerializeAsString(),
@@ -105,6 +108,9 @@ void verify_options_forwarded() {
   options.mutable_language_id()->set_top_k(3);
   options.mutable_audio_embeddings()->set_model("clap-htsat-unfused");
   options.mutable_audio_embeddings()->set_hop_ms(5000);
+  options.mutable_audio_captions()->set_model("qwen3-omni-captioner");
+  options.mutable_audio_captions()->set_window_ms(20000);
+  options.mutable_audio_captions()->set_max_tokens(256);
   require(collect(server, options).success, "asr call with every audio model succeeds");
   const asrv1::TranscribeOptions& sent = service.last_options;
   require(sent.has_audio_events() && sent.audio_events().model().empty() &&
@@ -119,6 +125,10 @@ void verify_options_forwarded() {
   require(sent.audio_embeddings().model() == "clap-htsat-unfused" &&
               sent.audio_embeddings().hop_ms() == 5000,
           "audio_embeddings forwarded with its values");
+  require(sent.audio_captions().model() == "qwen3-omni-captioner" &&
+              sent.audio_captions().window_ms() == 20000 &&
+              sent.audio_captions().max_tokens() == 256,
+          "audio_captions forwarded with its values");
 
   parsev1::AsrPipelineOptions tags_only;
   tags_only.mutable_audio_events()->set_model("ced-base");
@@ -132,7 +142,8 @@ void verify_options_forwarded() {
           "audio_events keeps an explicit zero min_score");
   require(!service.last_options.has_speaker_embeddings() &&
               !service.last_options.has_language_id() &&
-              !service.last_options.has_audio_embeddings(),
+              !service.last_options.has_audio_embeddings() &&
+              !service.last_options.has_audio_captions(),
           "asking for one model asks for no other");
 }
 
@@ -151,6 +162,9 @@ void verify_fold() {
       grparse_test::tag_window("ced-base", 1, 10120, 12500, 0, {{74, "Dog", 0.33f}}),
       grparse_test::speaker_window("ecapa-voxceleb", 1, 3000, 6000, {0.25f, 0.0f, -3.5f}),
       grparse_test::tag_window("ced-base", 1, 10120, 12500, 1, {}),
+      grparse_test::caption_window("qwen3-omni-captioner", 0, 0, 12500,
+                                   "A woman speaks over quiet music; a dog barks once.", 163, 14,
+                                   true),
   };
   asrv1::TranscribeResponse trailer = grparse_test::complete_event();
   auto* complete = trailer.mutable_complete();
@@ -189,6 +203,14 @@ void verify_fold() {
   sounds->set_embedded_duration_ms(10000);
   sounds->set_hop_ms(10000);
   sounds->set_sample_rate_hz(48000);
+  auto* captions = complete->mutable_audio_caption_summary();
+  captions->set_model("qwen3-omni-captioner");
+  captions->set_window_count(1);
+  captions->set_captioned_duration_ms(12500);
+  captions->set_window_ms(30000);
+  captions->set_max_tokens(14);
+  captions->set_generated_tokens(14);
+  captions->set_truncated_count(1);
   service.script.push_back(trailer);
   AsrServerFixture server(&service);
 
@@ -271,9 +293,27 @@ void verify_fold() {
               audio.windows(0).values(1) == 0.8f,
           "audio embedding values are bit for bit the stream's");
 
+  require_equal(media.audio_captions_size(), 1, "one audio caption analysis");
+  const docv1::AudioCaptionAnalysis& described = media.audio_captions(0);
+  require(described.source().collector() == "asr" &&
+              described.source().model() == "qwen3-omni-captioner" &&
+              described.window_count() == 1 && described.captioned_duration_ms() == 12500.0 &&
+              described.window_ms() == 30000 && described.max_tokens() == 14 &&
+              described.generated_tokens() == 14 && described.truncated_count() == 1,
+          "the audio caption summary is carried whole");
+  require(described.windows_size() == 1 && described.windows(0).index() == 0 &&
+              described.windows(0).time().start_ms() == 0.0 &&
+              described.windows(0).time().end_ms() == 12500.0 &&
+              !described.windows(0).has_channel() &&
+              described.windows(0).text() ==
+                  "A woman speaks over quiet music; a dog barks once." &&
+              described.windows(0).prompt_tokens() == 163 &&
+              described.windows(0).generated_tokens() == 14 && described.windows(0).truncated(),
+          "a caption window keeps its text, token counts and truncation");
+
   require(outcome.document.texts_size() == 1 &&
               outcome.document.texts(0).text().base().text() == "spoken transcript",
-          "the transcript itself is untouched");
+          "a caption is never a text item: the transcript itself is untouched");
 }
 
 // A model that ran over media with no audio for a single window still has
@@ -295,7 +335,8 @@ void verify_summary_without_windows() {
           "an empty sound event summary is an analysis with no windows");
   require(media.spoken_languages_size() == 1 && media.spoken_languages(0).languages_size() == 0,
           "an empty spoken language summary is an analysis with no languages");
-  require(media.speaker_embeddings_size() == 0 && media.audio_embeddings_size() == 0,
+  require(media.speaker_embeddings_size() == 0 && media.audio_embeddings_size() == 0 &&
+              media.audio_captions_size() == 0,
           "a model that was not asked for has no entry");
 }
 

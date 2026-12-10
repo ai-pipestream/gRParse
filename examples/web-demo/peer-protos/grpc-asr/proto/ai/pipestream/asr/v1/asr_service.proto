@@ -98,10 +98,10 @@ message TranscribeOptions {
   string filename = 9;
 
   // Transcribe through a remote, OpenAI-compatible
-  // /audio/transcriptions endpoint instead of the local whisper.cpp pool
-  // (docling's ApiAsrOptions). When set, `model`, `language` and
-  // `word_timestamps` above are not used: the remote options carry their
-  // own. Validated before any media byte is read; requires
+  // /audio/transcriptions endpoint instead of the local whisper.cpp pool.
+  // When set, `model`, `language` and `word_timestamps` above are not
+  // used: the remote options carry their own. Validated before any media
+  // byte is read; requires
   // GRPC_ASR_REMOTE_ALLOWED_HOSTS on the server (FAILED_PRECONDITION when
   // unset, PERMISSION_DENIED when the host or its resolved address is not
   // allowed, INVALID_ARGUMENT when options are malformed).
@@ -113,16 +113,16 @@ message TranscribeOptions {
   optional AsrModelType model_type = 11;
   // Raw preset string when the closed enum has no match yet.
   optional string model_type_raw = 12;
-  // Engine arm (docling AsrEngineConfig). Unset or WHISPER_CPP uses the
-  // local pool; TRANSFORMERS / MLX_WHISPER / NATIVE_WHISPER are typed and
-  // return UNIMPLEMENTED; REMOTE requires `remote` above.
+  // Engine arm. Unset or WHISPER_CPP uses the local pool; TRANSFORMERS /
+  // MLX_WHISPER / NATIVE_WHISPER are typed and return UNIMPLEMENTED; REMOTE
+  // requires `remote` above.
   optional AsrEngineKind engine = 13;
   // At most one of remote, transformers, mlx_whisper, and native_whisper
   // may be set, and it must agree with an explicitly selected engine.
-  // Inline transformers options (docling InlineAsrTransformersOptions).
+  // Inline transformers options.
   // Accepted on the wire; this build returns UNIMPLEMENTED when set.
   optional InlineAsrTransformersOptions transformers = 14;
-  // mlx-whisper options including slim 2.145.0 fields. UNIMPLEMENTED here.
+  // mlx-whisper options. UNIMPLEMENTED here.
   optional InlineAsrMlxWhisperOptions mlx_whisper = 15;
   // openai-whisper native options. UNIMPLEMENTED here.
   optional InlineAsrNativeWhisperOptions native_whisper = 16;
@@ -140,19 +140,18 @@ message TranscribeOptions {
   // How multi-channel audio is decoded. Unset is CHANNEL_MODE_MIXDOWN.
   ChannelMode channel_mode = 19;
 
-  // Raw task string when a caller passes an unparsed task name (docling
-  // parity). Recognized values ("transcribe", "translate", case-insensitive,
-  // or enum names) resolve onto `task`; a conflict with `task` or an unknown
-  // non-empty value fails with INVALID_ARGUMENT.
+  // Raw task string when a caller passes an unparsed task name. Recognized
+  // values ("transcribe", "translate", case-insensitive, or enum names)
+  // resolve onto `task`; a conflict with `task` or an unknown non-empty
+  // value fails with INVALID_ARGUMENT.
   optional string task_raw = 20;
 
-  // Keep the input media reference on the transcript track when supported
-  // (Docling AsrPipelineOptions.keep_media). Unset or false does not keep
-  // media; streamed inputs hold no local file path so true is accepted as
-  // a no-op on stream inputs, matching Docling.
+  // Keep the input media reference on the transcript track when supported.
+  // Unset or false does not keep media; streamed inputs hold no local file
+  // path so true is accepted as a no-op on stream inputs.
   optional bool keep_media = 21;
 
-  // mlx-audio inline options (docling InlineAsrMlxAudioOptions). UNIMPLEMENTED here.
+  // mlx-audio inline options. UNIMPLEMENTED here.
   optional InlineAsrMlxAudioOptions mlx_audio = 22;
 
   // Tag the audio with sound events (speech, music, dog bark, ...) beside
@@ -219,6 +218,25 @@ message TranscribeOptions {
   // options are out of range. Not available with `remote`, which decodes
   // no audio here (INVALID_ARGUMENT).
   AudioEmbeddingOptions audio_embeddings = 26;
+
+  // Write a description in words of what is heard in every stretch of the
+  // audio (who speaks and how, sounds, music, the setting), beside the
+  // transcript. Setting this message turns it on: the server runs an audio
+  // caption model over the media's audio and emits one AudioCaptionWindow
+  // per stretch, then an AudioCaptionSummary on the trailer.
+  //
+  // A caption model is an audio encoder in front of a text model and is far
+  // larger and slower than every other model here: a caption takes seconds
+  // on a GPU. Captions are therefore written on a thread of their own and
+  // do not hold back the transcript; a caption arrives among the segments
+  // whenever it is written, and the trailer waits for the last one.
+  //
+  // Requires an audio caption model on the server
+  // (GetServiceInfoResponse.audio_models); FAILED_PRECONDITION when none is
+  // loaded, INVALID_ARGUMENT when the named model is not loaded or the
+  // options are out of range. Not available with `remote`, which decodes
+  // no audio here (INVALID_ARGUMENT).
+  AudioCaptionOptions audio_captions = 27;
 }
 
 // What to tag and how much of it to report. Every field has a server
@@ -286,6 +304,25 @@ message AudioEmbeddingOptions {
   uint32 hop_ms = 2;
 }
 
+// Which model describes the audio and how much it may write. Every field
+// has a server default, so an empty message is a complete request.
+message AudioCaptionOptions {
+  // Audio caption model id, e.g. "qwen3-omni-captioner". Empty means the
+  // first model in the server's GRPC_ASR_AUDIO_CAPTION_MODELS list. An id
+  // the server did not load fails with INVALID_ARGUMENT, never a download.
+  string model = 1;
+  // Length of the stretch one caption describes, in milliseconds. Zero
+  // means 30000, which the publisher of the captioner recommends as the
+  // most: a longer stretch is described in less detail. From 5000 to
+  // 60000; anything else fails with INVALID_ARGUMENT.
+  uint32 window_ms = 2;
+  // The most tokens one caption may run to. Zero means 512. A caption the
+  // model had not finished by then is sent as far as it got, with
+  // AudioCaptionWindow.truncated set. From 16 to 1024; anything else fails
+  // with INVALID_ARGUMENT.
+  uint32 max_tokens = 3;
+}
+
 // Decoder settings for the local whisper.cpp engine.
 message DecodingOptions {
   // Text prepended to the decoder prompt to condition vocabulary and
@@ -338,7 +375,7 @@ enum ChannelMode {
   CHANNEL_MODE_PER_CHANNEL = 2;
 }
 
-// Docling slim AsrModelFamily (transformers / NeMo families).
+// Model family of an inline ASR checkpoint (transformers / NeMo families).
 enum AsrModelFamily {
   // No explicit selection; use the enclosing request defaults.
   ASR_MODEL_FAMILY_UNSPECIFIED = 0;
@@ -383,9 +420,9 @@ enum AsrModelType {
   ASR_MODEL_TYPE_WHISPER_LARGE_MLX = 11;
   // Whisper turbo mlx selection.
   ASR_MODEL_TYPE_WHISPER_TURBO_MLX = 12;
-  // Local generic Python Whisper selector; not an upstream preset name.
+  // Generic Python Whisper selection.
   ASR_MODEL_TYPE_WHISPER_NATIVE = 13;
-  // Local generic WhisperS2T selector; not an upstream preset name.
+  // Generic WhisperS2T selection.
   ASR_MODEL_TYPE_WHISPER_S2T = 14;
   // Granite speech 5 0 2b selection.
   ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B = 15;
@@ -457,7 +494,7 @@ enum AsrModelType {
   ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_TRANSFORMERS = 48;
 }
 
-// Engine arm for ASR (docling AsrEngineConfig / inline vs API).
+// Engine arm for ASR (inline vs API).
 enum AsrEngineKind {
   // No explicit selection; use the enclosing request defaults.
   ASR_ENGINE_KIND_UNSPECIFIED = 0;
@@ -514,15 +551,14 @@ message InlineAsrMlxAudioOptions {
   // Source language of the audio as an ISO 639-1 code; unset lets the
   // model detect the language or use its default.
   optional string language = 1;
-  // Token limit for each window, used only by the Transformers fallback;
-  // docling's default is 1024.
+  // Token limit for each window, used only by the Transformers fallback.
   optional int32 max_new_tokens = 2;
   // Text that guides the model: the initial prompt for whisper and the
   // instruction for granite.
   optional string prompt = 3;
-  // Hugging Face revision of the checkpoint; docling's default is "main".
+  // Hugging Face revision of the checkpoint.
   optional string revision = 4;
-  // Accelerator device names the backend supports, as docling names them.
+  // Accelerator device names the backend supports.
   repeated string supported_devices = 5;
   // Requested transcription or translation task.
   optional Task task = 6;
@@ -536,10 +572,9 @@ message InlineAsrMlxAudioOptions {
   optional bool trust_remote_code = 9;
 }
 
-// Options for a remote, OpenAI-compatible transcription service: the
-// typed form of docling's ApiAsrOptions. The media is posted as
-// multipart/form-data with response_format=verbose_json, and the timed
-// segments of the answer become Segment events.
+// Options for a remote, OpenAI-compatible transcription service. The media
+// is posted as multipart/form-data with response_format=verbose_json, and
+// the timed segments of the answer become Segment events.
 message RemoteTranscriptionOptions {
   // Transcription endpoint, e.g. http://whisper:8000/v1/audio/transcriptions.
   // Required; http or https only, with a non-empty host, an optional port
@@ -563,13 +598,13 @@ message RemoteTranscriptionOptions {
   // response_format is ignored: verbose_json is required for timings.
   // Keys must be non-empty and every value must set its kind.
   map<string, ScalarValue> params = 7;
-  // Seconds to wait for the answer. Unset means 600 (docling's default);
-  // a set value must be greater than zero and at most 3600.
+  // Seconds to wait for the answer. Unset means 600; a set value must be
+  // greater than zero and at most 3600.
   optional double timeout_seconds = 8;
 }
 
-// One typed scalar where the upstream model holds dict[str, Any]. Same
-// shape as ai.pipestream.parse.v1.ScalarValue in gRParse.
+// One typed scalar of a free-form parameter map. Same shape as
+// ai.pipestream.parse.v1.ScalarValue in gRParse.
 message ScalarValue {
   // Exactly one kind; an unset kind is rejected where a value is required.
   oneof kind {
@@ -648,7 +683,46 @@ message TranscribeResponse {
     // TranscribeOptions.audio_embeddings was set. Windows arrive as the
     // audio is decoded, in time order per channel.
     AudioEmbeddingWindow audio_embedding = 10;
+    // A description of one stretch of the audio, only when
+    // TranscribeOptions.audio_captions was set. Captions arrive in time
+    // order per channel, each when it is written: usually after the
+    // segments of its stretch, which is not promised.
+    AudioCaptionWindow audio_caption = 11;
   }
+}
+
+// A description in words of one stretch of audio, written by an audio
+// caption model that heard the stretch and nothing else: not the stretch
+// before it, not the transcript, no instruction.
+//
+// The text is the model's own and is not checked against anything. It can
+// be wrong about what it hears, and it is not a transcript: a model may
+// quote what is said, paraphrase it or only say that someone speaks.
+message AudioCaptionWindow {
+  // Zero-based window index, counted per channel.
+  uint32 index = 1;
+  // Window start in milliseconds from the beginning of the media.
+  uint64 start_ms = 2;
+  // Window end in milliseconds from the beginning of the media. Windows
+  // tile the audio and are AudioCaptionSummary.window_ms long, except the
+  // last, which ends where the audio does. A last stretch shorter than one
+  // second is not described (AudioCaptionSummary.captioned_duration_ms
+  // says how much was).
+  uint64 end_ms = 3;
+  // The description, UTF-8. Empty when the model wrote nothing.
+  string text = 4;
+  // Zero-based source channel the window was decoded from; only set under
+  // CHANNEL_MODE_PER_CHANNEL.
+  optional uint32 channel = 5;
+  // Id of the model that wrote the caption, e.g. "qwen3-omni-captioner".
+  string model = 6;
+  // Tokens the stretch of audio took in the model's context.
+  uint32 prompt_tokens = 7;
+  // Tokens the model wrote.
+  uint32 generated_tokens = 8;
+  // True when the model was still writing at
+  // AudioCaptionOptions.max_tokens: `text` stops mid-thought.
+  bool truncated = 9;
 }
 
 // The audio embedding of one stretch of audio: where the stretch lies in
@@ -989,6 +1063,33 @@ message TranscriptComplete {
   // What the stream's AudioEmbeddingWindow events add up to, only when
   // TranscribeOptions.audio_embeddings was set.
   AudioEmbeddingSummary audio_embedding_summary = 13;
+  // What the stream's AudioCaptionWindow events add up to, only when
+  // TranscribeOptions.audio_captions was set.
+  AudioCaptionSummary audio_caption_summary = 14;
+}
+
+// The captions of a whole media: how many AudioCaptionWindow events the
+// stream carried (every channel under CHANNEL_MODE_PER_CHANNEL) and what
+// they cover. A reader that counted fewer lost events.
+message AudioCaptionSummary {
+  // Id of the model that wrote the captions, e.g. "qwen3-omni-captioner".
+  string model = 1;
+  // Number of AudioCaptionWindow events the stream carried.
+  uint32 window_count = 2;
+  // Audio the captions describe, in milliseconds, summed over channels.
+  // Less than the media's duration by at most one second per channel: a
+  // last stretch shorter than that is not described.
+  uint64 captioned_duration_ms = 3;
+  // Length of the stretch one caption describes, in milliseconds:
+  // AudioCaptionOptions.window_ms after the default.
+  uint32 window_ms = 4;
+  // The most tokens one caption could run to:
+  // AudioCaptionOptions.max_tokens after the default.
+  uint32 max_tokens = 5;
+  // Tokens the model wrote over all captions.
+  uint64 generated_tokens = 6;
+  // Captions that stopped at max_tokens (AudioCaptionWindow.truncated).
+  uint32 truncated_count = 7;
 }
 
 // The audio embeddings of a whole media: how many AudioEmbeddingWindow
@@ -1147,6 +1248,8 @@ enum ComputeBackend {
   COMPUTE_BACKEND_CUDA = 2;
   // Intel OpenVINO inference backend.
   COMPUTE_BACKEND_OPENVINO = 3;
+  // Apple Metal GPU inference backend (Apple Silicon).
+  COMPUTE_BACKEND_METAL = 4;
 }
 
 // Build and capability facts for this server process.
@@ -1155,7 +1258,7 @@ message GetServiceInfoResponse {
   string version = 1;
   // whisper.cpp revision compiled into the binary.
   string whisper_version = 2;
-  // Active compute backend: "cuda", "openvino", or "cpu". The backend
+  // Active compute backend: "cuda", "openvino", "metal", or "cpu". The backend
   // is fixed at startup and never silently substituted. Raw companion; prefer
   // `backend_enum` when set.
   string backend = 3;
@@ -1202,6 +1305,8 @@ enum AudioModelTask {
   AUDIO_MODEL_TASK_LANGUAGE_ID = 3;
   // A general audio embedding per window (AudioEmbeddingWindow).
   AUDIO_MODEL_TASK_AUDIO_EMBEDDING = 4;
+  // A description in words per window (AudioCaptionWindow).
+  AUDIO_MODEL_TASK_AUDIO_CAPTION = 5;
 }
 
 // One audio model the server loaded: what it is, where it runs, what it
@@ -1250,6 +1355,18 @@ message AudioModelInfo {
   // models that share the transcript's decoded audio, 48000 for CLAP,
   // which gets a decode of its own at that rate.
   uint32 sample_rate_hz = 15;
+  // Audio caption models only: bytes the text model's runtime (llama.cpp)
+  // holds for the model in host memory beside weights_bytes and
+  // compute_bytes. The weights are not among them: the token table is on
+  // `device` with the rest. Zero for every other model, and under the cpu
+  // backend.
+  uint64 host_bytes = 16;
+  // True for a small model kept to test and prove the runtime of its task
+  // on a device the task's real model does not fit. What it writes is not
+  // what the task promises: "qwen3-asr-0.6b", the stand-in of the caption
+  // task, writes the words that are spoken instead of a description. Not
+  // for production use.
+  bool stand_in = 17;
 }
 
 // Frontend advertisement. Same shape in every ai-pipestream grpc service:

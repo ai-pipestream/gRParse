@@ -1737,7 +1737,7 @@ message AsrPipelineOptions {
   // by setting its message (an empty message is a complete request: every
   // field has a server default). The messages are grpc-asr's own and are
   // forwarded as they are to the TranscribeOptions field of the same name
-  // (23 to 26); what each model heard is folded into Document.media. A
+  // (23 to 27); what each model heard is folded into Document.media. A
   // server without the named model, or with none of that kind, fails the
   // ASR leg with grpc-asr's own message; a model that was asked for is
   // never skipped. None can be combined with `remote`.
@@ -1751,6 +1751,9 @@ message AsrPipelineOptions {
   optional ai.pipestream.asr.v1.LanguageIdOptions language_id = 23;
   // A general audio embedding per window: MediaMeta.audio_embeddings.
   optional ai.pipestream.asr.v1.AudioEmbeddingOptions audio_embeddings = 24;
+  // A description in words per window, which is not a transcript:
+  // MediaMeta.audio_captions.
+  optional ai.pipestream.asr.v1.AudioCaptionOptions audio_captions = 25;
 }
 
 // OcrMode mirrors docling slim OcrOptions.mode / serve OcrMode.

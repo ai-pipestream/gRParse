@@ -2,9 +2,9 @@
 
 // Folds what grpc-asr's audio models say on a Transcribe stream into the
 // Document's typed slots on MediaMeta: sound event tags, speaker embeddings,
-// the spoken language reading and general audio embeddings.
+// the spoken language reading, general audio embeddings and audio captions.
 //
-// grpc-asr folds the transcript into the Document it sends; these four
+// grpc-asr folds the transcript into the Document it sends; these five
 // stay on its typed stream (a window event per stretch of audio, a summary
 // on the trailer). This is where they join the Document, so a reader of
 // the folded Document sees everything the stream carried.
@@ -49,6 +49,7 @@ class AsrAudioFold {
   std::vector<Reading<ai::pipestream::document::v1::SpeakerEmbeddingAnalysis>> speaker_embeddings_;
   std::vector<Reading<ai::pipestream::document::v1::SpokenLanguageAnalysis>> spoken_languages_;
   std::vector<Reading<ai::pipestream::document::v1::AudioEmbeddingAnalysis>> audio_embeddings_;
+  std::vector<Reading<ai::pipestream::document::v1::AudioCaptionAnalysis>> audio_captions_;
 };
 
 }  // namespace grparse
