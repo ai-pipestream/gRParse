@@ -8,6 +8,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_types.pb.h"
@@ -57,6 +58,38 @@ class FormPage {
               ->mutable_bbox(),
           box);
     if (cell) this->cell(words, box);
+    return ref;
+  }
+
+  // A body text item printed as several pieces (words of the text layer,
+  // recognized lines): its text is the pieces joined by single spaces, each
+  // piece a provenance entry that spans its part of the text, and one text
+  // cell per piece unless `cells` is false.
+  struct Piece {
+    std::string words;
+    TopLeft box;
+  };
+  std::string block(const std::vector<Piece>& pieces,
+                    docv1::DocItemLabel label = docv1::DOC_ITEM_LABEL_TEXT, bool cells = true,
+                    const std::string& parent = "#/body") {
+    std::string joined;
+    for (const Piece& piece : pieces) joined += (joined.empty() ? "" : " ") + piece.words;
+    const bool list = label == docv1::DOC_ITEM_LABEL_LIST_ITEM;
+    const std::string ref =
+        add_text(&document, parent,
+                 list ? docv1::BaseTextItem::kListItem : docv1::BaseTextItem::kText, label, joined);
+    base(ref)->set_orig(joined);
+    int start = 0;
+    for (const Piece& piece : pieces) {
+      docv1::ProvenanceItem* entry =
+          grparse_test::add_prov(base(ref)->mutable_prov(), widgets.page_number, 0, 0, 0, 0);
+      place(entry->mutable_bbox(), piece.box);
+      const int count = code_points(piece.words);
+      entry->mutable_charspan()->set_start(start);
+      entry->mutable_charspan()->set_end(start + count);
+      start += count + 1;
+      if (cells) cell(piece.words, piece.box);
+    }
     return ref;
   }
 
@@ -136,6 +169,11 @@ class FormPage {
     out->set_y0(kHeight - box.b);
     out->set_x1(box.r);
     out->set_y1(kHeight - box.t);
+  }
+  static int code_points(const std::string& text) {
+    int count = 0;
+    for (const char byte : text) count += (static_cast<unsigned char>(byte) & 0xC0U) != 0x80U;
+    return count;
   }
   static void point(double x, double y, pdfv1::PathPoint* out) {
     out->set_x(x);

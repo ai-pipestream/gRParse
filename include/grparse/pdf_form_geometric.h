@@ -14,11 +14,15 @@ namespace grparse {
 // where fold_pdf_form_widgets takes the key from the widget itself.
 //
 // For every page with widgets the page is read back from the finished
-// Document (its text items, tables and pictures as layout regions, with the
-// text cells and printed rules the backend sent), the keying picks for each
-// widget value the printed text that names it (src/form_keying: geometric
-// candidates, one small integer program per page), and the result is
-// written into the document:
+// Document: its text items, tables and pictures as layout regions, each
+// text item as the lines printed in it, measured on the words the backend
+// sent, with the printed rules the backend sent. Loose text of a form area
+// that the document holds as one item is taken apart into its lines first
+// (src/form_area_lines.h), and stays that way: lines that become no key are
+// paragraphs of the body. The keying picks for each widget value the
+// printed text that names it (src/form_keying: geometric candidates, one
+// small integer program per page), and the result is written into the
+// document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the
@@ -30,7 +34,9 @@ namespace grparse {
 //   everything and widgets of different fields keep no field_name;
 // - printed text that became a key leaves the body: a block that is all
 //   key is removed, a block that gave some of its lines keeps the rest, and
-//   a block that only shows a filled value again is removed;
+//   a block that only shows a filled value again is removed. A group that
+//   is left without children goes too (remove_empty_groups, which takes
+//   every empty group of the document);
 // - a paragraph that is one field's whole key and contains its widgets
 //   becomes that field item where it stands; fields in a table cell go
 //   into a field region the cell points to; every other field is placed in
@@ -39,12 +45,12 @@ namespace grparse {
 //
 // The returned warnings name each page where the keying had less to go on
 // than it asks for (WARNING_CODE_PAGE_PASS_INCOMPLETE): the backend did not
-// send the page's text cells, so keys were chosen from whole blocks; it did
-// not send the painted paths of a page with tables, so values in tables
-// were placed by the detected cells alone; or the keying abstained (a page
-// past its size limits, the solver out of time: `time_limit_seconds` per
-// page), so values outside tables are kept without keys. Deterministic
-// apart from that time limit.
+// send the page's words, so printed lines were formed from the document's
+// own word boxes; it did not send the painted paths of a page with tables,
+// so values in tables were placed by the detected cells alone; or the
+// keying abstained (a page past its size limits, the solver out of time:
+// `time_limit_seconds` per page), so values outside tables are kept without
+// keys. Deterministic apart from that time limit.
 std::vector<Warning> fold_pdf_form_widgets_geometric(
     const std::vector<PdfPageWidgets>& pages, const std::string& engine,
     ai::pipestream::document::v1::Document* document, double time_limit_seconds = 10.0);

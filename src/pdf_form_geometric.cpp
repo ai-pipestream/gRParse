@@ -5,10 +5,12 @@
 #include <set>
 
 #include "document_tree_edit.h"
+#include "form_area_lines.h"
 #include "form_keying/assign.h"
 #include "form_keying/plan.h"
 #include "form_keying_fold.h"
 #include "form_keying_page.h"
+#include "grparse/document_repair.h"
 
 namespace grparse {
 namespace {
@@ -43,11 +45,16 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
 
   std::set<std::string> removed;
   for (const PdfPageWidgets* page : ordered) {
+    const pdf_form::PageSpace space =
+        pdf_form::page_space(*document, page->page_number, page->page_info);
+    pdf_form::split_form_areas(document, page->page_number, space,
+                               pdf_form::PageWords(page->text_cells, space), &removed);
     const pdf_form::KeyingPage read = pdf_form::read_keying_page(*document, *page);
     if (!page->text_cells_read) {
       warnings.push_back(page_warning(
-          page->page_number, "the page's text cells were not read" + because(page->content_gap) +
-                                 "; keys were chosen from whole text blocks"));
+          page->page_number,
+          "the page's words were not read" + because(page->content_gap) +
+              "; printed lines were formed from the document's own word boxes"));
     }
     if (!page->shapes_read && !read.table_cells.empty()) {
       warnings.push_back(page_warning(
@@ -76,6 +83,8 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
     pdf_form::fold_keyed_page({*page, read, assignment, plan, engine, document}, &removed);
   }
   remove_text_items(document, removed);
+  // A list whose every item became a key has nothing left to list.
+  if (!removed.empty()) remove_empty_groups(document);
   return warnings;
 }
 

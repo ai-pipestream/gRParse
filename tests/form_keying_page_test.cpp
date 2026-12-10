@@ -2,7 +2,8 @@
 // (form_keying_page.h), and the parts of its fold that the keying seldom
 // asks for on a small page, driven by a plan written by hand
 // (form_keying_fold.h): a block that keeps the lines it did not give to
-// keys, and the blocks the fold must leave whole.
+// keys, the blocks the fold must leave whole, and a list left without
+// items.
 
 #include <set>
 #include <string>
@@ -41,16 +42,18 @@ std::string cells_of(const fk::Region& region) {
   return text;
 }
 
-void verify_text_cells_go_to_the_block_that_holds_them() {
+void verify_a_blocks_cells_are_its_printed_lines() {
   FormPage page;
-  page.text("Heading", {72, 60, 200, 80}, docv1::DOC_ITEM_LABEL_SECTION_HEADER);     // cell 0
-  page.text("Name Phone", {72, 100, 200, 142}, docv1::DOC_ITEM_LABEL_TEXT, false);
-  page.cell("Name", {72, 100, 110, 112});                                             // cell 1
-  page.cell("Phone", {72, 130, 110, 142});                                            // cell 2
-  page.cell("   ", {72, 115, 110, 127});                                              // cell 3
-  page.cell("margin", {20, 300, 60, 312});                                            // cell 4
-  // Sixty percent of this cell lies in the block above, the rest outside.
-  page.cell("edge", {180, 100, 213, 112});                                            // cell 5
+  page.text("Heading", {72, 60, 200, 80}, docv1::DOC_ITEM_LABEL_SECTION_HEADER);
+  // Two labels one under the other, then three words on one row.
+  page.block({{"Name", {72, 100, 110, 112}},
+              {"Phone", {72, 130, 110, 142}},
+              {"Date", {72, 160, 96, 172}},
+              {"of", {100, 160, 110, 172}},
+              {"birth", {114, 160, 140, 172}}});
+  // Printed on the page and in no item of the document.
+  page.cell("margin", {20, 300, 60, 312});
+  page.cell("   ", {72, 115, 110, 127});
   page.text("Scanned", {72, 400, 200, 412}, docv1::DOC_ITEM_LABEL_TEXT, false);
 
   const KeyingPage read = read_keying_page(page.document, page.widgets);
@@ -58,15 +61,36 @@ void verify_text_cells_go_to_the_block_that_holds_them() {
   require_equal(read.regions.size(), size_t{3}, "one region per text item");
   require(read.regions[0].label == fk::Label::kSectionHeader, "the heading keeps its label");
   require_equal(shown(read.regions[0].box), "72 60 200 80", "a region's box on the rendered page");
-  require_equal(cells_of(read.regions[0]), "[0:Heading]", "the heading's cell");
-  require_equal(cells_of(read.regions[1]), "[1:Name][2:Phone][5:edge]",
-                "a block takes the cells it holds most of, by their position in the page's "
-                "list; blank cells and cells in no block go nowhere");
-  require_equal(cells_of(read.regions[2]), "[8:Scanned]",
-                "a block no cell fell in is read as one cell: its own text");
+  require_equal(cells_of(read.regions[0]), "[0:Heading]", "an item placed whole is one line");
+  require_equal(cells_of(read.regions[1]), "[1:Name][2:Phone][3:Date of birth]",
+                "a block's cells are its printed lines, counted down the page; words of the "
+                "page that are in no item go nowhere");
+  require_equal(shown(read.regions[1].cells[2].box), "72 160 140 172",
+                "a line's box closes around its words");
+  require_equal(shown(read.regions[1].box), "72 100 140 172", "and the block's around its lines");
+  require_equal(cells_of(read.regions[2]), "[4:Scanned]",
+                "text only the document has is read where the document places it");
   require_equal(shown(read.regions[2].cells[0].box), "72 400 200 412", "in its own box");
   require_equal(read.refs[1], "#/texts/1", "each region names its item");
   require(read.rules.empty() && read.table_cells.empty(), "no table, no rules read");
+}
+
+// A page rastered at 144 DPI places each word on whole pixels; the lines
+// are measured on the text layer's own boxes.
+void verify_lines_are_measured_on_the_text_layer() {
+  FormPage page(2.0);
+  const std::string block = page.block({{"Total", {72, 100, 100, 112}}}, docv1::DOC_ITEM_LABEL_TEXT,
+                                       false);
+  page.cell("Total", {72.25, 100.25, 99.5, 111.75});
+  // A form area the page layout left whole reads as a paragraph.
+  page.base(block)->set_label(docv1::DOC_ITEM_LABEL_FORM);
+
+  const KeyingPage read = read_keying_page(page.document, page.widgets);
+
+  require_equal(read.regions.size(), size_t{1}, "one region");
+  require(read.regions[0].label == fk::Label::kText, "a form area's text is a paragraph");
+  require_equal(shown(read.regions[0].cells[0].box), "72.25 100.25 99.5 111.75",
+                "the word's box is the backend's");
 }
 
 void verify_blocks_the_fold_leaves_whole_are_marked() {
@@ -155,11 +179,9 @@ void verify_tables_bring_their_cells_and_the_page_its_rules() {
 // A block of three printed lines and the plan that takes the first two.
 struct ThreeLines {
   ThreeLines() {
-    block = page.text("Name Phone Office use only", {72, 100, 330, 172},
-                      docv1::DOC_ITEM_LABEL_TEXT, false);
-    page.cell("Name", {72, 100, 110, 112});
-    page.cell("Phone", {72, 130, 110, 142});
-    page.cell("Office use only", {72, 160, 330, 172});
+    block = page.block({{"Name", {72, 100, 110, 112}},
+                        {"Phone", {72, 130, 110, 142}},
+                        {"Office use only", {72, 160, 330, 172}}});
     page.base(block)->add_spans();
   }
 
@@ -221,7 +243,8 @@ void verify_a_block_left_whole_is_neither_trimmed_nor_dropped() {
     require(lines.fold(plan).empty(), "nothing is removed");
     require_equal(lines.page.base(lines.block)->text(), "Name Phone Office use only",
                   "the text stays as it was");
-    require_equal(lines.page.base(lines.block)->prov_size(), 2, "on both its pages");
+    require_equal(lines.page.base(lines.block)->prov_size(), 4,
+                  "and so do its three pieces here and its part of the next page");
   }
 }
 
@@ -245,16 +268,49 @@ void verify_a_split_paragraph_still_names_its_field() {
                 "more text on the next page, stays in the body");
 }
 
+void verify_a_list_that_gave_every_item_leaves() {
+  FormPage page;
+  const std::string list =
+      grparse_test::add_group(&page.document, "#/body", docv1::GROUP_LABEL_LIST);
+  page.text("Name", {72, 100, 110, 112}, docv1::DOC_ITEM_LABEL_LIST_ITEM, true, list);
+  page.text("Phone", {72, 130, 110, 142}, docv1::DOC_ITEM_LABEL_LIST_ITEM, true, list);
+  const std::string kept =
+      grparse_test::add_group(&page.document, "#/body", docv1::GROUP_LABEL_LIST);
+  page.text("Keep a copy for your records", {72, 300, 300, 312}, docv1::DOC_ITEM_LABEL_LIST_ITEM,
+            true, kept);
+  page.field(pdfv1::FORM_FIELD_KIND_TEXT, "name", {120, 97, 400, 115});
+  page.field(pdfv1::FORM_FIELD_KIND_TEXT, "phone", {120, 127, 400, 145});
+
+  const std::vector<grparse::Warning> warnings =
+      grparse::fold_pdf_form_widgets_geometric({page.widgets}, "grpc-pdfium", &page.document);
+
+  require(warnings.empty(), "no warning");
+  require_equal(outline(page.document),
+                "field_region\n"
+                "  field name=name kind=text\n"
+                "    field_key \"Name\"\n"
+                "    field_value \"\"\n"
+                "  field name=phone kind=text\n"
+                "    field_key \"Phone\"\n"
+                "    field_value \"\"\n"
+                "group\n"
+                "  list_item \"Keep a copy for your records\"\n",
+                "a list whose items all became keys is gone with them; the other list stays");
+  require_equal(page.document.groups_size(), 1, "one group is left in the document");
+}
+
 }  // namespace
 
 int main() {
   return grparse_test::run_test_main(
       "form-keying-page-test", "the page reader and the fold's hand-planned parts hold",
-      {verify_text_cells_go_to_the_block_that_holds_them,
+      {verify_a_blocks_cells_are_its_printed_lines,
+       verify_lines_are_measured_on_the_text_layer,
        verify_blocks_the_fold_leaves_whole_are_marked,
        verify_tables_bring_their_cells_and_the_page_its_rules,
        verify_a_block_keeps_the_lines_it_did_not_give_to_keys,
        verify_a_block_that_gave_everything_leaves,
        verify_a_block_left_whole_is_neither_trimmed_nor_dropped,
-       verify_a_split_paragraph_still_names_its_field});
+       verify_a_split_paragraph_still_names_its_field,
+       verify_a_list_that_gave_every_item_leaves});
 }

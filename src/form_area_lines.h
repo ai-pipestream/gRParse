@@ -1,0 +1,41 @@
+#pragma once
+
+// Form areas whose loose text arrives as one block.
+//
+// Where the page layout marks a form, a key-value area or an index, the
+// text in it that no finer block claims is assembled into one text item
+// labelled FORM, KEY_VALUE_REGION or DOCUMENT_INDEX: every stray label of
+// the form in one paragraph. A field's key is one of those labels, so
+// before a page is keyed each such item is taken apart into its printed
+// lines (form_keying_lines.h):
+// - a line that goes on where a block's last line stops (the leader dots
+//   and the line number after a numbered line of a tax form), or that leads
+//   into a block's first line, joins that block: a printed line belongs to
+//   one block;
+// - every other line becomes a TEXT item of its own, in the item's place
+//   and in its order. The first of them keeps the item's reference; the
+//   others are new items after it under the same parent.
+// The lines are ordinary blocks of the page from then on: the area itself,
+// whose box the document does not keep, is not rebuilt around them.
+
+#include <set>
+#include <string>
+
+#include "ai/pipestream/document/v1/document.pb.h"
+#include "form_keying_lines.h"
+#include "pdf_form_items.h"
+
+namespace grparse::pdf_form {
+
+// Takes apart the FORM, KEY_VALUE_REGION and DOCUMENT_INDEX text items of
+// `page`. An item with text on another page too, with children, or inside
+// a field is left as it is. Lines join another block only by their place
+// among `words`: a line the page has no words for (all of them when `words`
+// is empty) becomes a block of its own. An item whose every line joined
+// another block is left without text: its reference is added to `emptied`
+// for the caller's remove_text_items().
+void split_form_areas(ai::pipestream::document::v1::Document* document, int page,
+                      const PageSpace& space, const PageWords& words,
+                      std::set<std::string>* emptied);
+
+}  // namespace grparse::pdf_form

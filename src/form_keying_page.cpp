@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
 
 #include "form_keying/geometry.h"
 #include "form_keying/rules.h"
@@ -16,8 +15,6 @@ namespace docv1 = ai::pipestream::document::v1;
 namespace pdfv1 = ai::protomolt::parse::pdf::v1;
 namespace fk = form_keying;
 
-// A cell belongs to the item that holds at least this much of it.
-constexpr double kCellInItem = 0.5;
 // A path segment this close to an axis is horizontal or vertical.
 constexpr double kAxisTolerance = 1e-3;
 
@@ -25,7 +22,7 @@ fk::Label label_of(docv1::DocItemLabel label) {
   switch (label) {
     case docv1::DOC_ITEM_LABEL_TEXT:
     case docv1::DOC_ITEM_LABEL_PARAGRAPH:
-    // A line inside a form region that no finer region claimed.
+    // Loose text of a form area that was not split into its lines.
     case docv1::DOC_ITEM_LABEL_FORM:
     case docv1::DOC_ITEM_LABEL_KEY_VALUE_REGION:
       return fk::Label::kText;
@@ -50,20 +47,6 @@ bool form_part(docv1::DocItemLabel label) {
          label == docv1::DOC_ITEM_LABEL_FIELD_HINT || label == docv1::DOC_ITEM_LABEL_FIELD_HEADING;
 }
 
-// The union of an item's boxes on the page, on the rendered page.
-std::optional<fk::Box> box_on_page(
-    const google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>& prov, int page,
-    const PageSpace& space) {
-  std::vector<fk::Box> boxes;
-  for (const auto& entry : prov) {
-    if (entry.page_no() != page || !entry.has_bbox()) continue;
-    const fk::Box box = keying_box(entry.bbox(), space);
-    if (std::isfinite(box.l + box.t + box.r + box.b) && box.area() > 0) boxes.push_back(box);
-  }
-  if (boxes.empty()) return std::nullopt;
-  return fk::enclosing(boxes);
-}
-
 fk::Box placed_box(const pdfv1::BoundingBox& box, const PageSpace& space) {
   const auto [left, top, right, bottom] = space.frame.place(box);
   return {left, top, right, bottom};
@@ -82,31 +65,40 @@ fk::Widget widget_of(const pdfv1::FormField& field, const PageSpace& space) {
 }
 
 // The text items, tables and pictures of the page as regions.
-void read_regions(const docv1::Document& document, int page, KeyingPage* read,
-                  std::vector<std::string>* texts) {
+void read_regions(const docv1::Document& document, int page, const PageWords& words,
+                  KeyingPage* read) {
   std::map<std::string, int> region_of;
   std::vector<std::string> parents;
+  int cells = 0;
   auto add = [&](const std::string& ref, fk::Label label, const fk::Box& box,
-                 const std::string& parent, std::string text) {
+                 const std::string& parent) -> fk::Region& {
     fk::Region region;
     region.id = static_cast<int>(read->regions.size());
     region.label = label;
     region.box = box;
     region_of.emplace(ref, region.id);
-    read->regions.push_back(std::move(region));
     read->refs.push_back(ref);
     parents.push_back(parent);
-    texts->push_back(std::move(text));
+    return read->regions.emplace_back(std::move(region));
+  };
+  auto add_text = [&](const std::string& ref, fk::Label label, const auto& item, bool whole) {
+    fk::Box box;
+    if (!box_on_page(item.prov(), page, read->space, &box)) return;
+    if (whole) read->kept_whole.insert(static_cast<int>(read->regions.size()));
+    fk::Region& region = add(ref, label, box, item.parent().ref());
+    std::vector<fk::Box> boxes;
+    for (PrintedLine& line :
+         printed_lines(item.prov(), item.orig(), item.text(), page, read->space, words)) {
+      region.cells.push_back({cells++, std::move(line.text), line.box});
+      boxes.push_back(line.box);
+    }
+    if (!boxes.empty()) region.box = fk::enclosing(boxes);
   };
   for (int index = 0; index < document.texts_size(); ++index) {
     const docv1::BaseTextItem& item = document.texts(index);
     const std::string ref = "#/texts/" + std::to_string(index);
     if (item.item_case() == docv1::BaseTextItem::kCode) {
-      const auto& code = item.code();
-      if (const auto box = box_on_page(code.prov(), page, read->space)) {
-        read->kept_whole.insert(static_cast<int>(read->regions.size()));
-        add(ref, fk::Label::kCode, *box, code.parent().ref(), code.text());
-      }
+      add_text(ref, fk::Label::kCode, item.code(), true);
       continue;
     }
     const docv1::TextItemBase* base = text_base_of(item);
@@ -114,24 +106,20 @@ void read_regions(const docv1::Document& document, int page, KeyingPage* read,
         base->parent().ref().starts_with("#/field_items/")) {
       continue;
     }
-    if (const auto box = box_on_page(base->prov(), page, read->space)) {
-      const bool continued = std::ranges::any_of(
-          base->prov(), [page](const auto& entry) { return entry.page_no() != page; });
-      if (continued) read->kept_whole.insert(static_cast<int>(read->regions.size()));
-      add(ref, continued ? fk::Label::kOther : label_of(base->label()), *box,
-          base->parent().ref(), base->text());
-    }
+    const bool continued = std::ranges::any_of(
+        base->prov(), [page](const auto& entry) { return entry.page_no() != page; });
+    add_text(ref, continued ? fk::Label::kOther : label_of(base->label()), *base, continued);
   }
   for (int index = 0; index < document.tables_size(); ++index) {
     const docv1::TableItem& table = document.tables(index);
-    const auto box = box_on_page(table.prov(), page, read->space);
-    if (!box.has_value()) continue;
+    fk::Box box;
+    if (!box_on_page(table.prov(), page, read->space, &box)) continue;
     const int id = static_cast<int>(read->regions.size());
     add("#/tables/" + std::to_string(index),
         table.label() == docv1::DOC_ITEM_LABEL_DOCUMENT_INDEX ? fk::Label::kDocumentIndex
                                                               : fk::Label::kTable,
-        *box, table.parent().ref(), {});
-    std::vector<fk::TableCell> cells;
+        box, table.parent().ref());
+    std::vector<fk::TableCell> detected_cells;
     std::vector<int> positions;
     for (int at = 0; at < table.data().table_cells_size(); ++at) {
       const docv1::TableCell& cell = table.data().table_cells(at);
@@ -148,19 +136,20 @@ void read_regions(const docv1::Document& document, int page, KeyingPage* read,
       detected.start_col = cell.start_col_offset_idx();
       detected.end_col = cell.end_col_offset_idx();
       detected.text = cell.text();
-      cells.push_back(std::move(detected));
+      detected_cells.push_back(std::move(detected));
       positions.push_back(at);
     }
-    if (!cells.empty()) {
-      read->table_cells.emplace(id, std::move(cells));
+    if (!detected_cells.empty()) {
+      read->table_cells.emplace(id, std::move(detected_cells));
       read->table_cell_positions.emplace(id, std::move(positions));
     }
   }
   for (int index = 0; index < document.pictures_size(); ++index) {
     const docv1::PictureItem& picture = document.pictures(index);
-    if (const auto box = box_on_page(picture.prov(), page, read->space)) {
-      add("#/pictures/" + std::to_string(index), fk::Label::kPicture, *box,
-          picture.parent().ref(), {});
+    fk::Box box;
+    if (box_on_page(picture.prov(), page, read->space, &box)) {
+      add("#/pictures/" + std::to_string(index), fk::Label::kPicture, box,
+          picture.parent().ref());
     }
   }
   for (size_t id = 0; id < parents.size(); ++id) {
@@ -168,48 +157,6 @@ void read_regions(const docv1::Document& document, int page, KeyingPage* read,
     if (found != region_of.end() && found->second != static_cast<int>(id)) {
       read->regions[id].parent = found->second;
     }
-  }
-}
-
-bool holds_text(fk::Label label) {
-  return label != fk::Label::kTable && label != fk::Label::kDocumentIndex &&
-         label != fk::Label::kPicture;
-}
-
-// The backend's text cells into the text regions that hold them, then each
-// region no cell fell in as one cell of its own.
-void read_cells(const PdfPageWidgets& page, const std::vector<std::string>& texts,
-                KeyingPage* read) {
-  const double width = read->space.frame.display_width();
-  const double height = read->space.frame.display_height();
-  int index = 0;
-  for (const pdfv1::TextCell& cell : page.text_cells) {
-    const int cell_index = index++;
-    if (fk::strip(cell.text()).empty()) continue;
-    fk::Box box = placed_box(cell.bbox(), read->space);
-    // A cell wholly off the page is seen by no reader; one across the edge
-    // is cut at the edge, as the page's own text is.
-    if (box.r <= 0.0 || box.l >= width || box.b <= 0.0 || box.t >= height) continue;
-    box = {std::clamp(box.l, 0.0, width), std::clamp(box.t, 0.0, height),
-           std::clamp(box.r, 0.0, width), std::clamp(box.b, 0.0, height)};
-    fk::Region* best = nullptr;
-    double best_share = 0.0;
-    for (fk::Region& region : read->regions) {
-      if (!holds_text(region.label)) continue;
-      const double share = fk::intersection_over_self(box, region.box);
-      if (share < kCellInItem) continue;
-      if (best == nullptr || share > best_share ||
-          (share == best_share && region.box.area() < best->box.area())) {
-        best = &region;
-        best_share = share;
-      }
-    }
-    if (best != nullptr) best->cells.push_back({cell_index, cell.text(), box});
-  }
-  for (fk::Region& region : read->regions) {
-    const std::string& text = texts[static_cast<size_t>(region.id)];
-    if (!holds_text(region.label) || !region.cells.empty() || fk::strip(text).empty()) continue;
-    region.cells.push_back({index + region.id, text, region.box});
   }
 }
 
@@ -292,28 +239,13 @@ void add_thin_box(const pdfv1::VectorShape& shape, const PageSpace& space,
 
 }  // namespace
 
-fk::Box keying_box(const docv1::BoundingBox& box, const PageSpace& space) {
-  const double page_height = space.frame.display_height() * space.scale_y;
-  const TopDownBox top_down = top_down_box(box, page_height);
-  return {std::min(top_down.left, top_down.right) / space.scale_x,
-          std::min(top_down.top, top_down.bottom) / space.scale_y,
-          std::max(top_down.left, top_down.right) / space.scale_x,
-          std::max(top_down.top, top_down.bottom) / space.scale_y};
-}
-
-docv1::BoundingBox document_box(const fk::Box& box, const PageSpace& space) {
-  return page_box(std::array<double, 4>{box.l, box.t, box.r, box.b}, space);
-}
-
 KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidgets& page) {
   KeyingPage read(page_space(document, page.page_number, page.page_info));
   read.widgets.reserve(page.fields.size());
   for (const pdfv1::FormField& field : page.fields) {
     read.widgets.push_back(widget_of(field, read.space));
   }
-  std::vector<std::string> texts;
-  read_regions(document, page.page_number, &read, &texts);
-  read_cells(page, texts, &read);
+  read_regions(document, page.page_number, PageWords(page.text_cells, read.space), &read);
   if (!read.table_cells.empty()) {
     for (const pdfv1::VectorShape& shape : page.shapes) {
       if (stroked(shape)) add_lines(shape, read.space, &read.rules);

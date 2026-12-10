@@ -272,6 +272,34 @@ void verify_a_push_button_keeps_a_bare_field() {
               "the bare field sits at its widget");
 }
 
+void verify_a_form_area_is_keyed_line_by_line() {
+  FormPage page;
+  // The page layout marked a form and no finer block in it: its labels
+  // arrive as one item.
+  page.block({{"Name", {72, 100, 92, 112}},
+              {"Phone", {72, 130, 97, 142}},
+              {"Office", {72, 300, 102, 312}},
+              {"use", {106, 300, 121, 312}},
+              {"only", {125, 300, 145, 312}}},
+             docv1::DOC_ITEM_LABEL_FORM);
+  page.field(pdfv1::FORM_FIELD_KIND_TEXT, "name", {120, 97, 400, 115});
+  page.field(pdfv1::FORM_FIELD_KIND_TEXT, "phone", {120, 127, 400, 145});
+
+  require(fold(&page).empty(), "no warning");
+
+  require_equal(outline(page.document),
+                "field_region\n"
+                "  field name=name kind=text\n"
+                "    field_key \"Name\"\n"
+                "    field_value \"\"\n"
+                "  field name=phone kind=text\n"
+                "    field_key \"Phone\"\n"
+                "    field_value \"\"\n"
+                "text \"Office use only\"\n",
+                "each printed line of the area is a label of its own: two become keys, the "
+                "third stays a paragraph");
+}
+
 void verify_a_page_without_text_cells_is_keyed_from_its_blocks() {
   FormPage page;
   // The document has the label (recognized from a raster); the backend sent
@@ -288,8 +316,9 @@ void verify_a_page_without_text_cells_is_keyed_from_its_blocks() {
           "as an incomplete page pass");
   require_equal(warnings[0].page_no.value_or(0), 1, "on its page");
   require_equal(warnings[0].message,
-                "form field keying, page 1: the page's text cells were not read (the backend "
-                "does not read text cells); keys were chosen from whole text blocks",
+                "form field keying, page 1: the page's words were not read (the backend does "
+                "not read text cells); printed lines were formed from the document's own word "
+                "boxes",
                 "the warning says what was missing and what the keying did instead");
   require_equal(outline(page.document),
                 "field_region\n"
@@ -449,6 +478,7 @@ int main() {
        verify_printed_cell_text_stays_ahead_of_the_field,
        verify_a_painted_value_is_not_repeated,
        verify_a_push_button_keeps_a_bare_field,
+       verify_a_form_area_is_keyed_line_by_line,
        verify_a_page_without_text_cells_is_keyed_from_its_blocks,
        verify_missing_rules_are_reported_for_a_page_with_tables,
        verify_an_abstaining_page_keeps_its_values,
