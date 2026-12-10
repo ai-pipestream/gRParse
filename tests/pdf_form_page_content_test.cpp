@@ -291,7 +291,7 @@ void verify_the_step_keys_by_the_keying_asked_for() {
   require(warnings[0].code == docv1::WARNING_CODE_PAGE_PASS_INCOMPLETE &&
               warnings[0].page_no.value_or(0) == 2,
           "an incomplete pass on the widget's page");
-  require(warnings[0].message.contains("text cells were not read") &&
+  require(warnings[0].message.contains("words were not read") &&
               warnings[0].message.contains("engine gave up"),
           "naming what was not read and why: " + warnings[0].message);
   require_equal(degraded.field_items_size(), 1, "the widget is folded all the same");
