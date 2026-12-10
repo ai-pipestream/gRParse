@@ -52,6 +52,7 @@
 #include "grparse/vlm_convert.h"
 #include "heading_numbering_lexicon.h"
 #include "model_pass_report.h"
+#include "form_field_keying.h"
 #include "parse_support.h"
 #include "preset_options.h"
 #include "structure_validation.h"
@@ -221,6 +222,8 @@ bool implemented_option(std::string_view name) {
       "structure_repairs",
       "structure_table_cell_limits",
       "extract_form_fields",
+      "form_field_keying",
+      "form_field_keying_raw",
       "ocr_options",
       "ocr_auto",
       "easyocr",
@@ -1397,6 +1400,8 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
   }
   const grpc::Status heading_status = validate_heading_options(options, surface);
   if (!heading_status.ok()) return heading_status;
+  const grpc::Status keying_status = validate_form_field_keying(options, surface);
+  if (!keying_status.ok()) return keying_status;
   if (auto preset = resolve_code_formula_preset(options, surface); !preset.has_value()) {
     return preset.error();
   }
