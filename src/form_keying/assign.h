@@ -1,0 +1,31 @@
+#pragma once
+
+// Geometric association of native AcroForm widget values with printed keys
+// (FORM_FIELD_KEYING_GEOMETRIC).
+
+#include <span>
+#include <vector>
+
+#include "form_keying/types.h"
+
+namespace grparse::form_keying {
+
+// Page size limits. A page beyond them keeps its table keys and leaves
+// free-form values unkeyed, as a solver timeout does.
+inline constexpr size_t kMaxKeyValuePairs = 1'000'000;
+inline constexpr size_t kMaxActiveCandidates = 1000;
+// Seconds the solver may spend on one page.
+inline constexpr double kTimeLimitSeconds = 10.0;
+
+// Chooses the key of every widget value on one page.
+//
+// `regions` are the page's layout regions, flat and ordered by id, each
+// with its text cells; `table_cells` the detected cells of each table
+// region; `rules` the boxes of printed rules, read only for values in
+// detected tables. Every box is in top-left page coordinates. The result's
+// status is "optimal", or the reason free-form keying abstained (page over
+// a limit, solver out of time): the page then keeps its table keys only.
+Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
+                  const TableCells& table_cells, std::span<const Box> rules);
+
+}  // namespace grparse::form_keying
