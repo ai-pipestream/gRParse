@@ -41,6 +41,7 @@ add_library(grparse_form_keying STATIC
   src/form_keying/inputs.cpp
   src/form_keying/milp.cpp
   src/form_keying/penalties.cpp
+  src/form_keying/plan.cpp
   src/form_keying/program.cpp
   src/form_keying/rules.cpp
   src/form_keying/symmetry.cpp

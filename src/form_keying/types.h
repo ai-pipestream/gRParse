@@ -62,6 +62,11 @@ enum class Label {
   kPageFooter,
   kTitle,
   kFootnote,
+  kText,
+  kListItem,
+  kCaption,
+  kCode,
+  kFormula,
 };
 
 // One PDF widget annotation with the raw AcroForm state the keying reads.
@@ -91,6 +96,9 @@ struct Region {
   Label label = Label::kOther;
   Box box;
   std::vector<TextCell> cells;
+  // The region this one is a child of (a block inside a form region or a
+  // table); nullopt for a region of the page itself. Read by plan() only.
+  std::optional<int> parent;
 };
 
 // One detected cell of a table region.

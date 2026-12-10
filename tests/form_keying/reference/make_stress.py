@@ -2,8 +2,10 @@
 
 soup_page throws boxes and odd texts on a coarse grid, so that ties, shared
 cells, overlaps and degenerate boxes come up far more often than on a form.
-crowded_page sits at docling's page size limits. Both are a function of the
-seed alone, like make_synthetic.synthetic_page.
+crowded_page sits at docling's page size limits. nested_page puts a form page's
+blocks inside form regions, key-value regions and tables, the way a layout
+model nests them. All are a function of the seed alone, like
+make_synthetic.synthetic_page.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from make_synthetic import Page, table
+from make_synthetic import Page, synthetic_page, table
 
 SOUP_LABELS = [
     "text",
@@ -248,3 +250,56 @@ def crowded_page(seed: int) -> dict[str, Any]:
         "tables": page.tables,
         "rules": page.rules,
     }
+
+
+def _inside(inner: list[float], outer: list[float]) -> bool:
+    return outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3]
+
+
+def nested_page(seed: int) -> dict[str, Any]:
+    """A form-like page whose blocks are children of container regions.
+
+    Horizontal bands of the page become form or key-value regions that own
+    the blocks inside them; some containers also list their children's cells
+    as their own, as a layout model does, so one cell has two sources. Blocks
+    inside a table region become the table's children.
+    """
+    page = synthetic_page(seed)
+    rng = random.Random(9_000_011 * seed + 3)
+    regions = page["regions"]
+    width = max([r["box"][2] for r in regions] + [w["box"][2] for w in page["widgets"]] + [100.0]) + 10.0
+    for region in regions:
+        if region["label"] in ("table", "document_index"):
+            for child in regions:
+                if (
+                    child is not region
+                    and "parent" not in child
+                    and child["label"]
+                    not in (
+                        "table",
+                        "document_index",
+                    )
+                ):
+                    if _inside(child["box"], region["box"]) and rng.random() < 0.8:
+                        child["parent"] = region["id"]
+    top = 20.0
+    next_id = max([r["id"] for r in regions], default=-1) + 1
+    while top < page["page_height"] - 60.0:
+        height = rng.choice([60.0, 90.0, 140.0, 220.0])
+        if rng.random() < 0.6:
+            box = [rng.choice([0.0, 20.0, 150.0]), top, width, top + height]
+            label = rng.choice(["form", "form", "key_value_region"])
+            children = [r for r in regions if "parent" not in r and _inside(r["box"], box) and rng.random() < 0.9]
+            cells = [dict(c) for r in children for c in r["cells"]] if rng.random() < 0.3 else []
+            for child in children:
+                child["parent"] = next_id
+            regions.append({"id": next_id, "label": label, "box": box, "cells": cells})
+            next_id += 1
+            if label == "form" and rng.random() < 0.3:
+                # A second form over part of the first, to make the choice between them matter.
+                inner = [box[0], top, (box[0] + width) / 2.0, top + height / 2.0]
+                regions.append({"id": next_id, "label": "form", "box": inner, "cells": []})
+                next_id += 1
+        top += height + rng.choice([0.0, 10.0, 30.0])
+    page["name"] = f"nested-{seed}"
+    return page
