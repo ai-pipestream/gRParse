@@ -1885,6 +1885,21 @@ enum FormattingFallbackMode {
   FORMATTING_FALLBACK_MODE_HTML = 2;
 }
 
+// How docling chooses the key of each AcroForm widget value
+// (PdfPipelineOptions.form_field_keying, docling #5712, released in docling
+// v2.157.0). docling-serve's ConvertDocumentsOptions has no field for it
+// yet, so the value numbers are gRParse's own until serve publishes one.
+enum FormFieldKeying {
+  FORM_FIELD_KEYING_UNSPECIFIED = 0;
+  // docling "geometric": a small integer program over geometric key
+  // candidates, no model.
+  FORM_FIELD_KEYING_GEOMETRIC = 1;
+  // docling "classifier" (docling's default): a gradient-boosted tree model,
+  // docling-project/docling-form-field-classifier revision
+  // 4f29a8a99a3fe1a549078e354df2dc5ef3c67466 (model.npz).
+  FORM_FIELD_KEYING_CLASSIFIER = 2;
+}
+
 message ConvertDocumentOptions {
   // Input format(s) to convert from
   repeated InputFormat from_formats = 1;
@@ -2149,6 +2164,19 @@ message ConvertDocumentOptions {
   // Serve's typed chart_extraction_preset (serve tag 70). Field 56 stays
   // the raw id.
   optional ChartExtractionPreset chart_extraction_preset_enum = 85;
+  // docling's form_field_keying (#5712). gRParse keys each AcroForm widget
+  // from the widget itself: its tooltip (/TU), else its field name (/T). It
+  // runs neither of docling's keyings, so unset keeps that keying (a
+  // documented deviation from docling's default "classifier"), and
+  // GEOMETRIC and CLASSIFIER are turned down as NOT_IMPLEMENTED rather than
+  // answered with the tooltip keying under their name. An explicit
+  // UNSPECIFIED is rejected as an unknown value.
+  optional FormFieldKeying form_field_keying = 87;
+  // The same choice by docling's raw name ("geometric" or "classifier"),
+  // mapped onto FormFieldKeying by name. Any other name, the empty string
+  // included, is an unknown value; set beside form_field_keying it must
+  // name the same member.
+  optional string form_field_keying_raw = 88;
 }
 
 // Extra keyword markers for one heading-numbering family (Docling
