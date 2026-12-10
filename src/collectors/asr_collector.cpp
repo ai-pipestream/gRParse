@@ -109,8 +109,8 @@ void apply_asr_pipeline_options(const parsev1::AsrPipelineOptions& in,
     }
     if (src.has_trust_remote_code()) dst->set_trust_remote_code(src.trust_remote_code());
   }
-  // The audio models beside the transcript (#554). Each message is grpc-asr's
-  // own and a set one is the request, empty or not, so presence is what is
+  // The audio models beside the transcript. Each message is grpc-asr's own
+  // and a set one is the request, empty or not, so presence is what is
   // forwarded.
   if (in.has_audio_events()) *out->mutable_audio_events() = in.audio_events();
   if (in.has_speaker_embeddings()) *out->mutable_speaker_embeddings() = in.speaker_embeddings();

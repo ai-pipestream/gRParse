@@ -1,8 +1,8 @@
 #pragma once
 
 // Folds what grpc-asr's audio models say on a Transcribe stream into the
-// Document's typed slots on MediaMeta (#554): sound event tags, speaker
-// embeddings, the spoken language reading and general audio embeddings.
+// Document's typed slots on MediaMeta: sound event tags, speaker embeddings,
+// the spoken language reading and general audio embeddings.
 //
 // grpc-asr folds the transcript into the Document it sends; these four
 // stay on its typed stream (a window event per stretch of audio, a summary

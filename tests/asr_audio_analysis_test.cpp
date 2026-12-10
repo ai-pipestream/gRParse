@@ -1,5 +1,5 @@
-// Proves the audio models beside the transcript end to end on the ASR leg
-// (#554): the four AsrPipelineOptions messages sit at their tags and reach
+// Proves the audio models beside the transcript end to end on the ASR leg:
+// the four AsrPipelineOptions messages sit at their tags and reach
 // grpc-asr's TranscribeOptions over a real loopback call, and what the
 // stream says the models heard (window events, the trailer's summaries) is
 // folded onto the Document's typed MediaMeta slots, with a count that does

@@ -73,7 +73,6 @@ inline ai::pipestream::asr::v1::TranscribeResponse document_event() {
   namespace docv1 = ai::pipestream::document::v1;
   ai::pipestream::asr::v1::TranscribeResponse event;
   docv1::Document* document = event.mutable_document();
-  document->set_schema_name("docling_document_v2");
   document->mutable_body()->set_self_ref("#/body");
   document->mutable_furniture()->set_self_ref("#/furniture");
   auto* base = document->add_texts()->mutable_text()->mutable_base();
