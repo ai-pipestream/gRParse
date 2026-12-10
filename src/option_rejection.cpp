@@ -22,4 +22,13 @@ grpc::Status option_rejected(const std::string& option_path,
   return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, message, status.SerializeAsString());
 }
 
+grpc::Status unparsed_input_rejected(const std::string& option_path,
+                                     ai::pipestream::parse::v1::InputFormat format,
+                                     const std::string& surface) {
+  const std::string name = ai::pipestream::parse::v1::InputFormat_Name(format);
+  return option_rejected(option_path,
+                         ai::pipestream::parse::v1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED,
+                         name, surface + ": " + name + " has no collector");
+}
+
 }  // namespace grparse

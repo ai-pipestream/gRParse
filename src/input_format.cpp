@@ -4,6 +4,8 @@
 #include <cctype>
 #include <string>
 
+#include "grparse/mediawiki_input.h"
+
 namespace parsev1 = ai::pipestream::parse::v1;
 
 namespace grparse {
@@ -25,6 +27,10 @@ std::optional<parsev1::InputFormat> input_format_for(
   std::ranges::transform(name, name.begin(),
                          [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
+  // Wikitext is named, never sniffed: its bytes are plain text that may
+  // hold anything, so the name decides before any type does (Docling's
+  // order). Exports and gzipped files need the bytes: detect_input_format.
+  if (is_wikitext_name(name)) return parsev1::INPUT_FORMAT_MEDIAWIKI;
   // iCalendar bodies sniff as plain text, so the name or the declared type
   // is what tells them apart from Markdown.
   if (mimetype == "text/calendar" || mimetype == "text/x-vcalendar" || ext == ".ics" ||
@@ -155,6 +161,16 @@ std::optional<parsev1::InputFormat> input_format_for(
   if (ext == ".pages") return parsev1::INPUT_FORMAT_IWORK_PAGES;
   if (ext == ".numbers") return parsev1::INPUT_FORMAT_IWORK_NUMBERS;
   return std::nullopt;
+}
+
+std::optional<parsev1::InputFormat> detect_input_format(
+    std::string_view mimetype, const std::filesystem::path& filename, std::string_view bytes) {
+  if (is_mediawiki_input(mimetype, filename, bytes)) return parsev1::INPUT_FORMAT_MEDIAWIKI;
+  return input_format_for(mimetype, filename);
+}
+
+bool input_format_unparsed(parsev1::InputFormat format) {
+  return format == parsev1::INPUT_FORMAT_CALENDAR || format == parsev1::INPUT_FORMAT_MEDIAWIKI;
 }
 
 bool from_formats_allows(const google::protobuf::RepeatedField<int>& from_formats,
