@@ -2674,6 +2674,19 @@ grpc::Status parse_source(const ParseCall& call,
                              surface + ": extract_form_fields needs a PDF backend that reads "
                                        "AcroForm widgets (GRPARSE_PDF_BACKEND names none)");
     }
+    // How the widgets get their keys: from the widget itself, or from the
+    // text printed around it when the request asks for the geometric keying.
+    const PdfFormKeying form_keying = requested_form_keying(form_options);
+    // The widgets join the VLM body only on request, any other body unless
+    // the request turns them off.
+    const bool widgets_folded = inputs.vlm_pipeline ? form_fields_requested : !form_fields_off;
+    // A request that names a keying when no widget is keyed for it is told.
+    const std::optional<Warning> keying_unused =
+        form_field_keying_unused(form_options, pdf, widgets_folded);
+    if (pdf && widgets_folded && form_keying == PdfFormKeying::kGeometric &&
+        !pdf_form_widget_backend_configured()) {
+      return form_field_keying_needs_backend(form_options, surface);
+    }
     if (inputs.vlm_pipeline) {
       // A request that names the LightOnOCR model goes to grpc-lighton-ocr
       // when GRPARSE_LIGHTON_TARGET is set, and to grpc-vlm-convert's
@@ -2734,7 +2747,8 @@ grpc::Status parse_source(const ParseCall& call,
       // unset keeps this path's output as it was.
       if (pdf && form_fields_requested && !call.cancelled()) {
         add_form_widget_warnings(
-            fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document),
+            fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document,
+                                               {}, form_keying),
             &result);
       }
       if (!pdf && form_fields_requested) {
@@ -2745,6 +2759,7 @@ grpc::Status parse_source(const ParseCall& call,
                     "widgets to read"));
         record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
       }
+      if (keying_unused.has_value()) add_form_widget_warnings({*keying_unused}, &result);
       const grpc::Status structure_status = check_structure(
           result.document, structure, surface, &parsed->structure_findings);
       if (!structure_status.ok()) return structure_status;
@@ -2811,8 +2826,9 @@ grpc::Status parse_source(const ParseCall& call,
     derender_charts_if_configured(collectors, call, inputs.inbound_deadline, inputs, &result);
     // AcroForm widgets join the finished body as field items, whichever
     // path produced it; the backend that owns the PDF layer supplies them
-    // (pdf_form_widgets.h). Appending to the arenas leaves the offset table
-    // below describing the same items.
+    // (pdf_form_widgets.h). The offset table below is derived after this
+    // step, so it describes the items the fold leaves: the geometric keying
+    // takes the text that became a key out of the body.
     if (!pdf && form_fields_requested) {
       result.warnings.emplace_back(
           pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
@@ -2821,10 +2837,11 @@ grpc::Status parse_source(const ParseCall& call,
                   "widgets to read"));
       record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
     }
+    if (keying_unused.has_value()) add_form_widget_warnings({*keying_unused}, &result);
     if (pdf && !form_fields_off && !call.cancelled()) {
       add_form_widget_warnings(
           fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document,
-                                             run_cv.computed_sha256()),
+                                             run_cv.computed_sha256(), form_keying),
           &result);
     }
     // The document is final here: every surface renders, chunks or delivers

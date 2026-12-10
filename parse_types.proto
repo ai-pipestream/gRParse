@@ -2171,12 +2171,17 @@ message ConvertDocumentOptions {
   // itself; it is typed now so a client can send the request it will send
   // once one does.
   optional MediaWikiBackendOptions mediawiki_backend_options = 86;
-  // How form field keys are chosen. gRParse keys each AcroForm widget from
-  // the widget itself: its tooltip (/TU), else its field name (/T). It runs
-  // neither GEOMETRIC nor CLASSIFIER, so unset keeps that keying, and both
-  // are turned down as NOT_IMPLEMENTED rather than answered with the
-  // tooltip keying under their name. An explicit UNSPECIFIED is rejected as
-  // an unknown value.
+  // How form field keys are chosen. Unset, gRParse keys each AcroForm
+  // widget from the widget itself: its tooltip (/TU), else its field name
+  // (/T). GEOMETRIC keys each widget value from the text printed on its
+  // page: one field item per printed key with the values it names, the key
+  // text taken out of the body, and a WARNING_CODE_PAGE_PASS_INCOMPLETE for
+  // a page the keying could not read in full or abstained on. It needs a
+  // PDF backend (NOT_IMPLEMENTED without one); on input that is not a PDF,
+  // or whose widgets are not read, the request is answered with a
+  // WARNING_CODE_OPTION_NOT_APPLICABLE. CLASSIFIER is turned down as
+  // NOT_IMPLEMENTED rather than answered with another keying under its
+  // name. An explicit UNSPECIFIED is rejected as an unknown value.
   optional FormFieldKeying form_field_keying = 87;
   // The same choice by raw name ("geometric" or "classifier"), mapped onto
   // FormFieldKeying by name. Any other name, the empty string included, is
