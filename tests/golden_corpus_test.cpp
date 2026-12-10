@@ -2,7 +2,7 @@
 // manifest (tests/golden/corpus_manifest.textproto). Every InputFormat value
 // the parse_types descriptor lists must have at least one fixture; every
 // fixture must resolve, through the same sniff ladder and InputFormat
-// mapping a request takes, to the format the manifest states, and route to
+// detection a request takes, to the format the manifest states, and route to
 // the collector it states; the manifest and the directory must list the same
 // files. The full golden of most fixtures needs a collector, the PDF backend
 // or the model files, and the manifest says which tier can run it; that claim
@@ -101,7 +101,7 @@ std::string joined(const std::vector<std::string>& names) {
 golden::GoldenTier tier_the_route_allows(const golden::CorpusFixture& fixture) {
   if (fixture.header_only()) return golden::GOLDEN_TIER_NONE;
   // Typed, then refused before any collector runs, so a full golden cannot.
-  if (fixture.format() == parsev1::INPUT_FORMAT_CALENDAR) return golden::GOLDEN_TIER_NONE;
+  if (grparse::input_format_unparsed(fixture.format())) return golden::GOLDEN_TIER_NONE;
   switch (fixture.collector()) {
     case parsev1::COLLECTOR_CONFLUENCE:
       return golden::GOLDEN_TIER_UNIT;
@@ -186,7 +186,7 @@ void verify_each_fixture_resolves_and_routes_as_stated() {
     // The name a request carries is the bare file name, not the corpus path.
     const std::string name = fs::path(fixture.path()).filename().string();
     const grparse::MimetypeResolution resolved = grparse::resolve_mimetype("", bytes, name);
-    const auto format = grparse::input_format_for(resolved.mimetype, name);
+    const auto format = grparse::detect_input_format(resolved.mimetype, name, bytes);
     const std::string where =
         fixture.path() + " (" + resolved.mimetype + " by " + resolved.evidence + ")";
     if (fixture.declared_only()) {

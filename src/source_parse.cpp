@@ -2632,12 +2632,10 @@ grpc::Status parse_source(const ParseCall& call,
     // collector merge alike), so no path can return a document without it.
     *base.mutable_parse() = parse_identity(request.options());
 
-    const auto detected = input_format_for(base.origin().mimetype(), requested_name);
-    if (detected == pipestream::parse::v1::INPUT_FORMAT_CALENDAR) {
-      return option_rejected(
-          "sources[0]", pipestream::parse::v1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED,
-          "INPUT_FORMAT_CALENDAR",
-          surface + ": INPUT_FORMAT_CALENDAR has no collector");
+    const auto detected =
+        detect_input_format(base.origin().mimetype(), requested_name, *bytes);
+    if (detected.has_value() && input_format_unparsed(*detected)) {
+      return unparsed_input_rejected("sources[0]", *detected, surface);
     }
     if (!request.options().from_formats().empty()) {
       if (!detected.has_value()) {

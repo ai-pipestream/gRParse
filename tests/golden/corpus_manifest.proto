@@ -33,7 +33,7 @@ message CorpusFixture {
   // Path relative to tests/golden/corpus.
   string path = 1;
   // The InputFormat the fixture resolves to: resolve_mimetype over its bytes
-  // and file name with no declared type, then input_format_for.
+  // and file name with no declared type, then detect_input_format.
   // INPUT_FORMAT_UNSPECIFIED states that it resolves to none (a WARC archive
   // is outside the enum).
   ai.pipestream.parse.v1.InputFormat format = 2;
