@@ -10,18 +10,12 @@ namespace {
 constexpr std::string_view kEnumPath = "form_field_keying";
 constexpr std::string_view kRawPath = "form_field_keying_raw";
 
-// docling's pinned classifier model (docling/datamodel/form_field_model_specs.py).
-constexpr std::string_view kClassifierModel =
-    "docling-project/docling-form-field-classifier revision "
-    "4f29a8a99a3fe1a549078e354df2dc5ef3c67466";
-
 // Why a requested keying is not run here, for the people message.
 std::string why_not_implemented(parsev1::FormFieldKeying keying) {
   if (keying == parsev1::FORM_FIELD_KEYING_CLASSIFIER) {
-    return "the docling form field classifier (" + std::string(kClassifierModel) +
-           ") is not loaded here";
+    return "no form field classifier model is loaded here";
   }
-  return "gRParse does not run docling's geometric key assignment";
+  return "gRParse does not run geometric key assignment";
 }
 
 }  // namespace
@@ -65,7 +59,7 @@ grpc::Status validate_form_field_keying(const parsev1::ConvertDocumentOptions& o
       return option_rejected(std::string(kRawPath), parsev1::OPTION_REJECTION_REASON_UNKNOWN_VALUE,
                              raw,
                              surface + ": form_field_keying_raw '" + raw +
-                                 "' is not a docling form_field_keying (\"geometric\" or "
+                                 "' is not a form_field_keying name (\"geometric\" or "
                                  "\"classifier\")");
     }
   }

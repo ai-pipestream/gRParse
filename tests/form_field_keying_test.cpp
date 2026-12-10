@@ -1,10 +1,9 @@
-// docling's PdfPipelineOptions.form_field_keying (#5712, docling v2.157.0) on
-// the gRParse wire (#549): the FormFieldKeying enum at
-// ConvertDocumentOptions field 87 and its raw name at field 88. gRParse keys
-// AcroForm widgets from the widget's own tooltip, else its field name, so
-// unset is the only accepted state and both docling keyings are turned down
-// by name. Every check is on protobuf messages, their wire bytes and the
-// typed OptionRejection a rejection carries.
+// The FormFieldKeying enum at ConvertDocumentOptions field 87 and its raw
+// name at field 88. gRParse keys AcroForm widgets from the widget's own
+// tooltip, else its field name, so unset is the only accepted state and
+// both keying modes are turned down by name. Every check is on protobuf
+// messages, their wire bytes and the typed OptionRejection a rejection
+// carries.
 
 #include <string>
 #include <string_view>
@@ -25,7 +24,6 @@ using grparse_test::require;
 using grparse_test::require_equal;
 
 constexpr const char* kSurface = "ConvertSource";
-constexpr std::string_view kClassifierRevision = "4f29a8a99a3fe1a549078e354df2dc5ef3c67466";
 
 std::string hex(std::string_view bytes) {
   static constexpr char kDigits[] = "0123456789abcdef";
@@ -109,15 +107,15 @@ void verify_wire_bytes() {
           "round trip keeps both fields");
 }
 
-void verify_names_map_like_docling() {
+void verify_raw_names_map_to_members() {
   require(grparse::form_field_keying_name(parsev1::FORM_FIELD_KEYING_GEOMETRIC) == "geometric",
-          "GEOMETRIC is docling's \"geometric\"");
+          "GEOMETRIC is \"geometric\"");
   require(grparse::form_field_keying_name(parsev1::FORM_FIELD_KEYING_CLASSIFIER) == "classifier",
-          "CLASSIFIER is docling's \"classifier\"");
+          "CLASSIFIER is \"classifier\"");
   require(!grparse::form_field_keying_name(parsev1::FORM_FIELD_KEYING_UNSPECIFIED).has_value(),
-          "UNSPECIFIED has no docling name");
+          "UNSPECIFIED has no raw name");
   require(!grparse::form_field_keying_name(static_cast<parsev1::FormFieldKeying>(9)).has_value(),
-          "a value outside the enum has no docling name");
+          "a value outside the enum has no raw name");
   require(grparse::form_field_keying_named("geometric") == parsev1::FORM_FIELD_KEYING_GEOMETRIC,
           "\"geometric\" maps to GEOMETRIC");
   require(grparse::form_field_keying_named("classifier") == parsev1::FORM_FIELD_KEYING_CLASSIFIER,
@@ -152,9 +150,8 @@ void verify_classifier_is_refused_by_name() {
   const std::string message =
       require_rejected(options, parsev1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED,
                        "form_field_keying", "classifier", "CLASSIFIER");
-  require(message.contains("docling-form-field-classifier") &&
-              message.contains(kClassifierRevision),
-          "the message names the pinned classifier model: " + message);
+  require(message.contains("classifier model") && message.contains("tooltip (/TU)"),
+          "the message says no classifier model is loaded: " + message);
 }
 
 void verify_raw_names_are_refused_on_the_raw_path() {
@@ -215,7 +212,7 @@ int main() {
   return grparse_test::run_test_main("form-field-keying-test", "all checks passed", {
       verify_descriptor,
       verify_wire_bytes,
-      verify_names_map_like_docling,
+      verify_raw_names_map_to_members,
       verify_unset_is_accepted,
       verify_geometric_is_refused_by_name,
       verify_classifier_is_refused_by_name,

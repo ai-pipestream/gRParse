@@ -1892,18 +1892,13 @@ enum FormattingFallbackMode {
   FORMATTING_FALLBACK_MODE_HTML = 2;
 }
 
-// How docling chooses the key of each AcroForm widget value
-// (PdfPipelineOptions.form_field_keying, docling #5712, released in docling
-// v2.157.0). docling-serve's ConvertDocumentsOptions has no field for it
-// yet, so the value numbers are gRParse's own until serve publishes one.
+// How the key of each PDF AcroForm widget value is chosen.
 enum FormFieldKeying {
   FORM_FIELD_KEYING_UNSPECIFIED = 0;
-  // docling "geometric": a small integer program over geometric key
-  // candidates, no model.
+  // From geometric key candidates around the widget, chosen by a small
+  // integer program; no model.
   FORM_FIELD_KEYING_GEOMETRIC = 1;
-  // docling "classifier" (docling's default): a gradient-boosted tree model,
-  // docling-project/docling-form-field-classifier revision
-  // 4f29a8a99a3fe1a549078e354df2dc5ef3c67466 (model.npz).
+  // Key candidates scored by a gradient-boosted tree model.
   FORM_FIELD_KEYING_CLASSIFIER = 2;
 }
 
@@ -2176,18 +2171,17 @@ message ConvertDocumentOptions {
   // itself; it is typed now so a client can send the request it will send
   // once one does.
   optional MediaWikiBackendOptions mediawiki_backend_options = 86;
-  // docling's form_field_keying (#5712). gRParse keys each AcroForm widget
-  // from the widget itself: its tooltip (/TU), else its field name (/T). It
-  // runs neither of docling's keyings, so unset keeps that keying (a
-  // documented deviation from docling's default "classifier"), and
-  // GEOMETRIC and CLASSIFIER are turned down as NOT_IMPLEMENTED rather than
-  // answered with the tooltip keying under their name. An explicit
-  // UNSPECIFIED is rejected as an unknown value.
+  // How form field keys are chosen. gRParse keys each AcroForm widget from
+  // the widget itself: its tooltip (/TU), else its field name (/T). It runs
+  // neither GEOMETRIC nor CLASSIFIER, so unset keeps that keying, and both
+  // are turned down as NOT_IMPLEMENTED rather than answered with the
+  // tooltip keying under their name. An explicit UNSPECIFIED is rejected as
+  // an unknown value.
   optional FormFieldKeying form_field_keying = 87;
-  // The same choice by docling's raw name ("geometric" or "classifier"),
-  // mapped onto FormFieldKeying by name. Any other name, the empty string
-  // included, is an unknown value; set beside form_field_keying it must
-  // name the same member.
+  // The same choice by raw name ("geometric" or "classifier"), mapped onto
+  // FormFieldKeying by name. Any other name, the empty string included, is
+  // an unknown value; set beside form_field_keying it must name the same
+  // member.
   optional string form_field_keying_raw = 88;
 }
 
