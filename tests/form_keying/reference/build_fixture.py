@@ -20,7 +20,7 @@ from importlib.metadata import version
 
 from make_stress import crowded_page, soup_page
 from make_synthetic import synthetic_page
-from reference import expected_for
+from reference import expected_for, solve_seconds
 
 
 def main() -> None:
@@ -76,6 +76,8 @@ def main() -> None:
         status = case["expected"]["status"]
         statuses[status] = statuses.get(status, 0) + 1
     print(f"{len(cases)} cases -> {out}; statuses {statuses}")
+    if solve_seconds:
+        print(f"{len(solve_seconds)} solver calls, slowest {max(solve_seconds):.2f} s (docling's limit is 10 s)")
 
 
 if __name__ == "__main__":

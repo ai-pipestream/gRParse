@@ -14,6 +14,7 @@ Needs docling-slim, docling-core, scipy and numpy; no model files.
 from __future__ import annotations
 
 import math
+import time
 from typing import Any
 
 import scipy.optimize
@@ -97,6 +98,12 @@ def _finite(value: float) -> float | None:
     return None if math.isinf(value) else float(value)
 
 
+# How long each solver call took, for watching the distance to docling's
+# 10 second limit: a page that reaches it is keyed differently on a slower
+# machine and cannot be a reference.
+solve_seconds: list[float] = []
+
+
 def expected_for(page: dict[str, Any]) -> dict[str, Any]:
     """Docling's assignment for the page, and the integer program behind it."""
     widgets, clusters, table_cells, height, rules = docling_page(page)
@@ -111,7 +118,9 @@ def expected_for(page: dict[str, Any]) -> dict[str, Any]:
             start, end = matrix.indptr[r], matrix.indptr[r + 1]
             pairs = sorted(zip(matrix.indices[start:end].tolist(), matrix.data[start:end].tolist()))
             rows.append([[int(col), float(v)] for col, v in pairs])
+        started = time.perf_counter()
         result = real_milp(c, integrality=integrality, bounds=bounds, constraints=constraints, options=dict(options))
+        solve_seconds.append(time.perf_counter() - started)
         model = {
             "costs": [float(v) for v in c],
             "rows": rows,
