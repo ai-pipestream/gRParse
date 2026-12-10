@@ -1,0 +1,82 @@
+#include "grparse/pdf_form_geometric.h"
+
+#include <algorithm>
+#include <exception>
+#include <set>
+
+#include "document_tree_edit.h"
+#include "form_keying/assign.h"
+#include "form_keying/plan.h"
+#include "form_keying_fold.h"
+#include "form_keying_page.h"
+
+namespace grparse {
+namespace {
+
+namespace docv1 = ai::pipestream::document::v1;
+namespace fk = form_keying;
+
+Warning page_warning(int page, std::string message) {
+  Warning warning(docv1::WARNING_CODE_PAGE_PASS_INCOMPLETE,
+                  "form field keying, page " + std::to_string(page) + ": " + message);
+  warning.page_no = page;
+  return warning;
+}
+
+std::string because(const std::string& gap) { return gap.empty() ? "" : " (" + gap + ")"; }
+
+}  // namespace
+
+std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWidgets>& pages,
+                                                     const std::string& engine,
+                                                     docv1::Document* document,
+                                                     double time_limit_seconds) {
+  std::vector<Warning> warnings;
+  if (document == nullptr) return warnings;
+  std::vector<const PdfPageWidgets*> ordered;
+  for (const auto& page : pages) {
+    if (page.page_number > 0 && !page.fields.empty()) ordered.push_back(&page);
+  }
+  std::stable_sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+    return a->page_number < b->page_number;
+  });
+
+  std::set<std::string> removed;
+  for (const PdfPageWidgets* page : ordered) {
+    const pdf_form::KeyingPage read = pdf_form::read_keying_page(*document, *page);
+    if (!page->text_cells_read) {
+      warnings.push_back(page_warning(
+          page->page_number, "the page's text cells were not read" + because(page->content_gap) +
+                                 "; keys were chosen from whole text blocks"));
+    }
+    if (!page->shapes_read && !read.table_cells.empty()) {
+      warnings.push_back(page_warning(
+          page->page_number,
+          "the page's printed rules were not read" + because(page->content_gap) +
+              "; values in its tables were placed by the detected table cells alone"));
+    }
+    fk::Assignment assignment;
+    try {
+      assignment = fk::assign(read.widgets, read.regions, read.table_cells, read.rules,
+                              {.time_limit_seconds = time_limit_seconds});
+      if (assignment.status != "optimal") {
+        warnings.push_back(page_warning(
+            page->page_number, "the keying abstained (" + assignment.status +
+                                   "); values outside tables are kept without keys"));
+      }
+    } catch (const std::exception& error) {
+      // No keys for this page, and its values all the same: without regions
+      // there is nothing to choose and nothing to solve.
+      warnings.push_back(page_warning(
+          page->page_number,
+          std::string("the keying failed (") + error.what() + "); values are kept without keys"));
+      assignment = fk::assign(read.widgets, {}, {}, {});
+    }
+    const fk::Plan plan = fk::plan(assignment, read.regions);
+    pdf_form::fold_keyed_page({*page, read, assignment, plan, engine, document}, &removed);
+  }
+  remove_text_items(document, removed);
+  return warnings;
+}
+
+}  // namespace grparse

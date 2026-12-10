@@ -1,0 +1,52 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "ai/pipestream/document/v1/document.pb.h"
+#include "grparse/pdf_form_widgets.h"
+#include "grparse/warning.h"
+
+namespace grparse {
+
+// PDF AcroForm widgets folded into the Document with each field's key
+// chosen from the text printed on the page (FORM_FIELD_KEYING_GEOMETRIC),
+// where fold_pdf_form_widgets takes the key from the widget itself.
+//
+// For every page with widgets the page is read back from the finished
+// Document (its text items, tables and pictures as layout regions, with the
+// text cells and printed rules the backend sent), the keying picks for each
+// widget value the printed text that names it (src/form_keying: geometric
+// candidates, one small integer program per page), and the result is
+// written into the document:
+// - one FieldItem per key, holding the key (a field_key text at the printed
+//   key's box), a value item per widget it names (as fold_pdf_form_widgets
+//   builds them) and, for a grid of like values, a field_hint text with the
+//   header along the other axis; a value no printed text names keeps a
+//   FieldItem without a key;
+// - the typed widget state rides on the FieldItem as there. A key that
+//   names several widgets (a radio group, a date in three boxes) carries
+//   each property all its widgets share, so widgets of one field keep
+//   everything and widgets of different fields keep no field_name;
+// - printed text that became a key leaves the body: a block that is all
+//   key is removed, a block that gave some of its lines keeps the rest, and
+//   a block that only shows a filled value again is removed;
+// - a paragraph that is one field's whole key and contains its widgets
+//   becomes that field item where it stands; fields in a table cell go
+//   into a field region the cell points to; every other field is placed in
+//   the body among the page's blocks by geometry, each run in a field
+//   region of its own.
+//
+// The returned warnings name each page where the keying had less to go on
+// than it asks for (WARNING_CODE_PAGE_PASS_INCOMPLETE): the backend did not
+// send the page's text cells, so keys were chosen from whole blocks; it did
+// not send the painted paths of a page with tables, so values in tables
+// were placed by the detected cells alone; or the keying abstained (a page
+// past its size limits, the solver out of time: `time_limit_seconds` per
+// page), so values outside tables are kept without keys. Deterministic
+// apart from that time limit.
+std::vector<Warning> fold_pdf_form_widgets_geometric(
+    const std::vector<PdfPageWidgets>& pages, const std::string& engine,
+    ai::pipestream::document::v1::Document* document, double time_limit_seconds = 10.0);
+
+}  // namespace grparse

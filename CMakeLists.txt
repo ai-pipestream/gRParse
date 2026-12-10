@@ -1677,6 +1677,7 @@ include(cmake/Embeddings.cmake)
 include(cmake/LevelZero.cmake)
 include(cmake/TensorRt.cmake)
 include(cmake/FormKeying.cmake)
+include(cmake/FormKeyingFold.cmake)
 # ---- golden corpus: every InputFormat has a fixture, read directly --------
 # Appended as one block. The corpus manifest (tests/golden/
 # corpus_manifest.textproto) is typed by a test-only proto that imports the
