@@ -87,7 +87,8 @@ void abstain(std::vector<Candidate> candidates, std::string status, Assignment* 
 }  // namespace
 
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
-                  const TableCells& table_cells, std::span<const Box> rules) {
+                  const TableCells& table_cells, std::span<const Box> rules,
+                  const AssignOptions& options) {
   Inputs read = read_inputs(widgets, regions, table_cells);
   // Before the table cell keys join key_texts: blocks are keyed by layout text.
   std::vector<Candidate> in_blocks = in_checkbox_blocks(read, regions);
@@ -168,7 +169,7 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   assignment.program = build_program(active, proposed, values, key_texts, read.h, taken);
   std::vector<int> selected;
   if (!assignment.program.costs.empty()) {
-    const MilpResult result = solve_program(assignment.program, kTimeLimitSeconds);
+    const MilpResult result = solve_program(assignment.program, options.time_limit_seconds);
     if (!result.optimal) {
       // Abstain on timeout: no unsupported confidence claims about a
       // partial solution and no missing native values.

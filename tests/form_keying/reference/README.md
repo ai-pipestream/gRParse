@@ -18,12 +18,17 @@ Nothing here runs in gRParse. It is the tool that writes
 | `synthetic.json.gz` | 120 | `make_synthetic.synthetic_page(0..119)`: the arrangements forms use |
 | `soup.json.gz` | 120 | `make_stress.soup_page(0..119)`: boxes thrown on a grid, odd Unicode, ties |
 | `crowded.json.gz` | 6 | `make_stress.crowded_page(0..5)`: at docling's page limits, four of them refused |
-| `real.json.gz` | see the file | pages of real PDF forms, dumped from docling's full pipeline |
+| `real.json.gz` | 27 | every page with widgets of 13 public IRS and USCIS forms (`real-sources.tsv`: URL and sha256), dumped from Docling's full pipeline |
 
 The generators are a function of the seed alone and gzip is written with a
 zero timestamp, so rebuilding a fixture with the pinned versions gives the
 same bytes. Thousands more seeds were checked while porting (6,208 pages);
 the committed ranges are a sample sized for the repository.
+
+The largest real page (Form 4506-T, 3,193 columns) takes the solver several
+seconds, close to the 10 second limit a page gets when serving. The parity
+test lifts that limit, so a slow machine reaches the recorded optimum and
+does not abstain.
 
 ## Environment
 

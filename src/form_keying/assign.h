@@ -14,8 +14,16 @@ namespace grparse::form_keying {
 // free-form values unkeyed, as a solver timeout does.
 inline constexpr size_t kMaxKeyValuePairs = 1'000'000;
 inline constexpr size_t kMaxActiveCandidates = 1000;
-// Seconds the solver may spend on one page.
+// Seconds the solver may spend on one page. A page that needs longer keeps
+// its table keys only, so on a page near the limit the answer depends on how
+// fast and how busy the machine is; that is the reference's behaviour too.
 inline constexpr double kTimeLimitSeconds = 10.0;
+
+struct AssignOptions {
+  // The parity test raises it, so a slow machine still reaches the optimum
+  // the fixture recorded.
+  double time_limit_seconds = kTimeLimitSeconds;
+};
 
 // Chooses the key of every widget value on one page.
 //
@@ -26,6 +34,7 @@ inline constexpr double kTimeLimitSeconds = 10.0;
 // status is "optimal", or the reason free-form keying abstained (page over
 // a limit, solver out of time): the page then keeps its table keys only.
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
-                  const TableCells& table_cells, std::span<const Box> rules);
+                  const TableCells& table_cells, std::span<const Box> rules,
+                  const AssignOptions& options = {});
 
 }  // namespace grparse::form_keying

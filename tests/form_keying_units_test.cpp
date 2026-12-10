@@ -138,6 +138,31 @@ void solver_reports_like_scipy() {
                             "Infeasible; primal_status is None)"),
                 "scipy's message for an infeasible program");
 
+  // A subset-sum row the presolve cannot settle: out of time before any
+  // feasible point, which is no answer, and solved when given the time.
+  fk::Program slow;
+  double total = 0.0;
+  slow.rows.emplace_back();
+  for (int i = 0; i < 24; ++i) {
+    const double weight = static_cast<double>(7 * i * i % 101 + 13);
+    slow.costs.push_back(static_cast<double>(5 * i % 17 + 1));
+    slow.rows[0].emplace_back(i, weight);
+    total += weight;
+  }
+  slow.lower = {std::floor(total / 2.0)};
+  slow.upper = slow.lower;
+  const fk::MilpResult timed_out = fk::solve_program(slow, 0.0);
+  require(!timed_out.optimal && timed_out.x.empty(), "a time limit is not an answer");
+  require_equal(timed_out.message,
+                std::string("Time limit reached. (HiGHS Status 13: model_status is Time limit "
+                            "reached; primal_status is None)"),
+                "scipy's message for a time limit without a feasible point");
+  const fk::MilpResult in_time = fk::solve_program(slow, 60.0);
+  require(in_time.optimal, "the same program is solved when it has the time");
+  double cost = 0.0;
+  for (size_t i = 0; i < slow.costs.size(); ++i) cost += in_time.x[i] > 0.5 ? slow.costs[i] : 0.0;
+  require_equal(cost, 73.0, "the optimum of the subset-sum program");
+
   // An inequality with an open lower bound.
   fk::Program open;
   open.costs = {-1.0, -1.0, 3.0};

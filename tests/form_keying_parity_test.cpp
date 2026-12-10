@@ -264,7 +264,11 @@ void run_fixture(const std::string& path, Totals* totals) {
   for (const Json& one : at(fixture, "cases").elements) {
     const form_keying_fixture::Page page = form_keying_fixture::page(at(one, "input"));
     const Json& want = at(one, "expected");
-    const fk::Assignment got = fk::assign(page.widgets, page.regions, page.tables, page.rules);
+    // The fixture holds optima. The serving time limit would turn the largest
+    // real pages into abstentions on a slow or busy machine, which is not
+    // what this test is about.
+    const fk::Assignment got = fk::assign(page.widgets, page.regions, page.tables, page.rules,
+                                          {.time_limit_seconds = 3600.0});
     Diff diff;
     compare_rest(got, want, &diff);
     compare_key_texts(got, want, &diff);
