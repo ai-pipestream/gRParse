@@ -16,10 +16,12 @@ namespace grparse {
 // For every page with widgets the page is read back from the finished
 // Document: its text items, tables and pictures as layout regions, each
 // text item as the lines printed in it, measured on the words the backend
-// sent, with the printed rules the backend sent. Loose text of a form area
-// that the document holds as one item is taken apart into its lines first
-// (src/form_area_lines.h), and stays that way: lines that become no key are
-// paragraphs of the body. The keying picks for each widget value the
+// sent, with the printed rules the backend sent; a checkbox item's region
+// is widened to the checkbox beside its label, which the layout saw in one
+// block with it (src/form_keying_checkbox_blocks.h). Loose text of a form
+// area that the document holds as one item is taken apart into its lines
+// first (src/form_area_lines.h), and stays that way: lines that become no
+// key are paragraphs of the body. The keying picks for each widget value the
 // printed text that names it (src/form_keying: geometric candidates, one
 // small integer program per page), and the result is written into the
 // document:

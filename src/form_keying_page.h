@@ -46,12 +46,13 @@ struct KeyingPage {
 // its tables, then its pictures; an item listed under a table or a picture
 // is that region's child. A text item's cells are its printed lines on the
 // page (form_keying_lines.h, with the words of `page.text_cells`), and its
-// box closes around them. An item with text on another page too is read
-// without its label (KeyingPage::kept_whole). A FORM or KEY_VALUE_REGION
-// text item that split_form_areas() left whole reads as a paragraph. Rules
-// are read only when the page has a table with detected cells: every
-// stroked horizontal or vertical path segment, and every painted path at
-// most form_keying::kThin thick.
+// box closes around them; a checkbox item's box also takes in the checkbox
+// beside its label (form_keying_checkbox_blocks.h). An item with text on
+// another page too is read without its label (KeyingPage::kept_whole). A
+// FORM or KEY_VALUE_REGION text item that split_form_areas() left whole
+// reads as a paragraph. Rules are read only when the page has a table with
+// detected cells: every stroked horizontal or vertical path segment, and
+// every painted path at most form_keying::kThin thick.
 KeyingPage read_keying_page(const ai::pipestream::document::v1::Document& document,
                             const PdfPageWidgets& page);
 

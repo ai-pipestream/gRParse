@@ -6,6 +6,7 @@
 #include "form_keying/geometry.h"
 #include "form_keying/rules.h"
 #include "form_keying/text.h"
+#include "form_keying_checkbox_blocks.h"
 #include "grparse/document_geometry.h"
 
 namespace grparse::pdf_form {
@@ -246,6 +247,7 @@ KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidget
     read.widgets.push_back(widget_of(field, read.space));
   }
   read_regions(document, page.page_number, PageWords(page.text_cells, read.space), &read);
+  take_in_checkboxes(read.widgets, &read.regions);
   if (!read.table_cells.empty()) {
     for (const pdfv1::VectorShape& shape : page.shapes) {
       if (stroked(shape)) add_lines(shape, read.space, &read.rules);
