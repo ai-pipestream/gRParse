@@ -493,18 +493,41 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      # libopencv-dev pulls ~470 packages (~450 MB, VTK and Qt included; the
+      # CMake config the fuzz build needs ships only in that meta-package).
+      # When the Azure Ubuntu mirror slows to a trickle that download alone
+      # overran the 5-minute step timeout (runs 47860667372, 47860882673,
+      # 48630023228), so no fuzzer ran. The .debs are cached, keyed on the
+      # runner image, so a warm run downloads only the package indexes; a new
+      # image restores the last set and fetches only what changed. Bump the
+      # -v1 suffix when the package list below changes.
+      - name: Restore the fuzz-smoke apt packages
+        uses: actions/cache@v6
+        with:
+          path: ~/fuzz-smoke-apt-archives
+          key: fuzz-smoke-apt-v1-${{ runner.os }}-${{ env.ImageOS }}-${{ env.ImageVersion }}
+          restore-keys: |
+            fuzz-smoke-apt-v1-${{ runner.os }}-${{ env.ImageOS }}-
       - name: Install Clang and the in-process door dependencies
         # The self-hosted runner image runs jobs as root and ships no sudo;
         # GitHub-hosted runners need it. Use sudo only when it exists.
-        # The install takes 34-38 s; it once hung 36 min on a mirror (run
-        # 42319435370), so retries plus a step timeout end that early (#242).
+        # The install takes 26-84 s from the mirror; it once hung 36 min on a
+        # mirror (run 42319435370), so retries plus a step timeout end that
+        # early (#242). apt reads and writes the cached .debs in
+        # ~/fuzz-smoke-apt-archives; autoclean drops ones no longer
+        # downloadable so the cache does not grow across image updates.
         timeout-minutes: 5
         run: |
           SUDO=$(command -v sudo || true)
-          $SUDO apt-get -o Acquire::Retries=3 update
-          $SUDO apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+          ARCHIVES="$HOME/fuzz-smoke-apt-archives"
+          mkdir -p "$ARCHIVES/partial"
+          APT_OPTS="-o Acquire::Retries=3 -o Dir::Cache::Archives=$ARCHIVES"
+          $SUDO apt-get $APT_OPTS update
+          $SUDO apt-get $APT_OPTS install -y --no-install-recommends \
             clang libclang-rt-dev ninja-build cmake pkg-config git ca-certificates \
             libopencv-dev libprotobuf-dev protobuf-compiler
+          $SUDO apt-get $APT_OPTS autoclean
+          $SUDO chown -R "$(id -u):$(id -g)" "$ARCHIVES"
       - name: Build the fuzzers
         id: build
         run: |
