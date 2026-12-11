@@ -98,10 +98,10 @@ message TranscribeOptions {
   string filename = 9;
 
   // Transcribe through a remote, OpenAI-compatible
-  // /audio/transcriptions endpoint instead of the local whisper.cpp pool
-  // (docling's ApiAsrOptions). When set, `model`, `language` and
-  // `word_timestamps` above are not used: the remote options carry their
-  // own. Validated before any media byte is read; requires
+  // /audio/transcriptions endpoint instead of the local whisper.cpp pool.
+  // When set, `model`, `language` and `word_timestamps` above are not
+  // used: the remote options carry their own. Validated before any media
+  // byte is read; requires
   // GRPC_ASR_REMOTE_ALLOWED_HOSTS on the server (FAILED_PRECONDITION when
   // unset, PERMISSION_DENIED when the host or its resolved address is not
   // allowed, INVALID_ARGUMENT when options are malformed).
@@ -113,16 +113,16 @@ message TranscribeOptions {
   optional AsrModelType model_type = 11;
   // Raw preset string when the closed enum has no match yet.
   optional string model_type_raw = 12;
-  // Engine arm (docling AsrEngineConfig). Unset or WHISPER_CPP uses the
-  // local pool; TRANSFORMERS / MLX_WHISPER / NATIVE_WHISPER are typed and
-  // return UNIMPLEMENTED; REMOTE requires `remote` above.
+  // Engine arm. Unset or WHISPER_CPP uses the local pool; TRANSFORMERS /
+  // MLX_WHISPER / NATIVE_WHISPER are typed and return UNIMPLEMENTED; REMOTE
+  // requires `remote` above.
   optional AsrEngineKind engine = 13;
   // At most one of remote, transformers, mlx_whisper, and native_whisper
   // may be set, and it must agree with an explicitly selected engine.
-  // Inline transformers options (docling InlineAsrTransformersOptions).
+  // Inline transformers options.
   // Accepted on the wire; this build returns UNIMPLEMENTED when set.
   optional InlineAsrTransformersOptions transformers = 14;
-  // mlx-whisper options including slim 2.145.0 fields. UNIMPLEMENTED here.
+  // mlx-whisper options. UNIMPLEMENTED here.
   optional InlineAsrMlxWhisperOptions mlx_whisper = 15;
   // openai-whisper native options. UNIMPLEMENTED here.
   optional InlineAsrNativeWhisperOptions native_whisper = 16;
@@ -140,20 +140,187 @@ message TranscribeOptions {
   // How multi-channel audio is decoded. Unset is CHANNEL_MODE_MIXDOWN.
   ChannelMode channel_mode = 19;
 
-  // Raw task string when a caller passes an unparsed task name (docling
-  // parity). Recognized values ("transcribe", "translate", case-insensitive,
-  // or enum names) resolve onto `task`; a conflict with `task` or an unknown
-  // non-empty value fails with INVALID_ARGUMENT.
+  // Raw task string when a caller passes an unparsed task name. Recognized
+  // values ("transcribe", "translate", case-insensitive, or enum names)
+  // resolve onto `task`; a conflict with `task` or an unknown non-empty
+  // value fails with INVALID_ARGUMENT.
   optional string task_raw = 20;
 
-  // Keep the input media reference on the transcript track when supported
-  // (Docling AsrPipelineOptions.keep_media). Unset or false does not keep
-  // media; streamed inputs hold no local file path so true is accepted as
-  // a no-op on stream inputs, matching Docling.
+  // Keep the input media reference on the transcript track when supported.
+  // Unset or false does not keep media; streamed inputs hold no local file
+  // path so true is accepted as a no-op on stream inputs.
   optional bool keep_media = 21;
 
-  // mlx-audio inline options (docling InlineAsrMlxAudioOptions). UNIMPLEMENTED here.
+  // mlx-audio inline options. UNIMPLEMENTED here.
   optional InlineAsrMlxAudioOptions mlx_audio = 22;
+
+  // Tag the audio with sound events (speech, music, dog bark, ...) beside
+  // the transcript. Setting this message turns tagging on: the server runs
+  // an audio event model over the same decoded audio the transcript is
+  // made from and emits one AudioEventWindow per stretch of audio as it is
+  // decoded, then an AudioEventSummary on the trailer. Requires an audio
+  // event model on the server (GetServiceInfoResponse.audio_models);
+  // FAILED_PRECONDITION when none is loaded, INVALID_ARGUMENT when the
+  // named model is not loaded or the options are out of range. Not
+  // available with `remote`, which decodes no audio here
+  // (INVALID_ARGUMENT).
+  AudioEventOptions audio_events = 23;
+
+  // Emit a speaker embedding (a voice print: a vector that is close for
+  // two stretches of one voice and far for two voices) for every stretch
+  // of the audio, beside the transcript. Setting this message turns it on:
+  // the server runs a speaker embedding model over the same decoded audio
+  // the transcript is made from and emits one SpeakerEmbeddingWindow per
+  // stretch as it is decoded, then a SpeakerEmbeddingSummary on the
+  // trailer. Requires a speaker embedding model on the server
+  // (GetServiceInfoResponse.audio_models); FAILED_PRECONDITION when none
+  // is loaded, INVALID_ARGUMENT when the named model is not loaded or the
+  // options are out of range. Not available with `remote`, which decodes
+  // no audio here (INVALID_ARGUMENT).
+  SpeakerEmbeddingOptions speaker_embeddings = 24;
+
+  // Identify the spoken language from the sound of the audio, beside the
+  // transcript. Setting this message turns it on: the server runs a spoken
+  // language model over the same decoded audio the transcript is made from
+  // and emits one LanguageIdWindow per stretch as it is decoded, then a
+  // LanguageIdSummary on the trailer.
+  //
+  // This is a second, independent reading. It does not choose or change
+  // the language the transcription decodes in: `language`,
+  // Segment.language and TranscriptComplete.language(s) stay the speech
+  // model's own. The two can disagree, and a reader that wants one answer
+  // decides which to trust (this model knows 107 languages and hears only
+  // the sound; the speech model also has to make words of it).
+  //
+  // Requires a spoken language model on the server
+  // (GetServiceInfoResponse.audio_models); FAILED_PRECONDITION when none is
+  // loaded, INVALID_ARGUMENT when the named model is not loaded or the
+  // options are out of range. Not available with `remote`, which decodes
+  // no audio here (INVALID_ARGUMENT).
+  LanguageIdOptions language_id = 25;
+
+  // Emit a general audio embedding (a vector that is close for two
+  // stretches that sound alike, whatever they hold: speech, music, an
+  // engine, rain) for every stretch of the audio, beside the transcript.
+  // Setting this message turns it on: the server runs an audio embedding
+  // model over the media's audio and emits one AudioEmbeddingWindow per
+  // stretch as it is decoded, then an AudioEmbeddingSummary on the trailer.
+  //
+  // The model does not hear the 16 kHz audio the transcript is made from.
+  // It was trained on a wider band (48 kHz for CLAP;
+  // AudioModelInfo.sample_rate_hz), so the server decodes the media a
+  // second time at that rate for it, from the same bytes. The transcript's
+  // audio is not changed by this.
+  //
+  // Requires an audio embedding model on the server
+  // (GetServiceInfoResponse.audio_models); FAILED_PRECONDITION when none is
+  // loaded, INVALID_ARGUMENT when the named model is not loaded or the
+  // options are out of range. Not available with `remote`, which decodes
+  // no audio here (INVALID_ARGUMENT).
+  AudioEmbeddingOptions audio_embeddings = 26;
+
+  // Write a description in words of what is heard in every stretch of the
+  // audio (who speaks and how, sounds, music, the setting), beside the
+  // transcript. Setting this message turns it on: the server runs an audio
+  // caption model over the media's audio and emits one AudioCaptionWindow
+  // per stretch, then an AudioCaptionSummary on the trailer.
+  //
+  // A caption model is an audio encoder in front of a text model and is far
+  // larger and slower than every other model here: a caption takes seconds
+  // on a GPU. Captions are therefore written on a thread of their own and
+  // do not hold back the transcript; a caption arrives among the segments
+  // whenever it is written, and the trailer waits for the last one.
+  //
+  // Requires an audio caption model on the server
+  // (GetServiceInfoResponse.audio_models); FAILED_PRECONDITION when none is
+  // loaded, INVALID_ARGUMENT when the named model is not loaded or the
+  // options are out of range. Not available with `remote`, which decodes
+  // no audio here (INVALID_ARGUMENT).
+  AudioCaptionOptions audio_captions = 27;
+}
+
+// What to tag and how much of it to report. Every field has a server
+// default, so an empty message is a complete request.
+message AudioEventOptions {
+  // Audio event model id, e.g. "ced-base". Empty means the first model in
+  // the server's GRPC_ASR_AUDIO_EVENT_MODELS list. An id the server did
+  // not load fails with INVALID_ARGUMENT, never a download.
+  string model = 1;
+  // Most tags reported per window, highest score first. Zero means the
+  // server default of 10; more than the model has classes fails with
+  // INVALID_ARGUMENT.
+  uint32 top_k = 2;
+  // Lowest score a class needs to be reported, in [0, 1]. Unset means the
+  // server default of 0.1. The classes are not exclusive (each score is
+  // its own probability), so several can pass at once and a quiet window
+  // can pass none.
+  optional float min_score = 3;
+}
+
+// Which model embeds the audio and how closely its windows are spaced.
+// Every field has a server default, so an empty message is a complete
+// request.
+message SpeakerEmbeddingOptions {
+  // Speaker embedding model id, e.g. "ecapa-voxceleb". Empty means the
+  // first model in the server's GRPC_ASR_SPEAKER_EMBEDDING_MODELS list. An
+  // id the server did not load fails with INVALID_ARGUMENT, never a
+  // download.
+  string model = 1;
+  // Distance between the starts of two consecutive windows, in
+  // milliseconds. Zero means the model's window length (3000 ms for
+  // ECAPA), so the windows tile the audio; less makes them overlap, for a
+  // finer time resolution at the cost of one inference per hop. From 250
+  // to the window length; anything else fails with INVALID_ARGUMENT.
+  uint32 hop_ms = 2;
+}
+
+// Which model names the language and how many candidates a window reports.
+// Every field has a server default, so an empty message is a complete
+// request.
+message LanguageIdOptions {
+  // Spoken language model id, e.g. "voxlingua107-ecapa". Empty means the
+  // first model in the server's GRPC_ASR_LANGUAGE_ID_MODELS list. An id
+  // the server did not load fails with INVALID_ARGUMENT, never a download.
+  string model = 1;
+  // Most languages reported per window, most probable first. Zero means
+  // the server default of 5; more than the model has languages fails with
+  // INVALID_ARGUMENT.
+  uint32 top_k = 2;
+}
+
+// Which model embeds the audio and how closely its windows are spaced.
+// Every field has a server default, so an empty message is a complete
+// request.
+message AudioEmbeddingOptions {
+  // Audio embedding model id, e.g. "clap-htsat-unfused". Empty means the
+  // first model in the server's GRPC_ASR_AUDIO_EMBEDDING_MODELS list. An id
+  // the server did not load fails with INVALID_ARGUMENT, never a download.
+  string model = 1;
+  // Distance between the starts of two consecutive windows, in
+  // milliseconds. Zero means the model's window length (10000 ms for
+  // CLAP), so the windows tile the audio; less makes them overlap, for a
+  // finer time resolution at the cost of one inference per hop. From 1000
+  // to the window length; anything else fails with INVALID_ARGUMENT.
+  uint32 hop_ms = 2;
+}
+
+// Which model describes the audio and how much it may write. Every field
+// has a server default, so an empty message is a complete request.
+message AudioCaptionOptions {
+  // Audio caption model id, e.g. "qwen3-omni-captioner". Empty means the
+  // first model in the server's GRPC_ASR_AUDIO_CAPTION_MODELS list. An id
+  // the server did not load fails with INVALID_ARGUMENT, never a download.
+  string model = 1;
+  // Length of the stretch one caption describes, in milliseconds. Zero
+  // means 30000, which the publisher of the captioner recommends as the
+  // most: a longer stretch is described in less detail. From 5000 to
+  // 60000; anything else fails with INVALID_ARGUMENT.
+  uint32 window_ms = 2;
+  // The most tokens one caption may run to. Zero means 512. A caption the
+  // model had not finished by then is sent as far as it got, with
+  // AudioCaptionWindow.truncated set. From 16 to 1024; anything else fails
+  // with INVALID_ARGUMENT.
+  uint32 max_tokens = 3;
 }
 
 // Decoder settings for the local whisper.cpp engine.
@@ -208,7 +375,7 @@ enum ChannelMode {
   CHANNEL_MODE_PER_CHANNEL = 2;
 }
 
-// Docling slim AsrModelFamily (transformers / NeMo families).
+// Model family of an inline ASR checkpoint (transformers / NeMo families).
 enum AsrModelFamily {
   // No explicit selection; use the enclosing request defaults.
   ASR_MODEL_FAMILY_UNSPECIFIED = 0;
@@ -253,9 +420,9 @@ enum AsrModelType {
   ASR_MODEL_TYPE_WHISPER_LARGE_MLX = 11;
   // Whisper turbo mlx selection.
   ASR_MODEL_TYPE_WHISPER_TURBO_MLX = 12;
-  // Local generic Python Whisper selector; not an upstream preset name.
+  // Generic Python Whisper selection.
   ASR_MODEL_TYPE_WHISPER_NATIVE = 13;
-  // Local generic WhisperS2T selector; not an upstream preset name.
+  // Generic WhisperS2T selection.
   ASR_MODEL_TYPE_WHISPER_S2T = 14;
   // Granite speech 5 0 2b selection.
   ASR_MODEL_TYPE_GRANITE_SPEECH_5_0_2B = 15;
@@ -327,7 +494,7 @@ enum AsrModelType {
   ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_TRANSFORMERS = 48;
 }
 
-// Engine arm for ASR (docling AsrEngineConfig / inline vs API).
+// Engine arm for ASR (inline vs API).
 enum AsrEngineKind {
   // No explicit selection; use the enclosing request defaults.
   ASR_ENGINE_KIND_UNSPECIFIED = 0;
@@ -381,21 +548,33 @@ message InlineAsrNativeWhisperOptions {
 
 // Options for the mlx-audio ASR backend; unavailable in this collector.
 message InlineAsrMlxAudioOptions {
+  // Source language of the audio as an ISO 639-1 code; unset lets the
+  // model detect the language or use its default.
   optional string language = 1;
-  optional int32 max_new_tokens = 2;  // default 1024
+  // Token limit for each window, used only by the Transformers fallback.
+  optional int32 max_new_tokens = 2;
+  // Text that guides the model: the initial prompt for whisper and the
+  // instruction for granite.
   optional string prompt = 3;
-  optional string revision = 4;       // default "main"
-  repeated string supported_devices = 5;  // device names, open
+  // Hugging Face revision of the checkpoint.
+  optional string revision = 4;
+  // Accelerator device names the backend supports.
+  repeated string supported_devices = 5;
+  // Requested transcription or translation task.
   optional Task task = 6;
+  // Original task name when the enum has no matching value.
   optional string task_raw = 7;
+  // Whether a Transformers fallback is configured for when mlx-audio
+  // cannot run.
   optional bool transformers_fallback = 8;
+  // Allow an unpinned Granite checkpoint, whose tokenizer mlx-audio loads
+  // with remote code enabled.
   optional bool trust_remote_code = 9;
 }
 
-// Options for a remote, OpenAI-compatible transcription service: the
-// typed form of docling's ApiAsrOptions. The media is posted as
-// multipart/form-data with response_format=verbose_json, and the timed
-// segments of the answer become Segment events.
+// Options for a remote, OpenAI-compatible transcription service. The media
+// is posted as multipart/form-data with response_format=verbose_json, and
+// the timed segments of the answer become Segment events.
 message RemoteTranscriptionOptions {
   // Transcription endpoint, e.g. http://whisper:8000/v1/audio/transcriptions.
   // Required; http or https only, with a non-empty host, an optional port
@@ -419,13 +598,13 @@ message RemoteTranscriptionOptions {
   // response_format is ignored: verbose_json is required for timings.
   // Keys must be non-empty and every value must set its kind.
   map<string, ScalarValue> params = 7;
-  // Seconds to wait for the answer. Unset means 600 (docling's default);
-  // a set value must be greater than zero and at most 3600.
+  // Seconds to wait for the answer. Unset means 600; a set value must be
+  // greater than zero and at most 3600.
   optional double timeout_seconds = 8;
 }
 
-// One typed scalar where the upstream model holds dict[str, Any]. Same
-// shape as ai.pipestream.parse.v1.ScalarValue in gRParse.
+// One typed scalar of a free-form parameter map. Same shape as
+// ai.pipestream.parse.v1.ScalarValue in gRParse.
 message ScalarValue {
   // Exactly one kind; an unset kind is rejected where a value is required.
   oneof kind {
@@ -487,7 +666,217 @@ message TranscribeResponse {
     // ("keyframe:<timestamp_ms>") instead of embedding PNG bytes, so the
     // Document stays one bounded message.
     ai.pipestream.document.v1.Document document = 6;
+    // The sound events heard in one stretch of the audio, only when
+    // TranscribeOptions.audio_events was set. Windows arrive as the audio
+    // is decoded, in time order per channel, and tile the decoded audio
+    // with no gap and no overlap.
+    AudioEventWindow audio_events = 7;
+    // The speaker embedding of one stretch of the audio, only when
+    // TranscribeOptions.speaker_embeddings was set. Windows arrive as the
+    // audio is decoded, in time order per channel.
+    SpeakerEmbeddingWindow speaker_embedding = 8;
+    // The languages one stretch of the audio sounds like, only when
+    // TranscribeOptions.language_id was set. Windows arrive as the audio
+    // is decoded, in time order per channel.
+    LanguageIdWindow language_id = 9;
+    // The audio embedding of one stretch of the audio, only when
+    // TranscribeOptions.audio_embeddings was set. Windows arrive as the
+    // audio is decoded, in time order per channel.
+    AudioEmbeddingWindow audio_embedding = 10;
+    // A description of one stretch of the audio, only when
+    // TranscribeOptions.audio_captions was set. Captions arrive in time
+    // order per channel, each when it is written: usually after the
+    // segments of its stretch, which is not promised.
+    AudioCaptionWindow audio_caption = 11;
   }
+}
+
+// A description in words of one stretch of audio, written by an audio
+// caption model that heard the stretch and nothing else: not the stretch
+// before it, not the transcript, no instruction.
+//
+// The text is the model's own and is not checked against anything. It can
+// be wrong about what it hears, and it is not a transcript: a model may
+// quote what is said, paraphrase it or only say that someone speaks.
+message AudioCaptionWindow {
+  // Zero-based window index, counted per channel.
+  uint32 index = 1;
+  // Window start in milliseconds from the beginning of the media.
+  uint64 start_ms = 2;
+  // Window end in milliseconds from the beginning of the media. Windows
+  // tile the audio and are AudioCaptionSummary.window_ms long, except the
+  // last, which ends where the audio does. A last stretch shorter than one
+  // second is not described (AudioCaptionSummary.captioned_duration_ms
+  // says how much was).
+  uint64 end_ms = 3;
+  // The description, UTF-8. Empty when the model wrote nothing.
+  string text = 4;
+  // Zero-based source channel the window was decoded from; only set under
+  // CHANNEL_MODE_PER_CHANNEL.
+  optional uint32 channel = 5;
+  // Id of the model that wrote the caption, e.g. "qwen3-omni-captioner".
+  string model = 6;
+  // Tokens the stretch of audio took in the model's context.
+  uint32 prompt_tokens = 7;
+  // Tokens the model wrote.
+  uint32 generated_tokens = 8;
+  // True when the model was still writing at
+  // AudioCaptionOptions.max_tokens: `text` stops mid-thought.
+  bool truncated = 9;
+}
+
+// The audio embedding of one stretch of audio: where the stretch lies in
+// the space the model shares between sounds and their descriptions.
+//
+// The model embeds whatever the stretch holds, speech and silence
+// included. Two embeddings of one model are compared by their dot product
+// (they have unit length, so that is their cosine similarity): near 1 for
+// stretches that sound alike. For CLAP the same holds between an embedding
+// and a text embedded by the text tower of the same published model
+// (AudioModelInfo.source_url), which is how a sound is found by a
+// description of it; this service runs the audio tower only.
+message AudioEmbeddingWindow {
+  // Zero-based window index, counted per channel.
+  uint32 index = 1;
+  // Window start in milliseconds from the beginning of the media.
+  uint64 start_ms = 2;
+  // Window end in milliseconds from the beginning of the media. A window
+  // is as long as the model's input (10000 ms for CLAP). Two exceptions,
+  // both at the end of the audio: the last window ends where the audio
+  // does and starts one window length before that, so it overlaps the one
+  // before it when the audio is not a whole number of hops long; and audio
+  // shorter than one window gives a single window as long as the audio,
+  // embedded the way the model's publisher prepares a short clip (for
+  // CLAP, repeated as often as it fits whole, then silence).
+  uint64 end_ms = 3;
+  // The embedding, as many values as the model has dimensions (512 for
+  // CLAP; AudioModelInfo.embedding_dimensions), scaled to unit length as
+  // the model's publisher compares them. Embeddings of different models
+  // are not comparable.
+  repeated float values = 4;
+  // Zero-based source channel the window was decoded from; only set under
+  // CHANNEL_MODE_PER_CHANNEL.
+  optional uint32 channel = 5;
+  // Id of the model that produced the embedding, e.g.
+  // "clap-htsat-unfused".
+  string model = 6;
+}
+
+// What a spoken language model makes of one stretch of audio.
+//
+// The model scores whatever the stretch holds: the server does not look
+// for speech first, so a stretch of music or silence gets languages too.
+// One window is three seconds of sound and a single one is often wrong,
+// between related languages above all; LanguageIdSummary.languages, the
+// mean over every window, is the steadier reading.
+message LanguageIdWindow {
+  // Zero-based window index, counted per channel.
+  uint32 index = 1;
+  // Window start in milliseconds from the beginning of the media.
+  uint64 start_ms = 2;
+  // Window end in milliseconds from the beginning of the media. Windows
+  // are as long as the model's input (3000 ms for VoxLingua107 ECAPA) and
+  // tile the audio. Two exceptions, both at the end of the audio: the last
+  // window ends where the audio does and starts one window length before
+  // that, so it overlaps the one before it when the audio is not a whole
+  // number of windows long; and audio shorter than one window gives a
+  // single window as long as the audio, scored with the audio repeated to
+  // fill the model's input.
+  uint64 end_ms = 3;
+  // The most probable languages, most probable first, at most
+  // LanguageIdOptions.top_k of them. Never empty.
+  repeated LanguageScore languages = 4;
+  // Zero-based source channel the window was decoded from; only set under
+  // CHANNEL_MODE_PER_CHANNEL.
+  optional uint32 channel = 5;
+  // Id of the model that scored the window, e.g. "voxlingua107-ecapa".
+  string model = 6;
+}
+
+// One language of a spoken language model with its probability for a
+// window.
+message LanguageScore {
+  // Index of the language in the model's label set (0 to 106 for
+  // VoxLingua107). Stable for a model.
+  uint32 class_index = 1;
+  // The model's own code for the language, as its publisher wrote it:
+  // "en", "es", "zh". For VoxLingua107 these are mostly ISO 639-1 codes,
+  // with three-letter codes where there is no two-letter one ("ceb",
+  // "haw", "sco", "war") and two older spellings ("iw" for Hebrew, "jw"
+  // for Javanese). They are not rewritten, so they are not always the
+  // codes Segment.language uses.
+  string language = 2;
+  // The model's own name for the language, e.g. "English".
+  string name = 3;
+  // The model's probability that the window is in this language, in
+  // [0, 1]. The languages are exclusive: over all of a model's languages
+  // the probabilities of a window sum to 1.
+  float score = 4;
+}
+
+// The speaker embedding of one stretch of audio.
+//
+// The model embeds whatever the stretch holds: the server does not look
+// for speech first, so a stretch of music or silence gets a vector too.
+// Use the segments' times or the audio event tags to pick the stretches
+// that hold speech.
+message SpeakerEmbeddingWindow {
+  // Zero-based window index, counted per channel.
+  uint32 index = 1;
+  // Window start in milliseconds from the beginning of the media.
+  uint64 start_ms = 2;
+  // Window end in milliseconds from the beginning of the media. A window
+  // is as long as the model's input (3000 ms for ECAPA). Two exceptions,
+  // both at the end of the audio: the last window ends where the audio
+  // does and starts one window length before that, so it overlaps the one
+  // before it when the audio is not a whole number of hops long; and audio
+  // shorter than one window gives a single window as long as the audio,
+  // embedded with the audio repeated to fill the model's input.
+  uint64 end_ms = 3;
+  // The embedding, as many values as the model has dimensions (192 for
+  // ECAPA; AudioModelInfo.embedding_dimensions). The values are the
+  // model's own output, not scaled to unit length: compare two embeddings
+  // of one model by cosine similarity. Embeddings of different models are
+  // not comparable.
+  repeated float values = 4;
+  // Zero-based source channel the window was decoded from; only set under
+  // CHANNEL_MODE_PER_CHANNEL.
+  optional uint32 channel = 5;
+  // Id of the model that produced the embedding, e.g. "ecapa-voxceleb".
+  string model = 6;
+}
+
+// The sound events an audio event model heard in one stretch of audio.
+message AudioEventWindow {
+  // Zero-based window index, counted per channel.
+  uint32 index = 1;
+  // Window start in milliseconds from the beginning of the media.
+  uint64 start_ms = 2;
+  // Window end in milliseconds from the beginning of the media. A window
+  // is as long as the model's input (10.12 s for CED) except the last one,
+  // which ends where the audio does.
+  uint64 end_ms = 3;
+  // The classes that scored at least AudioEventOptions.min_score, highest
+  // score first, at most AudioEventOptions.top_k of them. Empty when no
+  // class reached the score: the window was tagged and nothing was heard.
+  repeated AudioEventTag tags = 4;
+  // Zero-based source channel the window was decoded from; only set under
+  // CHANNEL_MODE_PER_CHANNEL.
+  optional uint32 channel = 5;
+  // Id of the model that produced the tags, e.g. "ced-base".
+  string model = 6;
+}
+
+// One class of an audio event model with its score for a window.
+message AudioEventTag {
+  // Index of the class in the model's label set (0 to 526 for the AudioSet
+  // classes of CED). Stable for a model; use it, not the label, as the key.
+  uint32 class_index = 1;
+  // The model's own name for the class, e.g. "Speech", "Dog", "Music".
+  string label = 2;
+  // The model's probability that the class is present in the window, in
+  // [0, 1]. Classes are scored independently and do not sum to 1.
+  float score = 3;
 }
 
 // Container-level facts discovered before transcription starts.
@@ -662,6 +1051,153 @@ message TranscriptComplete {
   // length of its own (ogg, mpeg-ts, mpeg-ps, mp3) leaves no trace and
   // is not reported.
   repeated DecodeWarning decode_warnings = 9;
+  // The sound events over the whole media, only when
+  // TranscribeOptions.audio_events was set.
+  AudioEventSummary audio_event_summary = 10;
+  // What the stream's SpeakerEmbeddingWindow events add up to, only when
+  // TranscribeOptions.speaker_embeddings was set.
+  SpeakerEmbeddingSummary speaker_embedding_summary = 11;
+  // The spoken language over the whole media, only when
+  // TranscribeOptions.language_id was set.
+  LanguageIdSummary language_id_summary = 12;
+  // What the stream's AudioEmbeddingWindow events add up to, only when
+  // TranscribeOptions.audio_embeddings was set.
+  AudioEmbeddingSummary audio_embedding_summary = 13;
+  // What the stream's AudioCaptionWindow events add up to, only when
+  // TranscribeOptions.audio_captions was set.
+  AudioCaptionSummary audio_caption_summary = 14;
+}
+
+// The captions of a whole media: how many AudioCaptionWindow events the
+// stream carried (every channel under CHANNEL_MODE_PER_CHANNEL) and what
+// they cover. A reader that counted fewer lost events.
+message AudioCaptionSummary {
+  // Id of the model that wrote the captions, e.g. "qwen3-omni-captioner".
+  string model = 1;
+  // Number of AudioCaptionWindow events the stream carried.
+  uint32 window_count = 2;
+  // Audio the captions describe, in milliseconds, summed over channels.
+  // Less than the media's duration by at most one second per channel: a
+  // last stretch shorter than that is not described.
+  uint64 captioned_duration_ms = 3;
+  // Length of the stretch one caption describes, in milliseconds:
+  // AudioCaptionOptions.window_ms after the default.
+  uint32 window_ms = 4;
+  // The most tokens one caption could run to:
+  // AudioCaptionOptions.max_tokens after the default.
+  uint32 max_tokens = 5;
+  // Tokens the model wrote over all captions.
+  uint64 generated_tokens = 6;
+  // Captions that stopped at max_tokens (AudioCaptionWindow.truncated).
+  uint32 truncated_count = 7;
+}
+
+// The audio embeddings of a whole media: how many AudioEmbeddingWindow
+// events the stream carried (every channel under CHANNEL_MODE_PER_CHANNEL)
+// and what they are. A reader that counted fewer lost events.
+message AudioEmbeddingSummary {
+  // Id of the model that produced the embeddings, e.g.
+  // "clap-htsat-unfused".
+  string model = 1;
+  // Number of AudioEmbeddingWindow events the stream carried.
+  uint32 window_count = 2;
+  // Number of values in each embedding.
+  uint32 dimensions = 3;
+  // Audio the windows were cut from, in milliseconds, summed over
+  // channels. Overlapping windows do not count their overlap twice.
+  uint64 embedded_duration_ms = 4;
+  // Distance between the starts of two consecutive windows, in
+  // milliseconds: AudioEmbeddingOptions.hop_ms after the default.
+  uint32 hop_ms = 5;
+  // The sample rate the audio was decoded at for the model, in Hz (48000
+  // for CLAP). MediaInfo.sample_rate_hz is the media's own: when that is
+  // lower, the model heard audio with nothing above half the media's rate,
+  // and its embeddings are not those of a full-band recording of the same
+  // sound.
+  uint32 sample_rate_hz = 6;
+}
+
+// The spoken language of a whole media, from its LanguageIdWindow events
+// (every channel under CHANNEL_MODE_PER_CHANNEL).
+message LanguageIdSummary {
+  // Id of the model that scored the windows, e.g. "voxlingua107-ecapa".
+  string model = 1;
+  // Number of LanguageIdWindow events the stream carried.
+  uint32 window_count = 2;
+  // Audio the windows were cut from, in milliseconds, summed over
+  // channels. Overlapping windows do not count their overlap twice.
+  uint64 scored_duration_ms = 3;
+  // Every language reported in at least one window, highest mean_score
+  // first. The first entry is the media's most likely language by this
+  // model. Empty when there was no audio.
+  repeated LanguageSummary languages = 4;
+}
+
+// One language of a spoken language model over the whole media.
+message LanguageSummary {
+  // Index of the language in the model's label set.
+  uint32 class_index = 1;
+  // The model's own code for the language (see LanguageScore.language).
+  string language = 2;
+  // The model's own name for the language.
+  string name = 3;
+  // The language's probability averaged over every window, each window
+  // counting the same, in [0, 1]. Counts the windows that did not report
+  // the language too.
+  float mean_score = 4;
+  // Highest probability the language reached in any window, in [0, 1].
+  float max_score = 5;
+  // Number of windows in which this was the most probable language.
+  uint32 top_window_count = 6;
+}
+
+// The speaker embeddings of a whole media: how many SpeakerEmbeddingWindow
+// events the stream carried (every channel under CHANNEL_MODE_PER_CHANNEL)
+// and what they are. A reader that counted fewer lost events.
+message SpeakerEmbeddingSummary {
+  // Id of the model that produced the embeddings, e.g. "ecapa-voxceleb".
+  string model = 1;
+  // Number of SpeakerEmbeddingWindow events the stream carried.
+  uint32 window_count = 2;
+  // Number of values in each embedding.
+  uint32 dimensions = 3;
+  // Audio the windows were cut from, in milliseconds, summed over
+  // channels. Overlapping windows do not count their overlap twice.
+  uint64 embedded_duration_ms = 4;
+  // Distance between the starts of two consecutive windows, in
+  // milliseconds: SpeakerEmbeddingOptions.hop_ms after the default.
+  uint32 hop_ms = 5;
+}
+
+// The sound events of a whole media, summed over its AudioEventWindow
+// events (every channel under CHANNEL_MODE_PER_CHANNEL).
+message AudioEventSummary {
+  // Id of the model that produced the tags, e.g. "ced-base".
+  string model = 1;
+  // Number of AudioEventWindow events the stream carried.
+  uint32 window_count = 2;
+  // Audio the windows cover, in milliseconds, summed over channels.
+  uint64 tagged_duration_ms = 3;
+  // Every class reported in at least one window, highest max_score first.
+  repeated AudioEventClassSummary classes = 4;
+}
+
+// One class of an audio event model over the whole media.
+message AudioEventClassSummary {
+  // Index of the class in the model's label set.
+  uint32 class_index = 1;
+  // The model's own name for the class.
+  string label = 2;
+  // Highest score the class reached in any window, in [0, 1].
+  float max_score = 3;
+  // The class's score averaged over every window, weighted by window
+  // length, in [0, 1]. Counts the windows that did not report the class
+  // too, so a sound heard once in a long recording has a low mean.
+  float mean_score = 4;
+  // Total length of the windows that reported the class, in milliseconds.
+  uint64 reported_duration_ms = 5;
+  // Number of windows that reported the class.
+  uint32 reported_window_count = 6;
 }
 
 // Why a transcript that ended with OK may be missing part of the
@@ -712,6 +1248,8 @@ enum ComputeBackend {
   COMPUTE_BACKEND_CUDA = 2;
   // Intel OpenVINO inference backend.
   COMPUTE_BACKEND_OPENVINO = 3;
+  // Apple Metal GPU inference backend (Apple Silicon).
+  COMPUTE_BACKEND_METAL = 4;
 }
 
 // Build and capability facts for this server process.
@@ -720,7 +1258,7 @@ message GetServiceInfoResponse {
   string version = 1;
   // whisper.cpp revision compiled into the binary.
   string whisper_version = 2;
-  // Active compute backend: "cuda", "openvino", or "cpu". The backend
+  // Active compute backend: "cuda", "openvino", "metal", or "cpu". The backend
   // is fixed at startup and never silently substituted. Raw companion; prefer
   // `backend_enum` when set.
   string backend = 3;
@@ -749,6 +1287,86 @@ message GetServiceInfoResponse {
   // Typed active compute backend when known; unset when unknown (`backend`
   // holds the raw spelling).
   optional ComputeBackend backend_enum = 15;
+  // The audio models this process loaded at startup beside Whisper, with
+  // where each runs and under which licence its weights were downloaded.
+  // Empty when none is configured.
+  repeated AudioModelInfo audio_models = 16;
+}
+
+// What an audio model that runs beside the transcript produces.
+enum AudioModelTask {
+  // Unset. Never sent.
+  AUDIO_MODEL_TASK_UNSPECIFIED = 0;
+  // Sound event tags per window (AudioEventWindow).
+  AUDIO_MODEL_TASK_EVENT_TAGS = 1;
+  // A speaker embedding per window (SpeakerEmbeddingWindow).
+  AUDIO_MODEL_TASK_SPEAKER_EMBEDDING = 2;
+  // The spoken language per window (LanguageIdWindow).
+  AUDIO_MODEL_TASK_LANGUAGE_ID = 3;
+  // A general audio embedding per window (AudioEmbeddingWindow).
+  AUDIO_MODEL_TASK_AUDIO_EMBEDDING = 4;
+  // A description in words per window (AudioCaptionWindow).
+  AUDIO_MODEL_TASK_AUDIO_CAPTION = 5;
+}
+
+// One audio model the server loaded: what it is, where it runs, what it
+// holds on that device, and the terms its weights came under. The weights
+// of these models are never part of an image; an operator downloads them
+// from `source_url` after accepting `license`.
+message AudioModelInfo {
+  // Model id as requests name it, e.g. "ced-base".
+  string id = 1;
+  // What the model produces.
+  AudioModelTask task = 2;
+  // The device the model's graph runs on, as read back from the runtime
+  // after a warmup inference: "CUDA0 (NVIDIA GeForce RTX 4080 SUPER)",
+  // "OpenVINO GPU (Intel(R) Arc(TM) ...)", or "CPU" when the server runs
+  // with the cpu backend. Never a device other than the server's backend.
+  string device = 3;
+  // Bytes of weights the model holds on that device.
+  uint64 weights_bytes = 4;
+  // Bytes of working memory the model's graph reserved on that device for
+  // its largest input.
+  uint64 compute_bytes = 5;
+  // Graph nodes that compute something in one warmup inference.
+  uint32 compute_nodes = 6;
+  // How many of those ran on `device`. Equal to compute_nodes on every
+  // server that started: a GPU backend refuses to start otherwise.
+  uint32 compute_nodes_on_device = 7;
+  // SPDX identifier of the licence of the weights, e.g. "Apache-2.0".
+  string license = 8;
+  // True when the weights may not be used commercially.
+  bool non_commercial = 9;
+  // Where the weights were published, pinned to the revision this build
+  // knows, e.g. "https://huggingface.co/mispeech/ced-base/tree/<revision>".
+  string source_url = 10;
+  // SHA-256 of the weights file the server loaded, lower-case hex. The
+  // server only loads a file whose hash is the pinned one.
+  string weights_sha256 = 11;
+  // Number of classes the model scores; zero for models without classes.
+  uint32 class_count = 12;
+  // Number of values in each embedding the model produces; zero for models
+  // that produce no embedding.
+  uint32 embedding_dimensions = 13;
+  // Length of the model's input window in milliseconds (10120 for CED,
+  // 3000 for ECAPA, 10000 for CLAP).
+  uint32 window_ms = 14;
+  // The sample rate of the audio the model hears, in Hz: 16000 for the
+  // models that share the transcript's decoded audio, 48000 for CLAP,
+  // which gets a decode of its own at that rate.
+  uint32 sample_rate_hz = 15;
+  // Audio caption models only: bytes the text model's runtime (llama.cpp)
+  // holds for the model in host memory beside weights_bytes and
+  // compute_bytes. The weights are not among them: the token table is on
+  // `device` with the rest. Zero for every other model, and under the cpu
+  // backend.
+  uint64 host_bytes = 16;
+  // True for a small model kept to test and prove the runtime of its task
+  // on a device the task's real model does not fit. What it writes is not
+  // what the task promises: "qwen3-asr-0.6b", the stand-in of the caption
+  // task, writes the words that are spoken instead of a description. Not
+  // for production use.
+  bool stand_in = 17;
 }
 
 // Frontend advertisement. Same shape in every ai-pipestream grpc service:
