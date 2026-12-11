@@ -65,7 +65,7 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
     fk::Assignment assignment;
     try {
       assignment = fk::assign(read.widgets, read.regions, read.table_cells, read.rules,
-                              {.time_limit_seconds = time_limit_seconds});
+                              {.time_limit_seconds = time_limit_seconds, .column_heads = true});
       if (assignment.status != "optimal") {
         warnings.push_back(page_warning(
             page->page_number, "the keying abstained (" + assignment.status +

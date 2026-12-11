@@ -37,6 +37,7 @@ add_library(grparse_form_keying STATIC
   src/form_keying/atom_set.cpp
   src/form_keying/candidate_groups.cpp
   src/form_keying/candidates.cpp
+  src/form_keying/column_heads.cpp
   src/form_keying/geometry.cpp
   src/form_keying/inputs.cpp
   src/form_keying/milp.cpp
@@ -58,10 +59,13 @@ if(BUILD_TESTING)
   # The units test pins the pieces that stand in for the reference's
   # runtime (set order, sum, str predicates, solver messages). The parity test replays every page under
   # tests/form_keying/fixtures, each recorded from the reference implementation by
-  # tests/form_keying/reference, and compares the whole answer.
+  # tests/form_keying/reference, and compares the whole answer. The column
+  # heads test covers the one step the reference does not have, on hand-built
+  # pages.
   set(GRPARSE_FORM_KEYING_TESTS
     form-keying-units-test
-    form-keying-parity-test)
+    form-keying-parity-test
+    form-keying-column-heads-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")

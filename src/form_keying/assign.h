@@ -23,6 +23,10 @@ struct AssignOptions {
   // The parity test raises it, so a slow machine still reaches the optimum
   // the fixture recorded.
   double time_limit_seconds = kTimeLimitSeconds;
+  // A value in a detected table that its own cell does not name takes the
+  // head of its column as its key (column_heads.h). Off, the reference's
+  // rule holds alone: such a value has no key.
+  bool column_heads = false;
 };
 
 // Chooses the key of every widget value on one page.

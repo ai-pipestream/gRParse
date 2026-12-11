@@ -23,7 +23,10 @@ namespace grparse {
 // first (src/form_area_lines.h), and stays that way: lines that become no
 // key are paragraphs of the body. The keying picks for each widget value the
 // printed text that names it (src/form_keying: geometric candidates, one
-// small integer program per page), and the result is written into the
+// small integer program per page). A field in a table cell that prints no
+// text of its own takes the head of its column as its key, unless the table
+// was detected across its printed column rules
+// (src/form_keying/column_heads.h). The result is written into the
 // document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets

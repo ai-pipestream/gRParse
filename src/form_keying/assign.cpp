@@ -5,6 +5,7 @@
 #include <map>
 
 #include "form_keying/candidates.h"
+#include "form_keying/column_heads.h"
 #include "form_keying/geometry.h"
 #include "form_keying/inputs.h"
 #include "form_keying/milp.h"
@@ -104,6 +105,12 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   const auto keyed_in_tables = [&] {
     TableFields tables = table_fields(regions, table_cells, rules, values, &key_texts);
     assignment.slots = std::move(tables.slots);
+    if (options.column_heads) {
+      for (Candidate& field :
+           column_head_fields(table_cells, rules, values, assignment.slots, &key_texts)) {
+        tables.fields.push_back(std::move(field));
+      }
+    }
     return std::move(tables.fields);
   };
 
