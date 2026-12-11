@@ -501,13 +501,19 @@ jobs:
       # runner image, so a warm run downloads only the package indexes; a new
       # image restores the last set and fetches only what changed. Bump the
       # -v1 suffix when the package list below changes.
+      # ImageOS and ImageVersion are runner process variables, not part of the
+      # env context, so the key is built in a shell step. The self-hosted
+      # runner sets neither; its key is then fuzz-smoke-apt-v1-<os>--.
+      - name: Key the fuzz-smoke apt packages on the runner image
+        id: apt-key
+        run: echo "key=fuzz-smoke-apt-v1-${RUNNER_OS}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
       - name: Restore the fuzz-smoke apt packages
         uses: actions/cache@v6
         with:
           path: ~/fuzz-smoke-apt-archives
-          key: fuzz-smoke-apt-v1-${{ runner.os }}-${{ env.ImageOS }}-${{ env.ImageVersion }}
+          key: ${{ steps.apt-key.outputs.key }}
           restore-keys: |
-            fuzz-smoke-apt-v1-${{ runner.os }}-${{ env.ImageOS }}-
+            fuzz-smoke-apt-v1-${{ runner.os }}-
       - name: Install Clang and the in-process door dependencies
         # The self-hosted runner image runs jobs as root and ships no sudo;
         # GitHub-hosted runners need it. Use sudo only when it exists.
