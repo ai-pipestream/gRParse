@@ -130,25 +130,57 @@ std::vector<std::vector<const Piece*>> grouped(const std::vector<Piece>& pieces)
   return runs;
 }
 
+// The cell's box as the keying measures a line: from the height of the
+// font's capitals above the baseline down to the same share of its descent
+// below. The cell's own box where the backend sent no measures of the font.
+pdfv1::BoundingBox measured(const pdfv1::TextCell& cell) {
+  pdfv1::BoundingBox box = cell.bbox();
+  if (!cell.has_baseline() || !cell.has_ascent() || !cell.has_descent() ||
+      !cell.has_cap_height() || !(cell.ascent() > 0) || !(cell.cap_height() > 0) ||
+      cell.descent() > 0) {
+    return box;
+  }
+  const double share = cell.cap_height() / cell.ascent();
+  const bool up = box.y1() >= box.y0();
+  const double top = cell.baseline() + cell.cap_height();
+  const double bottom = cell.baseline() + share * cell.descent();
+  box.set_y0(up ? bottom : top);
+  box.set_y1(up ? top : bottom);
+  return box;
+}
+
 }  // namespace
 
 PageWords::PageWords(const std::vector<pdfv1::TextCell>& cells, const PageSpace& space) {
-  const fk::Box* before = nullptr;
+  const pdfv1::TextCell* before = nullptr;
   fk::Box before_box;
   int before_chars = 0;
   int line = -1;
   int order = 0;
+  const auto placed = [&space](const pdfv1::BoundingBox& box) {
+    const auto [left, top, right, bottom] = space.frame.place(box);
+    return fk::Box{left, top, right, bottom};
+  };
+  const auto usable = [](const fk::Box& box) {
+    return std::isfinite(box.l + box.t + box.r + box.b) && box.area() > 0;
+  };
   for (const pdfv1::TextCell& cell : cells) {
     const std::string_view text = fk::strip(cell.text());
     if (text.empty()) continue;
-    const auto [left, top, right, bottom] = space.frame.place(cell.bbox());
-    const fk::Box box{left, top, right, bottom};
-    if (!std::isfinite(left + top + right + bottom) || !(box.area() > 0)) continue;
+    const fk::Box own = placed(cell.bbox());
+    if (!usable(own)) continue;
+    fk::Box box = placed(measured(cell));
+    if (!usable(box)) box = own;
     const int chars = code_points(text);
-    if (before == nullptr || !continues(*before, before_chars, box, chars)) ++line;
-    by_text_[std::string(text)].push_back({box, line, order++});
+    // The backend's own lines where it formed them.
+    const bool same_line = before != nullptr &&
+                           (before->has_line() && cell.has_line()
+                                ? before->line() == cell.line()
+                                : continues(before_box, before_chars, box, chars));
+    if (!same_line) ++line;
+    by_text_[std::string(text)].push_back({box, own, line, order++});
+    before = &cell;
     before_box = box;
-    before = &before_box;
     before_chars = chars;
   }
 }
@@ -159,8 +191,8 @@ const PageWords::Word* PageWords::find(std::string_view text, const fk::Box& box
   const Word* best = nullptr;
   double best_share = 0.0;
   for (const Word& word : found->second) {
-    const double shared = fk::intersection_area(word.box, box);
-    const double share = shared / (word.box.area() + box.area() - shared);
+    const double shared = fk::intersection_area(word.placed, box);
+    const double share = shared / (word.placed.area() + box.area() - shared);
     if (share >= kSameWord && share > best_share) {
       best = &word;
       best_share = share;

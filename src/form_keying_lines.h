@@ -59,10 +59,21 @@ struct PrintedLine {
 // places each word on whole pixels, which is too coarse to tell a dot
 // leader's dots from the words of a line; these boxes are the text layer's
 // own.
+//
+// A backend that forms the printed lines itself (TextCell.line) has the
+// glyphs to measure the spaces between words exactly; its lines are taken
+// as they are. A backend that sends the baseline and the font's measures
+// (TextCell.baseline, ascent, descent, cap_height) gets each word measured
+// from the height of the capitals down to the same share of the descent,
+// the height the keying's distances are counted in; a font's full line box
+// is about a third taller.
 class PageWords {
  public:
   struct Word {
+    // The box the keying measures (see below), and the box the backend
+    // placed the word at.
     form_keying::Box box;
+    form_keying::Box placed;
     // The line the word is on, and its place in the page's order.
     int line = 0;
     int order = 0;

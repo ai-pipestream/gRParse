@@ -246,6 +246,54 @@ void verify_recognized_pieces_do_not_join_a_line_of_the_page() {
 
 }  // namespace
 
+void verify_the_backends_own_lines_are_taken_as_they_are() {
+  FormPage page;
+  // By their boxes the first dot would continue "Wages" and "1a" the last
+  // dot; the backend, which saw the characters, set each apart.
+  const std::string leader = page.block({{"Wages", {72, 100, 97, 112}},
+                                         {".", {107, 100, 109, 112}},
+                                         {".", {119, 100, 121, 112}},
+                                         {"1a", {124, 100, 134, 112}}});
+  // And two words a column apart that it set on one line.
+  const std::string row = page.block({{"Name", {72, 200, 92, 212}}, {"Date", {300, 200, 320, 212}}});
+  const std::vector<uint32_t> numbers = {0, 1, 2, 3, 7, 7};
+  for (size_t at = 0; at < numbers.size(); ++at) page.widgets.text_cells[at].set_line(numbers[at]);
+
+  require_equal(texts(lines_of(page, leader)), "[Wages][.][.][1a]",
+                "cells the backend numbered apart are lines of their own");
+  require_equal(texts(lines_of(page, row)), "[Name Date]",
+                "cells it gave one number are one line, however far apart");
+
+  // A cell without a number is placed by its box against the cell before.
+  page.widgets.text_cells[1].clear_line();
+  require_equal(texts(lines_of(page, leader)), "[Wages .][.][1a]",
+                "a cell the backend did not number goes by the space before it");
+}
+
+void verify_a_word_is_measured_from_its_capitals() {
+  FormPage page;
+  const std::string word = page.block({{"Total", {72, 100, 102, 114}}});
+  auto* cell = &page.widgets.text_cells[0];
+  // The page is 792 high: the box reaches from 678 to 692 on the page, the
+  // baseline is 3 above its bottom, and the capitals are three quarters of
+  // the ascent high.
+  cell->set_baseline(681);
+  cell->set_ascent(11);
+  cell->set_descent(-3);
+  cell->set_cap_height(8.25);
+
+  require_equal(shown(lines_of(page, word)[0].box), "72 102.75 102 113.25",
+                "from the capital height down to the same share of the descent");
+
+  cell->clear_cap_height();
+  require_equal(shown(lines_of(page, word)[0].box), "72 100 102 114",
+                "a font without a capital height keeps the word's own box");
+  cell->set_cap_height(8.25);
+  cell->clear_baseline();
+  require_equal(shown(lines_of(page, word)[0].box), "72 100 102 114",
+                "and so does a word without a baseline");
+}
+
 int main() {
   return grparse_test::run_test_main(
       "form-keying-lines-test", "printed lines hold",
@@ -257,5 +305,7 @@ int main() {
        verify_lines_follow_the_order_the_page_was_set_in,
        verify_a_piece_is_measured_on_its_word_of_the_page,
        verify_a_line_is_cut_where_another_blocks_words_lie,
-       verify_recognized_pieces_do_not_join_a_line_of_the_page});
+       verify_recognized_pieces_do_not_join_a_line_of_the_page,
+       verify_the_backends_own_lines_are_taken_as_they_are,
+       verify_a_word_is_measured_from_its_capitals});
 }
