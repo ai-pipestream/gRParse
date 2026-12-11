@@ -333,7 +333,7 @@ set(ZXING_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zxing
   GIT_REPOSITORY https://github.com/zxing-cpp/zxing-cpp.git
   # 3.x needs C++20 in its public headers, which the project now builds as.
-  GIT_TAG v3.2.1
+  GIT_TAG v3.2.2
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(zxing)
 
@@ -903,6 +903,7 @@ add_library(grparse_core STATIC
   src/chunking/sentence_rules.cpp
   src/chunking/heading_content.cpp
   src/chunking/chunker.cpp
+  src/collectors/asr_audio_fold.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
   src/collectors/collector_support.cpp
@@ -1104,6 +1105,7 @@ if(BUILD_TESTING)
     heading-numbering-keywords-test
     asr-keep-media-test
     asr-mlx-audio-test
+    asr-audio-analysis-test
     list-marker-test
     input-format-test
     unparsed-input-test
