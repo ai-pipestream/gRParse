@@ -63,6 +63,24 @@ struct BarcodeResult {
   std::string text;
 };
 
+// One straight rule a digital page prints, in page pixel coordinates: `at`
+// is the y of a horizontal rule or the x of a vertical one, `start` and
+// `end` its extent along the other axis.
+struct PrintedRule {
+  bool horizontal = false;
+  double at = 0.0;
+  double start = 0.0;
+  double end = 0.0;
+  bool operator==(const PrintedRule&) const = default;
+};
+
+// The rules of a page with the scale they were placed at, so a reader can
+// keep its tolerances in points.
+struct PrintedRules {
+  double pixels_per_point = 1.0;
+  std::vector<PrintedRule> rules = {};
+};
+
 // One detected layout region in page pixel coordinates (top-left origin,
 // the same space text boxes use).  Boxes are corners, edges inclusive.
 struct LayoutRegion {
@@ -172,6 +190,10 @@ struct OcrPage {
   // (digital pages only; empty otherwise). The OCR of a text-layer page reads
   // these (ocr_image_regions.h).
   std::vector<cv::Rect> image_placements = {};
+  // The page's printed rules (digital pages whose backend reads vector
+  // shapes; empty otherwise). A ruled table takes its grid from them
+  // (ruled_table.h).
+  PrintedRules printed_rules = {};
   // Which detector produced `regions`, for item source attribution; empty
   // when no layout model ran.
   std::string layout_model = {};

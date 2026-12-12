@@ -1,0 +1,140 @@
+{
+ "doc_id": "pdf-ruled-table",
+ "source": "eval/scorecard/fixtures/ruled_table_pdf.py, which writes every text and rule of the page; checked against pdftotext -layout and a pdftoppm render",
+ "notes": [
+  "The ledger is 9 rows x 8 columns as printed: two header rows, six item rows and the totals row.",
+  "Headers (a) to (e) and (h) run down both header rows; 'Adjustment, if any' spans columns 5 and 6 in row 0 over '(f) Code' and '(g) Amount' in row 1. Spanning cells are listed by their top-left position.",
+  "The totals label spans columns 0 to 2; columns 3, 4, 6 and 7 of that row hold amounts and column 5 is empty.",
+  "The table has no outer frame and its grid is stated only by the printed rules, so a reader that ignores them has nothing but white space to place the (f)/(g) boundary and the header rows.",
+  "Header texts wrap over two lines; a cell's text is its lines joined by a space.",
+  "The document is sent on the CV route (corpus.json collectors), so its scores say what layout and the table structure pass make of a born-digital page."
+ ],
+ "headings": [
+  {
+   "text": "Equipment Disposal Ledger",
+   "level": 0
+  }
+ ],
+ "anchors": [
+  "Every item retired during the year is listed once",
+  "Keep this ledger with the yearly statement for seven years."
+ ],
+ "tables": [
+  {
+   "table": "ledger",
+   "cells": [
+    [
+     0,
+     0,
+     "(a) Description of item (Example: 2 laptops)"
+    ],
+    [
+     0,
+     1,
+     "(b) Date acquired"
+    ],
+    [
+     0,
+     2,
+     "(c) Date disposed of"
+    ],
+    [
+     0,
+     3,
+     "(d) Proceeds (sale price)"
+    ],
+    [
+     0,
+     4,
+     "(e) Cost or other basis"
+    ],
+    [
+     0,
+     5,
+     "Adjustment, if any"
+    ],
+    [
+     0,
+     7,
+     "(h) Gain or (loss)"
+    ],
+    [
+     1,
+     5,
+     "(f) Code"
+    ],
+    [
+     1,
+     6,
+     "(g) Amount"
+    ],
+    [
+     2,
+     0,
+     "12 laptops"
+    ],
+    [
+     2,
+     5,
+     "W"
+    ],
+    [
+     2,
+     6,
+     "150.00"
+    ],
+    [
+     3,
+     7,
+     "(2,800.00)"
+    ],
+    [
+     4,
+     1,
+     "11/23/2018"
+    ],
+    [
+     4,
+     6,
+     "(500.00)"
+    ],
+    [
+     7,
+     0,
+     "Forklift"
+    ],
+    [
+     7,
+     7,
+     "(11,900.00)"
+    ],
+    [
+     8,
+     0,
+     "2 Totals. Add the amounts in columns (d), (e), (g) and (h)"
+    ],
+    [
+     8,
+     3,
+     "11,500.00"
+    ],
+    [
+     8,
+     4,
+     "61,500.00"
+    ],
+    [
+     8,
+     6,
+     "(100.00)"
+    ],
+    [
+     8,
+     7,
+     "(44,100.00)"
+    ]
+   ]
+  }
+ ],
+ "figures": []
+}
