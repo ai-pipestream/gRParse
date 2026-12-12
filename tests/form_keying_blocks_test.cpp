@@ -120,8 +120,9 @@ void run_edges() {
   grparse_test::require(fk::page_blocks({}, {}, 612.0, 792.0).empty(), "an empty page");
   const std::vector<fk::TextCell> lines{{0, "Name", {10, 10, 50, 20}}, {1, " ", {10, 30, 50, 40}}};
   const std::vector<fk::Region> loose = fk::page_blocks({}, lines, 612.0, 792.0);
-  grparse_test::require(loose.size() == 1 && loose[0].id == 1 && loose[0].label == fk::Label::kText &&
-                            loose[0].cells.size() == 1 && loose[0].box == lines[0].box,
+  grparse_test::require(loose.size() == 1 && loose[0].id == 1 &&
+                            loose[0].label == fk::Label::kText && loose[0].cells.size() == 1 &&
+                            loose[0].box == lines[0].box,
                         "a page without detections: each line with text is a block, from 1");
   const std::vector<fk::Detection> other{{fk::Label::kOther, 1.0, {0, 0, 100, 100}},
                                          {fk::Label::kFormula, 0.9, {200, 200, 300, 220}}};

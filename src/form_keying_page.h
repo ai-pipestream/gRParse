@@ -40,6 +40,16 @@ struct KeyingPage {
   std::map<int, std::vector<int>> table_cell_positions;
 };
 
+// The layout label an item of the document reads as; kOther for a label
+// the keying does not tell apart. Loose text of a form area (FORM,
+// KEY_VALUE_REGION) reads as a paragraph.
+form_keying::Label keying_label(ai::pipestream::document::v1::DocItemLabel label);
+
+// The page's widgets on the rendered page, one per PdfPageWidgets::fields
+// entry, in that order.
+std::vector<form_keying::Widget> keying_widgets(const PdfPageWidgets& page,
+                                                const PageSpace& space);
+
 // Reads page `page.page_number` of `document`.
 //
 // Regions are the text items with a box on the page (document order), then
@@ -49,7 +59,7 @@ struct KeyingPage {
 // box closes around them; a checkbox item's box also takes in the checkbox
 // beside its label (form_keying_checkbox_blocks.h). An item with text on
 // another page too is read without its label (KeyingPage::kept_whole). A
-// FORM or KEY_VALUE_REGION text item that split_form_areas() left whole
+// FORM or KEY_VALUE_REGION text item that settle_page_blocks() left whole
 // reads as a paragraph. Rules are read only when the page has a table with
 // detected cells: every stroked horizontal or vertical path segment, and
 // every painted path at most form_keying::kThin thick.
