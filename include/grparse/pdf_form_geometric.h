@@ -34,8 +34,12 @@ namespace grparse {
 // another side (form_keying::AssignOptions::printed_sides). A text whose
 // words are printed inside several boxes of one line (the pattern of a date
 // across its three boxes) names each of those boxes
-// (form_keying::AssignOptions::printed_across). The result is written into
-// the document:
+// (form_keying::AssignOptions::printed_across). A line of running text
+// that passes over a blank is not the label of the blank's cell, the nearer
+// of two far labels on one side is preferred, and the boxes of one value
+// set side by side (dollars and cents) share the label that names it
+// (AssignOptions::passing_lines, nearer_keys, parts). The result is written
+// into the document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the

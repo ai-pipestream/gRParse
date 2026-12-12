@@ -10,6 +10,16 @@
 namespace grparse::form_keying {
 namespace {
 
+// log1p of the distance, in line heights, at which the distance cost stops
+// growing.
+constexpr double kDistanceCap = 2.0;
+// CandidateRules::passing_lines: how far left of a field, in line heights,
+// a text over it may start and still be the label of the field's cell.
+constexpr double kPassingStart = 3.0;
+// CandidateRules::nearer_keys: the cost of each unit past the cap. Small
+// enough to settle nothing but a tie.
+constexpr double kNearer = 0.001;
+
 // Cost of one candidate key for one value: cell, then alignment, then
 // distance. A key in the value's own printed cell (inside, or touching it
 // above or below) is preferred over an aligned key along the same line,
@@ -17,10 +27,14 @@ namespace {
 // costs a little more than one above, and text after the value on its line
 // only keys it when adjacent. Proximity only breaks ties.
 Features slot_features(const KeyText& key_text, const Value& value, Side side, double alignment,
-                       const std::vector<Value>& values, double h) {
+                       const std::vector<Value>& values, double h, const CandidateRules& rules) {
   const double gap_h = gap(key_text.box, value.box) / h;
+  const bool column = side == Side::kUp || side == Side::kDown;
+  // A line that starts well left of the field passes over it.
+  const bool passes =
+      rules.passing_lines && key_text.box.l < value.box.l - kPassingStart * h;
   double cell = 0.0;
-  if (side == Side::kInside || ((side == Side::kUp || side == Side::kDown) && gap_h <= 0.5)) {
+  if (side == Side::kInside || (column && gap_h <= 0.5 && !passes)) {
     cell = 0.0;
   } else {
     cell = (side == Side::kLeft || side == Side::kRight) ? 1.0 : 1.5;
@@ -30,7 +44,9 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
   Features features;
   features.set("cell", cell + after);
   features.set("misaligned", std::max(0.0, 1.0 - alignment / 0.5));
-  features.set("distance", 0.25 * std::min(std::log1p(gap_h), 2.0));
+  const double far = std::max(0.0, std::log1p(gap_h) - kDistanceCap);
+  features.set("distance", 0.25 * std::min(std::log1p(gap_h), kDistanceCap) +
+                               (rules.nearer_keys ? kNearer * far : 0.0));
   features.set("role", role_cost(key_text, values, h));
   features.set("fragment", 0.5 * (key_text.fragment ? 1 : 0));
   return features;
@@ -168,7 +184,7 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
 
 std::vector<Candidate> candidates_for(const std::vector<Value>& values,
                                       const std::vector<KeyText>& key_texts, double h,
-                                      bool printed_across) {
+                                      const CandidateRules& rules) {
   std::vector<Candidate> candidates;
   const Blockers blockers(key_texts);
   for (size_t li = 0; li < key_texts.size(); ++li) {
@@ -182,7 +198,7 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
     }
     for (const int i : eligible) {
       auto facing = side_of(key_text.box, values[i].box);
-      if (printed_across && printed_in(key_text.box, values[i])) {
+      if (rules.printed_across && printed_in(key_text.box, values[i])) {
         facing = std::pair{Side::kInside, 1.0};
       }
       if (!facing.has_value() || !has_letters) continue;
@@ -193,7 +209,7 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       candidate.key = static_cast<int>(li);
       candidate.kind = values[i].checkbox ? Kind::kOptionKey : Kind::kFieldKey;
       candidate.features =
-          slot_features(key_text, values[i], facing->first, facing->second, values, h);
+          slot_features(key_text, values[i], facing->first, facing->second, values, h, rules);
       candidate.side = facing->first;
       candidates.push_back(std::move(candidate));
     }

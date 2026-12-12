@@ -43,6 +43,27 @@ struct AssignOptions {
   // inside that field, and the fields of one kind on one printed line that
   // each hold a word of it share it. Off, the reference's rule holds alone.
   bool printed_across = false;
+  // A text touching a field from above or below is in the field's own
+  // printed cell, which is true of the label set in the corner of a boxed
+  // field and not of a line of running text that passes over a blank: the
+  // blank after "(b) the part used for business:" took the line above it.
+  // On, such a text is the cell's own only when it starts no farther than
+  // three line heights left of the field. Off, the reference's rule holds
+  // alone.
+  bool passing_lines = false;
+  // The distance cost stops growing at about six line heights, so two
+  // labels farther than that on one side cost the same and the solver
+  // takes either: a note in the margin for the line's own label. On, the
+  // nearer of two such labels costs a little less. Off, the reference's
+  // rule holds alone.
+  bool nearer_keys = false;
+  // One key names one field or a row of like-sized fields, so of the boxes
+  // of one amount (dollars and cents) one takes the line's label and the
+  // other goes without. On, text boxes set side by side on one line, no
+  // farther apart than they are tall and with no lettered label of their
+  // own over them, share a key that reaches them from the same side. Off,
+  // the reference's rule holds alone.
+  bool parts = false;
 };
 
 // Chooses the key of every widget value on one page.

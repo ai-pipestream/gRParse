@@ -25,12 +25,23 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
 // need not cover half of a box's area to be the text printed in it.
 bool printed_in(const Box& key_text, const Value& value);
 
+// The steps of the candidates the reference does not have, each as its
+// AssignOptions member; all off, the candidates are the reference's.
+struct CandidateRules {
+  // A text with a word inside a field is inside it.
+  bool printed_across = false;
+  // A text touching a field from above or below is in its cell only when
+  // it starts near the field's left edge.
+  bool passing_lines = false;
+  // Past the distance cap the nearer key costs a little less.
+  bool nearer_keys = false;
+};
+
 // Every candidate of the page: single keys, inline clauses, composite
-// fields and choice groups, in a fixed order. With `printed_across`, a text
-// with a word inside a field is inside it (AssignOptions::printed_across).
+// fields and choice groups, in a fixed order.
 std::vector<Candidate> candidates_for(const std::vector<Value>& values,
                                       const std::vector<KeyText>& key_texts, double h,
-                                      bool printed_across = false);
+                                      const CandidateRules& rules = {});
 
 // Appends the candidates that key several values at once with `key_text`
 // (index `li`): an inline clause and the composite fields under it.

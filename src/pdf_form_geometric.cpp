@@ -71,7 +71,10 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
                               {.time_limit_seconds = time_limit_seconds,
                                .column_heads = true,
                                .printed_sides = true,
-                               .printed_across = true});
+                               .printed_across = true,
+                               .passing_lines = true,
+                               .nearer_keys = true,
+                               .parts = true});
       if (assignment.status != "optimal") {
         warnings.push_back(page_warning(
             page->page_number, "the keying abstained (" + assignment.status +

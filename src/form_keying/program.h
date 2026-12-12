@@ -26,6 +26,8 @@ struct ProgramRules {
   // Fields on one line that each hold a word of one text share it
   // (AssignOptions::printed_across).
   bool printed_across = false;
+  // Text boxes side by side on one line share a key (AssignOptions::parts).
+  bool parts = false;
 };
 
 // The program over `active`. `taken` holds the values a checkbox block
