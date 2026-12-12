@@ -1,0 +1,11 @@
+# vendored-protos-test 2026-12-11 22:00:31 EST branch parity/asr-preset-2026-12-11 HEAD 27df5c0b804af246cc1a6d4657e5ee0d9dd2ab29 (working tree: PINS.tsv asr row -> 6e00fe7e)
+collectors/asr_service.proto	grpc-asr	proto/ai/pipestream/asr/v1/asr_service.proto	6e00fe7ecf14227c1488810b53fc8478d68b76e3
+vendored-protos: 57 pinned copies match
+exit=0
+vendored-protos self-test: ok
+self-test exit=0
+# sha256 of collectors/asr_service.proto, web-demo peer copy, grpc-asr 6e00fe7e copy, GitHub raw 6e00fe7e copy
+a50cae199ad4ae55fee5193892fbeee315ce06d397885aa7281dc47ff0d17928  collectors/asr_service.proto
+a50cae199ad4ae55fee5193892fbeee315ce06d397885aa7281dc47ff0d17928  examples/web-demo/peer-protos/grpc-asr/proto/ai/pipestream/asr/v1/asr_service.proto
+a50cae199ad4ae55fee5193892fbeee315ce06d397885aa7281dc47ff0d17928  /tmp/asr-pin.proto
+a50cae199ad4ae55fee5193892fbeee315ce06d397885aa7281dc47ff0d17928  /tmp/gh-asr.proto

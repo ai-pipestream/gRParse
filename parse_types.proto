@@ -1597,9 +1597,13 @@ enum AsrTask {
   ASR_TASK_TRANSLATE = 2;
 }
 
-// Closed preset enum matching docling slim AsrModelType (2.145.0). Values
-// this deployment cannot run stay on the wire and grpc-asr answers
-// UNIMPLEMENTED with a typed reason; gRParse forwards them unchanged.
+// Closed preset enum matching docling slim AsrModelType (2.158.0): 74
+// members at tags 1 to 12 and 15 to 76, each named after its docling id in
+// upper case (ASR_MODEL_TYPE_WHISPER_TINY_NATIVE is "whisper_tiny_native").
+// WHISPER_NATIVE = 13 and WHISPER_S2T = 14 are engine selectors with no
+// docling member. Values this deployment cannot run stay on the wire and
+// grpc-asr answers UNIMPLEMENTED with a typed reason; gRParse forwards them
+// unchanged. The tags are grpc-asr's AsrModelType tags (cast one to one).
 enum AsrModelType {
   ASR_MODEL_TYPE_UNSPECIFIED = 0;
   ASR_MODEL_TYPE_WHISPER_TINY = 1;
@@ -1650,6 +1654,121 @@ enum AsrModelType {
   ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_TRANSFORMERS = 46;
   ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_TRANSFORMERS = 47;
   ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_TRANSFORMERS = 48;
+  ASR_MODEL_TYPE_WHISPER_TINY_NATIVE = 49;
+  ASR_MODEL_TYPE_WHISPER_SMALL_NATIVE = 50;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_NATIVE = 51;
+  ASR_MODEL_TYPE_WHISPER_BASE_NATIVE = 52;
+  ASR_MODEL_TYPE_WHISPER_LARGE_NATIVE = 53;
+  ASR_MODEL_TYPE_WHISPER_TURBO_NATIVE = 54;
+  ASR_MODEL_TYPE_WHISPER_TINY_EN_NATIVE = 55;
+  ASR_MODEL_TYPE_WHISPER_BASE_EN_NATIVE = 56;
+  ASR_MODEL_TYPE_WHISPER_SMALL_EN_NATIVE = 57;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_EN_NATIVE = 58;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_SMALL_EN_NATIVE = 59;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_MEDIUM_EN_NATIVE = 60;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_LARGE_V3_NATIVE = 61;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_LARGE_V3_5_NATIVE = 62;
+  ASR_MODEL_TYPE_WHISPER_TINY_S2T = 63;
+  ASR_MODEL_TYPE_WHISPER_TINY_EN_S2T = 64;
+  ASR_MODEL_TYPE_WHISPER_BASE_S2T = 65;
+  ASR_MODEL_TYPE_WHISPER_BASE_EN_S2T = 66;
+  ASR_MODEL_TYPE_WHISPER_SMALL_S2T = 67;
+  ASR_MODEL_TYPE_WHISPER_SMALL_EN_S2T = 68;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_SMALL_EN_S2T = 69;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_S2T = 70;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_EN_S2T = 71;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_MEDIUM_EN_S2T = 72;
+  ASR_MODEL_TYPE_WHISPER_LARGE_V3_S2T = 73;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_LARGE_V3_S2T = 74;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_LARGE_V3_5_S2T = 75;
+  ASR_MODEL_TYPE_WHISPER_LARGE_V3_TURBO_S2T = 76;
+}
+
+// ASR preset ids of docling slim 2.158.0 (ConvertDocumentsOptions.asr_preset,
+// docling #5546): "default" plus the 74 registry ids, in registry order, each
+// named after its id in upper case (ASR_PRESET_WHISPER_TINY is
+// "whisper_tiny"). Tags are this enum's own; a preset other than DEFAULT
+// selects the AsrModelType member of the same name. An id this enum lacks
+// travels as ConvertDocumentOptions.asr_preset_raw.
+enum AsrPreset {
+  ASR_PRESET_UNSPECIFIED = 0;
+  // "default": the admin-controlled default (docling-serve asr_preset). gRParse
+  // names no model, so the deployment ASR model applies.
+  ASR_PRESET_DEFAULT = 1;
+  ASR_PRESET_GRANITE_SPEECH_5_0_2B = 2;
+  ASR_PRESET_GRANITE_SPEECH_5_0_470M_TURBOCTC = 3;
+  ASR_PRESET_GRANITE_SPEECH_5_0_470M_TURBOCTC_NC = 4;
+  ASR_PRESET_GRANITE_SPEECH_4_1_2B = 5;
+  ASR_PRESET_GRANITE_SPEECH_4_1_2B_PLUS = 6;
+  ASR_PRESET_NEMOTRON_SPEECH_STREAMING_EN_0_6B = 7;
+  ASR_PRESET_PARAKEET_CTC_1_1B = 8;
+  ASR_PRESET_GRANITE_4_0_1B_SPEECH = 9;
+  ASR_PRESET_NEMOTRON_3_5_ASR_STREAMING = 10;
+  ASR_PRESET_WHISPER_TINY = 11;
+  ASR_PRESET_WHISPER_BASE = 12;
+  ASR_PRESET_WHISPER_SMALL = 13;
+  ASR_PRESET_WHISPER_MEDIUM = 14;
+  ASR_PRESET_WHISPER_LARGE = 15;
+  ASR_PRESET_WHISPER_TURBO = 16;
+  ASR_PRESET_WHISPER_TINY_TRANSFORMERS = 17;
+  ASR_PRESET_WHISPER_BASE_TRANSFORMERS = 18;
+  ASR_PRESET_WHISPER_SMALL_TRANSFORMERS = 19;
+  ASR_PRESET_WHISPER_MEDIUM_TRANSFORMERS = 20;
+  ASR_PRESET_WHISPER_LARGE_TRANSFORMERS = 21;
+  ASR_PRESET_WHISPER_TURBO_TRANSFORMERS = 22;
+  ASR_PRESET_WHISPER_TINY_MLX = 23;
+  ASR_PRESET_WHISPER_SMALL_MLX = 24;
+  ASR_PRESET_WHISPER_MEDIUM_MLX = 25;
+  ASR_PRESET_WHISPER_BASE_MLX = 26;
+  ASR_PRESET_WHISPER_LARGE_MLX = 27;
+  ASR_PRESET_WHISPER_TURBO_MLX = 28;
+  ASR_PRESET_WHISPER_TINY_MLX_WHISPER = 29;
+  ASR_PRESET_WHISPER_SMALL_MLX_WHISPER = 30;
+  ASR_PRESET_WHISPER_MEDIUM_MLX_WHISPER = 31;
+  ASR_PRESET_WHISPER_BASE_MLX_WHISPER = 32;
+  ASR_PRESET_WHISPER_LARGE_MLX_WHISPER = 33;
+  ASR_PRESET_WHISPER_TURBO_MLX_WHISPER = 34;
+  ASR_PRESET_WHISPER_TINY_MLX_AUDIO = 35;
+  ASR_PRESET_GRANITE_SPEECH_4_1_2B_PLUS_MLX_AUDIO = 36;
+  ASR_PRESET_GRANITE_SPEECH_5_0_2B_MLX_AUDIO = 37;
+  ASR_PRESET_GRANITE_SPEECH_5_0_470M_TURBOCTC_MLX_AUDIO = 38;
+  ASR_PRESET_NEMOTRON_3_5_ASR_STREAMING_MLX_AUDIO = 39;
+  ASR_PRESET_NEMOTRON_SPEECH_STREAMING_EN_0_6B_MLX_AUDIO = 40;
+  ASR_PRESET_PARAKEET_CTC_1_1B_MLX_AUDIO = 41;
+  ASR_PRESET_GRANITE_SPEECH_4_1_2B_PLUS_TRANSFORMERS = 42;
+  ASR_PRESET_GRANITE_SPEECH_5_0_2B_TRANSFORMERS = 43;
+  ASR_PRESET_GRANITE_SPEECH_5_0_470M_TURBOCTC_TRANSFORMERS = 44;
+  ASR_PRESET_NEMOTRON_3_5_ASR_STREAMING_TRANSFORMERS = 45;
+  ASR_PRESET_NEMOTRON_SPEECH_STREAMING_EN_0_6B_TRANSFORMERS = 46;
+  ASR_PRESET_PARAKEET_CTC_1_1B_TRANSFORMERS = 47;
+  ASR_PRESET_WHISPER_TINY_NATIVE = 48;
+  ASR_PRESET_WHISPER_SMALL_NATIVE = 49;
+  ASR_PRESET_WHISPER_MEDIUM_NATIVE = 50;
+  ASR_PRESET_WHISPER_BASE_NATIVE = 51;
+  ASR_PRESET_WHISPER_LARGE_NATIVE = 52;
+  ASR_PRESET_WHISPER_TURBO_NATIVE = 53;
+  ASR_PRESET_WHISPER_TINY_EN_NATIVE = 54;
+  ASR_PRESET_WHISPER_BASE_EN_NATIVE = 55;
+  ASR_PRESET_WHISPER_SMALL_EN_NATIVE = 56;
+  ASR_PRESET_WHISPER_MEDIUM_EN_NATIVE = 57;
+  ASR_PRESET_WHISPER_DISTIL_SMALL_EN_NATIVE = 58;
+  ASR_PRESET_WHISPER_DISTIL_MEDIUM_EN_NATIVE = 59;
+  ASR_PRESET_WHISPER_DISTIL_LARGE_V3_NATIVE = 60;
+  ASR_PRESET_WHISPER_DISTIL_LARGE_V3_5_NATIVE = 61;
+  ASR_PRESET_WHISPER_TINY_S2T = 62;
+  ASR_PRESET_WHISPER_TINY_EN_S2T = 63;
+  ASR_PRESET_WHISPER_BASE_S2T = 64;
+  ASR_PRESET_WHISPER_BASE_EN_S2T = 65;
+  ASR_PRESET_WHISPER_SMALL_S2T = 66;
+  ASR_PRESET_WHISPER_SMALL_EN_S2T = 67;
+  ASR_PRESET_WHISPER_DISTIL_SMALL_EN_S2T = 68;
+  ASR_PRESET_WHISPER_MEDIUM_S2T = 69;
+  ASR_PRESET_WHISPER_MEDIUM_EN_S2T = 70;
+  ASR_PRESET_WHISPER_DISTIL_MEDIUM_EN_S2T = 71;
+  ASR_PRESET_WHISPER_LARGE_V3_S2T = 72;
+  ASR_PRESET_WHISPER_DISTIL_LARGE_V3_S2T = 73;
+  ASR_PRESET_WHISPER_DISTIL_LARGE_V3_5_S2T = 74;
+  ASR_PRESET_WHISPER_LARGE_V3_TURBO_S2T = 75;
 }
 
 // Engine arm for ASR (docling AsrEngineConfig / inline vs API).
@@ -2204,6 +2323,24 @@ message ConvertDocumentOptions {
   // an unknown value; set beside form_field_keying it must name the same
   // member.
   optional string form_field_keying_raw = 88;
+  // Docling's ConvertDocumentsOptions.asr_preset (slim 2.158.0, #5546): the
+  // ASR preset of audio and video input. DEFAULT is docling's "default", the
+  // deployment's own ASR model; any other value selects the AsrModelType of
+  // the same name and is forwarded to grpc-asr as its model_type. UNSPECIFIED
+  // or a value outside the enum is rejected as an unknown value. Unset
+  // leaves the choice to asr_options and the deployment. It names the model
+  // and engine, so asr_options must not also pick one (model, model_type,
+  // model_type_raw, remote or an inline engine message): that is a CONFLICT.
+  // A preset grpc-asr cannot run is UNIMPLEMENTED from grpc-asr, never
+  // answered with another model. Ignored for input that is not audio or
+  // video, like asr_options.
+  optional AsrPreset asr_preset = 89;
+  // An ASR preset id by its docling name, only for an id AsrPreset does not
+  // have (a registry newer than this contract). A name AsrPreset has, the
+  // empty string included, is rejected: use asr_preset. Mutually exclusive
+  // with asr_preset. Forwarded to grpc-asr as model_type_raw, which answers
+  // UNIMPLEMENTED for a name it has no member for.
+  optional string asr_preset_raw = 90;
 }
 
 // How the MediaWiki backend renders <ref> footnotes (Docling

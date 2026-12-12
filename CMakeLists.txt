@@ -926,6 +926,7 @@ add_library(grparse_core STATIC
   src/vlm_custom_options.cpp
   src/preset_options.cpp
   src/form_field_keying.cpp
+  src/asr_preset.cpp
   src/selector_types.cpp
   src/embedding_model_validation.cpp
   src/table_cell_offsets.cpp
@@ -1046,6 +1047,7 @@ if(BUILD_TESTING)
     selector-enums-test
     slim-2155-options-test
     form-field-keying-test
+    asr-preset-test
     table-cell-offsets-test
     track-schema-112-test
     track-schema-113-test
