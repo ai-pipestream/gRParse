@@ -976,6 +976,11 @@ add_library(grparse_core STATIC
   src/placement_metrics.cpp
   src/reading_order.cpp
   src/region_geometry.cpp
+  src/pdf_printed_rules.cpp
+  src/printed_rules.cpp
+  src/ruled_table.cpp
+  src/ruled_table_guards.cpp
+  src/ruled_table_lattice.cpp
   src/table_column_anchor.cpp
   src/table_structure.cpp
   src/table_structure_engine.cpp
@@ -1097,6 +1102,9 @@ if(BUILD_TESTING)
     table-structure-engine-test
     table-structure-test
     table-column-anchor-test
+    ruled-table-test
+    ruled-table-pass-test
+    pdf-printed-rules-test
     targets-test
     text-geometry-test
     warc-stub-wire-test

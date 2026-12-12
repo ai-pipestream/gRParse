@@ -29,6 +29,7 @@
 #include "grparse/document_parser_service.h"
 #include "grparse/pdf_backend_trailer.h"
 #include "grparse/pdf_page_frame.h"
+#include "pdf_printed_rules.h"
 #include "raster_adopt.h"
 #include "targets/sha256.h"
 
@@ -298,6 +299,7 @@ struct ParsedPage {
   std::map<uint32_t, std::string> font_names;
   std::vector<pdfv1::TextCell> cells;
   std::vector<pdfv1::BoundingBox> images;
+  std::vector<pdfv1::VectorShape> shapes;
   // The answer against its own trailer: what the engine says it skipped,
   // and whether everything the trailer counts arrived.
   PdfParseTally tally;
@@ -325,6 +327,9 @@ struct ParsedPage {
         }
         for (const auto& image : message.page().images()) {
           images.push_back(image.bbox());
+        }
+        for (const auto& shape : message.page().shapes()) {
+          shapes.push_back(shape);
         }
         break;
       default:
@@ -433,12 +438,14 @@ class RemotePdfPageSource final : public PageSource {
     return said;
   }
 
-  // Families a page's digital text needs: cells, the font table, and image
-  // placements only (no pixels): where the page's rasters sit, for OCR.
+  // Families a page's digital text needs: cells, the font table, image
+  // placements only (no pixels): where the page's rasters sit, for OCR; and
+  // the painted paths, whose straight rules draw the grid of a ruled table.
   static void add_page_families(google::protobuf::RepeatedField<int>* families) {
     families->Add(pdfv1::PDF_FAMILY_TEXT_CELLS);
     families->Add(pdfv1::PDF_FAMILY_FONTS);
     families->Add(pdfv1::PDF_FAMILY_PLACED_IMAGES);
+    families->Add(pdfv1::PDF_FAMILY_VECTOR_SHAPES);
   }
 
   // A BYTES_REQUIRED that survived its one retry (or that a stream, which
@@ -562,6 +569,7 @@ class RemotePdfPageSource final : public PageSource {
         const int bottom = scaled(std::clamp(bottom_pts, 0.0, frame->display_height()));
         if (right > left && bottom > top) result.image_placements.emplace_back(left, top, right - left, bottom - top);
       }
+      result.printed_rules = pdf_printed_rules(parsed.shapes, *frame, render_scale_);
 
       const double vertical_coverage =
           (text_bottom - text_top) / frame->display_height();
