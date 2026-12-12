@@ -15,8 +15,10 @@
 // A field is keyed by the head of a line when the other fields of that
 // line (down the column of a head over or under it, along the row of one
 // beside it) carry the head as their hint, their keys coming from the
-// other axis, and none of them has it as its key. Such a field is named
-// like them:
+// other axis, and none of them has it as its key. The fields that carry it
+// must keep their own keys: a field whose carriers are all renamed
+// themselves stays as it is, since renamed they have its head as their
+// key. Such a field is named like them:
 // - a field of one value by its hint, with the head as its hint;
 // - the values of a field of several, each as a field of its own, by the
 //   label across the head's line that the first of them has (aligned,

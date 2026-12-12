@@ -25,9 +25,10 @@ if(BUILD_TESTING)
   # areas taken apart, blocks cut at a leader, line ends joined, braced
   # lines and cell heads joined, words printed inside fields, labels and
   # fields in one printed cell, lines a printed rule parts, the lines of
-  # one entry, a label among the page furniture, the lines of a grid,
-  # checkbox blocks, the page reader, the fold, and the backend call for a
-  # page's text cells and painted paths against an in-process backend.
+  # one entry, a label among the page furniture, the lines of a grid, a
+  # blank after its label, checkbox blocks, the page reader, the fold, and
+  # the backend call for a page's text cells and painted paths against an
+  # in-process backend.
   set(GRPARSE_FORM_KEYING_FOLD_TESTS
     document-tree-edit-test
     form-area-lines-test
@@ -39,6 +40,7 @@ if(BUILD_TESTING)
     form-keying-checkbox-blocks-test
     form-keying-lines-test
     form-keying-page-test
+    form-label-blanks-test
     form-leader-ends-test
     form-line-ends-test
     form-printed-breaks-test

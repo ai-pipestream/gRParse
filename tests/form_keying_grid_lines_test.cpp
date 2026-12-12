@@ -73,6 +73,32 @@ void the_first_row_is_named_like_the_rows_under_it() {
           "the program is the same either way");
 }
 
+void a_field_named_by_its_row_already_keeps_its_key() {
+  // The same grid with the blank after a label in that label's cell: the
+  // first field of the first row takes the row's label in the solve, and
+  // the row's other fields, keyed by their heads, carry that label as hint.
+  // They are renamed on the word of the rows under them; the first field
+  // is not renamed on theirs.
+  Page page;
+  page.line("Dependent 1", {176.8, 309.6, 219.2, 315.6});
+  page.line("Dependent 2", {284.8, 309.6, 327.2, 315.6});
+  const std::string rows[] = {"(1) First name", "(2) Last name", "(3) SSN"};
+  int fields[3][2];
+  for (int row = 0; row < 3; ++row) {
+    const double top = 318.5 + 12 * row;
+    page.line(rows[row], {93.6, top + 2.6, 136.5, top + 8.7});
+    fields[row][0] = page.field({145, top, 251, top + 11});
+    fields[row][1] = page.field({253, top, 359, top + 11});
+  }
+
+  const auto with = page.keyed({.grid_lines = true, .label_blanks = true});
+  for (int row = 0; row < 3; ++row) {
+    for (int column = 0; column < 2; ++column) {
+      require_equal(key_of(with, fields[row][column]), rows[row], "each field by its row");
+    }
+  }
+}
+
 void an_amount_in_two_boxes_under_a_head_is_named_by_its_row() {
   // Two columns of amounts, each amount a box for the dollars and one for
   // the cents, a head over each column and a label before each row.
@@ -143,6 +169,7 @@ int main() {
   return grparse_test::run_test_main(
       "form-keying-grid-lines-test", "the lines of a grid are named along one axis",
       {the_first_row_is_named_like_the_rows_under_it,
+       a_field_named_by_its_row_already_keeps_its_key,
        an_amount_in_two_boxes_under_a_head_is_named_by_its_row, a_grid_named_by_its_heads_stays,
        a_single_row_under_heads_stays});
 }

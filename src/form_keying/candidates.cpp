@@ -22,6 +22,9 @@ constexpr double kNearer = 0.001;
 // CandidateRules::option_entries: how far after the end of a check box
 // label, in line heights, the blank for that option's entry may start.
 constexpr double kEntryReach = 2.0;
+// CandidateRules::label_blanks: how far after the end of a label, in line
+// heights, the blank the label runs into may start.
+constexpr double kBlankReach = 2.0;
 // What a page header, a page footer or a footnote pays as a key.
 constexpr double kFurniture = 3.0;
 
@@ -43,6 +46,9 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
                      (key_text.label == Label::kCheckboxSelected ||
                       key_text.label == Label::kCheckboxUnselected) &&
                      gap_h <= kEntryReach;
+  // The blank a whole label runs into on its line is in that label's cell.
+  const bool blank = rules.label_blanks && !value.checkbox && side == Side::kLeft &&
+                     !key_text.fragment && alignment >= 0.5 && gap_h <= kBlankReach;
   // A text in the field's printed cell, however far over or under it. In a
   // cell open on a side a line may still pass over the field.
   bool ruled = false;
@@ -52,7 +58,8 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
             one_line_of_fields(around->box, value.box, values);
   }
   double cell = 0.0;
-  if (side == Side::kInside || entry || ruled || (column && gap_h <= 0.5 && !passes)) {
+  if (side == Side::kInside || entry || blank || ruled ||
+      (column && gap_h <= 0.5 && !passes)) {
     cell = 0.0;
   } else {
     cell = (side == Side::kLeft || side == Side::kRight) ? 1.0 : 1.5;

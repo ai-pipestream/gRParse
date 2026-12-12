@@ -120,6 +120,14 @@ struct AssignOptions {
   // the head as its hint (grid_lines.h); the program and its optimum are
   // the same either way. Off, the reference's rule holds alone.
   bool grid_lines = false;
+  // A label and its blank on one line ("PTIN ____") are the plainest
+  // pair a form prints, and a text beside a field costs a cell where a
+  // text touching the field from above costs none: the blank took the page
+  // number or a neighbour's label printed right over it. On, a text field
+  // that starts on a whole label's line no farther than two line heights
+  // after the label is in that label's cell; one line of a longer label
+  // is not a whole label. Off, the reference's rule holds alone.
+  bool label_blanks = false;
 };
 
 // Chooses the key of every widget value on one page.

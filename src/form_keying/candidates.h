@@ -44,6 +44,9 @@ struct CandidateRules {
   // A page header or footer set over a field in the field's own cell does
   // not pay furniture's cost.
   bool furniture_labels = false;
+  // A blank right after a whole label on the label's line is in that
+  // label's cell.
+  bool label_blanks = false;
 };
 
 // Every candidate of the page: single keys, inline clauses, composite
