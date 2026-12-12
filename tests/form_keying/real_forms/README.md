@@ -37,6 +37,7 @@ One row per widget, tab separated:
 | `key` | The key the keying gives the field. Empty: no key. |
 | `reference` | The key the reference keying gave the same widget (see `docs/DOCLING-PARITY.md`). Empty: no key, or the reference does not list the widget. |
 | `why` | The reason for the verdict. Required for every verdict but `same` and `same-right`. |
+| `hint` | The hint the keying gives the field: the head along the other axis of a grid of like fields (the column over a field named by its row). Empty: no hint. Recorded as the fold gives it, without a verdict. |
 
 | Verdict | Meaning |
 | --- | --- |
@@ -70,6 +71,7 @@ from the printed rules.
 
 - A field whose key is not the one in `keys.tsv`, whichever way it moved. A
   change to the keying therefore shows every field it touches.
+- A field whose hint is not the one in `keys.tsv`.
 - A widget that is not in the table, or a row without a widget.
 - A row whose key differs from the reference's without a verdict from the
   list and a reason, and a `same`, `same-right` or `same-wrong` row whose
@@ -80,7 +82,9 @@ from the printed rules.
 1. Run the test with `GRPARSE_FORM_KEYING_REAL_FORMS_WRITE=<path>` set: it
    writes the table with the keys it found to that path instead of comparing.
    Rows whose key moved come out as `same` when they now equal the reference
-   and as `unread` otherwise.
+   and as `unread` otherwise. Every row comes out with the hint it has now:
+   compare that column with the old table as well, a hint that moved is a
+   change to read like a key that moved.
 2. Read every `unread` row against the printed form, give it its verdict and
    reason, and replace `keys.tsv`. `unread` is not a verdict, so the test
    fails until each is read.

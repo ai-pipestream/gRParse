@@ -66,10 +66,12 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
                      (key_text.label == Label::kCheckboxSelected ||
                       key_text.label == Label::kCheckboxUnselected) &&
                      gap_h <= kEntryReach;
-  // The blank a whole label runs into on its line is in that label's cell,
-  // every box of it when it is set in parts.
+  // The blank a whole label runs into at its end is in that label's cell,
+  // every box of it when it is set in parts. A field beside an earlier
+  // line of a text set in several lines does not follow that text.
   const bool blank = rules.label_blanks && !value.checkbox && side == Side::kLeft &&
                      !key_text.fragment && alignment >= 0.5 &&
+                     value.box.b >= key_text.box.b - 0.5 * h &&
                      gap(key_text.box, first_part(value, values)) / h <= kBlankReach;
   // A text in the field's printed cell, however far over or under it. In a
   // cell open on a side a line may still pass over the field.

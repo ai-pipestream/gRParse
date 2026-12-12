@@ -29,9 +29,13 @@ struct Row {
   // The reference keying's key for the same widget; empty for none.
   std::string reference;
   std::string why;
+  // The hint the fold gives the field (the head along the other axis of a
+  // grid of like fields); empty when it gives none.
+  std::string hint;
 };
 
-inline const char* const kHeader = "form\tpage\tbox\twidget\tverdict\tkey\treference\twhy";
+inline const char* const kHeader = 
+    "form\tpage\tbox\twidget\tverdict\tkey\treference\twhy\thint";
 
 // What each verdict says of a field; `same` and `same-right` need no reason.
 inline const std::set<std::string>& verdicts() {
@@ -103,7 +107,7 @@ inline std::vector<Row> read_table(const std::string& path) {
       continue;
     }
     const std::vector<std::string> cells = split(line, '\t');
-    const std::vector<std::string> sides = cells.size() == 8 ? split(cells[2], ' ')
+    const std::vector<std::string> sides = cells.size() == 9 ? split(cells[2], ' ')
                                                              : std::vector<std::string>();
     if (sides.size() != 4) {
       throw std::runtime_error(std::format("{}: line {} is not a row of the table", path, number));
@@ -117,6 +121,7 @@ inline std::vector<Row> read_table(const std::string& path) {
     row.key = cells[5];
     row.reference = cells[6];
     row.why = cells[7];
+    row.hint = cells[8];
   }
   return rows;
 }
@@ -134,10 +139,10 @@ inline void write_table(const std::string& path, const std::vector<Row>& rows) {
   if (!file) throw std::runtime_error("cannot write " + path);
   file << kHeader << "\n";
   for (const Row& row : rows) {
-    file << std::format("{}\t{}\t{:.1f} {:.1f} {:.1f} {:.1f}\t{}\t{}\t{}\t{}\t{}\n", row.form,
+    file << std::format("{}\t{}\t{:.1f} {:.1f} {:.1f} {:.1f}\t{}\t{}\t{}\t{}\t{}\t{}\n", row.form,
                         row.page, row.box[0], row.box[1], row.box[2], row.box[3],
                         cell(row.widget), row.verdict, cell(row.key), cell(row.reference),
-                        cell(row.why));
+                        cell(row.why), cell(row.hint));
   }
 }
 

@@ -126,7 +126,9 @@ struct AssignOptions {
   // number or a neighbour's label printed right over it. On, a text field
   // that starts on a whole label's line no farther than two line heights
   // after the label is in that label's cell; one line of a longer label
-  // is not a whole label. A blank set in parts (a date in three boxes,
+  // is not a whole label, and a field beside an earlier line of a text
+  // set in several lines (a margin text down the side of a block of
+  // fields) does not follow that text. A blank set in parts (a date in three boxes,
   // dollars and cents) is in that cell with every box: the reach is
   // measured to the first of the text fields that stand side by side on
   // the line, each no farther from the next than they are tall. Off, the

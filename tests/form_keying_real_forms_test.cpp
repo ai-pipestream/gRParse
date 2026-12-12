@@ -13,7 +13,9 @@
 //   change to the keying shows every field it touches;
 // - every field whose key is not the reference keying's carries a verdict
 //   read from the printed form and the reason, and the test fails on a
-//   difference without them.
+//   difference without them;
+// - a hint that is not the recorded one fails too: hints are recorded as
+//   the fold gives them, without a verdict, so that a change shows.
 // GRPARSE_FORM_KEYING_REAL_FORMS names the directory. With
 // GRPARSE_FORM_KEYING_REAL_FORMS_WRITE set to a path, the test writes the
 // table with the keys it found there instead of comparing: rows whose key
@@ -109,16 +111,18 @@ bool within(const docv1::BoundingBox& inner, const docv1::BoundingBox& outer) {
                    : inner.b() > outer.b() - 0.01 && inner.t() < outer.t() + 0.01);
 }
 
-// The key of the field that holds the value item at `box` on `page`, or,
-// for a widget that shows no value (a push button), of the field named
-// `name` whose box holds `box`; false when the document has neither.
+// The key and the hint of the field that holds the value item at `box` on
+// `page`, or, for a widget that shows no value (a push button), of the
+// field named `name` whose box holds `box`; false when the document has
+// neither.
 bool key_at(const docv1::Document& document, int page, const docv1::BoundingBox& box,
-            const std::string& name, std::string* key) {
+            const std::string& name, std::string* key, std::string* hint) {
   for (const docv1::FieldItem& field : document.field_items()) {
     bool holds = field.children_size() <= 1 && field.field_name() == name &&
                  field.prov_size() > 0 && field.prov(0).page_no() == page &&
                  within(box, field.prov(0).bbox());
     std::string printed;
+    std::string beside;
     for (const docv1::RefItem& child : field.children()) {
       if (!child.ref().starts_with("#/texts/")) continue;
       const docv1::TextItemBase* base =
@@ -126,13 +130,16 @@ bool key_at(const docv1::Document& document, int page, const docv1::BoundingBox&
       if (base == nullptr) continue;
       if (base->label() == docv1::DOC_ITEM_LABEL_FIELD_KEY) {
         printed = base->text();
-      } else if (base->label() != docv1::DOC_ITEM_LABEL_FIELD_HINT && base->prov_size() > 0 &&
+      } else if (base->label() == docv1::DOC_ITEM_LABEL_FIELD_HINT) {
+        beside = base->text();
+      } else if (base->prov_size() > 0 &&
                  base->prov(0).page_no() == page && close(base->prov(0).bbox(), box)) {
         holds = true;
       }
     }
     if (holds) {
       *key = printed;
+      *hint = beside;
       return true;
     }
   }
@@ -186,7 +193,8 @@ std::vector<Row> keyed(const std::string& directory, const std::string& form) {
   }
   require(warnings.empty(), form + ": fetched and keyed without a warning");
   for (size_t at = 0; at < rows.size(); ++at) {
-    require(key_at(document, rows[at].page, placed[at], rows[at].widget, &rows[at].key),
+    require(key_at(document, rows[at].page, placed[at], rows[at].widget, &rows[at].key,
+                   &rows[at].hint),
             form + ": widget " + rows[at].widget + " on page " + std::to_string(rows[at].page) +
                 " has a value in the folded document");
   }
@@ -234,6 +242,10 @@ int run() {
           problems.push_back(where + ": the key is \"" + found.key + "\", keys.tsv has \"" +
                              row->key + "\" (" + row->verdict + "; the reference has \"" +
                              row->reference + "\")");
+        }
+        if (row->hint != found.hint) {
+          problems.push_back(where + ": the hint is \"" + found.hint + "\", keys.tsv has \"" +
+                             row->hint + "\"");
         }
         found.reference = row->reference;
         const bool moved = row->key != found.key;

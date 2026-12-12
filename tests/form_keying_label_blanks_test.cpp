@@ -4,6 +4,7 @@
 // reference's answer while the option is off.
 
 #include <string>
+#include <vector>
 
 #include "form_keying/hand_page.h"
 #include "support/check.h"
@@ -105,6 +106,43 @@ void a_line_of_a_longer_label_is_no_whole_label() {
   require(with.selected == page.keyed({}).selected, "as without the option");
 }
 
+void a_field_beside_an_earlier_line_of_a_text_does_not_follow_it() {
+  // Two rows of three adjoining fields, each with its caption over it, and
+  // a margin text of three short lines whose first line stands beside the
+  // second row.
+  Page page;
+  const double edges[] = {95.6, 317.8, 460.8, 576};
+  const char* const captions[] = {"first name", "last name", "number"};
+  std::vector<int> spouse;
+  for (int row = 0; row < 2; ++row) {
+    const double top = 624 + row * 36.0;
+    for (int at = 0; at < 3; ++at) {
+      page.line(std::string(row == 0 ? "Your " : "Spouse's ") + captions[at],
+                {edges[at] + 2, top - 9, edges[at] + 90, top - 2});
+      const int field = page.field({edges[at], top, edges[at + 1] - 0.8, top + 12});
+      if (row == 1) spouse.push_back(field);
+    }
+  }
+  fk::Region margin;
+  margin.id = static_cast<int>(page.regions.size());
+  margin.label = fk::Label::kText;
+  margin.box = {74, 661, 94, 695};
+  margin.cells.push_back(fk::TextCell{0, "type", fk::Box{78, 661, 94, 668}});
+  margin.cells.push_back(fk::TextCell{1, "or", fk::Box{78, 674.5, 86, 681.5}});
+  margin.cells.push_back(fk::TextCell{2, "Print", fk::Box{74, 688, 94, 695}});
+  page.regions.push_back(margin);
+
+  const auto with = page.keyed({.parts = true, .label_blanks = true});
+  require_equal(key_of(with, spouse[1]), std::string("Spouse's last name"),
+                "a field of the row keeps its caption");
+  for (const int index : with.selected) {
+    require(!with.candidates[static_cast<size_t>(index)].hint.has_value(),
+            "and no field takes the margin text as its hint");
+  }
+  require(hand_page::same_program(with, page.keyed({.parts = true})),
+          "fields beside the first line of a text of three lines are not blanks after it");
+}
+
 void what_is_not_a_blank_after_a_label_is_keyed_as_before() {
   {
     // A blank farther after the label than two line heights.
@@ -139,5 +177,6 @@ int main() {
       "form-keying-label-blanks-test", "a blank right after a label on its line is that label's",
       {a_blank_after_a_label_is_that_labels, each_label_names_the_blank_on_its_line,
        a_blank_in_parts_is_named_with_its_first_box, a_line_of_a_longer_label_is_no_whole_label,
+       a_field_beside_an_earlier_line_of_a_text_does_not_follow_it,
        what_is_not_a_blank_after_a_label_is_keyed_as_before});
 }
