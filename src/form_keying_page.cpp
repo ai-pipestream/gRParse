@@ -19,6 +19,29 @@ namespace fk = form_keying;
 // A path segment this close to an axis is horizontal or vertical.
 constexpr double kAxisTolerance = 1e-3;
 
+fk::Label label_of(docv1::DocItemLabel label) {
+  switch (label) {
+    case docv1::DOC_ITEM_LABEL_TEXT:
+    case docv1::DOC_ITEM_LABEL_PARAGRAPH:
+    // Loose text of a form area that was not split into its lines.
+    case docv1::DOC_ITEM_LABEL_FORM:
+    case docv1::DOC_ITEM_LABEL_KEY_VALUE_REGION:
+      return fk::Label::kText;
+    case docv1::DOC_ITEM_LABEL_LIST_ITEM: return fk::Label::kListItem;
+    case docv1::DOC_ITEM_LABEL_CAPTION: return fk::Label::kCaption;
+    case docv1::DOC_ITEM_LABEL_CODE: return fk::Label::kCode;
+    case docv1::DOC_ITEM_LABEL_FORMULA: return fk::Label::kFormula;
+    case docv1::DOC_ITEM_LABEL_FOOTNOTE: return fk::Label::kFootnote;
+    case docv1::DOC_ITEM_LABEL_TITLE: return fk::Label::kTitle;
+    case docv1::DOC_ITEM_LABEL_SECTION_HEADER: return fk::Label::kSectionHeader;
+    case docv1::DOC_ITEM_LABEL_PAGE_HEADER: return fk::Label::kPageHeader;
+    case docv1::DOC_ITEM_LABEL_PAGE_FOOTER: return fk::Label::kPageFooter;
+    case docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED: return fk::Label::kCheckboxSelected;
+    case docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED: return fk::Label::kCheckboxUnselected;
+    default: return fk::Label::kOther;
+  }
+}
+
 // Items of a form subtree are fields already, not text to key from.
 bool form_part(docv1::DocItemLabel label) {
   return label == docv1::DOC_ITEM_LABEL_FIELD_KEY || label == docv1::DOC_ITEM_LABEL_FIELD_VALUE ||
@@ -86,7 +109,7 @@ void read_regions(const docv1::Document& document, int page, const PageWords& wo
     }
     const bool continued = std::ranges::any_of(
         base->prov(), [page](const auto& entry) { return entry.page_no() != page; });
-    add_text(ref, continued ? fk::Label::kOther : keying_label(base->label()), *base, continued);
+    add_text(ref, continued ? fk::Label::kOther : label_of(base->label()), *base, continued);
   }
   for (int index = 0; index < document.tables_size(); ++index) {
     const docv1::TableItem& table = document.tables(index);
@@ -217,39 +240,12 @@ void add_thin_box(const pdfv1::VectorShape& shape, const PageSpace& space,
 
 }  // namespace
 
-fk::Label keying_label(docv1::DocItemLabel label) {
-  switch (label) {
-    case docv1::DOC_ITEM_LABEL_TEXT:
-    case docv1::DOC_ITEM_LABEL_PARAGRAPH:
-    // Loose text of a form area that was not split into its lines.
-    case docv1::DOC_ITEM_LABEL_FORM:
-    case docv1::DOC_ITEM_LABEL_KEY_VALUE_REGION:
-      return fk::Label::kText;
-    case docv1::DOC_ITEM_LABEL_LIST_ITEM: return fk::Label::kListItem;
-    case docv1::DOC_ITEM_LABEL_CAPTION: return fk::Label::kCaption;
-    case docv1::DOC_ITEM_LABEL_CODE: return fk::Label::kCode;
-    case docv1::DOC_ITEM_LABEL_FORMULA: return fk::Label::kFormula;
-    case docv1::DOC_ITEM_LABEL_FOOTNOTE: return fk::Label::kFootnote;
-    case docv1::DOC_ITEM_LABEL_TITLE: return fk::Label::kTitle;
-    case docv1::DOC_ITEM_LABEL_SECTION_HEADER: return fk::Label::kSectionHeader;
-    case docv1::DOC_ITEM_LABEL_PAGE_HEADER: return fk::Label::kPageHeader;
-    case docv1::DOC_ITEM_LABEL_PAGE_FOOTER: return fk::Label::kPageFooter;
-    case docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED: return fk::Label::kCheckboxSelected;
-    case docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED: return fk::Label::kCheckboxUnselected;
-    default: return fk::Label::kOther;
-  }
-}
-
-std::vector<fk::Widget> keying_widgets(const PdfPageWidgets& page, const PageSpace& space) {
-  std::vector<fk::Widget> widgets;
-  widgets.reserve(page.fields.size());
-  for (const pdfv1::FormField& field : page.fields) widgets.push_back(widget_of(field, space));
-  return widgets;
-}
-
 KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidgets& page) {
   KeyingPage read(page_space(document, page.page_number, page.page_info));
-  read.widgets = keying_widgets(page, read.space);
+  read.widgets.reserve(page.fields.size());
+  for (const pdfv1::FormField& field : page.fields) {
+    read.widgets.push_back(widget_of(field, read.space));
+  }
   read_regions(document, page.page_number, PageWords(page.text_cells, read.space), &read);
   take_in_checkboxes(read.widgets, &read.regions);
   if (!read.table_cells.empty()) {

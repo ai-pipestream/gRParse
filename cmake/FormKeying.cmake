@@ -35,9 +35,6 @@ set_target_properties(highs PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
 add_library(grparse_form_keying STATIC
   src/form_keying/assign.cpp
   src/form_keying/atom_set.cpp
-  src/form_keying/block_holders.cpp
-  src/form_keying/block_overlaps.cpp
-  src/form_keying/blocks.cpp
   src/form_keying/candidate_groups.cpp
   src/form_keying/candidates.cpp
   src/form_keying/column_heads.cpp
@@ -62,14 +59,12 @@ if(BUILD_TESTING)
   # The units test pins the pieces that stand in for the reference's
   # runtime (set order, sum, str predicates, solver messages). The parity test replays every page under
   # tests/form_keying/fixtures, each recorded from the reference implementation by
-  # tests/form_keying/reference, and compares the whole answer. The blocks
-  # test does the same for the layout block rules, with the pages under
-  # tests/form_keying/block_fixtures. The column heads test covers the one
-  # step the reference does not have, on hand-built pages.
+  # tests/form_keying/reference, and compares the whole answer. The column
+  # heads test covers the one step the reference does not have, on hand-built
+  # pages.
   set(GRPARSE_FORM_KEYING_TESTS
     form-keying-units-test
     form-keying-parity-test
-    form-keying-blocks-test
     form-keying-column-heads-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
@@ -79,12 +74,9 @@ if(BUILD_TESTING)
     add_test(NAME ${test_name} COMMAND ${test_name})
   endforeach()
   target_link_libraries(form-keying-parity-test PRIVATE miniz)
-  target_link_libraries(form-keying-blocks-test PRIVATE miniz)
   add_dependencies(grparse-tests ${GRPARSE_FORM_KEYING_TESTS})
   set_tests_properties(${GRPARSE_FORM_KEYING_TESTS} PROPERTIES
     TIMEOUT ${GRPARSE_TEST_TIMEOUT} LABELS grparse)
   set_tests_properties(form-keying-parity-test PROPERTIES
     ENVIRONMENT "GRPARSE_FORM_KEYING_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/tests/form_keying/fixtures")
-  set_tests_properties(form-keying-blocks-test PROPERTIES
-    ENVIRONMENT "GRPARSE_FORM_KEYING_BLOCK_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/tests/form_keying/block_fixtures")
 endif()

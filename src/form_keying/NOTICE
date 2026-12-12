@@ -1,8 +1,6 @@
-The geometric form field keying in this directory, and the layout block rules
-it reads a page with (blocks.h), are derived from the form field keying and
-the layout post-processing of Docling 2.157.0
-(https://github.com/docling-project/docling), which is distributed under the
-MIT License:
+The geometric form field keying in this directory is derived from the form
+field keying of Docling 2.157.0 (https://github.com/docling-project/docling),
+which is distributed under the MIT License:
 
 MIT License
 

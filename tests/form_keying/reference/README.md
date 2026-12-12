@@ -34,41 +34,6 @@ seconds, close to the 10 second limit a page gets when serving. The parity
 test lifts that limit, so a slow machine reaches the recorded optimum and
 does not abstain.
 
-## The layout block rules
-
-`src/form_keying/blocks.h` (`page_blocks`) is held the same way to Docling's
-layout post-processing (`docling/utils/layout_postprocessor.py`), which turns
-a layout model's detections and a page's text lines into the clusters the
-keying reads. `form-keying-blocks-test` replays the pages under
-`tests/form_keying/block_fixtures` and compares every region: id, label,
-holder, lines, and each box bit for bit.
-
-| File | Pages | What |
-|---|---|---|
-| `block_fixtures/random.json.gz` | 300 | `make_blocks.blocks_page(0..299)`: paragraphs with detections thrown over them, holders around them |
-| `block_fixtures/edges.json.gz` | 8 | `make_blocks.edge_pages()`: two blocks on each other, built around the measures that decide between them |
-| `block_fixtures/real.json.gz` | 27 | the same 27 form pages: the layout model's detections and the page's text lines as Docling's pipeline handed them to its post-processing |
-
-4,000 seeds were checked while porting. The committed pages were chosen so
-that changing any one rule or threshold of the port fails the test, with
-these exceptions, which no page can tell apart: a table under an index on one
-box (the two are merged before that rule is reached), and the block taken
-when none holds against the others (the surest always does).
-
-```bash
-uv pip install rtree
-python build_blocks_fixture.py random 0 300 ../block_fixtures/random.json.gz
-python build_blocks_fixture.py edges ../block_fixtures/edges.json.gz
-python dump_docling_layout.py real-pages-inputs.json real-layout-inputs.json form1.pdf form2.pdf
-python build_blocks_fixture.py pages real-layout-inputs.json ../block_fixtures/real.json.gz
-```
-
-`dump_docling_layout.py` records, for each page with widgets (the pages of
-`real-pages-inputs.json`), the clusters
-and cells Docling's layout stage starts its post-processing with and the
-clusters it ends with; `build_blocks_fixture.py pages` refuses to write a
-fixture when the replay of a recorded page ends with other clusters.
-
 ## Environment
 
 The synthetic fixtures need no model files:

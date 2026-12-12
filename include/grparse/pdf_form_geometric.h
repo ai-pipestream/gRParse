@@ -18,16 +18,16 @@ namespace grparse {
 // text item as the lines printed in it, measured on the words the backend
 // sent, with the printed rules the backend sent; a checkbox item's region
 // is widened to the checkbox beside its label, which the layout saw in one
-// block with it (src/form_keying_checkbox_blocks.h). The page's text blocks
-// are settled first (src/form_page_blocks.h): a printed line belongs to the
-// one block that covers most of it, and loose text of a form area that the
-// document holds as one item is taken apart into its lines. The body stays
-// that way: lines that become no key are paragraphs of it. The keying picks
-// for each widget value the printed text that names it (src/form_keying:
-// geometric candidates, one small integer program per page). A field in a
-// table cell that prints no text of its own takes the head of its column as
-// its key, unless the table was detected across its printed column rules
-// (src/form_keying/column_heads.h). The result is written into the document:
+// block with it (src/form_keying_checkbox_blocks.h). Loose text of a form
+// area that the document holds as one item is taken apart into its lines
+// first (src/form_area_lines.h), and stays that way: lines that become no
+// key are paragraphs of the body. The keying picks for each widget value the
+// printed text that names it (src/form_keying: geometric candidates, one
+// small integer program per page). A field in a table cell that prints no
+// text of its own takes the head of its column as its key, unless the table
+// was detected across its printed column rules
+// (src/form_keying/column_heads.h). The result is written into the
+// document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the
