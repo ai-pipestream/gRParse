@@ -92,7 +92,9 @@ void abstain(std::vector<Candidate> candidates, std::string status, Assignment* 
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
                   const TableCells& table_cells, std::span<const Box> rules,
                   const AssignOptions& options) {
-  Inputs read = read_inputs(widgets, regions, table_cells);
+  const std::vector<Rule> breaks =
+      options.printed_breaks ? separate_rules(rules) : std::vector<Rule>{};
+  Inputs read = read_inputs(widgets, regions, table_cells, breaks);
   // Before the table cell keys join key_texts: blocks are keyed by layout text.
   std::vector<Candidate> in_blocks = in_checkbox_blocks(read, regions);
 

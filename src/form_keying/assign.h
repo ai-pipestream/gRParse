@@ -96,6 +96,14 @@ struct AssignOptions {
   // (entry_lines.h); the program and its optimum are the same either way.
   // Off, the reference's rule holds alone.
   bool entry_lines = false;
+  // A key the layout split into one block per line is joined back from
+  // lines set right under one another, and a rule the form printed
+  // between two such lines says they are not one key: a note over a ruled
+  // section and the label of the section's first field became one key, and
+  // the field was named by the note. On, two lines with a printed rule
+  // between them that runs past both ends of both stay two keys. The
+  // rules are read from `rules`. Off, the reference's rule holds alone.
+  bool printed_breaks = false;
 };
 
 // Chooses the key of every widget value on one page.
@@ -103,10 +111,11 @@ struct AssignOptions {
 // `regions` are the page's layout regions, flat and ordered by id, each
 // with its text cells; `table_cells` the detected cells of each table
 // region; `rules` the boxes of printed rules, read for values in detected
-// tables and for AssignOptions::printed_cells. Every box is in top-left
-// page coordinates. The result's status is "optimal", or the reason
-// free-form keying abstained (page over a limit, solver out of time): the
-// page then keeps its table keys only.
+// tables, for AssignOptions::printed_cells and for
+// AssignOptions::printed_breaks. Every box is in top-left page
+// coordinates. The result's status is "optimal", or the reason free-form
+// keying abstained (page over a limit, solver out of time): the page then
+// keeps its table keys only.
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
                   const TableCells& table_cells, std::span<const Box> rules,
                   const AssignOptions& options = {});
