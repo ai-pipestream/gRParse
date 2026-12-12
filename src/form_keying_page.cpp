@@ -249,6 +249,15 @@ std::vector<fk::Box> field_boxes(const PdfPageWidgets& page, const PageSpace& sp
   return boxes;
 }
 
+std::vector<fk::Box> printed_rule_boxes(const PdfPageWidgets& page, const PageSpace& space) {
+  std::vector<fk::Box> rules;
+  for (const pdfv1::VectorShape& shape : page.shapes) {
+    if (stroked(shape)) add_lines(shape, space, &rules);
+  }
+  for (const pdfv1::VectorShape& shape : page.shapes) add_thin_box(shape, space, &rules);
+  return rules;
+}
+
 KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidgets& page) {
   KeyingPage read(page_space(document, page.page_number, page.page_info));
   read.widgets.reserve(page.fields.size());
@@ -260,14 +269,7 @@ KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidget
   }
   read_regions(document, page.page_number, words, &read);
   take_in_checkboxes(read.widgets, &read.regions);
-  if (!read.table_cells.empty()) {
-    for (const pdfv1::VectorShape& shape : page.shapes) {
-      if (stroked(shape)) add_lines(shape, read.space, &read.rules);
-    }
-    for (const pdfv1::VectorShape& shape : page.shapes) {
-      add_thin_box(shape, read.space, &read.rules);
-    }
-  }
+  if (!read.table_cells.empty()) read.rules = printed_rule_boxes(page, read.space);
   return read;
 }
 

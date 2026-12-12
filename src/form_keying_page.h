@@ -54,10 +54,15 @@ struct KeyingPage {
 // another page too is read without its label (KeyingPage::kept_whole). A
 // FORM or KEY_VALUE_REGION text item that split_form_areas() left whole
 // reads as a paragraph. Rules are read only when the page has a table with
-// detected cells: every stroked horizontal or vertical path segment, and
-// every painted path at most form_keying::kThin thick.
+// detected cells (printed_rule_boxes).
 KeyingPage read_keying_page(const ai::pipestream::document::v1::Document& document,
                             const PdfPageWidgets& page);
+
+// What `page.shapes` draws that can be a printed rule, on the rendered
+// page: every stroked horizontal or vertical path segment, and every
+// painted path at most form_keying::kThin thick.
+std::vector<form_keying::Box> printed_rule_boxes(const PdfPageWidgets& page,
+                                                 const PageSpace& space);
 
 // The boxes of `page.fields` on the rendered page, in their order: the
 // boxes of KeyingPage::widgets.
