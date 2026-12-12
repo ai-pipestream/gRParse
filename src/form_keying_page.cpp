@@ -252,10 +252,13 @@ std::vector<fk::Box> field_boxes(const PdfPageWidgets& page, const PageSpace& sp
 KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidgets& page) {
   KeyingPage read(page_space(document, page.page_number, page.page_info));
   read.widgets.reserve(page.fields.size());
+  const PageWords words(page.text_cells, read.space);
   for (const pdfv1::FormField& field : page.fields) {
-    read.widgets.push_back(widget_of(field, read.space));
+    fk::Widget& widget = read.widgets.emplace_back(widget_of(field, read.space));
+    // A pattern set in a text box (the MM of a date).
+    if (!widget.button) widget.printed = words.lettered_inside(widget.box, widget.text);
   }
-  read_regions(document, page.page_number, PageWords(page.text_cells, read.space), &read);
+  read_regions(document, page.page_number, words, &read);
   take_in_checkboxes(read.widgets, &read.regions);
   if (!read.table_cells.empty()) {
     for (const pdfv1::VectorShape& shape : page.shapes) {

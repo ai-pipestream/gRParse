@@ -143,7 +143,7 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
     if (is_skipped(native)) continue;
     read.values.push_back({static_cast<int>(i), native.box,
                            scope_of(native.box, regions, table_cells), native.button,
-                           native.text, native.field_name});
+                           native.text, native.field_name, native.printed});
   }
 
   // Atom identity is source-backed and shared by all overlapping span choices.

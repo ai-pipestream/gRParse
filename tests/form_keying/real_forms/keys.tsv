@@ -7,11 +7,11 @@ f1040	1	155.2 62.0 163.2 70.0	topmostSubform[0].Page1[0].c1_2[0]	ours	Combat zon
 f1040	1	209.8 60.5 370.8 71.5	topmostSubform[0].Page1[0].f1_04[0]	ours	Combat zone	Filed pursuant to section 301.9100-2 Combat zone	Combat zone entry; the reference adds the neighbouring box's label
 f1040	1	374.8 62.0 382.8 70.0	topmostSubform[0].Page1[0].c1_3[0]	wording	Deceased MM / DD / YYYY	Deceased MM DD YYYY	Deceased box; slashes only
 f1040	1	417.6 60.5 432.0 71.5	topmostSubform[0].Page1[0].f1_05[0]	ours	Deceased MM / DD / YYYY		deceased MM; the reference none
-f1040	1	439.2 60.5 453.6 71.5	topmostSubform[0].Page1[0].f1_06[0]	reference		Deceased MM DD YYYY	deceased DD; ours none
-f1040	1	460.8 60.5 482.4 71.5	topmostSubform[0].Page1[0].f1_07[0]	neither	Spouse MM / DD / YYYY	Spouse MM DD YYYY	deceased YYYY; both say Spouse
-f1040	1	511.2 60.5 525.6 71.5	topmostSubform[0].Page1[0].f1_08[0]	same-wrong	See separate instructions.	See separate instructions.	spouse date of death, MM; both take "See separate instructions."
-f1040	1	532.8 60.5 547.2 71.5	topmostSubform[0].Page1[0].f1_09[0]	same-wrong	See separate instructions.	See separate instructions.	spouse date of death, DD; both take "See separate instructions."
-f1040	1	554.4 60.5 576.0 71.5	topmostSubform[0].Page1[0].f1_10[0]	same-wrong	See separate instructions.	See separate instructions.	spouse date of death, YYYY; both take "See separate instructions."
+f1040	1	439.2 60.5 453.6 71.5	topmostSubform[0].Page1[0].f1_06[0]	wording	Deceased MM / DD / YYYY	Deceased MM DD YYYY	deceased DD; slashes only
+f1040	1	460.8 60.5 482.4 71.5	topmostSubform[0].Page1[0].f1_07[0]	ours	Deceased MM / DD / YYYY	Spouse MM DD YYYY	deceased YYYY; the reference says Spouse
+f1040	1	511.2 60.5 525.6 71.5	topmostSubform[0].Page1[0].f1_08[0]	ours	Spouse MM / DD / YYYY	See separate instructions.	spouse date of death, MM; the reference takes "See separate instructions." above
+f1040	1	532.8 60.5 547.2 71.5	topmostSubform[0].Page1[0].f1_09[0]	ours	Spouse MM / DD / YYYY	See separate instructions.	spouse date of death, DD; the reference takes "See separate instructions." above
+f1040	1	554.4 60.5 576.0 71.5	topmostSubform[0].Page1[0].f1_10[0]	ours	Spouse MM / DD / YYYY	See separate instructions.	spouse date of death, YYYY; the reference takes "See separate instructions." above
 f1040	1	36.0 74.0 44.0 82.0	topmostSubform[0].Page1[0].c1_4[0]	same	Other	Other	
 f1040	1	68.4 72.5 236.6 83.5	topmostSubform[0].Page1[0].f1_11[0]	same	Other	Other	
 f1040	1	238.6 72.5 409.4 83.5	topmostSubform[0].Page1[0].f1_12[0]	same	Other	Other	

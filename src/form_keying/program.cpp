@@ -32,9 +32,11 @@ class OrderedRows {
 
 class Builder {
  public:
+  // `across`: the page's key texts where texts printed across fields are
+  // shared (ProgramRules::printed_across), else nullptr.
   Builder(const std::vector<int>& active, const std::vector<const Candidate*>& proposed,
-          const std::vector<Value>& values)
-      : active_(active), proposed_(proposed), values_(values) {
+          const std::vector<Value>& values, const std::vector<KeyText>* across)
+      : active_(active), proposed_(proposed), values_(values), across_(across) {
     for (const int index : active) program_.costs.push_back(proposed[index]->cost());
   }
 
@@ -54,7 +56,10 @@ class Builder {
   // Partitions the candidates using one text atom into groups that may
   // co-own it: single-value keys reaching the same key from the same side
   // join a group when their values are siblings (transitively, along the
-  // line). Every other candidate is a group of its own.
+  // line). Where texts printed across fields are shared, so do the fields
+  // of one line that each hold a word of the key ("MM / DD / YYYY" across
+  // three date boxes), whatever their sizes. Every other candidate is a
+  // group of its own.
   std::vector<std::vector<int>> share_groups(const std::vector<int>& columns) const {
     std::vector<std::pair<int, int>> unions;
     for (size_t x = 0; x < columns.size(); ++x) {
@@ -62,8 +67,10 @@ class Builder {
       if (!cx.side.has_value()) continue;
       for (size_t y = x + 1; y < columns.size(); ++y) {
         const Candidate& cy = at(columns[y]);
-        if (cx.side == cy.side && cx.key == cy.key &&
-            siblings(values_[cx.members.front()], values_[cy.members.front()], *cx.side)) {
+        if (cx.side != cy.side || cx.key != cy.key) continue;
+        const Value& vx = values_[cx.members.front()];
+        const Value& vy = values_[cy.members.front()];
+        if (siblings(vx, vy, *cx.side) || across(vx, vy, cx.key)) {
           unions.emplace_back(columns[x], columns[y]);
         }
       }
@@ -90,9 +97,18 @@ class Builder {
   Program take() { return std::move(program_); }
 
  private:
+  // Two fields of one kind on one printed line, a word of the key in each.
+  bool across(const Value& a, const Value& b, int key) const {
+    if (across_ == nullptr || a.checkbox != b.checkbox) return false;
+    const Box& text = (*across_)[static_cast<size_t>(key)].box;
+    return y_overlap(a.box, b.box) >= 0.5 * std::min(a.box.height(), b.box.height()) &&
+           printed_in(text, a) && printed_in(text, b);
+  }
+
   const std::vector<int>& active_;
   const std::vector<const Candidate*>& proposed_;
   const std::vector<Value>& values_;
+  const std::vector<KeyText>* across_ = nullptr;
   Program program_;
 };
 
@@ -165,8 +181,8 @@ std::vector<int> active_candidates(const std::vector<const Candidate*>& proposed
 Program build_program(const std::vector<int>& active,
                       const std::vector<const Candidate*>& proposed,
                       const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
-                      double h, const std::vector<bool>& taken, bool printed_sides) {
-  Builder builder(active, proposed, values);
+                      double h, const std::vector<bool>& taken, const ProgramRules& rules) {
+  Builder builder(active, proposed, values, rules.printed_across ? &key_texts : nullptr);
   const int columns = static_cast<int>(active.size());
   std::map<int, Row> owners;
   OrderedRows prompts;
@@ -231,7 +247,7 @@ Program build_program(const std::vector<int>& active,
     if (candidate.side.has_value()) facing[candidate.members.front()].push_back(column);
   }
   const std::vector<bool> printed =
-      printed_sides ? read_from_one_side(builder, columns, values.size())
+      rules.printed_sides ? read_from_one_side(builder, columns, values.size())
                     : std::vector<bool>(values.size(), false);
   for (size_t i = 0; i + 1 < values.size(); ++i) {
     if (printed[i] && printed[i + 1]) continue;

@@ -86,6 +86,12 @@ class PageWords {
   // overlapping `box` best and by at least half of their union. nullptr
   // when the backend sent none.
   const Word* find(std::string_view text, const form_keying::Box& box) const;
+  // The measured boxes of the lettered words that lie at least half inside
+  // `box`, in the page's order: what is printed in a field's own box. Words
+  // found in `value` are left out: the field's value painted into the page
+  // is not printed on the form.
+  std::vector<form_keying::Box> lettered_inside(const form_keying::Box& box,
+                                                std::string_view value) const;
 
  private:
   std::map<std::string, std::vector<Word>, std::less<>> by_text_;

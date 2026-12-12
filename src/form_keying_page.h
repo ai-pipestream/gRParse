@@ -42,6 +42,9 @@ struct KeyingPage {
 
 // Reads page `page.page_number` of `document`.
 //
+// A text widget lists the lettered words of `page.text_cells` that are
+// printed inside its box, its own value aside
+// (form_keying::Widget::printed).
 // Regions are the text items with a box on the page (document order), then
 // its tables, then its pictures; an item listed under a table or a picture
 // is that region's child. A text item's cells are its printed lines on the

@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 #include "form_keying/geometry.h"
 #include "form_keying/text.h"
@@ -199,6 +200,23 @@ const PageWords::Word* PageWords::find(std::string_view text, const fk::Box& box
     }
   }
   return best;
+}
+
+std::vector<fk::Box> PageWords::lettered_inside(const fk::Box& box,
+                                                std::string_view value) const {
+  std::vector<std::pair<int, fk::Box>> found;
+  for (const auto& [text, words] : by_text_) {
+    if (!fk::lettered(text) || value.find(text) != std::string_view::npos) continue;
+    for (const Word& word : words) {
+      if (fk::intersection_area(word.box, box) >= 0.5 * word.box.area()) {
+        found.emplace_back(word.order, word.box);
+      }
+    }
+  }
+  std::ranges::sort(found, {}, &std::pair<int, fk::Box>::first);
+  std::vector<fk::Box> boxes;
+  for (const auto& [order, word] : found) boxes.push_back(word);
+  return boxes;
 }
 
 fk::Box keying_box(const docv1::BoundingBox& box, const PageSpace& space) {

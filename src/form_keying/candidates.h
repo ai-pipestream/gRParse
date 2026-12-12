@@ -19,10 +19,18 @@ double role_cost(const KeyText& key_text, const std::vector<Value>& values, doub
 Features local_features(const KeyText& key_text, const std::vector<int>& members,
                         const std::vector<Value>& values, double h);
 
+// Whether a word of the text is printed inside the field: one of the
+// field's words (Value::printed) lies at least half under the text. A text
+// set across a row of boxes is longer than each box and thinner, so it
+// need not cover half of a box's area to be the text printed in it.
+bool printed_in(const Box& key_text, const Value& value);
+
 // Every candidate of the page: single keys, inline clauses, composite
-// fields and choice groups, in a fixed order.
+// fields and choice groups, in a fixed order. With `printed_across`, a text
+// with a word inside a field is inside it (AssignOptions::printed_across).
 std::vector<Candidate> candidates_for(const std::vector<Value>& values,
-                                      const std::vector<KeyText>& key_texts, double h);
+                                      const std::vector<KeyText>& key_texts, double h,
+                                      bool printed_across = false);
 
 // Appends the candidates that key several values at once with `key_text`
 // (index `li`): an inline clause and the composite fields under it.

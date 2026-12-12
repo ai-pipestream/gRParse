@@ -97,6 +97,13 @@ bool foreign(int i, const std::optional<Box>& lane, Side side, const std::vector
 
 }  // namespace
 
+bool printed_in(const Box& key_text, const Value& value) {
+  return std::ranges::any_of(value.printed, [&](const Box& word) {
+    return word.area() > 0 && x_overlap(word, key_text) >= 0.5 * word.width() &&
+           y_overlap(word, key_text) >= 0.5 * word.height();
+  });
+}
+
 bool siblings(const Value& a, const Value& b, Side side) {
   if (side == Side::kInside || a.checkbox != b.checkbox) return false;
   const Box& x = a.box;
@@ -160,7 +167,8 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
 }
 
 std::vector<Candidate> candidates_for(const std::vector<Value>& values,
-                                      const std::vector<KeyText>& key_texts, double h) {
+                                      const std::vector<KeyText>& key_texts, double h,
+                                      bool printed_across) {
   std::vector<Candidate> candidates;
   const Blockers blockers(key_texts);
   for (size_t li = 0; li < key_texts.size(); ++li) {
@@ -173,7 +181,10 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       }
     }
     for (const int i : eligible) {
-      const auto facing = side_of(key_text.box, values[i].box);
+      auto facing = side_of(key_text.box, values[i].box);
+      if (printed_across && printed_in(key_text.box, values[i])) {
+        facing = std::pair{Side::kInside, 1.0};
+      }
       if (!facing.has_value() || !has_letters) continue;
       const auto lane = corridor(key_text.box, values[i].box, facing->first);
       if (blockers.blocked(key_text, lane) || foreign(i, lane, facing->first, values)) continue;

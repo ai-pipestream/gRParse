@@ -36,6 +36,13 @@ struct AssignOptions {
   // that names it. On, such a pair pays nothing. Off, the reference's rule
   // holds alone.
   bool printed_sides = false;
+  // A text printed inside a field keys that field alone, so of the boxes a
+  // text is printed across ("MM / DD / YYYY" over the three boxes of a
+  // date) one takes it and the others go without or take a neighbour's
+  // label. On, a text with a word inside a field (Widget::printed) is
+  // inside that field, and the fields of one kind on one printed line that
+  // each hold a word of it share it. Off, the reference's rule holds alone.
+  bool printed_across = false;
 };
 
 // Chooses the key of every widget value on one page.
