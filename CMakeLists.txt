@@ -333,7 +333,7 @@ set(ZXING_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zxing
   GIT_REPOSITORY https://github.com/zxing-cpp/zxing-cpp.git
   # 3.x needs C++20 in its public headers, which the project now builds as.
-  GIT_TAG v3.2.1
+  GIT_TAG v3.2.2
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(zxing)
 
@@ -903,6 +903,7 @@ add_library(grparse_core STATIC
   src/chunking/sentence_rules.cpp
   src/chunking/heading_content.cpp
   src/chunking/chunker.cpp
+  src/collectors/asr_audio_fold.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
   src/collectors/collector_support.cpp
@@ -917,11 +918,15 @@ add_library(grparse_core STATIC
   src/collector_endpoints.cpp
   src/parse_support.cpp
   src/input_format.cpp
+  src/gzip_head.cpp
+  src/mediawiki_input.cpp
   src/source_parse.cpp
   src/conversion_outputs.cpp
   src/task_registry.cpp
   src/vlm_custom_options.cpp
   src/preset_options.cpp
+  src/form_field_keying.cpp
+  src/asr_preset.cpp
   src/selector_types.cpp
   src/embedding_model_validation.cpp
   src/table_cell_offsets.cpp
@@ -1041,6 +1046,8 @@ if(BUILD_TESTING)
     preset-enums-test
     selector-enums-test
     slim-2155-options-test
+    form-field-keying-test
+    asr-preset-test
     table-cell-offsets-test
     track-schema-112-test
     track-schema-113-test
@@ -1100,8 +1107,10 @@ if(BUILD_TESTING)
     heading-numbering-keywords-test
     asr-keep-media-test
     asr-mlx-audio-test
+    asr-audio-analysis-test
     list-marker-test
     input-format-test
+    unparsed-input-test
     paragraph-split-test
     service-identity-test
     service-health-test
@@ -1146,6 +1155,8 @@ if(BUILD_TESTING)
   # The YAML export test loads its output back to check the scalar tags.
   target_link_libraries(document-render-test PRIVATE yaml-cpp::yaml-cpp)
   target_link_libraries(iwork-cell-values-test PRIVATE miniz)
+  # The unparsed-input cases gzip their MediaWiki exports with miniz.
+  target_link_libraries(unparsed-input-test PRIVATE miniz)
   # The image builds stage the runtime library closure with
   # scripts/stage-runtime-closure.sh (the runtime bases carry nothing but
   # glibc). Its own check runs with the suite, so a build stage whose ldd
@@ -1584,6 +1595,7 @@ if(BUILD_TESTING)
     json-reader-test
     latex-renderer-test
     markdown-renderer-test
+    mediawiki-input-test
     load-normalization-test
     pdf-form-widgets-test
     render-determinism-test
@@ -1606,6 +1618,8 @@ if(BUILD_TESTING)
   # The DocLang archive cases read the packed members back with miniz's
   # ZIP reader.
   target_link_libraries(doclang-renderer-test PRIVATE miniz)
+  # The MediaWiki probe cases compress their gzip inputs with miniz.
+  target_link_libraries(mediawiki-input-test PRIVATE miniz)
   # The startup report lives in the server's own source, not the library.
   target_sources(server-config-test PRIVATE src/server_config.cpp)
   target_include_directories(server-config-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -1666,6 +1680,7 @@ endif()
 include(cmake/Embeddings.cmake)
 include(cmake/LevelZero.cmake)
 include(cmake/TensorRt.cmake)
+include(cmake/FormKeying.cmake)
 # ---- golden corpus: every InputFormat has a fixture, read directly --------
 # Appended as one block. The corpus manifest (tests/golden/
 # corpus_manifest.textproto) is typed by a test-only proto that imports the

@@ -2,7 +2,8 @@
 # read attacker-controlled request bytes before any model or collector runs.
 #   raster-source-fuzzer       - OpenCV imdecode-backed RasterPageSource
 #   cfb-fuzzer                 - the [MS-CFB] compound-file walker
-#   content-sniff-fuzzer       - resolve_mimetype, the byte sniff, input_format_for
+#   content-sniff-fuzzer       - resolve_mimetype, the byte sniff, input_format_for,
+#                                the MediaWiki probe and its gzip head
 #   confluence-storage-fuzzer  - the wiki storage XHTML parser and its fold
 #   base64-differential-fuzzer - simdutf base64 against the scalar oracle
 # PDFs never parse in this process; they go to a PdfBackendService, which
@@ -10,13 +11,18 @@
 #
 # Deliberately NOT part of the top-level build: the doors need only OpenCV,
 # the system protobuf (for the Document and InputFormat messages), simdutf
-# (fetched at the tag the top-level build pins) and the sources they test,
-# so this project skips the gRPC/ONNX Runtime fetch and configures in
-# seconds. See fuzz/README.md.
+# and miniz (fetched at the versions the top-level build pins) and the
+# sources they test, so this project skips the gRPC/ONNX Runtime fetch and
+# configures in seconds. See fuzz/README.md.
 cmake_minimum_required(VERSION 3.20)
-project(grparse-fuzz LANGUAGES CXX)
+# miniz is C: it is built by the Clang that builds the fuzzers, named after
+# the C++ compiler given (clang++-18 gives clang-18) unless one is given.
+if(NOT DEFINED CMAKE_C_COMPILER AND CMAKE_CXX_COMPILER MATCHES "clang\\+\\+")
+  string(REGEX REPLACE "clang\\+\\+" "clang" CMAKE_C_COMPILER "${CMAKE_CXX_COMPILER}")
+endif()
+project(grparse-fuzz LANGUAGES C CXX)
 
-if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
   message(FATAL_ERROR
     "libFuzzer needs Clang; configure with -DCMAKE_CXX_COMPILER=clang++")
 endif()
@@ -117,10 +123,26 @@ target_link_libraries(fuzz_content_sniff PUBLIC fuzz_flags)
 add_executable(cfb-fuzzer cfb_fuzzer.cpp)
 target_link_libraries(cfb-fuzzer PRIVATE fuzz_content_sniff fuzz_flags)
 
+# miniz at the release the top-level CMakeLists.txt pins, for the gzip head
+# the MediaWiki probe opens; instrumented like the code under test so the
+# fuzzer sees coverage inside the inflater.
+include(FetchContent)
+FetchContent_Declare(miniz SOURCE_SUBDIR disabled
+  URL https://github.com/richgel999/miniz/releases/download/3.1.2/miniz-3.1.2.zip
+  URL_HASH SHA256=f0446d863f9c19926ad9483c523fdc42e42b8d4a6a431d27e09d49c79a140d9a)
+FetchContent_MakeAvailable(miniz)
+add_library(miniz STATIC "${miniz_SOURCE_DIR}/miniz.c")
+target_include_directories(miniz PUBLIC "${miniz_SOURCE_DIR}")
+target_compile_options(miniz PRIVATE
+  -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer-no-link,address,undefined)
+
 add_executable(content-sniff-fuzzer
   content_sniff_fuzzer.cpp
-  "${GRPARSE_ROOT}/src/input_format.cpp")
-target_link_libraries(content-sniff-fuzzer PRIVATE fuzz_content_sniff fuzz_protos fuzz_flags)
+  "${GRPARSE_ROOT}/src/input_format.cpp"
+  "${GRPARSE_ROOT}/src/gzip_head.cpp"
+  "${GRPARSE_ROOT}/src/mediawiki_input.cpp")
+target_link_libraries(content-sniff-fuzzer PRIVATE
+  fuzz_content_sniff fuzz_protos miniz fuzz_flags)
 
 # ---- wiki storage parser and fold ------------------------------------------
 add_executable(confluence-storage-fuzzer
@@ -138,7 +160,6 @@ target_link_libraries(confluence-storage-fuzzer PRIVATE fuzz_protos fuzz_flags)
 # ---- base64 differential ---------------------------------------------------
 # simdutf at the tag the top-level CMakeLists.txt pins, instrumented like the
 # code under test so the fuzzer sees coverage inside the vector kernels.
-include(FetchContent)
 set(SIMDUTF_TESTS OFF CACHE BOOL "" FORCE)
 set(SIMDUTF_TOOLS OFF CACHE BOOL "" FORCE)
 set(SIMDUTF_BENCHMARKS OFF CACHE BOOL "" FORCE)

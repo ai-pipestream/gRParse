@@ -328,6 +328,13 @@ def stored_zip(entries: list[tuple[str, bytes]], compress_after_first: bool = Tr
     return buffer.getvalue()
 
 
+def gzip_bytes(data: bytes) -> bytes:
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", mtime=FIXED_MTIME, filename="") as gz:
+        gz.write(data)
+    return out.getvalue()
+
+
 def tar_gz(members: list[tuple[str, bytes]]) -> bytes:
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as archive:
@@ -391,6 +398,30 @@ DTEND:20261117T160000Z\r
 SUMMARY:Golden corpus\r
 END:VEVENT\r
 END:VCALENDAR\r
+"""
+
+# MediaWiki (docling #5536): wikitext by its own name, and a one-page XML
+# export as Special:Export writes it (no XML declaration), gzipped as dumps
+# ship. No collector reads either yet; parse refuses both as
+# INPUT_FORMAT_MEDIAWIKI before any route runs.
+WIKITEXT = """== Golden corpus ==
+'''MediaWiki''' wikitext written for the golden corpus, with a [[Main Page|link]].
+"""
+
+MEDIAWIKI_EXPORT = """<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/" version="0.11" xml:lang="en">
+  <page>
+    <title>Golden corpus</title>
+    <ns>0</ns>
+    <id>1</id>
+    <revision>
+      <id>1</id>
+      <model>wikitext</model>
+      <format>text/x-wiki</format>
+      <text xml:space="preserve">== Golden corpus ==
+'''MediaWiki''' export written for the golden corpus.</text>
+    </revision>
+  </page>
+</mediawiki>
 """
 
 VTT = """WEBVTT
@@ -558,6 +589,8 @@ def main(argv: list[str]) -> int:
     write("sample.tex", LATEX)
     write("captions.vtt", VTT)
     write("invite.ics", ICS)
+    write("page.wiki", WIKITEXT)
+    write("export.xml.gz", gzip_bytes(MEDIAWIKI_EXPORT.encode("utf-8")))
     write("table.csv", CSV)
     write("instance.xbrl", XBRL)
     write("sample.dclg", DOCLANG)

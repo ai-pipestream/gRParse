@@ -1,0 +1,104 @@
+#include "form_keying/rules.h"
+
+#include <algorithm>
+#include <cmath>
+#include <tuple>
+
+namespace grparse::form_keying {
+namespace {
+
+// Shorter marks are ticks, dots or glyph parts, not cell borders.
+constexpr double kMinLength = 5.0;
+// Collinear pieces this far off the same line are one rule: many forms draw
+// a border cell by cell. Along the line they may be apart by up to kThin,
+// where a crossing rule interrupts them.
+constexpr double kMerge = 1.0;
+// A rule this close to a value's edge is its own printed box, unless it runs
+// past the value: then it is the border of the row or column the value is in.
+constexpr double kOutline = 2.0;
+
+struct Nearest {
+  bool found = false;
+  double distance = 0.0;
+  double at = 0.0;
+
+  void offer(double offered_distance, double offered_at) {
+    if (!found || offered_distance < distance) {
+      found = true;
+      distance = offered_distance;
+      at = offered_at;
+    }
+  }
+};
+
+}  // namespace
+
+std::vector<Rule> rules_of(std::span<const Box> boxes) {
+  std::vector<std::tuple<bool, double, double, double>> pieces;
+  for (const Box& box : boxes) {
+    if (box.height() <= kThin && box.width() >= kMinLength) {
+      pieces.emplace_back(true, (box.t + box.b) / 2, box.l, box.r);
+    } else if (box.width() <= kThin && box.height() >= kMinLength) {
+      pieces.emplace_back(false, (box.l + box.r) / 2, box.t, box.b);
+    }
+  }
+  std::sort(pieces.begin(), pieces.end());
+  std::vector<Rule> merged;
+  for (const auto& [horizontal, at, start, end] : pieces) {
+    Rule* last = nullptr;
+    for (auto rule = merged.rbegin(); rule != merged.rend(); ++rule) {
+      if (rule->horizontal == horizontal && std::fabs(rule->at - at) <= kMerge &&
+          start <= rule->end + kThin) {
+        last = &*rule;
+        break;
+      }
+    }
+    if (last == nullptr) {
+      merged.push_back({horizontal, at, start, end});
+    } else {
+      last->start = std::min(last->start, start);
+      last->end = std::max(last->end, end);
+    }
+  }
+  return merged;
+}
+
+std::optional<Box> printed_cell(const Box& box, std::span<const Rule> rules, const Box& frame) {
+  const double middle_x = (box.l + box.r) / 2;
+  const double middle_y = (box.t + box.b) / 2;
+  Nearest up;
+  Nearest down;
+  Nearest left;
+  Nearest right;
+  // A rule along the value's own edge is its printed outline and bounds
+  // nothing, unless it runs past the value.
+  const auto offer = [](const Rule& rule, bool longer, double edge, int beyond, Nearest* side) {
+    const bool near = std::fabs(rule.at - edge) <= kOutline;
+    if ((near && longer) || (!near && (rule.at - edge) * beyond > 0)) {
+      side->offer(std::fabs(rule.at - edge), rule.at);
+    }
+  };
+  for (const Rule& rule : rules) {
+    if (rule.horizontal) {
+      if (!(rule.start <= middle_x && middle_x <= rule.end && frame.t - kOutline <= rule.at &&
+            rule.at <= frame.b + kOutline)) {
+        continue;
+      }
+      const bool longer = rule.start < box.l - kOutline || rule.end > box.r + kOutline;
+      offer(rule, longer, box.t, -1, &up);
+      offer(rule, longer, box.b, 1, &down);
+    } else {
+      if (!(rule.start <= middle_y && middle_y <= rule.end && frame.l - kOutline <= rule.at &&
+            rule.at <= frame.r + kOutline)) {
+        continue;
+      }
+      const bool longer = rule.start < box.t - kOutline || rule.end > box.b + kOutline;
+      offer(rule, longer, box.l, -1, &left);
+      offer(rule, longer, box.r, 1, &right);
+    }
+  }
+  if (!up.found || !down.found || !left.found || !right.found) return std::nullopt;
+  return Box{left.at, up.at, right.at, down.at};
+}
+
+}  // namespace grparse::form_keying

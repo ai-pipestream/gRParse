@@ -4301,6 +4301,12 @@ void verify_pdf_routing_decision_logic() {
   text_based.pdf_class = grparse::PdfClass::kTextBased;
   require(grparse::route_pdf_by_classification(text_based).fast_path,
           "text-based with no OCR pages is the fast path");
+  require(grparse::route_pdf_for_request(text_based, false).fast_path,
+          "a request without formula or code enrichment keeps the fast path");
+  const auto enriched = grparse::route_pdf_for_request(text_based, true);
+  require(!enriched.fast_path && enriched.ocr_pages.empty() && !enriched.force_ocr,
+          "formula or code enrichment takes a text-based document through layout, "
+          "reading its text layer");
 
   grparse::PdfClassification garbled_text = text_based;
   garbled_text.pages_needing_ocr = {4};

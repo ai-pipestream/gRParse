@@ -1,0 +1,2 @@
+buf-breaking-gate self-test: 6 checks passed
+buf breaking: 0 findings outside the accepted list (0 accepted)

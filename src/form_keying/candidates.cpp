@@ -1,0 +1,215 @@
+#include "form_keying/candidates.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+#include "form_keying/geometry.h"
+#include "form_keying/text.h"
+
+namespace grparse::form_keying {
+namespace {
+
+// Cost of one candidate key for one value: cell, then alignment, then
+// distance. A key in the value's own printed cell (inside, or touching it
+// above or below) is preferred over an aligned key along the same line,
+// which is preferred over an aligned key farther up or down. A key below
+// costs a little more than one above, and text after the value on its line
+// only keys it when adjacent. Proximity only breaks ties.
+Features slot_features(const KeyText& key_text, const Value& value, Side side, double alignment,
+                       const std::vector<Value>& values, double h) {
+  const double gap_h = gap(key_text.box, value.box) / h;
+  double cell = 0.0;
+  if (side == Side::kInside || ((side == Side::kUp || side == Side::kDown) && gap_h <= 0.5)) {
+    cell = 0.0;
+  } else {
+    cell = (side == Side::kLeft || side == Side::kRight) ? 1.0 : 1.5;
+  }
+  const double after =
+      0.5 * (side == Side::kDown ? 1 : 0) + 1.0 * (side == Side::kRight && gap_h > 1.0 ? 1 : 0);
+  Features features;
+  features.set("cell", cell + after);
+  features.set("misaligned", std::max(0.0, 1.0 - alignment / 0.5));
+  features.set("distance", 0.25 * std::min(std::log1p(gap_h), 2.0));
+  features.set("role", role_cost(key_text, values, h));
+  features.set("fragment", 0.5 * (key_text.fragment ? 1 : 0));
+  return features;
+}
+
+// Whether other lettered text lies in a corridor, hiding a key behind it.
+// Only the first text met on each side of a value is a candidate. Digits,
+// codes and symbols are transparent, as are other values.
+class Blockers {
+ public:
+  explicit Blockers(const std::vector<KeyText>& key_texts) {
+    std::map<int, size_t> position;
+    for (const KeyText& key_text : key_texts) {
+      if (key_text.atoms.size() != 1 || !lettered(key_text.text)) continue;
+      const int atom = key_text.atoms.sorted().front();
+      const auto [found, inserted] = position.try_emplace(atom, atoms_.size());
+      if (inserted) {
+        atoms_.push_back(atom);
+        boxes_.push_back(key_text.box);
+      } else {
+        boxes_[found->second] = key_text.box;
+      }
+    }
+  }
+
+  bool blocked(const KeyText& key_text, const std::optional<Box>& lane) const {
+    if (!lane.has_value()) return false;
+    for (size_t i = 0; i < atoms_.size(); ++i) {
+      const Box& box = boxes_[i];
+      const double width = std::min(box.r, lane->r) - std::max(box.l, lane->l);
+      const double height = std::min(box.b, lane->b) - std::max(box.t, lane->t);
+      // Text inside the corridor, or a line crossing it: the overlap covers
+      // half of the smaller extent along both axes.
+      if (width >= 0.5 * std::min(box.r - box.l, lane->width()) && width > 0 &&
+          height >= 0.5 * std::min(box.b - box.t, lane->height()) && height > 0 &&
+          !key_text.atoms.contains(atoms_[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+ private:
+  std::vector<int> atoms_;
+  std::vector<Box> boxes_;
+};
+
+// Whether a different kind of field sits in a column corridor. Walking up
+// or down a column passes only the value's siblings; another field there is
+// another cell, with its own key.
+bool foreign(int i, const std::optional<Box>& lane, Side side, const std::vector<Value>& values) {
+  if (!lane.has_value() || (side != Side::kUp && side != Side::kDown)) return false;
+  for (size_t j = 0; j < values.size(); ++j) {
+    const Value& v = values[j];
+    if (static_cast<int>(j) != i &&
+        x_overlap(v.box, *lane) >= 0.5 * std::min(v.box.width(), lane->width()) &&
+        y_overlap(v.box, *lane) >= 0.5 * std::min(v.box.height(), lane->height()) &&
+        !siblings(values[i], v, side)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+bool siblings(const Value& a, const Value& b, Side side) {
+  if (side == Side::kInside || a.checkbox != b.checkbox) return false;
+  const Box& x = a.box;
+  const Box& y = b.box;
+  if (std::min(x.width(), y.width()) < 0.8 * std::max(x.width(), y.width())) return false;
+  if (std::min(x.height(), y.height()) < 0.8 * std::max(x.height(), y.height())) return false;
+  if (side == Side::kLeft || side == Side::kRight) {
+    return y_overlap(x, y) >= 0.5 * std::min(x.height(), y.height());
+  }
+  return x_overlap(x, y) >= 0.5 * std::min(x.width(), y.width());
+}
+
+double role_cost(const KeyText& key_text, const std::vector<Value>& values, double h) {
+  double role = 3.0 * (lettered(key_text.text) ? 0 : 1);
+  role += 3.0 * (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter ||
+                         key_text.label == Label::kFootnote
+                     ? 1
+                     : 0);
+  // A short printed component between two text boxes is weak key evidence.
+  const bool component =
+      code_points(strip(key_text.text)) <= 3 &&
+      std::ranges::any_of(values,
+                          [&](const Value& v) {
+                            return !v.checkbox && v.box.r <= key_text.box.l &&
+                                   gap(v.box, key_text.box) < h;
+                          }) &&
+      std::ranges::any_of(values, [&](const Value& v) {
+        return !v.checkbox && v.box.l >= key_text.box.r && gap(v.box, key_text.box) < h;
+      });
+  return role + 3.0 * (component ? 1 : 0);
+}
+
+Features local_features(const KeyText& key_text, const std::vector<int>& members,
+                        const std::vector<Value>& values, double h) {
+  double distance = 0.0;
+  double misalignment = 0.0;
+  double obstacles = 0.0;
+  for (const int i : members) {
+    const Box& a = key_text.box;
+    const Box& b = values[i].box;
+    distance += std::log1p(gap(a, b) / h);
+    const double xover = x_overlap(a, b) / std::max(1e-6, std::min(a.width(), b.width()));
+    const double yover = y_overlap(a, b) / std::max(1e-6, std::min(a.height(), b.height()));
+    misalignment += 0.5 * (1 - std::max(xover, yover));
+    const auto [start, end] = anchors(a, b);
+    int crossed = 0;
+    for (size_t j = 0; j < values.size(); ++j) {
+      if (std::ranges::find(members, static_cast<int>(j)) != members.end()) continue;
+      if (obstructs(start, end, values[j].box, h * 0.05)) ++crossed;
+    }
+    obstacles += 4 * crossed;
+  }
+  const double count = static_cast<double>(members.size());
+  Features features;
+  features.set("distance", distance);
+  features.set("alignment", misalignment);
+  features.set("obstruction", obstacles);
+  features.set("role", count * role_cost(key_text, values, h));
+  features.set("fragment", 0.5 * count * (key_text.fragment ? 1 : 0));
+  return features;
+}
+
+std::vector<Candidate> candidates_for(const std::vector<Value>& values,
+                                      const std::vector<KeyText>& key_texts, double h) {
+  std::vector<Candidate> candidates;
+  const Blockers blockers(key_texts);
+  for (size_t li = 0; li < key_texts.size(); ++li) {
+    const KeyText& key_text = key_texts[li];
+    const bool has_letters = lettered(key_text.text);
+    std::vector<int> eligible;
+    for (size_t i = 0; i < values.size(); ++i) {
+      if (values[i].scope.eligible() && values[i].scope == key_text.scope) {
+        eligible.push_back(static_cast<int>(i));
+      }
+    }
+    for (const int i : eligible) {
+      const auto facing = side_of(key_text.box, values[i].box);
+      if (!facing.has_value() || !has_letters) continue;
+      const auto lane = corridor(key_text.box, values[i].box, facing->first);
+      if (blockers.blocked(key_text, lane) || foreign(i, lane, facing->first, values)) continue;
+      Candidate candidate;
+      candidate.members = {i};
+      candidate.key = static_cast<int>(li);
+      candidate.kind = values[i].checkbox ? Kind::kOptionKey : Kind::kFieldKey;
+      candidate.features =
+          slot_features(key_text, values[i], facing->first, facing->second, values, h);
+      candidate.side = facing->first;
+      candidates.push_back(std::move(candidate));
+    }
+    add_multi_value_candidates(values, key_texts, h, static_cast<int>(li), eligible,
+                               &candidates);
+  }
+  add_choice_groups(values, key_texts, h, &candidates);
+
+  // Within a key, the whole text is the key, not one of its lines: a line
+  // seen from the same side as its whole stacked key pays extra.
+  std::map<std::pair<std::vector<int>, Side>, std::vector<const AtomSet*>> whole;
+  for (const Candidate& c : candidates) {
+    if (c.side.has_value() && key_texts[c.key].stack) {
+      whole[{c.members, *c.side}].push_back(&key_texts[c.key].atoms);
+    }
+  }
+  for (Candidate& c : candidates) {
+    if (!c.side.has_value()) continue;
+    const auto found = whole.find({c.members, *c.side});
+    if (found == whole.end()) continue;
+    const AtomSet& own = key_texts[c.key].atoms;
+    if (std::ranges::any_of(found->second,
+                            [&](const AtomSet* atoms) { return own.proper_subset_of(*atoms); })) {
+      c.features.set("partial", 0.5);
+    }
+  }
+  return candidates;
+}
+
+}  // namespace grparse::form_keying

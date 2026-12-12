@@ -3,7 +3,9 @@
 // sniff_mimetype (zip central-directory and mimetype-entry peeks, the
 // binary signatures, the compound-file placement, the text, markup, mail,
 // Markdown and CSV ladders), encrypted_office_document, and input_format_for
-// over each resolved type.
+// and detect_input_format over each resolved type. detect_input_format runs
+// the MediaWiki probe: the XML prolog and root reader, the tar header check,
+// and the gzip head, which inflates attacker-controlled deflate data.
 //
 // The whole input is the body, so a seed file is fuzzed as the bytes it is.
 // The name rides beside it, picked from the extensions the two maps know by
@@ -42,6 +44,8 @@ constexpr std::string_view kNames[] = {
     "crawl.warc",    "crawl.warc.gz",  "scan.pdf",           "photo.PNG",
     "doc.dclx",      "note.boxnote",   "guide.adoc",         "print.afp",
     "clip.mp3",      "data.json",      ".hidden",            "dir/",
+    "page.wiki",     "page.WIKITEXT",  "dump.xml.gz",        "page.wiki.gz",
+    "books.tar.gz",  "export.xml",
 };
 
 void resolve(std::string_view declared, std::string_view body,
@@ -51,6 +55,7 @@ void resolve(std::string_view declared, std::string_view body,
     __builtin_trap();  // every resolution names a type and what it rests on
   }
   (void)grparse::input_format_for(resolution.mimetype, name);
+  (void)grparse::detect_input_format(resolution.mimetype, name, body);
 }
 
 }  // namespace
