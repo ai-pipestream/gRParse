@@ -35,6 +35,8 @@ struct CandidateRules {
   bool passing_lines = false;
   // Past the distance cap the nearer key costs a little less.
   bool nearer_keys = false;
+  // A blank right after a check box label is in that label's cell.
+  bool option_entries = false;
 };
 
 // Every candidate of the page: single keys, inline clauses, composite

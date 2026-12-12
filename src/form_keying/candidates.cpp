@@ -19,6 +19,9 @@ constexpr double kPassingStart = 3.0;
 // CandidateRules::nearer_keys: the cost of each unit past the cap. Small
 // enough to settle nothing but a tie.
 constexpr double kNearer = 0.001;
+// CandidateRules::option_entries: how far after the end of a check box
+// label, in line heights, the blank for that option's entry may start.
+constexpr double kEntryReach = 2.0;
 
 // Cost of one candidate key for one value: cell, then alignment, then
 // distance. A key in the value's own printed cell (inside, or touching it
@@ -33,8 +36,13 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
   // A line that starts well left of the field passes over it.
   const bool passes =
       rules.passing_lines && key_text.box.l < value.box.l - kPassingStart * h;
+  // The blank a check box label runs into is in that label's cell.
+  const bool entry = rules.option_entries && !value.checkbox && side == Side::kLeft &&
+                     (key_text.label == Label::kCheckboxSelected ||
+                      key_text.label == Label::kCheckboxUnselected) &&
+                     gap_h <= kEntryReach;
   double cell = 0.0;
-  if (side == Side::kInside || (column && gap_h <= 0.5 && !passes)) {
+  if (side == Side::kInside || entry || (column && gap_h <= 0.5 && !passes)) {
     cell = 0.0;
   } else {
     cell = (side == Side::kLeft || side == Side::kRight) ? 1.0 : 1.5;

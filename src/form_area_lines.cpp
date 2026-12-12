@@ -80,26 +80,23 @@ void add_pieces(const PrintedLine& line, const docv1::TextItemBase& from, int32_
   }
 }
 
-// The item as one of its lines: the line's text, and the line's pieces as
-// the item's provenance, each spanning its part of that text.
-void become_line(const PrintedLine& line, const docv1::TextItemBase& whole,
-                 docv1::TextItemBase* base) {
-  base->set_label(docv1::DOC_ITEM_LABEL_TEXT);
-  base->clear_label_raw();
-  base->set_text(line.text);
-  base->set_orig(line.text);
-  // Formatting runs counted positions in the text that was.
-  base->clear_spans();
-  base->clear_prov();
-  add_pieces(line, whole, 0, base->mutable_prov());
-}
-
 // Spans of provenance count the printed text when the item keeps one.
 const std::string& printed(const docv1::TextItemBase& base) {
   return base.orig().empty() ? base.text() : base.orig();
 }
 
 }  // namespace
+
+void keep_lines(std::span<const PrintedLine* const> lines, const docv1::TextItemBase& from,
+                docv1::TextItemBase* base) {
+  base->set_text(lines.front()->text);
+  base->set_orig(lines.front()->text);
+  // Formatting runs counted positions in the text that was.
+  base->clear_spans();
+  base->clear_prov();
+  add_pieces(*lines.front(), from, 0, base->mutable_prov());
+  for (const PrintedLine* line : lines.subspan(1)) append_line(*line, from, base);
+}
 
 void append_line(const PrintedLine& line, const docv1::TextItemBase& from,
                  docv1::TextItemBase* base) {
@@ -110,6 +107,15 @@ void append_line(const PrintedLine& line, const docv1::TextItemBase& from,
 }
 
 namespace {
+
+// The item as one of its lines, a plain text.
+void become_line(const PrintedLine& line, const docv1::TextItemBase& whole,
+                 docv1::TextItemBase* base) {
+  base->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+  base->clear_label_raw();
+  const PrintedLine* const one[] = {&line};
+  keep_lines(one, whole, base);
+}
 
 void prepend_line(const PrintedLine& line, const docv1::TextItemBase& from,
                   docv1::TextItemBase* base) {

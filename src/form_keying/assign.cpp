@@ -129,7 +129,8 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   std::vector<Candidate> pool = candidates_for(values, key_texts, read.h,
                                                {.printed_across = options.printed_across,
                                                 .passing_lines = options.passing_lines,
-                                                .nearer_keys = options.nearer_keys});
+                                                .nearer_keys = options.nearer_keys,
+                                                .option_entries = options.option_entries});
   const size_t found = pool.size();
   std::vector<int> proposed_index;
   for (size_t i = 0; i < found; ++i) {

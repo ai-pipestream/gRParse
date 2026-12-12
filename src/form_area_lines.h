@@ -23,6 +23,7 @@
 // whose box the document does not keep, is not rebuilt around them.
 
 #include <set>
+#include <span>
 #include <string>
 
 #include "ai/pipestream/document/v1/document.pb.h"
@@ -34,6 +35,13 @@ namespace grparse::pdf_form {
 // A block a line can join: a paragraph, heading, list item or check box
 // label of `page` alone, outside any field.
 bool is_block(const ai::pipestream::document::v1::BaseTextItem& item, int page);
+
+// Makes `base` the lines `lines` of `from` and nothing else: their texts
+// joined by spaces as its text, their pieces as its provenance, each
+// spanning its part of that text. The label stays. `lines` is not empty.
+void keep_lines(std::span<const PrintedLine* const> lines,
+                const ai::pipestream::document::v1::TextItemBase& from,
+                ai::pipestream::document::v1::TextItemBase* base);
 
 // Adds `line`, a line of `from`, to the end of `base`: its text after a
 // space, and its pieces as provenance entries spanning that text.

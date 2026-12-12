@@ -12,6 +12,7 @@ target_sources(grparse_core PRIVATE
   src/form_keying_lines.cpp
   src/form_keying_page.cpp
   src/form_keying_tables.cpp
+  src/form_leader_ends.cpp
   src/form_line_ends.cpp
   src/pdf_form_geometric.cpp
   src/pdf_form_items.cpp
@@ -19,15 +20,17 @@ target_sources(grparse_core PRIVATE
 
 if(BUILD_TESTING)
   # Hand-built pages: the tree edits, the printed lines of an item, form
-  # areas taken apart, line ends joined, words printed inside fields,
-  # checkbox blocks, the page reader, the fold, and the backend call for a
-  # page's text cells and painted paths against an in-process backend.
+  # areas taken apart, blocks cut at a leader, line ends joined, words
+  # printed inside fields, checkbox blocks, the page reader, the fold, and
+  # the backend call for a page's text cells and painted paths against an
+  # in-process backend.
   set(GRPARSE_FORM_KEYING_FOLD_TESTS
     document-tree-edit-test
     form-area-lines-test
     form-keying-checkbox-blocks-test
     form-keying-lines-test
     form-keying-page-test
+    form-leader-ends-test
     form-line-ends-test
     form-printed-words-test
     pdf-form-geometric-test

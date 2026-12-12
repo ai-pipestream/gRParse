@@ -64,6 +64,13 @@ struct AssignOptions {
   // own over them, share a key that reaches them from the same side. Off,
   // the reference's rule holds alone.
   bool parts = false;
+  // A check box option often takes an entry: "Other (see instructions)"
+  // and a blank after it on the line. The blank is left of nothing but that
+  // label, which costs it a cell, and a paragraph that ends over the blank
+  // can cost less. On, a text field that starts on a check box label's
+  // line no farther than two line heights after the label is in the
+  // label's own printed cell. Off, the reference's rule holds alone.
+  bool option_entries = false;
 };
 
 // Chooses the key of every widget value on one page.

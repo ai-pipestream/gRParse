@@ -61,8 +61,8 @@ if(BUILD_TESTING)
   # tests/form_keying/fixtures, each recorded from the reference implementation by
   # tests/form_keying/reference, and compares the whole answer. The column
   # heads test, the printed sides test, the printed across test, the own
-  # cell test and the parts test cover the steps the reference does not
-  # have, on hand-built pages.
+  # cell test, the parts test and the option entry test cover the steps the
+  # reference does not have, on hand-built pages.
   set(GRPARSE_FORM_KEYING_TESTS
     form-keying-units-test
     form-keying-parity-test
@@ -70,7 +70,8 @@ if(BUILD_TESTING)
     form-keying-printed-sides-test
     form-keying-printed-across-test
     form-keying-own-cell-test
-    form-keying-parts-test)
+    form-keying-parts-test
+    form-keying-option-entry-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")

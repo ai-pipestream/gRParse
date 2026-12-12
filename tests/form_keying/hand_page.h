@@ -1,5 +1,5 @@
 // A hand-built page for tests of the keying library's own rules: layout
-// blocks of printed lines and text widgets, in points from the page's
+// blocks of printed lines, text widgets and check boxes, in points from the page's
 // top-left corner. Header only, and test-only: nothing under src/ or
 // include/ may include it.
 #ifndef GRPARSE_TESTS_FORM_KEYING_HAND_PAGE_H
@@ -32,6 +32,15 @@ struct Page {
   int field(const fk::Box& at) {
     fk::Widget widget;
     widget.box = at;
+    widgets.push_back(widget);
+    return static_cast<int>(widgets.size()) - 1;
+  }
+
+  // A check box; returns its position.
+  int check_box(const fk::Box& at) {
+    fk::Widget widget;
+    widget.box = at;
+    widget.button = true;
     widgets.push_back(widget);
     return static_cast<int>(widgets.size()) - 1;
   }
