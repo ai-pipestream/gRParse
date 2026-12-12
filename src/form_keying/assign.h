@@ -71,6 +71,12 @@ struct AssignOptions {
   // line no farther than two line heights after the label is in the
   // label's own printed cell. Off, the reference's rule holds alone.
   bool option_entries = false;
+  // A numbered line ends in its number, printed again before the line's
+  // box, and the box is keyed by that number alone ("1a"). On, a field
+  // keyed by such a number takes the line it repeats, with the number as
+  // its last words (numbered_lines.h); the program and its optimum are the
+  // same either way. Off, the reference's rule holds alone.
+  bool numbered_lines = false;
 };
 
 // Chooses the key of every widget value on one page.

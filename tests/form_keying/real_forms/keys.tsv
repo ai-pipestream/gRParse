@@ -90,47 +90,47 @@ f1040	1	414.4 413.0 422.4 421.0	topmostSubform[0].Page1[0].Table_Dependents[0].R
 f1040	1	472.0 413.0 480.0 421.0	topmostSubform[0].Page1[0].Table_Dependents[0].Row7[0].Dependent4[0].c1_33[0]	same	Child tax credit	Child tax credit	
 f1040	1	522.4 413.0 530.4 421.0	topmostSubform[0].Page1[0].Table_Dependents[0].Row7[0].Dependent4[0].c1_33[1]	same	Credit for other dependents	Credit for other dependents	
 f1040	1	95.6 433.5 103.6 441.5	topmostSubform[0].Page1[0].c1_34[0]	same	Check if your filing status is MFS or HOH and you lived apart from your spouse for the last 6 months of 2026, or you are legally separated according to your state law under a written separation agreement or a decree of separate maintenance and you did not live in the same household as your spouse at the end of 2026.	Check if your filing status is MFS or HOH and you lived apart from your spouse for the last 6 months of 2026, or you are legally separated according to your state law under a written separation agreement or a decree of separate maintenance and you did not live in the same household as your spouse at the end of 2026.	
-f1040	1	505.0 450.5 576.0 461.5	topmostSubform[0].Page1[0].f1_47[0]	same	1a	1a	
-f1040	1	505.0 462.5 576.0 473.5	topmostSubform[0].Page1[0].f1_48[0]	same	1b	1b	
-f1040	1	505.0 474.5 576.0 485.5	topmostSubform[0].Page1[0].f1_49[0]	same	1c	1c	
-f1040	1	505.0 486.5 576.0 497.5	topmostSubform[0].Page1[0].f1_50[0]	same	1d	1d	
-f1040	1	505.0 498.5 576.0 509.5	topmostSubform[0].Page1[0].f1_51[0]	same	1e	1e	
-f1040	1	505.0 510.5 576.0 521.5	topmostSubform[0].Page1[0].f1_52[0]	same	1f	1f	
-f1040	1	505.0 522.5 576.0 533.5	topmostSubform[0].Page1[0].f1_53[0]	same	1g	1g	
-f1040	1	345.6 534.0 475.2 544.5	topmostSubform[0].Page1[0].f1_54[0]	same	1 h Other earned income (see instructions). Enter type and amount:	1 h Other earned income (see instructions). Enter type and amount:	
-f1040	1	505.0 534.5 576.0 545.5	topmostSubform[0].Page1[0].f1_55[0]	same	1h	1h	
-f1040	1	411.4 546.0 481.4 557.5	topmostSubform[0].Page1[0].f1_56[0]	same	1i	1i	
-f1040	1	505.0 558.0 576.0 569.5	topmostSubform[0].Page1[0].f1_57[0]	same	1z	1z	
-f1040	1	253.0 570.0 323.0 581.5	topmostSubform[0].Page1[0].f1_58[0]	same	2a	2a	
-f1040	1	505.0 570.5 576.0 581.5	topmostSubform[0].Page1[0].f1_59[0]	same	2b	2b	
-f1040	1	253.0 582.5 323.0 593.5	topmostSubform[0].Page1[0].f1_60[0]	same	3a	3a	
-f1040	1	505.0 582.5 576.0 593.5	topmostSubform[0].Page1[0].f1_61[0]	same	3b	3b	
+f1040	1	505.0 450.5 576.0 461.5	topmostSubform[0].Page1[0].f1_47[0]	ours	1 a Total amount from Form(s) W-2, box 1 (see instructions) 1a	1a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 462.5 576.0 473.5	topmostSubform[0].Page1[0].f1_48[0]	ours	1 b Household employee wages not reported on Form(s) W-2 . 1b	1b	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 474.5 576.0 485.5	topmostSubform[0].Page1[0].f1_49[0]	ours	1 c Tip income not reported on line 1a (see instructions) 1c	1c	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 486.5 576.0 497.5	topmostSubform[0].Page1[0].f1_50[0]	ours	1 d Medicaid waiver payments not reported on Form(s) W-2 (see instructions) . 1d	1d	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 498.5 576.0 509.5	topmostSubform[0].Page1[0].f1_51[0]	ours	1 e Taxable dependent care benefits from Form 2441, line 26 . 1e	1e	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 510.5 576.0 521.5	topmostSubform[0].Page1[0].f1_52[0]	ours	1 f Employer-provided adoption benefits from Form 8839, line 31 . 1f	1f	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 522.5 576.0 533.5	topmostSubform[0].Page1[0].f1_53[0]	ours	1 g Wages from Form 8919, line 6 . 1g	1g	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	345.6 534.0 475.2 544.5	topmostSubform[0].Page1[0].f1_54[0]	wording	1 h Other earned income (see instructions). Enter type and amount: 1h	1 h Other earned income (see instructions). Enter type and amount:	the line's label; ours ends with the line number printed before the amount box, which is one field with this entry
+f1040	1	505.0 534.5 576.0 545.5	topmostSubform[0].Page1[0].f1_55[0]	ours	1 h Other earned income (see instructions). Enter type and amount: 1h	1h	the reference takes only the line number printed before the box; ours the line that number repeats; one field with the type entry of line 1h
+f1040	1	411.4 546.0 481.4 557.5	topmostSubform[0].Page1[0].f1_56[0]	ours	1 i Nontaxable combat pay election (see instructions) . 1i	1i	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 558.0 576.0 569.5	topmostSubform[0].Page1[0].f1_57[0]	ours	1 z Add lines 1a through 1h . 1z	1z	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	253.0 570.0 323.0 581.5	topmostSubform[0].Page1[0].f1_58[0]	ours	2a Tax-exempt interest . . . 2a	2a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 570.5 576.0 581.5	topmostSubform[0].Page1[0].f1_59[0]	ours	2b Taxable interest 2b	2b	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	253.0 582.5 323.0 593.5	topmostSubform[0].Page1[0].f1_60[0]	ours	3a Qualified dividends . 3a	3a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 582.5 576.0 593.5	topmostSubform[0].Page1[0].f1_61[0]	ours	3b Ordinary dividends . 3b	3b	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	1	298.2 596.5 306.2 604.5	topmostSubform[0].Page1[0].c1_35[0]	same	Line 3a 2	Line 3a 2	
 f1040	1	363.0 596.5 371.0 604.5	topmostSubform[0].Page1[0].c1_36[0]	same	Line 3b	Line 3b	
-f1040	1	253.0 606.0 323.0 617.5	topmostSubform[0].Page1[0].f1_62[0]	same	4a	4a	
-f1040	1	505.0 606.0 576.0 617.5	topmostSubform[0].Page1[0].f1_63[0]	same	4b	4b	
+f1040	1	253.0 606.0 323.0 617.5	topmostSubform[0].Page1[0].f1_62[0]	ours	4a IRA distributions . 4a	4a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 606.0 576.0 617.5	topmostSubform[0].Page1[0].f1_63[0]	ours	4b Taxable amount . 4b	4b	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	1	298.2 620.5 306.2 628.5	topmostSubform[0].Page1[0].c1_37[0]	ours	1 Rollover	. 1 Rollover 2 QCD 3	1 Rollover; the reference whole line
 f1040	1	363.0 620.5 371.0 628.5	topmostSubform[0].Page1[0].c1_38[0]	ours	2 QCD 3	. 1 Rollover 2 QCD 3	2 QCD (ours has a stray 3); the reference whole line
 f1040	1	413.4 620.5 421.4 628.5	topmostSubform[0].Page1[0].c1_39[0]	same			
 f1040	1	424.8 618.0 475.2 629.5	topmostSubform[0].Page1[0].f1_64[0]	neither	2 QCD 3	3b Ordinary dividends .	entry after box 3 of line 4c; neither
-f1040	1	253.0 630.0 323.0 641.5	topmostSubform[0].Page1[0].f1_65[0]	same	5a	5a	
-f1040	1	505.0 630.0 576.0 641.5	topmostSubform[0].Page1[0].f1_66[0]	same	5b	5b	
+f1040	1	253.0 630.0 323.0 641.5	topmostSubform[0].Page1[0].f1_65[0]	ours	5a Pensions and annuities . . 5a	5a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 630.0 576.0 641.5	topmostSubform[0].Page1[0].f1_66[0]	ours	5b Taxable amount . 5b	5b	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	1	298.2 644.5 306.2 652.5	topmostSubform[0].Page1[0].c1_40[0]	ours	1 Rollover	. 1 Rollover 2 PSO 3	1 Rollover; the reference whole line
 f1040	1	363.0 644.5 371.0 652.5	topmostSubform[0].Page1[0].c1_41[0]	ours	PSO 3	. 1 Rollover 2 PSO 3	2 PSO (ours lacks the 2, has a stray 3); the reference whole line
 f1040	1	413.4 644.5 421.4 652.5	topmostSubform[0].Page1[0].c1_42[0]	same			
 f1040	1	424.8 642.0 475.2 653.5	topmostSubform[0].Page1[0].f1_67[0]	neither	PSO 3	3b Ordinary dividends .	entry after box 3 of line 5c; neither
-f1040	1	253.0 654.0 323.0 665.5	topmostSubform[0].Page1[0].f1_68[0]	same	6a	6a	
-f1040	1	505.0 654.0 576.0 665.5	topmostSubform[0].Page1[0].f1_69[0]	same	6b	6b	
+f1040	1	253.0 654.0 323.0 665.5	topmostSubform[0].Page1[0].f1_68[0]	ours	6a Social security benefits . . 6a	6a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	1	505.0 654.0 576.0 665.5	topmostSubform[0].Page1[0].f1_69[0]	ours	6b Taxable amount . 6b	6b	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	1	467.2 668.0 475.2 676.0	topmostSubform[0].Page1[0].c1_43[0]	same	6c If you elect to use the lump-sum election method, check here (see instructions)	6c If you elect to use the lump-sum election method, check here (see instructions)	
 f1040	1	467.2 680.0 475.2 688.0	topmostSubform[0].Page1[0].c1_44[0]	same	6d If you are married filing separately and lived apart from your spouse the entire year (see inst.), check here	6d If you are married filing separately and lived apart from your spouse the entire year (see inst.), check here	
-f1040	1	505.0 690.0 576.0 701.5	topmostSubform[0].Page1[0].f1_70[0]	same	7a	7a	
+f1040	1	505.0 690.0 576.0 701.5	topmostSubform[0].Page1[0].f1_70[0]	ours	7a Capital gain or (loss). Attach Schedule D if required . 7a	7a	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	1	153.2 704.5 161.2 712.5	topmostSubform[0].Page1[0].c1_45[0]	wording	Schedule D not required	7b Check if: Schedule D not required	Schedule D not required; the reference adds "7b Check if:"
 f1040	1	261.2 704.5 269.2 712.5	topmostSubform[0].Page1[0].c1_46[0]	same	Includes child’s capital gain or (loss)	Includes child's capital gain or (loss)	
 f1040	1	403.2 702.0 475.2 713.5	topmostSubform[0].Page1[0].f1_71[0]	same	Includes child’s capital gain or (loss)	Includes child's capital gain or (loss)	
 f1040	1	505.0 714.0 576.0 725.5	topmostSubform[0].Page1[0].f1_72[0]	same	8 Additional income from Schedule 1, line 10 .	8 Additional income from Schedule 1, line 10 .	
 f1040	1	505.0 726.5 576.0 737.5	topmostSubform[0].Page1[0].f1_73[0]	same	9 Add lines 1z, 2b, 3b, 4b, 5b, 6b, 7a, and 8. This is your total income .	9 Add lines 1z, 2b, 3b, 4b, 5b, 6b, 7a, and 8. This is your total income .	
 f1040	1	505.0 738.5 576.0 749.5	topmostSubform[0].Page1[0].f1_74[0]	same	10 Adjustments to income from Schedule 1, line 26 .	10 Adjustments to income from Schedule 1, line 26 .	
-f1040	1	505.0 750.5 576.0 761.5	topmostSubform[0].Page1[0].f1_75[0]	same	. 11a	. 11a	
+f1040	1	505.0 750.5 576.0 761.5	topmostSubform[0].Page1[0].f1_75[0]	ours	11a Subtract line 10 from line 9. This is your adjusted gross income . . 11a	. 11a	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	2	505.0 36.5 576.0 47.5	topmostSubform[0].Page2[0].f2_01[0]	same	Page 2	Page 2	
 f1040	2	203.6 50.0 211.6 58.0	topmostSubform[0].Page2[0].c2_1[0]	same	You as a dependent	You as a dependent	
 f1040	2	304.4 50.0 312.4 58.0	topmostSubform[0].Page2[0].c2_2[0]	same	Your spouse as a dependent	Your spouse as a dependent	
@@ -140,10 +140,10 @@ f1040	2	153.2 74.0 161.2 82.0	topmostSubform[0].Page2[0].c2_5[0]	same	Were born 
 f1040	2	304.4 74.0 312.4 82.0	topmostSubform[0].Page2[0].c2_6[0]	same	Are blind	Are blind	
 f1040	2	153.2 86.0 161.2 94.0	topmostSubform[0].Page2[0].c2_7[0]	same	Spouse: Was born before January 2, 1962	Spouse: Was born before January 2, 1962	
 f1040	2	304.4 86.0 312.4 94.0	topmostSubform[0].Page2[0].c2_8[0]	same	Is blind	Is blind	
-f1040	2	505.0 96.0 576.0 107.5	topmostSubform[0].Page2[0].f2_02[0]	same	. 12e	. 12e	
-f1040	2	505.0 108.5 576.0 119.5	topmostSubform[0].Page2[0].f2_03[0]	same	. 12f	. 12f	
-f1040	2	505.0 120.5 576.0 131.5	topmostSubform[0].Page2[0].f2_04[0]	same	. 13a	. 13a	
-f1040	2	505.0 132.5 576.0 143.5	topmostSubform[0].Page2[0].f2_05[0]	same	. 13b	. 13b	
+f1040	2	505.0 96.0 576.0 107.5	topmostSubform[0].Page2[0].f2_02[0]	ours	12e Standard deduction or itemized deductions (from Schedule A) . . 12e	. 12e	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	505.0 108.5 576.0 119.5	topmostSubform[0].Page2[0].f2_03[0]	ours	12f Charitable contribution deduction for non-itemizers (see instructions) . 12f	. 12f	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	505.0 120.5 576.0 131.5	topmostSubform[0].Page2[0].f2_04[0]	ours	13a Additional deductions from Schedule 1-A, line 44 . . 13a	. 13a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	505.0 132.5 576.0 143.5	topmostSubform[0].Page2[0].f2_05[0]	ours	13b Qualified business income deduction from Form 8995 or Form 8995-A . . 13b	. 13b	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	2	505.0 144.5 576.0 155.5	topmostSubform[0].Page2[0].f2_06[0]	ours	14 Add lines 12e, 12f, 13a, and 13b .	• Married filing	line 14; the reference takes the margin note
 f1040	2	505.0 156.5 576.0 167.5	topmostSubform[0].Page2[0].f2_07[0]	same	15 Subtract line 14 from line 11b. If zero or less, enter -0-. This is your taxable income .	15 Subtract line 14 from line 11b. If zero or less, enter -0-. This is your taxable income .	
 f1040	2	312.6 170.0 320.6 178.0	topmostSubform[0].Page2[0].c2_9[0]	same	16 Tax (see instructions). Check if any from Form(s): 1	16 Tax (see instructions). Check if any from Form(s): 1	
@@ -158,16 +158,16 @@ f1040	2	505.0 216.5 576.0 227.5	topmostSubform[0].Page2[0].f2_13[0]	ours	20 Amou
 f1040	2	505.0 228.5 576.0 239.5	topmostSubform[0].Page2[0].f2_14[0]	same	21 Add lines 19 and 20 .	21 Add lines 19 and 20 .	
 f1040	2	505.0 240.5 576.0 251.5	topmostSubform[0].Page2[0].f2_15[0]	same	22 Subtract line 21 from line 18. If zero or less, enter -0- .	22 Subtract line 21 from line 18. If zero or less, enter -0- .	
 f1040	2	505.0 252.5 576.0 263.5	topmostSubform[0].Page2[0].f2_16[0]	same	23 Additional taxes, including self-employment tax, from Schedule 2, line 21 .	23 Additional taxes, including self-employment tax, from Schedule 2, line 21 .	
-f1040	2	505.0 264.5 576.0 275.5	topmostSubform[0].Page2[0].f2_17[0]	same	. 24a	. 24a	
-f1040	2	505.0 276.5 576.0 287.5	topmostSubform[0].Page2[0].f2_18[0]	same	. 24b	. 24b	
-f1040	2	505.0 288.5 576.0 299.5	topmostSubform[0].Page2[0].f2_19[0]	same	. 24c	. 24c	
-f1040	2	411.4 312.0 481.4 323.5	topmostSubform[0].Page2[0].Line25_ReadOrder[0].f2_20[0]	same	25a	25a	
-f1040	2	411.4 324.5 481.4 335.5	topmostSubform[0].Page2[0].f2_21[0]	same	25b	25b	
-f1040	2	411.4 336.5 481.4 347.5	topmostSubform[0].Page2[0].f2_22[0]	same	25c	25c	
-f1040	2	505.0 348.0 576.0 359.5	topmostSubform[0].Page2[0].f2_23[0]	same	. 25d	. 25d	
+f1040	2	505.0 264.5 576.0 275.5	topmostSubform[0].Page2[0].f2_17[0]	ours	24a Add lines 22 and 23. This is your total tax . . 24a	. 24a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	505.0 276.5 576.0 287.5	topmostSubform[0].Page2[0].f2_18[0]	ours	24b Enter amount from Form 1062, line 15 . . 24b	. 24b	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	505.0 288.5 576.0 299.5	topmostSubform[0].Page2[0].f2_19[0]	ours	24c Add lines 24a and 24b . . 24c	. 24c	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	411.4 312.0 481.4 323.5	topmostSubform[0].Page2[0].Line25_ReadOrder[0].f2_20[0]	ours	25a Form(s) W-2 . 25a	25a	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	411.4 324.5 481.4 335.5	topmostSubform[0].Page2[0].f2_21[0]	ours	25b Form(s) 1099 . 25b	25b	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	411.4 336.5 481.4 347.5	topmostSubform[0].Page2[0].f2_22[0]	ours	25c Other forms (see instructions) . 25c	25c	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	505.0 348.0 576.0 359.5	topmostSubform[0].Page2[0].f2_23[0]	ours	25d Add lines 25a through 25c . . 25d	. 25d	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	2	505.0 360.5 576.0 371.5	topmostSubform[0].Page2[0].f2_24[0]	same	26 2026 estimated tax payments and amount applied from 2025 return .	26 2026 estimated tax payments and amount applied from 2025 return .	
 f1040	2	295.2 378.0 381.6 389.5	topmostSubform[0].Page2[0].Estimated_ReadOrder[0].f2_25[0]	same	If you made estimated tax payments with your former spouse in 2026, enter their SSN (see inst.):	If you made estimated tax payments with your former spouse in 2026, enter their SSN (see inst.):	
-f1040	2	411.4 390.0 481.4 401.5	topmostSubform[0].Page2[0].f2_26[0]	same	27a	27a	
+f1040	2	411.4 390.0 481.4 401.5	topmostSubform[0].Page2[0].f2_26[0]	ours	27a Earned income credit (EIC) . 27a	27a	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	2	373.6 404.0 381.6 412.0	topmostSubform[0].Page2[0].c2_12[0]	same	27b Clergy filing Schedule SE (see instructions) .	27b Clergy filing Schedule SE (see instructions) .	
 f1040	2	373.6 416.0 381.6 424.0	topmostSubform[0].Page2[0].c2_13[0]	same	27c If you do not want to claim the EIC, check here .	27c If you do not want to claim the EIC, check here .	
 f1040	2	411.4 426.0 481.4 437.5	topmostSubform[0].Page2[0].f2_27[0]	same	28 Additional child tax credit (ACTC) from Schedule 8812 .	28 Additional child tax credit (ACTC) from Schedule 8812 .	
@@ -175,12 +175,12 @@ f1040	2	411.4 438.5 481.4 449.5	topmostSubform[0].Page2[0].f2_28[0]	same	29 Refu
 f1040	2	411.4 450.5 481.4 461.5	topmostSubform[0].Page2[0].f2_29[0]	same	30 Refundable adoption credit from Form 8839, line 13 .	30 Refundable adoption credit from Form 8839, line 13 .	
 f1040	2	411.4 462.5 481.4 473.5	topmostSubform[0].Page2[0].Line31-32_ReadOrder[0].f2_30[0]	same	31 Amount from Schedule 3, line 15 .	31 Amount from Schedule 3, line 15 .	
 f1040	2	411.4 474.5 481.4 485.5	topmostSubform[0].Page2[0].Line31-32_ReadOrder[0].f2_31[0]	same	32a	32a	
-f1040	2	411.4 486.5 481.4 497.5	topmostSubform[0].Page2[0].f2_32[0]	same	32b	32b	
-f1040	2	505.0 498.0 576.0 509.5	topmostSubform[0].Page2[0].f2_33[0]	same	. 32c	. 32c	
+f1040	2	411.4 486.5 481.4 497.5	topmostSubform[0].Page2[0].f2_32[0]	ours	32b Amount from Schedule 3-A . 32b	32b	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040	2	505.0 498.0 576.0 509.5	topmostSubform[0].Page2[0].f2_33[0]	ours	32c Subtract line 32b from line 32a . . 32c	. 32c	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040	2	505.0 510.5 576.0 521.5	topmostSubform[0].Page2[0].f2_34[0]	ours	33 Add lines 25d, 26, and 32c. These are your total payments .	Sch. 3-A.	line 33 (total payments); the reference takes the margin note beside it
 f1040	2	505.0 522.5 576.0 533.5	topmostSubform[0].Page2[0].f2_35[0]	same	34 If line 33 is more than line 24c, subtract line 24c from line 33. This is the amount you overpaid .	34 If line 33 is more than line 24c, subtract line 24c from line 33. This is the amount you overpaid .	
-f1040	2	467.2 536.0 475.2 544.0	topmostSubform[0].Page2[0].c2_14[0]	same	35a	35a	
-f1040	2	505.0 534.5 576.0 545.5	topmostSubform[0].Page2[0].f2_36[0]	same	35a	35a	
+f1040	2	467.2 536.0 475.2 544.0	topmostSubform[0].Page2[0].c2_14[0]	ours	35a Amount of line 34 you want refunded to you. If Form 8888 is attached, check here . 35a	35a	the reference takes only the line number printed before the box; ours the line that number repeats; the check box and the amount box of line 35a are one field in both
+f1040	2	505.0 534.5 576.0 545.5	topmostSubform[0].Page2[0].f2_36[0]	ours	35a Amount of line 34 you want refunded to you. If Form 8888 is attached, check here . 35a	35a	the reference takes only the line number printed before the box; ours the line that number repeats; the check box and the amount box of line 35a are one field in both
 f1040	2	181.0 546.5 308.6 556.5	topmostSubform[0].Page2[0].RoutingNo[0].f2_37[0]	ours	See instructions. 35b Routing number	35a Amount of line 34 you want refunded to you. If Form 8888 is attached, check here .	line 35b, routing number, with the margin note "See instructions." in front; the reference takes line 35a above
 f1040	2	377.4 548.0 385.4 556.0	topmostSubform[0].Page2[0].c2_15[0]	ours	Checking	35a Amount of line 34 you want refunded to you. If Form 8888 is attached, check here .	the Checking box; the reference takes line 35a above
 f1040	2	435.0 548.0 443.0 556.0	topmostSubform[0].Page2[0].c2_15[1]	same	Savings	Savings	
@@ -363,22 +363,22 @@ f1040sc	1	217.0 474.0 301.4 485.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrde
 f1040sc	1	217.0 498.0 301.4 509.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrder[0].f1_26[0]	same	14 Employee benefit programs (other than on line 19) . . . . .	14 Employee benefit programs (other than on line 19) . . . . .	
 f1040sc	1	217.0 510.5 301.4 521.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrder[0].f1_27[0]	same	15 Insurance (other than health)	15 Insurance (other than health)	
 f1040sc	1	217.0 534.0 301.4 545.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrder[0].f1_28[0]	same	16 a Mortgage (paid to banks, etc.) . 16a	16 a Mortgage (paid to banks, etc.) . 16a	
-f1040sc	1	217.0 546.5 301.4 557.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrder[0].f1_29[0]	same	. 16b	. 16b	
-f1040sc	1	217.0 558.5 301.4 569.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrder[0].f1_31[0]	same	. 16c	. 16c	
+f1040sc	1	217.0 546.5 301.4 557.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrder[0].f1_29[0]	ours	16 b Vehicle loan . . 16b	. 16b	the reference takes only the line number printed before the box; ours the line that number repeats
+f1040sc	1	217.0 558.5 301.4 569.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrder[0].f1_31[0]	ours	16 c Other . 16c	. 16c	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040sc	1	217.0 570.5 301.4 581.5	topmostSubform[0].Page1[0].Lines8-16c_ReadOrder[0].f1_32[0]	same	17 Legal and professional services	17 Legal and professional services	
 f1040sc	1	490.6 384.5 576.0 395.5	topmostSubform[0].Page1[0].f1_33[0]	same	18 Office expense (see instructions)	18 Office expense (see instructions)	
 f1040sc	1	490.6 396.5 576.0 407.5	topmostSubform[0].Page1[0].f1_34[0]	same	19 Pension and profit-sharing plans	19 Pension and profit-sharing plans	
 f1040sc	1	490.6 420.0 576.0 431.5	topmostSubform[0].Page1[0].f1_35[0]	same	20 a Vehicles, machinery, and equipment 20a	20 a Vehicles, machinery, and equipment 20a	
-f1040sc	1	490.6 432.5 576.0 443.5	topmostSubform[0].Page1[0].f1_36[0]	same	. 20b	. 20b	
+f1040sc	1	490.6 432.5 576.0 443.5	topmostSubform[0].Page1[0].f1_36[0]	ours	20 b Other business property . . 20b	. 20b	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040sc	1	490.6 444.5 576.0 455.5	topmostSubform[0].Page1[0].f1_37[0]	same	21 Repairs and maintenance .	21 Repairs and maintenance .	
 f1040sc	1	490.6 456.5 576.0 467.5	topmostSubform[0].Page1[0].f1_38[0]	same	22 Supplies (not included in Part III)	22 Supplies (not included in Part III)	
 f1040sc	1	490.6 468.5 576.0 479.5	topmostSubform[0].Page1[0].f1_39[0]	same	23 Taxes and licenses .	23 Taxes and licenses .	
-f1040sc	1	490.6 492.0 576.0 503.5	topmostSubform[0].Page1[0].f1_40[0]	same	. 24a	. 24a	
+f1040sc	1	490.6 492.0 576.0 503.5	topmostSubform[0].Page1[0].f1_40[0]	ours	24 a Travel . 24a	. 24a	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040sc	1	490.6 504.5 576.0 515.5	topmostSubform[0].Page1[0].f1_41[0]	same	24 b Deductible meals (see instructions) 24b	24 b Deductible meals (see instructions) 24b	
 f1040sc	1	490.6 516.5 576.0 527.5	topmostSubform[0].Page1[0].f1_42[0]	same	25 Utilities .	25 Utilities .	
 f1040sc	1	490.6 528.5 576.0 539.5	topmostSubform[0].Page1[0].f1_43[0]	wording	26 Wages (less employment credits) 26	26 Wages (less employment credits)	line 26; ours keeps the trailing number
 f1040sc	1	490.6 558.0 576.0 569.5	topmostSubform[0].Page1[0].f1_44[0]	ours	27a Energy efficient commercial buildings deduction (attach Form 7205) . . . . . . . . 27a	. 27a	line 27a; the reference ". 27a"
-f1040sc	1	490.6 570.5 576.0 581.5	topmostSubform[0].Page1[0].f1_45[0]	same	. 27b	. 27b	
+f1040sc	1	490.6 570.5 576.0 581.5	topmostSubform[0].Page1[0].f1_45[0]	ours	27b Other expenses (from line 48) . 27b	. 27b	the reference takes only the line number printed before the box; ours the line that number repeats
 f1040sc	1	490.6 582.5 576.0 593.5	topmostSubform[0].Page1[0].f1_46[0]	same	28 Total expenses before expenses for business use of home. Add lines 8 through 27b .	28 Total expenses before expenses for business use of home. Add lines 8 through 27b .	
 f1040sc	1	490.6 594.5 576.0 605.5	topmostSubform[0].Page1[0].f1_47[0]	same	29 Tentative profit or (loss). Subtract line 28 from line 7 .	29 Tentative profit or (loss). Subtract line 28 from line 7 .	
 f1040sc	1	352.8 624.0 439.2 636.0	topmostSubform[0].Page1[0].Line30_ReadOrder[0].f1_48[0]	ours	Simplified method filers only: Enter the total square footage of (a) your home:	30 Expenses for business use of your home. Do not report these expenses elsewhere. Attach Form 8829 unless using the simplified method. See instructions.	square footage of (a) your home; the reference takes the first sentence of line 30
@@ -838,10 +838,10 @@ f941	1	216.0 454.0 280.8 468.0	topmostSubform[0].Page1[0].f1_29[0]	same	5d Taxab
 f941	1	288.0 454.0 308.9 468.0	topmostSubform[0].Page1[0].f1_30[0]	ours	5d Taxable wages & tips subject to Additional Medicare Tax withholding		the other box of an amount set in two boxes (dollars and cents share the label of their line); the reference none
 f941	1	352.8 454.0 417.6 468.0	topmostSubform[0].Page1[0].f1_31[0]	same	5d Taxable wages & tips subject to Additional Medicare Tax withholding	5d Taxable wages & tips subject to Additional Medicare Tax withholding	
 f941	1	424.8 454.0 445.6 468.0	topmostSubform[0].Page1[0].f1_32[0]	ours	5d Taxable wages & tips subject to Additional Medicare Tax withholding		the other box of an amount set in two boxes (dollars and cents share the label of their line); the reference none
-f941	1	446.4 476.0 547.2 490.0	topmostSubform[0].Page1[0].f1_33[0]	same-wrong	. 5e	. 5e	dollars of line 5e; both take the line number only
-f941	1	554.4 476.0 575.2 490.0	topmostSubform[0].Page1[0].f1_34[0]	neither	. 5e		cents of line 5e; ours the line number only, the reference none
-f941	1	446.4 495.0 547.2 509.0	topmostSubform[0].Page1[0].f1_35[0]	same-wrong	. 5f	. 5f	dollars of line 5f; both take the line number only
-f941	1	554.4 495.0 575.2 509.0	topmostSubform[0].Page1[0].f1_36[0]	neither	. 5f		cents of line 5f; ours the line number only, the reference none
+f941	1	446.4 476.0 547.2 490.0	topmostSubform[0].Page1[0].f1_33[0]	ours	5e Total social security and Medicare taxes. Add Column 2 from lines 5a, 5b, 5c, and 5d . . 5e	. 5e	dollars of line 5e: the reference takes only the line number printed before the box; ours the line that number repeats
+f941	1	554.4 476.0 575.2 490.0	topmostSubform[0].Page1[0].f1_34[0]	ours	5e Total social security and Medicare taxes. Add Column 2 from lines 5a, 5b, 5c, and 5d . . 5e		cents of line 5e: the reference none; ours the line that the number before the boxes repeats, shared with the dollars box
+f941	1	446.4 495.0 547.2 509.0	topmostSubform[0].Page1[0].f1_35[0]	ours	5f Section 3121(q) Notice and Demand—Tax due on unreported tips (see instructions) . 5f	. 5f	dollars of line 5f: the reference takes only the line number printed before the box; ours the line that number repeats
+f941	1	554.4 495.0 575.2 509.0	topmostSubform[0].Page1[0].f1_36[0]	ours	5f Section 3121(q) Notice and Demand—Tax due on unreported tips (see instructions) . 5f		cents of line 5f: the reference none; ours the line that the number before the boxes repeats, shared with the dollars box
 f941	1	446.4 514.0 547.2 528.0	topmostSubform[0].Page1[0].f1_37[0]	ours	6 Total taxes before adjustments. Add lines 3, 5e, and 5f .		the other box of an amount set in two boxes (dollars and cents share the label of their line); the reference none
 f941	1	554.4 514.0 575.2 528.0	topmostSubform[0].Page1[0].f1_38[0]	same	6 Total taxes before adjustments. Add lines 3, 5e, and 5f .	6 Total taxes before adjustments. Add lines 3, 5e, and 5f .	
 f941	1	446.4 533.0 547.2 547.0	topmostSubform[0].Page1[0].f1_39[0]	ours	7 Current quarter’s adjustment for fractions of cents .		the other box of an amount set in two boxes (dollars and cents share the label of their line); the reference none
