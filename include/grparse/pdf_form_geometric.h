@@ -68,7 +68,9 @@ namespace grparse {
 // of a table is a field of the page, not of the table
 // (AssignOptions::table_edges). The blanks of one line that follow one
 // label with nothing lettered between them share it
-// (AssignOptions::label_runs). The result is written into the document:
+// (AssignOptions::label_runs). A page header or footer that a leader of
+// dots ties to a field on its line is that field's label
+// (AssignOptions::leader_labels). The result is written into the document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the

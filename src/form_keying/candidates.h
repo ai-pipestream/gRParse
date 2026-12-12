@@ -4,6 +4,7 @@
 
 #include <vector>
 
+#include "form_keying/leaders.h"
 #include "form_keying/printed_cells.h"
 #include "form_keying/types.h"
 
@@ -48,6 +49,9 @@ struct CandidateRules {
   // line, is in that label's cell, with the boxes set side by side after
   // it as its parts.
   bool label_blanks = false;
+  // A page header or footer that a leader of dots ties to a field on its
+  // line does not pay furniture's cost. Null, no leader is read.
+  const Leaders* leaders = nullptr;
 };
 
 // Every candidate of the page: single keys, inline clauses, composite

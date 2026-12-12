@@ -134,6 +134,7 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   // `pool` holds every candidate found, then the block keys; `proposed`
   // points at the ones still in play, in proposal order.
   const PrintedCells cells(rules);
+  const Leaders leaders(key_texts, read.h);
   std::vector<Candidate> pool = candidates_for(values, key_texts, read.h,
                                                {.printed_across = options.printed_across,
                                                 .passing_lines = options.passing_lines,
@@ -142,7 +143,9 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
                                                 .printed_cells =
                                                     options.printed_cells ? &cells : nullptr,
                                                 .furniture_labels = options.furniture_labels,
-                                                .label_blanks = options.label_blanks});
+                                                .label_blanks = options.label_blanks,
+                                                .leaders =
+                                                    options.leader_labels ? &leaders : nullptr});
   const size_t found = pool.size();
   std::vector<int> proposed_index;
   for (size_t i = 0; i < found; ++i) {

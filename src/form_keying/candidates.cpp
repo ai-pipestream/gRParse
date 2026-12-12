@@ -97,9 +97,13 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
   features.set("distance", 0.25 * std::min(std::log1p(gap_h), kDistanceCap) +
                                (rules.nearer_keys ? kNearer * far : 0.0));
   double role = role_cost(key_text, values, h);
-  // A text set over a field in the field's own cell is no page furniture,
-  // whatever the layout took it for: it does not pay furniture's cost.
-  if (rules.furniture_labels && side == Side::kUp && cell == 0.0 &&
+  // A text set over a field in the field's own cell, or tied to a field on
+  // its line by a leader of dots, is no page furniture, whatever the
+  // layout took it for: it does not pay furniture's cost.
+  const bool over = rules.furniture_labels && side == Side::kUp && cell == 0.0;
+  const bool led = rules.leaders != nullptr && side == Side::kLeft && alignment >= 0.5 &&
+                   rules.leaders->ties(key_text.box, value.box);
+  if ((over || led) &&
       (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter)) {
     role -= kFurniture;
   }

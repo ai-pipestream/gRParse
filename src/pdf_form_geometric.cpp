@@ -95,7 +95,8 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
                                .label_blanks = true,
                                .row_labels = true,
                                .table_edges = true,
-                               .label_runs = true});
+                               .label_runs = true,
+                               .leader_labels = true});
       if (assignment.status != "optimal") {
         warnings.push_back(page_warning(
             page->page_number, "the keying abstained (" + assignment.status +

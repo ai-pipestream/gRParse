@@ -155,6 +155,14 @@ struct AssignOptions {
   // caption of its own, a text that ends within a line height over it.
   // Off, the reference's rule holds alone.
   bool label_runs = false;
+  // A leader of dots carries the eye from the end of a line's text to the
+  // box the line asks for, and the last line of a page is sometimes taken
+  // for the page's footer by the layout: its box then went without a key,
+  // furniture costing as much as no key at all. On, a page header or
+  // footer that a leader ties to a field on its line (dots from the end
+  // of the text to the field, leaders.h) is a label like any other text.
+  // Off, the reference's rule holds alone.
+  bool leader_labels = false;
 };
 
 // Chooses the key of every widget value on one page.

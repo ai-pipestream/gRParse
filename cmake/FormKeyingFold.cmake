@@ -42,6 +42,7 @@ if(BUILD_TESTING)
     form-keying-page-test
     form-label-blanks-test
     form-label-runs-test
+    form-leader-labels-test
     form-leader-ends-test
     form-line-ends-test
     form-printed-breaks-test
