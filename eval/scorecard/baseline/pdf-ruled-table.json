@@ -1,0 +1,550 @@
+{
+ "agreement": {
+  "agreed": 0,
+  "claimed_fields": {
+   "grparse": 4
+  },
+  "collectors": [
+   "grparse"
+  ],
+  "conflicts": [],
+  "shared": 0,
+  "winners": {
+   "origin.binary_hash": "grparse",
+   "origin.filename": "grparse",
+   "origin.mimetype": "grparse",
+   "origin.mimetype_evidence": "grparse"
+  }
+ },
+ "collectors": [
+  "grparse"
+ ],
+ "content_type": "application/pdf",
+ "counts": {
+  "body_items": 4,
+  "by_label": {
+   "section_header": 1,
+   "table": 1,
+   "text": 2
+  },
+  "form_items": 0,
+  "furniture_items": 0,
+  "groups": 0,
+  "headings": 1,
+  "key_value_items": 0,
+  "orphans": 0,
+  "pages": 1,
+  "pictures": 0,
+  "reading_chars": 907,
+  "tables": 1,
+  "texts": 3
+ },
+ "doc_id": "pdf-ruled-table",
+ "filename": "ruled-table.pdf",
+ "format": "pdf",
+ "furniture_reading": [],
+ "groups": [],
+ "headings": [
+  {
+   "level": 1,
+   "ref": "#/texts/0",
+   "text": "Equipment Disposal Ledger"
+  }
+ ],
+ "markdown": {
+  "chars": 3242,
+  "headings": 1,
+  "images": 0,
+  "sha256": "e08b8f4ae8a20b1eacbabdd4588bfcde5957d37b14880238b467fb52be429e15",
+  "table_rows": 9
+ },
+ "origin_mimetype": "application/pdf",
+ "pictures": [],
+ "reading": [
+  {
+   "hash": "7c0aa70e09eadbfa",
+   "key": "equipment disposal ledger",
+   "label": "section_header",
+   "level": 1,
+   "ref": "#/texts/0",
+   "text": "Equipment Disposal Ledger"
+  },
+  {
+   "hash": "214e326b1edc05be",
+   "key": "every item retired during the year",
+   "label": "text",
+   "ref": "#/texts/1",
+   "text": "Every item retired during the year is listed once, with the "
+  },
+  {
+   "hash": "525a525a5fc4663b",
+   "key": "9x8",
+   "label": "table",
+   "ref": "#/tables/0",
+   "text": "9x8"
+  },
+  {
+   "hash": "958e9a9521f1c865",
+   "key": "keep this ledger with the yearly",
+   "label": "text",
+   "ref": "#/texts/2",
+   "text": "Keep this ledger with the yearly statement for seven years."
+  }
+ ],
+ "reading_text": "Equipment Disposal Ledger\nEvery item retired during the year is listed once, with the dates it was held and the amounts that enter the yearly statement.\n(a) Description of item (Example: 2 laptops)\n(b) Date acquired\n(c) Date disposed of\n(d) Proceeds (sale price)\n(e) Cost or other basis\nAdjustment, if any\n(h) Gain or (loss)\n(f) Code\n(g) Amount\n12 laptops\n03/14/2021\n02/02/2024\n1,800.00\n9,600.00\nW\n150.00\n(7,650.00)\nPlotter\n07/01/2019\n02/20/2024\n400.00\n3,200.00\n(2,800.00)\nDelivery van\n11/23/2018\n05/09/2024\n7,500.00\n21,000.00\nB\n(500.00)\n(14,000.00)\nServer rack\n01/15/2020\n06/30/2024\n950.00\n4,100.00\n(3,150.00)\n40 office chairs\n09/09/2017\n08/12/2024\n600.00\n5,200.00\n(4,600.00)\nForklift\n04/04/2016\n10/01/2024\n6,250.00\n18,400.00\nN\n250.00\n(11,900.00)\n2 Totals. Add the amounts in columns (d), (e), (g) and (h)\n11,500.00\n61,500.00\n(100.00)\n(44,100.00)\nKeep this ledger with the yearly statement for seven years.",
+ "schema": 1,
+ "status": "CONVERSION_STATUS_SUCCESS",
+ "tables": [
+  {
+   "caption": "",
+   "cells": [
+    [
+     0,
+     0,
+     2,
+     1,
+     "(a) Description of item (Example: 2 laptops)"
+    ],
+    [
+     0,
+     1,
+     2,
+     1,
+     "(b) Date acquired"
+    ],
+    [
+     0,
+     2,
+     2,
+     1,
+     "(c) Date disposed of"
+    ],
+    [
+     0,
+     3,
+     2,
+     1,
+     "(d) Proceeds (sale price)"
+    ],
+    [
+     0,
+     4,
+     2,
+     1,
+     "(e) Cost or other basis"
+    ],
+    [
+     0,
+     5,
+     1,
+     2,
+     "Adjustment, if any"
+    ],
+    [
+     0,
+     7,
+     2,
+     1,
+     "(h) Gain or (loss)"
+    ],
+    [
+     1,
+     5,
+     1,
+     1,
+     "(f) Code"
+    ],
+    [
+     1,
+     6,
+     1,
+     1,
+     "(g) Amount"
+    ],
+    [
+     2,
+     0,
+     1,
+     1,
+     "12 laptops"
+    ],
+    [
+     2,
+     1,
+     1,
+     1,
+     "03/14/2021"
+    ],
+    [
+     2,
+     2,
+     1,
+     1,
+     "02/02/2024"
+    ],
+    [
+     2,
+     3,
+     1,
+     1,
+     "1,800.00"
+    ],
+    [
+     2,
+     4,
+     1,
+     1,
+     "9,600.00"
+    ],
+    [
+     2,
+     5,
+     1,
+     1,
+     "W"
+    ],
+    [
+     2,
+     6,
+     1,
+     1,
+     "150.00"
+    ],
+    [
+     2,
+     7,
+     1,
+     1,
+     "(7,650.00)"
+    ],
+    [
+     3,
+     0,
+     1,
+     1,
+     "Plotter"
+    ],
+    [
+     3,
+     1,
+     1,
+     1,
+     "07/01/2019"
+    ],
+    [
+     3,
+     2,
+     1,
+     1,
+     "02/20/2024"
+    ],
+    [
+     3,
+     3,
+     1,
+     1,
+     "400.00"
+    ],
+    [
+     3,
+     4,
+     1,
+     1,
+     "3,200.00"
+    ],
+    [
+     3,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     7,
+     1,
+     1,
+     "(2,800.00)"
+    ],
+    [
+     4,
+     0,
+     1,
+     1,
+     "Delivery van"
+    ],
+    [
+     4,
+     1,
+     1,
+     1,
+     "11/23/2018"
+    ],
+    [
+     4,
+     2,
+     1,
+     1,
+     "05/09/2024"
+    ],
+    [
+     4,
+     3,
+     1,
+     1,
+     "7,500.00"
+    ],
+    [
+     4,
+     4,
+     1,
+     1,
+     "21,000.00"
+    ],
+    [
+     4,
+     5,
+     1,
+     1,
+     "B"
+    ],
+    [
+     4,
+     6,
+     1,
+     1,
+     "(500.00)"
+    ],
+    [
+     4,
+     7,
+     1,
+     1,
+     "(14,000.00)"
+    ],
+    [
+     5,
+     0,
+     1,
+     1,
+     "Server rack"
+    ],
+    [
+     5,
+     1,
+     1,
+     1,
+     "01/15/2020"
+    ],
+    [
+     5,
+     2,
+     1,
+     1,
+     "06/30/2024"
+    ],
+    [
+     5,
+     3,
+     1,
+     1,
+     "950.00"
+    ],
+    [
+     5,
+     4,
+     1,
+     1,
+     "4,100.00"
+    ],
+    [
+     5,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     7,
+     1,
+     1,
+     "(3,150.00)"
+    ],
+    [
+     6,
+     0,
+     1,
+     1,
+     "40 office chairs"
+    ],
+    [
+     6,
+     1,
+     1,
+     1,
+     "09/09/2017"
+    ],
+    [
+     6,
+     2,
+     1,
+     1,
+     "08/12/2024"
+    ],
+    [
+     6,
+     3,
+     1,
+     1,
+     "600.00"
+    ],
+    [
+     6,
+     4,
+     1,
+     1,
+     "5,200.00"
+    ],
+    [
+     6,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     7,
+     1,
+     1,
+     "(4,600.00)"
+    ],
+    [
+     7,
+     0,
+     1,
+     1,
+     "Forklift"
+    ],
+    [
+     7,
+     1,
+     1,
+     1,
+     "04/04/2016"
+    ],
+    [
+     7,
+     2,
+     1,
+     1,
+     "10/01/2024"
+    ],
+    [
+     7,
+     3,
+     1,
+     1,
+     "6,250.00"
+    ],
+    [
+     7,
+     4,
+     1,
+     1,
+     "18,400.00"
+    ],
+    [
+     7,
+     5,
+     1,
+     1,
+     "N"
+    ],
+    [
+     7,
+     6,
+     1,
+     1,
+     "250.00"
+    ],
+    [
+     7,
+     7,
+     1,
+     1,
+     "(11,900.00)"
+    ],
+    [
+     8,
+     0,
+     1,
+     3,
+     "2 Totals. Add the amounts in columns (d), (e), (g) and (h)"
+    ],
+    [
+     8,
+     3,
+     1,
+     1,
+     "11,500.00"
+    ],
+    [
+     8,
+     4,
+     1,
+     1,
+     "61,500.00"
+    ],
+    [
+     8,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     6,
+     1,
+     1,
+     "(100.00)"
+    ],
+    [
+     8,
+     7,
+     1,
+     1,
+     "(44,100.00)"
+    ]
+   ],
+   "cols": 8,
+   "column_headers": 9,
+   "ref": "#/tables/0",
+   "rows": 9
+  }
+ ],
+ "warnings": []
+}
