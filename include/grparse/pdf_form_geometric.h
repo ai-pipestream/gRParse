@@ -21,7 +21,10 @@ namespace grparse {
 // block with it (src/form_keying_checkbox_blocks.h). Loose text of a form
 // area that the document holds as one item is taken apart into its lines
 // first (src/form_area_lines.h), and stays that way: lines that become no
-// key are paragraphs of the body. The keying picks for each widget value the
+// key are paragraphs of the body. The end of a printed line that the layout
+// made a block of its own (the label of the amount box after a numbered
+// line) joins the block the line starts in, unless the two name different
+// fields (src/form_line_ends.h). The keying picks for each widget value the
 // printed text that names it (src/form_keying: geometric candidates, one
 // small integer program per page). A field in a table cell that prints no
 // text of its own takes the head of its column as its key, unless the table

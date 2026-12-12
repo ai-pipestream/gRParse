@@ -56,4 +56,8 @@ struct KeyingPage {
 KeyingPage read_keying_page(const ai::pipestream::document::v1::Document& document,
                             const PdfPageWidgets& page);
 
+// The boxes of `page.fields` on the rendered page, in their order: the
+// boxes of KeyingPage::widgets.
+std::vector<form_keying::Box> field_boxes(const PdfPageWidgets& page, const PageSpace& space);
+
 }  // namespace grparse::pdf_form

@@ -27,6 +27,15 @@
 
 namespace grparse::pdf_form {
 
+// A block a line can join: a paragraph, heading, list item or check box
+// label of `page` alone, outside any field.
+bool is_block(const ai::pipestream::document::v1::BaseTextItem& item, int page);
+
+// Adds `line`, a line of `from`, to the end of `base`: its text after a
+// space, and its pieces as provenance entries spanning that text.
+void append_line(const PrintedLine& line, const ai::pipestream::document::v1::TextItemBase& from,
+                 ai::pipestream::document::v1::TextItemBase* base);
+
 // Takes apart the FORM, KEY_VALUE_REGION and DOCUMENT_INDEX text items of
 // `page`. An item with text on another page too, with children, or inside
 // a field is left as it is. Lines join another block only by their place

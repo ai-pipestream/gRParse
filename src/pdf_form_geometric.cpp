@@ -10,6 +10,7 @@
 #include "form_keying/plan.h"
 #include "form_keying_fold.h"
 #include "form_keying_page.h"
+#include "form_line_ends.h"
 #include "grparse/document_repair.h"
 
 namespace grparse {
@@ -47,8 +48,10 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
   for (const PdfPageWidgets* page : ordered) {
     const pdf_form::PageSpace space =
         pdf_form::page_space(*document, page->page_number, page->page_info);
-    pdf_form::split_form_areas(document, page->page_number, space,
-                               pdf_form::PageWords(page->text_cells, space), &removed);
+    const pdf_form::PageWords words(page->text_cells, space);
+    pdf_form::split_form_areas(document, page->page_number, space, words, &removed);
+    pdf_form::join_line_ends(document, page->page_number, space, words,
+                             pdf_form::field_boxes(*page, space), &removed);
     const pdf_form::KeyingPage read = pdf_form::read_keying_page(*document, *page);
     if (!page->text_cells_read) {
       warnings.push_back(page_warning(

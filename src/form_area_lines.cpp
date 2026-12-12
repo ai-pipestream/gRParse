@@ -30,8 +30,8 @@ bool is_area(const docv1::BaseTextItem& item, int page) {
          !base.parent().ref().starts_with("#/field_items/");
 }
 
-// A block a line of an area can join: a paragraph, heading, list item or
-// check box label of this page alone.
+}  // namespace
+
 bool is_block(const docv1::BaseTextItem& item, int page) {
   if (item.item_case() != docv1::BaseTextItem::kText &&
       item.item_case() != docv1::BaseTextItem::kListItem &&
@@ -52,6 +52,8 @@ bool is_block(const docv1::BaseTextItem& item, int page) {
       return false;
   }
 }
+
+namespace {
 
 // The end of a line of the page's words that a block's text reaches.
 struct Reach {
@@ -96,6 +98,8 @@ const std::string& printed(const docv1::TextItemBase& base) {
   return base.orig().empty() ? base.text() : base.orig();
 }
 
+}  // namespace
+
 void append_line(const PrintedLine& line, const docv1::TextItemBase& from,
                  docv1::TextItemBase* base) {
   const int32_t shift = code_points(printed(*base)) + 1;
@@ -103,6 +107,8 @@ void append_line(const PrintedLine& line, const docv1::TextItemBase& from,
   base->set_text(base->text() + " " + line.text);
   add_pieces(line, from, shift, base->mutable_prov());
 }
+
+namespace {
 
 void prepend_line(const PrintedLine& line, const docv1::TextItemBase& from,
                   docv1::TextItemBase* base) {

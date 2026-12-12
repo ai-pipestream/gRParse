@@ -240,6 +240,15 @@ void add_thin_box(const pdfv1::VectorShape& shape, const PageSpace& space,
 
 }  // namespace
 
+std::vector<fk::Box> field_boxes(const PdfPageWidgets& page, const PageSpace& space) {
+  std::vector<fk::Box> boxes;
+  boxes.reserve(page.fields.size());
+  for (const pdfv1::FormField& field : page.fields) {
+    boxes.push_back(placed_box(field.rect(), space));
+  }
+  return boxes;
+}
+
 KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidgets& page) {
   KeyingPage read(page_space(document, page.page_number, page.page_info));
   read.widgets.reserve(page.fields.size());
