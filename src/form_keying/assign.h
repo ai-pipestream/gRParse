@@ -182,6 +182,16 @@ struct AssignOptions {
   // the box is that box's label and is no prompt of a group the box is
   // not among. Off, the reference's rule holds alone.
   bool option_labels = false;
+  // A label in the corner of a printed box is set around the blank it
+  // names: its first line runs on over the blank and the lines under it
+  // stop where the blank begins. The layout takes the long line and the
+  // short ones for two blocks, and the blank was keyed by the short ones
+  // alone ("by check or money order." for "Amount of estimated tax you
+  // are paying by check or money order."). On, the line set right over
+  // the key of a blank that runs on over the blank, with nothing between
+  // it and the blank, is put before the key (first_lines.h); the program
+  // and its optimum are the same either way.
+  bool first_lines = false;
 };
 
 // Chooses the key of every widget value on one page.

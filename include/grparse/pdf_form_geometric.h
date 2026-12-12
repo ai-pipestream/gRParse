@@ -73,7 +73,9 @@ namespace grparse {
 // (AssignOptions::leader_labels). A hint stays only where it is the head
 // of the field's row or column (AssignOptions::hint_heads). The text
 // right after a check box is that box's label and no prompt of other
-// boxes (AssignOptions::option_labels). The result is written into the
+// boxes (AssignOptions::option_labels). The line of a label set around
+// its blank that runs on over the blank is the label's first line
+// (AssignOptions::first_lines). The result is written into the
 // document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets

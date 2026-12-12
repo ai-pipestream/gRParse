@@ -7,6 +7,7 @@
 #include "form_keying/candidates.h"
 #include "form_keying/column_heads.h"
 #include "form_keying/entry_lines.h"
+#include "form_keying/first_lines.h"
 #include "form_keying/geometry.h"
 #include "form_keying/grid_lines.h"
 #include "form_keying/hint_heads.h"
@@ -94,8 +95,11 @@ void abstain(std::vector<Candidate> candidates, std::string status, Assignment* 
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
                   const TableCells& table_cells, std::span<const Box> rules,
                   const AssignOptions& options) {
-  const std::vector<Rule> breaks =
-      options.printed_breaks ? separate_rules(rules) : std::vector<Rule>{};
+  const std::vector<Rule> printed = options.printed_breaks || options.first_lines
+                                         ? separate_rules(rules)
+                                         : std::vector<Rule>{};
+  const std::span<const Rule> breaks =
+      options.printed_breaks ? std::span<const Rule>(printed) : std::span<const Rule>{};
   Inputs read =
       read_inputs(widgets, regions, table_cells, breaks, options.table_edges ? kTableEdge : 0.0);
   // Before the table cell keys join key_texts: blocks are keyed by layout text.
@@ -229,6 +233,7 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   assignment.status = "optimal";
   if (options.grid_lines) name_grid_lines(&assignment);
   if (options.numbered_lines) name_numbered_lines(regions, &assignment);
+  if (options.first_lines) name_first_lines(printed, &assignment);
   if (options.entry_lines) name_entry_lines(&assignment);
   if (options.hint_heads) keep_heads(&assignment);
   return assignment;

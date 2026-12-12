@@ -264,7 +264,7 @@ f1040es	13	504.0 216.0 574.0 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line
 f1040es	13	360.0 240.0 431.2 252.0	topmostSubform[0].Page13[0].Total[0].f13_25[0]	same-right	Total . . . . . . . . . . . . . . . . . . . . . . . .	Total . . . . . . . . . . . . . . . . . . . . . . . .		
 f1040es	13	432.0 240.0 503.2 252.0	topmostSubform[0].Page13[0].Total[0].f13_26[0]	same-right	Total . . . . . . . . . . . . . . . . . . . . . . . .	Total . . . . . . . . . . . . . . . . . . . . . . . .		(e) 2025 overpayment credit applied
 f1040es	13	504.0 240.0 574.0 252.0	topmostSubform[0].Page13[0].Total[0].f13_27[0]	same-right	Total . . . . . . . . . . . . . . . . . . . . . . . .	Total . . . . . . . . . . . . . . . . . . . . . . . .		(f) Total amount paid and credited (add (d) and (e))
-f1040es	14	482.4 600.0 574.0 612.0	topmostSubform[0].Page14[0].f14_1[0]	same-wrong	by check or money order.	by check or money order.	amount of estimated tax paid; both take the last line of its label only	
+f1040es	14	482.4 600.0 574.0 612.0	topmostSubform[0].Page14[0].f14_1[0]	ours	Amount of estimated tax you are paying by check or money order.	by check or money order.	the whole label, set around the box: its first line runs on over the box; the reference takes the two short lines beside the box alone	
 f1040es	14	43.2 636.0 79.2 672.0	topmostSubform[0].Page14[0].LinkActivator[0]	same-right				
 f1040es	14	95.6 624.0 316.0 636.0	topmostSubform[0].Page14[0].f14_2[0]	same-right	Your first name and middle initial	Your first name and middle initial		
 f1040es	14	317.8 624.0 460.0 636.0	topmostSubform[0].Page14[0].f14_3[0]	same-right	Your last name	Your last name		
@@ -279,7 +279,7 @@ f1040es	14	496.8 708.0 576.0 720.0	topmostSubform[0].Page14[0].f14_11[0]	same-ri
 f1040es	14	95.6 732.0 316.0 744.0	topmostSubform[0].Page14[0].f14_12[0]	same-right	Foreign country name	Foreign country name		
 f1040es	14	317.8 732.0 460.0 744.0	topmostSubform[0].Page14[0].f14_13[0]	same-right	Foreign province/county	Foreign province/county		
 f1040es	14	460.8 732.0 576.0 744.0	topmostSubform[0].Page14[0].f14_14[0]	same-right	Foreign postal code	Foreign postal code		
-f1040es	15	482.4 96.0 574.0 108.0	topmostSubform[0].Page15[0].f15_1[0]	same-wrong	by check or money order.	by check or money order.	amount of estimated tax paid (voucher 3); both take the last line of its label only	
+f1040es	15	482.4 96.0 574.0 108.0	topmostSubform[0].Page15[0].f15_1[0]	ours	Amount of estimated tax you are paying by check or money order.	by check or money order.	the whole label, set around the box: its first line runs on over the box; the reference takes the two short lines beside the box alone	
 f1040es	15	43.2 132.0 79.2 168.0	topmostSubform[0].Page15[0].LinkActivator3[0]	same-right				
 f1040es	15	95.6 120.0 316.0 132.0	topmostSubform[0].Page15[0].f15_2[0]	same-right	Your first name and middle initial	Your first name and middle initial		
 f1040es	15	317.8 120.0 460.0 132.0	topmostSubform[0].Page15[0].f15_3[0]	same-right	Your last name	Your last name		
@@ -294,7 +294,7 @@ f1040es	15	496.8 204.0 576.0 216.0	topmostSubform[0].Page15[0].f15_11[0]	same-ri
 f1040es	15	95.6 228.0 316.0 240.0	topmostSubform[0].Page15[0].f15_12[0]	same-right	Foreign country name	Foreign country name		
 f1040es	15	317.8 228.0 460.0 240.0	topmostSubform[0].Page15[0].f15_13[0]	same-right	Foreign province/county	Foreign province/county		
 f1040es	15	460.8 228.0 576.0 240.0	topmostSubform[0].Page15[0].f15_14[0]	same-right	Foreign postal code	Foreign postal code		
-f1040es	15	482.4 348.0 574.0 360.0	topmostSubform[0].Page15[0].f15_15[0]	same-wrong	by check or money order.	by check or money order.	amount of estimated tax paid (voucher 2); both take the last line of its label only	
+f1040es	15	482.4 348.0 574.0 360.0	topmostSubform[0].Page15[0].f15_15[0]	ours	Amount of estimated tax you are paying by check or money order.	by check or money order.	the whole label, set around the box: its first line runs on over the box; the reference takes the two short lines beside the box alone	
 f1040es	15	43.2 384.0 79.2 420.0	topmostSubform[0].Page15[0].LinkActivator2[0]	same-right				
 f1040es	15	95.6 372.0 316.0 384.0	topmostSubform[0].Page15[0].f15_16[0]	same-right	Your first name and middle initial	Your first name and middle initial		
 f1040es	15	317.8 372.0 460.0 384.0	topmostSubform[0].Page15[0].f15_17[0]	same-right	Your last name	Your last name		
@@ -309,7 +309,7 @@ f1040es	15	496.8 456.0 576.0 468.0	topmostSubform[0].Page15[0].f15_25[0]	same-ri
 f1040es	15	95.6 480.0 316.0 492.0	topmostSubform[0].Page15[0].f15_26[0]	same-right	Foreign country name	Foreign country name		
 f1040es	15	317.8 480.0 460.0 492.0	topmostSubform[0].Page15[0].f15_27[0]	same-right	Foreign province/county	Foreign province/county		
 f1040es	15	460.8 480.0 576.0 492.0	topmostSubform[0].Page15[0].f15_28[0]	same-right	Foreign postal code	Foreign postal code		
-f1040es	15	482.4 600.0 574.0 612.0	topmostSubform[0].Page15[0].f15_29[0]	same-wrong	by check or money order.	by check or money order.	amount of estimated tax paid (voucher 1); both take the last line of its label only	
+f1040es	15	482.4 600.0 574.0 612.0	topmostSubform[0].Page15[0].f15_29[0]	ours	Amount of estimated tax you are paying by check or money order.	by check or money order.	the whole label, set around the box: its first line runs on over the box; the reference takes the two short lines beside the box alone	
 f1040es	15	43.2 636.0 79.2 672.0	topmostSubform[0].Page15[0].LinkActivator1[0]	same-right				
 f1040es	15	95.6 624.0 316.0 636.0	topmostSubform[0].Page15[0].f15_30[0]	same-right	Your first name and middle initial	Your first name and middle initial		
 f1040es	15	317.8 624.0 460.0 636.0	topmostSubform[0].Page15[0].f15_31[0]	same-right	Your last name	Your last name		

@@ -35,6 +35,7 @@ if(BUILD_TESTING)
     form-braced-lines-test
     form-cell-heads-test
     form-entry-lines-test
+    form-first-lines-test
     form-furniture-labels-test
     form-grid-lines-test
     form-hint-heads-test
