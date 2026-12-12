@@ -45,7 +45,7 @@ struct CandidateRules {
   // not pay furniture's cost.
   bool furniture_labels = false;
   // A blank right after a whole label on the label's line is in that
-  // label's cell.
+  // label's cell, with the boxes set side by side after it as its parts.
   bool label_blanks = false;
 };
 

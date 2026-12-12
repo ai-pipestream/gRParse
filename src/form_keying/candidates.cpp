@@ -28,6 +28,26 @@ constexpr double kBlankReach = 2.0;
 // What a page header, a page footer or a footnote pays as a key.
 constexpr double kFurniture = 3.0;
 
+// The box a blank set in parts starts with: the leftmost of the text
+// fields that stand side by side with `value` on its line, each no farther
+// from the next than they are tall.
+Box first_part(const Value& value, const std::vector<Value>& values) {
+  Box first = value.box;
+  for (bool moved = true; moved;) {
+    moved = false;
+    for (const Value& other : values) {
+      if (other.checkbox || !(other.box.r <= first.l + 1e-6)) continue;
+      const double height = std::min(other.box.height(), first.height());
+      if (y_overlap(other.box, first) >= 0.8 * std::max(other.box.height(), first.height()) &&
+          first.l - other.box.r <= height && other.box.l < first.l) {
+        first = other.box;
+        moved = true;
+      }
+    }
+  }
+  return first;
+}
+
 // Cost of one candidate key for one value: cell, then alignment, then
 // distance. A key in the value's own printed cell (inside, or touching it
 // above or below) is preferred over an aligned key along the same line,
@@ -46,9 +66,11 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
                      (key_text.label == Label::kCheckboxSelected ||
                       key_text.label == Label::kCheckboxUnselected) &&
                      gap_h <= kEntryReach;
-  // The blank a whole label runs into on its line is in that label's cell.
+  // The blank a whole label runs into on its line is in that label's cell,
+  // every box of it when it is set in parts.
   const bool blank = rules.label_blanks && !value.checkbox && side == Side::kLeft &&
-                     !key_text.fragment && alignment >= 0.5 && gap_h <= kBlankReach;
+                     !key_text.fragment && alignment >= 0.5 &&
+                     gap(key_text.box, first_part(value, values)) / h <= kBlankReach;
   // A text in the field's printed cell, however far over or under it. In a
   // cell open on a side a line may still pass over the field.
   bool ruled = false;

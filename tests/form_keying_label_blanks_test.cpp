@@ -58,6 +58,32 @@ void each_label_names_the_blank_on_its_line() {
 
 }
 
+void a_blank_in_parts_is_named_with_its_first_box() {
+  // A date in three boxes after its label, and a heading a line over the
+  // boxes.
+  Page page;
+  const std::string heading = "Part IV Information on Your Vehicle. Complete this part only "
+                              "if you are claiming car or truck expenses.";
+  const std::string label = "43 When did you place your vehicle in service? (month/day/year)";
+  page.line(heading, {38, 333, 480, 340});
+  page.line(label, {41.5, 352, 365.6, 359});
+  const int month = page.field({374.4, 348, 403.2, 359.5});
+  page.line("/", {405.1, 350.6, 408.5, 358.3});
+  const int day = page.field({410.4, 348, 439.2, 359.5});
+  page.line("/", {441.1, 350.6, 444.5, 358.3});
+  const int year = page.field({446.4, 348, 482.4, 359.5});
+
+  const auto with = page.keyed({.parts = true, .label_blanks = true});
+  for (const int box : {month, day, year}) {
+    require_equal(key_of(with, box), label, "each box of the date by the label before it");
+  }
+  const auto without = page.keyed({.parts = true});
+  for (const int box : {month, day, year}) {
+    require_equal(key_of(without, box), heading,
+                  "with the option off the boxes take the heading over them");
+  }
+}
+
 void a_line_of_a_longer_label_is_no_whole_label() {
   // A label of two lines whose last line runs into the blank.
   Page page;
@@ -112,6 +138,6 @@ int main() {
   return grparse_test::run_test_main(
       "form-keying-label-blanks-test", "a blank right after a label on its line is that label's",
       {a_blank_after_a_label_is_that_labels, each_label_names_the_blank_on_its_line,
-       a_line_of_a_longer_label_is_no_whole_label,
+       a_blank_in_parts_is_named_with_its_first_box, a_line_of_a_longer_label_is_no_whole_label,
        what_is_not_a_blank_after_a_label_is_keyed_as_before});
 }

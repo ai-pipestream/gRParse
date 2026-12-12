@@ -46,10 +46,43 @@ void verify_an_amount_box_is_named_by_its_line_and_not_by_the_page_number() {
                 "each box by its line, and the page number stays a text");
 }
 
+void verify_a_date_in_three_boxes_is_named_by_the_label_before_it() {
+  FormPage page;
+  page.text("Part IV Information on Your Vehicle. Complete this part only if you are claiming "
+            "car or truck expenses.",
+            {38, 333, 480, 340});
+  page.text("43 When did you place your vehicle in service? (month/day/year)",
+            {41.5, 352, 365.6, 359});
+  page.field(kTextField, "month", {374.4, 348, 403.2, 359.5});
+  page.text("/", {405.1, 350.6, 408.5, 358.3});
+  page.field(kTextField, "day", {410.4, 348, 439.2, 359.5});
+  page.text("/", {441.1, 350.6, 444.5, 358.3});
+  page.field(kTextField, "year", {446.4, 348, 482.4, 359.5});
+
+  const std::vector<grparse::Warning> warnings = grparse::fold_pdf_form_widgets_geometric(
+      {page.widgets}, "grpc-pdfium", &page.document, 10.0);
+
+  require(warnings.empty(), "the page folds without a warning");
+  const std::string key =
+      "    field_key \"43 When did you place your vehicle in service? (month/day/year)\"\n"
+      "    field_value \"\"\n";
+  require_equal(outline(page.document),
+                "text \"Part IV Information on Your Vehicle. Complete this part only if you "
+                "are claiming car or truck expenses.\"\n"
+                "field_region\n"
+                "  field name=month kind=text\n" + key +
+                "  field name=day kind=text\n" + key +
+                "  field name=year kind=text\n" + key +
+                "text \"/\"\n"
+                "text \"/\"\n",
+                "each box a named field under the label, and the heading stays a text");
+}
+
 }  // namespace
 
 int main() {
   return grparse_test::run_test_main(
       "form-label-blanks-test", "a blank right after a label is named by that label",
-      {verify_an_amount_box_is_named_by_its_line_and_not_by_the_page_number});
+      {verify_an_amount_box_is_named_by_its_line_and_not_by_the_page_number,
+       verify_a_date_in_three_boxes_is_named_by_the_label_before_it});
 }
