@@ -41,4 +41,20 @@ if(BUILD_TESTING)
   add_dependencies(grparse-tests ${GRPARSE_FORM_KEYING_FOLD_TESTS})
   set_tests_properties(${GRPARSE_FORM_KEYING_FOLD_TESTS} PROPERTIES
     TIMEOUT ${GRPARSE_TEST_TIMEOUT} LABELS grparse)
+
+  # Real forms: what 13 parses had in hand when they reached the keying,
+  # recorded under tests/form_keying/real_forms, goes through the same fetch
+  # and fold again, and the key of every field is compared with the table
+  # there. 27 pages of integer programs: a few seconds on a quiet
+  # machine, so the time limit is wider than the other tests'.
+  add_executable(form-keying-real-forms-test tests/form_keying_real_forms_test.cpp)
+  target_include_directories(form-keying-real-forms-test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+  target_link_libraries(form-keying-real-forms-test PRIVATE grparse_core grparse_flags miniz)
+  add_test(NAME form-keying-real-forms-test COMMAND form-keying-real-forms-test)
+  add_dependencies(grparse-tests form-keying-real-forms-test)
+  set_tests_properties(form-keying-real-forms-test PROPERTIES
+    TIMEOUT 900 LABELS grparse
+    ENVIRONMENT
+    "GRPARSE_FORM_KEYING_REAL_FORMS=${CMAKE_CURRENT_SOURCE_DIR}/tests/form_keying/real_forms")
 endif()
