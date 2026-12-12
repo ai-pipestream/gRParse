@@ -136,14 +136,14 @@ Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells
 }
 
 Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regions,
-                   const TableCells& table_cells) {
+                   const TableCells& table_cells, std::span<const Rule> breaks) {
   Inputs read;
   for (size_t i = 0; i < widgets.size(); ++i) {
     const Widget& native = widgets[i];
     if (is_skipped(native)) continue;
     read.values.push_back({static_cast<int>(i), native.box,
                            scope_of(native.box, regions, table_cells), native.button,
-                           native.text, native.field_name});
+                           native.text, native.field_name, native.printed});
   }
 
   // Atom identity is source-backed and shared by all overlapping span choices.
@@ -214,7 +214,7 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
     if (!key_text.fragment) whole.push_back(key_text);
   }
   const std::vector<KeyText> blocks = join_lines(whole, read.values, read.h);
-  const std::vector<KeyText> stacked = join_stacks(blocks, read.values, read.h);
+  const std::vector<KeyText> stacked = join_stacks(blocks, read.values, read.h, breaks);
   for (const KeyText& key_text : blocks) key_texts.set_default(key_text);
   for (const KeyText& key_text : stacked) key_texts.set_default(key_text);
   read.key_texts = std::move(key_texts.items());
@@ -295,7 +295,8 @@ std::vector<KeyText> join_lines(const std::vector<KeyText>& blocks,
 }
 
 std::vector<KeyText> join_stacks(const std::vector<KeyText>& blocks,
-                                 const std::vector<Value>& values, double h) {
+                                 const std::vector<Value>& values, double h,
+                                 std::span<const Rule> breaks) {
   std::vector<const KeyText*> joinable;
   for (const KeyText& b : blocks) {
     if (lettered(b.text) && b.box.height() <= 1.5 * h && !heading_or_furniture(b.label) &&
@@ -311,6 +312,16 @@ std::vector<KeyText> join_stacks(const std::vector<KeyText>& blocks,
            x_overlap(upper, lower) >= 0.5 * std::min(upper.width(), lower.width()) &&
            std::min(upper.height(), lower.height()) >=
                0.95 * std::max(upper.height(), lower.height());
+  };
+  // A rule between the middles of the two lines that runs past both ends
+  // of both.
+  const auto parted = [&](const Box& upper, const Box& lower) {
+    return std::ranges::any_of(breaks, [&](const Rule& rule) {
+      return rule.horizontal && rule.at > 0.5 * (upper.t + upper.b) &&
+             rule.at < 0.5 * (lower.t + lower.b) &&
+             rule.start <= std::min(upper.l, lower.l) + kSameLine &&
+             rule.end >= std::max(upper.r, lower.r) - kSameLine;
+    });
   };
   const size_t n = joinable.size();
   // The values on each block's row.
@@ -348,7 +359,7 @@ std::vector<KeyText> join_stacks(const std::vector<KeyText>& blocks,
         if (k != i) alone = false;
       }
     }
-    if (over == 1 && alone &&
+    if (over == 1 && alone && !parted(u, lower) &&
         (std::fabs(lower.l - u.l) <= h || std::fabs(lower.l + lower.r - u.l - u.r) <= 2 * h) &&
         std::ranges::includes(rows[j], rows[i])) {
       below[i] = j;

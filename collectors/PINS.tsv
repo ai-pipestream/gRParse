@@ -22,7 +22,7 @@ collectors/xml.proto	grpc-xml	proto/ai/pipestream/xml/v1/xml.proto	c7612f310df7d
 collectors/xml_service.proto	grpc-xml	proto/ai/pipestream/xml/v1/xml_service.proto	50ada0b3822cbf7135e49ae387db5b8c51ba540e
 collectors/warc.proto	fastwarc-grpc	proto/fastwarc/v1/warc.proto	6c3a6398d4d86f5ee65e635a58078e043a4028b1
 collectors/warc_service.proto	fastwarc-grpc	proto/fastwarc/v1/warc_service.proto	6c3a6398d4d86f5ee65e635a58078e043a4028b1
-backends/pdf_backend_types.proto	parser-protos	proto/ai/protomolt/parse/pdf/v1/pdf_backend_types.proto	dce4e90542329601b4604f0f49daea5b2de24c46
+backends/pdf_backend_types.proto	parser-protos	proto/ai/protomolt/parse/pdf/v1/pdf_backend_types.proto	dcb10949f0ec6c3eb3743fbc711c65a6f4ad2c75
 backends/pdf_backend_service.proto	parser-protos	proto/ai/protomolt/parse/pdf/v1/pdf_backend_service.proto	fa1d6bb2f87ffda90c00d099d42283213f5b486f
 office_service.proto	grpc-libreoffice	proto/ai/pipestream/office/v1/office_service.proto	0b4cbf441d07f3e2678356e692bcba855c718f98
 examples/web-demo/peer-protos/grpc-libreoffice/proto/ai/pipestream/office/v1/office_service.proto	grpc-libreoffice	proto/ai/pipestream/office/v1/office_service.proto	0b4cbf441d07f3e2678356e692bcba855c718f98

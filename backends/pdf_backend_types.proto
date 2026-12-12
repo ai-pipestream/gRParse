@@ -338,6 +338,24 @@ message TextCell {
   optional uint32 font_id = 7;
   // Font size in points.
   optional double font_size = 8;
+  // The printed line the cell is on, numbered from 0 in the page's content
+  // order. Cells with one number follow each other along one baseline, each
+  // starting no further from the end of the one before than four character
+  // advances and stepping back by no more than one; a wider gap, another
+  // baseline or another writing direction starts the next line. Unset for
+  // text that does not run along the page's x axis, and when the backend
+  // does not form lines.
+  optional uint32 line = 9;
+  // The y of the cell's baseline in page space, for text that runs along
+  // the page's x axis. Unset for any other text.
+  optional double baseline = 10;
+  // The cell's font at the cell's size, in points: how far its tallest
+  // glyphs rise above the baseline, how far its deepest fall below it (a
+  // negative number), and how far its flat capitals rise. Each is unset
+  // when the backend cannot read it.
+  optional double ascent = 11;
+  optional double descent = 12;
+  optional double cap_height = 13;
 }
 
 // ---------------------------------------------------------------------------

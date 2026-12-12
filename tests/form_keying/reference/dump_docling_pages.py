@@ -7,7 +7,8 @@ Runs docling's full PDF pipeline (layout and table models, so this needs the
 whole docling install and its model files, not the slim one the synthetic
 fixtures get by with) with form_field_keying="geometric", and records what the
 form field stage hands to keying.assign on every page that has widgets: the
-widgets, the layout clusters with their text cells, the detected table cells
+widgets, the layout clusters with their text cells (flat, a child naming its
+parent), the detected table cells
 and the printed rules, all in top-left coordinates as the C++ port takes them.
 
 Beside each page it keeps what the pipeline's own call answered (status,
@@ -50,6 +51,8 @@ def _top_left(rect, page_height: float) -> list[float]:
 
 
 def _page_inputs(widgets, clusters, table_cells, page_height, rules) -> dict[str, Any]:
+    flat = regions(clusters)
+    parent = {child.id: cluster.id for cluster in flat for child in cluster.children}
     return {
         "page_height": page_height,
         "widgets": [
@@ -67,6 +70,7 @@ def _page_inputs(widgets, clusters, table_cells, page_height, rules) -> dict[str
                 "id": cluster.id,
                 "label": cluster.label.value,
                 "box": _coords(cluster.bbox),
+                "parent": parent.get(cluster.id),
                 "cells": [
                     {
                         "index": cell.index,
@@ -76,7 +80,7 @@ def _page_inputs(widgets, clusters, table_cells, page_height, rules) -> dict[str
                     for cell in cluster.cells
                 ],
             }
-            for cluster in regions(clusters)
+            for cluster in flat
         ],
         "tables": [
             {

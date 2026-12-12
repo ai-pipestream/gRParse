@@ -59,6 +59,11 @@ inline fk::Label label(std::string_view name) {
   if (name == "page_footer") return fk::Label::kPageFooter;
   if (name == "title") return fk::Label::kTitle;
   if (name == "footnote") return fk::Label::kFootnote;
+  if (name == "text") return fk::Label::kText;
+  if (name == "list_item") return fk::Label::kListItem;
+  if (name == "caption") return fk::Label::kCaption;
+  if (name == "code") return fk::Label::kCode;
+  if (name == "formula") return fk::Label::kFormula;
   return fk::Label::kOther;
 }
 
@@ -93,6 +98,9 @@ inline Page page(const Json& input) {
     region.id = integer(at(r, "id"));
     region.label = label(at(r, "label").string);
     region.box = box(at(r, "box"));
+    if (const Json* parent = r.find("parent"); parent != nullptr && !is_null(*parent)) {
+      region.parent = integer(*parent);
+    }
     for (const Json& c : at(r, "cells").elements) {
       region.cells.push_back({integer(at(c, "index")), at(c, "text").string, box(at(c, "box"))});
     }

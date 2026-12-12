@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#include <optional>
 
 #include "form_keying/candidates.h"
 #include "form_keying/geometry.h"
 #include "form_keying/symmetry.h"
+#include "form_keying/text.h"
 
 namespace grparse::form_keying {
 namespace {
@@ -32,8 +34,13 @@ class OrderedRows {
 class Builder {
  public:
   Builder(const std::vector<int>& active, const std::vector<const Candidate*>& proposed,
-          const std::vector<Value>& values)
-      : active_(active), proposed_(proposed), values_(values) {
+          const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
+          const ProgramRules& rules)
+      : active_(active),
+        proposed_(proposed),
+        values_(values),
+        key_texts_(key_texts),
+        rules_(rules) {
     for (const int index : active) program_.costs.push_back(proposed[index]->cost());
   }
 
@@ -53,7 +60,13 @@ class Builder {
   // Partitions the candidates using one text atom into groups that may
   // co-own it: single-value keys reaching the same key from the same side
   // join a group when their values are siblings (transitively, along the
-  // line). Every other candidate is a group of its own.
+  // line). So do, whatever their sizes, the fields of one line that each
+  // hold a word of the key ("MM / DD / YYYY" across three date boxes,
+  // ProgramRules::printed_across) and the boxes of one value set side by
+  // side (dollars and cents, ProgramRules::parts), and the fields under
+  // the head of one printed cell when the key is that head
+  // (ProgramRules::printed_cells). Every other candidate is a group of its
+  // own.
   std::vector<std::vector<int>> share_groups(const std::vector<int>& columns) const {
     std::vector<std::pair<int, int>> unions;
     for (size_t x = 0; x < columns.size(); ++x) {
@@ -61,8 +74,11 @@ class Builder {
       if (!cx.side.has_value()) continue;
       for (size_t y = x + 1; y < columns.size(); ++y) {
         const Candidate& cy = at(columns[y]);
-        if (cx.side == cy.side && cx.key == cy.key &&
-            siblings(values_[cx.members.front()], values_[cy.members.front()], *cx.side)) {
+        if (cx.side != cy.side || cx.key != cy.key) continue;
+        const Value& vx = values_[cx.members.front()];
+        const Value& vy = values_[cy.members.front()];
+        if (siblings(vx, vy, *cx.side) || across(vx, vy, cx.key) || parts(vx, vy) ||
+            cell_mates(vx, vy, cx.key)) {
           unions.emplace_back(columns[x], columns[y]);
         }
       }
@@ -89,9 +105,49 @@ class Builder {
   Program take() { return std::move(program_); }
 
  private:
+  // Two fields of one kind on one printed line, a word of the key in each.
+  bool across(const Value& a, const Value& b, int key) const {
+    if (!rules_.printed_across || a.checkbox != b.checkbox) return false;
+    const Box& text = key_texts_[static_cast<size_t>(key)].box;
+    return y_overlap(a.box, b.box) >= 0.5 * std::min(a.box.height(), b.box.height()) &&
+           printed_in(text, a) && printed_in(text, b);
+  }
+
+  // Two text boxes of one value: on one line (the lower covers four fifths
+  // of the taller's height), no farther apart than the lower is tall, and
+  // no lettered line of text over them: a label of their own, ending at
+  // most a box height above them and at least half over them, makes them a
+  // field with its own name, which a text beside them does not name twice.
+  bool parts(const Value& a, const Value& b) const {
+    if (!rules_.parts || a.checkbox || b.checkbox) return false;
+    const double height = std::min(a.box.height(), b.box.height());
+    if (y_overlap(a.box, b.box) < 0.8 * std::max(a.box.height(), b.box.height())) return false;
+    if (std::max(a.box.l - b.box.r, b.box.l - a.box.r) > height) return false;
+    const Box both{std::min(a.box.l, b.box.l), std::min(a.box.t, b.box.t),
+                   std::max(a.box.r, b.box.r), std::max(a.box.b, b.box.b)};
+    return std::ranges::none_of(key_texts_, [&](const KeyText& text) {
+      return text.atoms.size() == 1 && lettered(text.text) &&
+             text.box.b <= both.t + 0.25 * height && text.box.b >= both.t - height &&
+             x_overlap(text.box, both) >= 0.5 * text.box.width();
+    });
+  }
+
+  // Two fields of one kind in the tier under the head of one printed cell,
+  // the key being that head.
+  bool cell_mates(const Value& a, const Value& b, int key) const {
+    if (rules_.printed_cells == nullptr || a.checkbox != b.checkbox) return false;
+    const Box& text = key_texts_[static_cast<size_t>(key)].box;
+    const auto first = rules_.printed_cells->around(text, a.box);
+    const auto second = rules_.printed_cells->around(text, b.box);
+    return first.has_value() && second.has_value() && first->closed && first->divided &&
+           same_cell(*first, *second);
+  }
+
   const std::vector<int>& active_;
   const std::vector<const Candidate*>& proposed_;
   const std::vector<Value>& values_;
+  const std::vector<KeyText>& key_texts_;
+  ProgramRules rules_;
   Program program_;
 };
 
@@ -128,6 +184,25 @@ void one_side_per_structure(const std::vector<std::vector<int>>& groups,
   }
 }
 
+// The values whose every key faces them from the same side: a side that is
+// printed, not chosen. A choice group's prompt is no key of its members.
+std::vector<bool> read_from_one_side(const Builder& builder, int columns, size_t values) {
+  std::vector<std::optional<Side>> side(values);
+  std::vector<bool> keyed(values, false);
+  std::vector<bool> several(values, false);
+  for (int column = 0; column < columns; ++column) {
+    const Candidate& candidate = builder.at(column);
+    if (candidate.kind == Kind::kChoiceGroup) continue;
+    for (const int i : candidate.members) {
+      if (!candidate.side.has_value() || (keyed[i] && side[i] != candidate.side)) several[i] = true;
+      side[i] = candidate.side;
+      keyed[i] = true;
+    }
+  }
+  for (size_t i = 0; i < values; ++i) keyed[i] = keyed[i] && !several[i];
+  return keyed;
+}
+
 }  // namespace
 
 std::vector<int> active_candidates(const std::vector<const Candidate*>& proposed) {
@@ -145,8 +220,8 @@ std::vector<int> active_candidates(const std::vector<const Candidate*>& proposed
 Program build_program(const std::vector<int>& active,
                       const std::vector<const Candidate*>& proposed,
                       const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
-                      double h, const std::vector<bool>& taken) {
-  Builder builder(active, proposed, values);
+                      double h, const std::vector<bool>& taken, const ProgramRules& rules) {
+  Builder builder(active, proposed, values, key_texts, rules);
   const int columns = static_cast<int>(active.size());
   std::map<int, Row> owners;
   OrderedRows prompts;
@@ -210,7 +285,11 @@ Program build_program(const std::vector<int>& active,
     const Candidate& candidate = builder.at(column);
     if (candidate.side.has_value()) facing[candidate.members.front()].push_back(column);
   }
+  const std::vector<bool> printed =
+      rules.printed_sides ? read_from_one_side(builder, columns, values.size())
+                    : std::vector<bool>(values.size(), false);
   for (size_t i = 0; i + 1 < values.size(); ++i) {
+    if (printed[i] && printed[i + 1]) continue;
     if (!(siblings(values[i], values[i + 1], Side::kLeft) ||
           siblings(values[i], values[i + 1], Side::kUp))) {
       continue;

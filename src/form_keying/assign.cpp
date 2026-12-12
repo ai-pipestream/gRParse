@@ -5,9 +5,13 @@
 #include <map>
 
 #include "form_keying/candidates.h"
+#include "form_keying/column_heads.h"
+#include "form_keying/entry_lines.h"
 #include "form_keying/geometry.h"
+#include "form_keying/grid_lines.h"
 #include "form_keying/inputs.h"
 #include "form_keying/milp.h"
+#include "form_keying/numbered_lines.h"
 #include "form_keying/program.h"
 #include "form_keying/symmetry.h"
 #include "form_keying/tables.h"
@@ -89,7 +93,9 @@ void abstain(std::vector<Candidate> candidates, std::string status, Assignment* 
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
                   const TableCells& table_cells, std::span<const Box> rules,
                   const AssignOptions& options) {
-  Inputs read = read_inputs(widgets, regions, table_cells);
+  const std::vector<Rule> breaks =
+      options.printed_breaks ? separate_rules(rules) : std::vector<Rule>{};
+  Inputs read = read_inputs(widgets, regions, table_cells, breaks);
   // Before the table cell keys join key_texts: blocks are keyed by layout text.
   std::vector<Candidate> in_blocks = in_checkbox_blocks(read, regions);
 
@@ -104,6 +110,12 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   const auto keyed_in_tables = [&] {
     TableFields tables = table_fields(regions, table_cells, rules, values, &key_texts);
     assignment.slots = std::move(tables.slots);
+    if (options.column_heads) {
+      for (Candidate& field :
+           column_head_fields(table_cells, rules, values, assignment.slots, &key_texts)) {
+        tables.fields.push_back(std::move(field));
+      }
+    }
     return std::move(tables.fields);
   };
 
@@ -119,7 +131,16 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   for (const Candidate& c : in_blocks) taken[c.members.front()] = true;
   // `pool` holds every candidate found, then the block keys; `proposed`
   // points at the ones still in play, in proposal order.
-  std::vector<Candidate> pool = candidates_for(values, key_texts, read.h);
+  const PrintedCells cells(rules);
+  std::vector<Candidate> pool = candidates_for(values, key_texts, read.h,
+                                               {.printed_across = options.printed_across,
+                                                .passing_lines = options.passing_lines,
+                                                .nearer_keys = options.nearer_keys,
+                                                .option_entries = options.option_entries,
+                                                .printed_cells =
+                                                    options.printed_cells ? &cells : nullptr,
+                                                .furniture_labels = options.furniture_labels,
+                                                .label_blanks = options.label_blanks});
   const size_t found = pool.size();
   std::vector<int> proposed_index;
   for (size_t i = 0; i < found; ++i) {
@@ -166,7 +187,12 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
             &assignment);
     return assignment;
   }
-  assignment.program = build_program(active, proposed, values, key_texts, read.h, taken);
+  assignment.program = build_program(
+      active, proposed, values, key_texts, read.h, taken,
+      {.printed_sides = options.printed_sides,
+       .printed_across = options.printed_across,
+       .parts = options.parts,
+       .printed_cells = options.printed_cells ? &cells : nullptr});
   std::vector<int> selected;
   if (!assignment.program.costs.empty()) {
     const MilpResult result = solve_program(assignment.program, options.time_limit_seconds);
@@ -193,6 +219,9 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   assignment.candidates = all_candidates();
   assignment.selected = std::move(selected);
   assignment.status = "optimal";
+  if (options.grid_lines) name_grid_lines(&assignment);
+  if (options.numbered_lines) name_numbered_lines(regions, &assignment);
+  if (options.entry_lines) name_entry_lines(&assignment);
   return assignment;
 }
 

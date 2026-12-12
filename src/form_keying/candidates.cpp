@@ -10,6 +10,44 @@
 namespace grparse::form_keying {
 namespace {
 
+// log1p of the distance, in line heights, at which the distance cost stops
+// growing.
+constexpr double kDistanceCap = 2.0;
+// CandidateRules::passing_lines: how far left of a field, in line heights,
+// a text over it may start and still be the label of the field's cell.
+constexpr double kPassingStart = 3.0;
+// CandidateRules::nearer_keys: the cost of each unit past the cap. Small
+// enough to settle nothing but a tie.
+constexpr double kNearer = 0.001;
+// CandidateRules::option_entries: how far after the end of a check box
+// label, in line heights, the blank for that option's entry may start.
+constexpr double kEntryReach = 2.0;
+// CandidateRules::label_blanks: how far after the end of a label, in line
+// heights, the blank the label runs into may start.
+constexpr double kBlankReach = 2.0;
+// What a page header, a page footer or a footnote pays as a key.
+constexpr double kFurniture = 3.0;
+
+// The box a blank set in parts starts with: the leftmost of the text
+// fields that stand side by side with `value` on its line, each no farther
+// from the next than they are tall.
+Box first_part(const Value& value, const std::vector<Value>& values) {
+  Box first = value.box;
+  for (bool moved = true; moved;) {
+    moved = false;
+    for (const Value& other : values) {
+      if (other.checkbox || !(other.box.r <= first.l + 1e-6)) continue;
+      const double height = std::min(other.box.height(), first.height());
+      if (y_overlap(other.box, first) >= 0.8 * std::max(other.box.height(), first.height()) &&
+          first.l - other.box.r <= height && other.box.l < first.l) {
+        first = other.box;
+        moved = true;
+      }
+    }
+  }
+  return first;
+}
+
 // Cost of one candidate key for one value: cell, then alignment, then
 // distance. A key in the value's own printed cell (inside, or touching it
 // above or below) is preferred over an aligned key along the same line,
@@ -17,10 +55,33 @@ namespace {
 // costs a little more than one above, and text after the value on its line
 // only keys it when adjacent. Proximity only breaks ties.
 Features slot_features(const KeyText& key_text, const Value& value, Side side, double alignment,
-                       const std::vector<Value>& values, double h) {
+                       const std::vector<Value>& values, double h, const CandidateRules& rules) {
   const double gap_h = gap(key_text.box, value.box) / h;
+  const bool column = side == Side::kUp || side == Side::kDown;
+  // A line that starts well left of the field passes over it.
+  const bool passes =
+      rules.passing_lines && key_text.box.l < value.box.l - kPassingStart * h;
+  // The blank a check box label runs into is in that label's cell.
+  const bool entry = rules.option_entries && !value.checkbox && side == Side::kLeft &&
+                     (key_text.label == Label::kCheckboxSelected ||
+                      key_text.label == Label::kCheckboxUnselected) &&
+                     gap_h <= kEntryReach;
+  // The blank a whole label runs into on its line is in that label's cell,
+  // every box of it when it is set in parts.
+  const bool blank = rules.label_blanks && !value.checkbox && side == Side::kLeft &&
+                     !key_text.fragment && alignment >= 0.5 &&
+                     gap(key_text.box, first_part(value, values)) / h <= kBlankReach;
+  // A text in the field's printed cell, however far over or under it. In a
+  // cell open on a side a line may still pass over the field.
+  bool ruled = false;
+  if (column && rules.printed_cells != nullptr) {
+    const auto around = rules.printed_cells->around(key_text.box, value.box);
+    ruled = around.has_value() && (around->closed || !passes) &&
+            one_line_of_fields(around->box, value.box, values);
+  }
   double cell = 0.0;
-  if (side == Side::kInside || ((side == Side::kUp || side == Side::kDown) && gap_h <= 0.5)) {
+  if (side == Side::kInside || entry || blank || ruled ||
+      (column && gap_h <= 0.5 && !passes)) {
     cell = 0.0;
   } else {
     cell = (side == Side::kLeft || side == Side::kRight) ? 1.0 : 1.5;
@@ -30,8 +91,17 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
   Features features;
   features.set("cell", cell + after);
   features.set("misaligned", std::max(0.0, 1.0 - alignment / 0.5));
-  features.set("distance", 0.25 * std::min(std::log1p(gap_h), 2.0));
-  features.set("role", role_cost(key_text, values, h));
+  const double far = std::max(0.0, std::log1p(gap_h) - kDistanceCap);
+  features.set("distance", 0.25 * std::min(std::log1p(gap_h), kDistanceCap) +
+                               (rules.nearer_keys ? kNearer * far : 0.0));
+  double role = role_cost(key_text, values, h);
+  // A text set over a field in the field's own cell is no page furniture,
+  // whatever the layout took it for: it does not pay furniture's cost.
+  if (rules.furniture_labels && side == Side::kUp && cell == 0.0 &&
+      (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter)) {
+    role -= kFurniture;
+  }
+  features.set("role", role);
   features.set("fragment", 0.5 * (key_text.fragment ? 1 : 0));
   return features;
 }
@@ -97,6 +167,13 @@ bool foreign(int i, const std::optional<Box>& lane, Side side, const std::vector
 
 }  // namespace
 
+bool printed_in(const Box& key_text, const Value& value) {
+  return std::ranges::any_of(value.printed, [&](const Box& word) {
+    return word.area() > 0 && x_overlap(word, key_text) >= 0.5 * word.width() &&
+           y_overlap(word, key_text) >= 0.5 * word.height();
+  });
+}
+
 bool siblings(const Value& a, const Value& b, Side side) {
   if (side == Side::kInside || a.checkbox != b.checkbox) return false;
   const Box& x = a.box;
@@ -111,7 +188,7 @@ bool siblings(const Value& a, const Value& b, Side side) {
 
 double role_cost(const KeyText& key_text, const std::vector<Value>& values, double h) {
   double role = 3.0 * (lettered(key_text.text) ? 0 : 1);
-  role += 3.0 * (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter ||
+  role += kFurniture * (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter ||
                          key_text.label == Label::kFootnote
                      ? 1
                      : 0);
@@ -160,7 +237,8 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
 }
 
 std::vector<Candidate> candidates_for(const std::vector<Value>& values,
-                                      const std::vector<KeyText>& key_texts, double h) {
+                                      const std::vector<KeyText>& key_texts, double h,
+                                      const CandidateRules& rules) {
   std::vector<Candidate> candidates;
   const Blockers blockers(key_texts);
   for (size_t li = 0; li < key_texts.size(); ++li) {
@@ -173,7 +251,19 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       }
     }
     for (const int i : eligible) {
-      const auto facing = side_of(key_text.box, values[i].box);
+      auto facing = side_of(key_text.box, values[i].box);
+      if (rules.printed_across && printed_in(key_text.box, values[i])) {
+        facing = std::pair{Side::kInside, 1.0};
+      }
+      if (!facing.has_value() && rules.printed_cells != nullptr) {
+        // The head of a divided cell names every field of the tier under
+        // it, also one it does not stand over.
+        const auto around = rules.printed_cells->around(key_text.box, values[i].box);
+        if (around.has_value() && around->closed && around->divided &&
+            one_line_of_fields(around->box, values[i].box, values)) {
+          facing = std::pair{key_text.box.b <= values[i].box.t ? Side::kUp : Side::kDown, 1.0};
+        }
+      }
       if (!facing.has_value() || !has_letters) continue;
       const auto lane = corridor(key_text.box, values[i].box, facing->first);
       if (blockers.blocked(key_text, lane) || foreign(i, lane, facing->first, values)) continue;
@@ -182,7 +272,7 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       candidate.key = static_cast<int>(li);
       candidate.kind = values[i].checkbox ? Kind::kOptionKey : Kind::kFieldKey;
       candidate.features =
-          slot_features(key_text, values[i], facing->first, facing->second, values, h);
+          slot_features(key_text, values[i], facing->first, facing->second, values, h, rules);
       candidate.side = facing->first;
       candidates.push_back(std::move(candidate));
     }

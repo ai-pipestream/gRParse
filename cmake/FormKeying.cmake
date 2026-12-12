@@ -37,11 +37,18 @@ add_library(grparse_form_keying STATIC
   src/form_keying/atom_set.cpp
   src/form_keying/candidate_groups.cpp
   src/form_keying/candidates.cpp
+  src/form_keying/column_heads.cpp
   src/form_keying/geometry.cpp
   src/form_keying/inputs.cpp
   src/form_keying/milp.cpp
+  src/form_keying/entry_lines.cpp
+  src/form_keying/grid_lines.cpp
+  src/form_keying/numbered_lines.cpp
+  src/form_keying/printed_cells.cpp
   src/form_keying/penalties.cpp
+  src/form_keying/plan.cpp
   src/form_keying/program.cpp
+  src/form_keying/reading_slots.cpp
   src/form_keying/rules.cpp
   src/form_keying/symmetry.cpp
   src/form_keying/tables.cpp
@@ -56,10 +63,29 @@ if(BUILD_TESTING)
   # The units test pins the pieces that stand in for the reference's
   # runtime (set order, sum, str predicates, solver messages). The parity test replays every page under
   # tests/form_keying/fixtures, each recorded from the reference implementation by
-  # tests/form_keying/reference, and compares the whole answer.
+  # tests/form_keying/reference, and compares the whole answer. The column
+  # heads test, the printed sides test, the printed across test, the own
+  # cell test, the parts test, the option entry test, the numbered lines
+  # test, the printed cells test, the entry lines test, the printed breaks
+  # test, the furniture labels test, the grid lines test and the label
+  # blanks test cover the steps the reference does not have, on hand-built
+  # pages.
   set(GRPARSE_FORM_KEYING_TESTS
     form-keying-units-test
-    form-keying-parity-test)
+    form-keying-parity-test
+    form-keying-column-heads-test
+    form-keying-printed-sides-test
+    form-keying-printed-across-test
+    form-keying-own-cell-test
+    form-keying-parts-test
+    form-keying-option-entry-test
+    form-keying-numbered-lines-test
+    form-keying-printed-cells-test
+    form-keying-entry-lines-test
+    form-keying-printed-breaks-test
+    form-keying-furniture-labels-test
+    form-keying-grid-lines-test
+    form-keying-label-blanks-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")

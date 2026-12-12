@@ -23,16 +23,127 @@ struct AssignOptions {
   // The parity test raises it, so a slow machine still reaches the optimum
   // the fixture recorded.
   double time_limit_seconds = kTimeLimitSeconds;
+  // A value in a detected table that its own cell does not name takes the
+  // head of its column as its key (column_heads.h). Off, the reference's
+  // rule holds alone: such a value has no key.
+  bool column_heads = false;
+  // Aligned neighbours that read their keys from different sides pay a
+  // small cost, so that a field with a choice follows the fields around it.
+  // Where neither neighbour has a choice (each has keys on one side only,
+  // as a check box inside its own label has) the difference is printed, not
+  // chosen, and the cost can only take a key away: a lone check box at the
+  // end of a line, between rows of Yes and No boxes, went without the line
+  // that names it. On, such a pair pays nothing. Off, the reference's rule
+  // holds alone.
+  bool printed_sides = false;
+  // A text printed inside a field keys that field alone, so of the boxes a
+  // text is printed across ("MM / DD / YYYY" over the three boxes of a
+  // date) one takes it and the others go without or take a neighbour's
+  // label. On, a text with a word inside a field (Widget::printed) is
+  // inside that field, and the fields of one kind on one printed line that
+  // each hold a word of it share it. Off, the reference's rule holds alone.
+  bool printed_across = false;
+  // A text touching a field from above or below is in the field's own
+  // printed cell, which is true of the label set in the corner of a boxed
+  // field and not of a line of running text that passes over a blank: the
+  // blank after "(b) the part used for business:" took the line above it.
+  // On, such a text is the cell's own only when it starts no farther than
+  // three line heights left of the field. Off, the reference's rule holds
+  // alone.
+  bool passing_lines = false;
+  // The distance cost stops growing at about six line heights, so two
+  // labels farther than that on one side cost the same and the solver
+  // takes either: a note in the margin for the line's own label. On, the
+  // nearer of two such labels costs a little less. Off, the reference's
+  // rule holds alone.
+  bool nearer_keys = false;
+  // One key names one field or a row of like-sized fields, so of the boxes
+  // of one amount (dollars and cents) one takes the line's label and the
+  // other goes without. On, text boxes set side by side on one line, no
+  // farther apart than they are tall and with no lettered label of their
+  // own over them, share a key that reaches them from the same side. Off,
+  // the reference's rule holds alone.
+  bool parts = false;
+  // A check box option often takes an entry: "Other (see instructions)"
+  // and a blank after it on the line. The blank is left of nothing but that
+  // label, which costs it a cell, and a paragraph that ends over the blank
+  // can cost less. On, a text field that starts on a check box label's
+  // line no farther than two line heights after the label is in the
+  // label's own printed cell. Off, the reference's rule holds alone.
+  bool option_entries = false;
+  // A numbered line ends in its number, printed again before the line's
+  // box, and the box is keyed by that number alone ("1a"). On, a field
+  // keyed by such a number takes the line it repeats, with the number as
+  // its last words (numbered_lines.h); the program and its optimum are the
+  // same either way. Off, the reference's rule holds alone.
+  bool numbered_lines = false;
+  // A text touching a field from above or below is in the field's cell,
+  // and a text farther off is not, wherever the form's own rules put them:
+  // a label set under the top rule of a ruled line, with the field on the
+  // line's lower rule and the next line's label right under that rule, lost
+  // its field to that next label. On, a text over or under a field in one
+  // printed cell with it (printed_cells.h) is in the field's cell when the
+  // cell's fields all stand on that field's line, at any distance; the
+  // head of a cell that one rule divides into the head's tier and the
+  // fields' names every field of that tier, and those fields share it. The
+  // cells are read from `rules`. Off, the reference's rule holds alone.
+  bool printed_cells = false;
+  // An entry of several lines is a field per line, and only the first
+  // stands by the label: the address line under "Name and address" went
+  // without a key or took the sentence printed under it. On, a text field
+  // set right under another as the next line of its entry, with no text
+  // on its own line, takes the key of the entry's first line
+  // (entry_lines.h); the program and its optimum are the same either way.
+  // Off, the reference's rule holds alone.
+  bool entry_lines = false;
+  // A key the layout split into one block per line is joined back from
+  // lines set right under one another, and a rule the form printed
+  // between two such lines says they are not one key: a note over a ruled
+  // section and the label of the section's first field became one key, and
+  // the field was named by the note. On, two lines with a printed rule
+  // between them that runs past both ends of both stay two keys. The
+  // rules are read from `rules`. Off, the reference's rule holds alone.
+  bool printed_breaks = false;
+  // The layout takes what is printed at the head and the foot of a page
+  // for page furniture, and furniture is weak evidence for a key: it costs
+  // as much as no key at all. A form that repeats its name line at the
+  // head of each page prints a label there, and its field was named by
+  // the heading under it. On, a page header or footer set over a field in
+  // the field's own cell (touching it, or in one printed cell with it) is
+  // a label like any other text. Off, the reference's rule holds alone.
+  bool furniture_labels = false;
+  // In a grid of like fields a head set right over the first row touches
+  // that row's fields, and they took the head as key and the row's label
+  // as hint while the rows under it took their label as key and the head
+  // as hint. On, a field keyed by a head that the other fields of the
+  // head's line carry as their hint is named like them, by its hint, with
+  // the head as its hint (grid_lines.h); the program and its optimum are
+  // the same either way. Off, the reference's rule holds alone.
+  bool grid_lines = false;
+  // A label and its blank on one line ("PTIN ____") are the plainest
+  // pair a form prints, and a text beside a field costs a cell where a
+  // text touching the field from above costs none: the blank took the page
+  // number or a neighbour's label printed right over it. On, a text field
+  // that starts on a whole label's line no farther than two line heights
+  // after the label is in that label's cell; one line of a longer label
+  // is not a whole label. A blank set in parts (a date in three boxes,
+  // dollars and cents) is in that cell with every box: the reach is
+  // measured to the first of the text fields that stand side by side on
+  // the line, each no farther from the next than they are tall. Off, the
+  // reference's rule holds alone.
+  bool label_blanks = false;
 };
 
 // Chooses the key of every widget value on one page.
 //
 // `regions` are the page's layout regions, flat and ordered by id, each
 // with its text cells; `table_cells` the detected cells of each table
-// region; `rules` the boxes of printed rules, read only for values in
-// detected tables. Every box is in top-left page coordinates. The result's
-// status is "optimal", or the reason free-form keying abstained (page over
-// a limit, solver out of time): the page then keeps its table keys only.
+// region; `rules` the boxes of printed rules, read for values in detected
+// tables, for AssignOptions::printed_cells and for
+// AssignOptions::printed_breaks. Every box is in top-left page
+// coordinates. The result's status is "optimal", or the reason free-form
+// keying abstained (page over a limit, solver out of time): the page then
+// keeps its table keys only.
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
                   const TableCells& table_cells, std::span<const Box> rules,
                   const AssignOptions& options = {});

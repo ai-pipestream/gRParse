@@ -4,6 +4,7 @@
 
 #include <vector>
 
+#include "form_keying/printed_cells.h"
 #include "form_keying/types.h"
 
 namespace grparse::form_keying {
@@ -19,10 +20,40 @@ double role_cost(const KeyText& key_text, const std::vector<Value>& values, doub
 Features local_features(const KeyText& key_text, const std::vector<int>& members,
                         const std::vector<Value>& values, double h);
 
+// Whether a word of the text is printed inside the field: one of the
+// field's words (Value::printed) lies at least half under the text. A text
+// set across a row of boxes is longer than each box and thinner, so it
+// need not cover half of a box's area to be the text printed in it.
+bool printed_in(const Box& key_text, const Value& value);
+
+// The steps of the candidates the reference does not have, each as its
+// AssignOptions member; all off, the candidates are the reference's.
+struct CandidateRules {
+  // A text with a word inside a field is inside it.
+  bool printed_across = false;
+  // A text touching a field from above or below is in its cell only when
+  // it starts near the field's left edge.
+  bool passing_lines = false;
+  // Past the distance cap the nearer key costs a little less.
+  bool nearer_keys = false;
+  // A blank right after a check box label is in that label's cell.
+  bool option_entries = false;
+  // A text over or under a field in one printed cell with it, the cell of
+  // that field's line alone, is in the field's cell. Null, no rules are read.
+  const PrintedCells* printed_cells = nullptr;
+  // A page header or footer set over a field in the field's own cell does
+  // not pay furniture's cost.
+  bool furniture_labels = false;
+  // A blank right after a whole label on the label's line is in that
+  // label's cell, with the boxes set side by side after it as its parts.
+  bool label_blanks = false;
+};
+
 // Every candidate of the page: single keys, inline clauses, composite
 // fields and choice groups, in a fixed order.
 std::vector<Candidate> candidates_for(const std::vector<Value>& values,
-                                      const std::vector<KeyText>& key_texts, double h);
+                                      const std::vector<KeyText>& key_texts, double h,
+                                      const CandidateRules& rules = {});
 
 // Appends the candidates that key several values at once with `key_text`
 // (index `li`): an inline clause and the composite fields under it.

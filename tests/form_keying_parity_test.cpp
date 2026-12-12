@@ -4,7 +4,8 @@
 // the reference implementation made of them (tests/form_keying/reference): the
 // values, every key text with its atoms in the reference's iteration order, every
 // candidate with its cost terms, the integer program handed to the solver
-// row by row, and the selection. The port must reproduce all of it, and
+// row by row, the selection, and what the page plan makes of it (field
+// items, where each goes, which text leaves the body). The port must reproduce all of it, and
 // exactly: every count, order, text, coordinate and cost bit for bit.
 //
 //   form-keying-parity-test [fixture.json | fixture.json.gz ...]
@@ -20,6 +21,7 @@
 
 #include "../src/form_keying/assign.h"
 #include "form_keying/fixture.h"
+#include "form_keying/plan_compare.h"
 #include "support/check.h"
 
 namespace {
@@ -70,39 +72,6 @@ class Diff {
   size_t count_ = 0;
 };
 
-std::string_view label_name(const std::optional<fk::Label>& label) {
-  if (!label.has_value()) return "";
-  switch (*label) {
-    case fk::Label::kForm:
-      return "form";
-    case fk::Label::kKeyValueRegion:
-      return "key_value_region";
-    case fk::Label::kTable:
-      return "table";
-    case fk::Label::kDocumentIndex:
-      return "document_index";
-    case fk::Label::kPicture:
-      return "picture";
-    case fk::Label::kCheckboxSelected:
-      return "checkbox_selected";
-    case fk::Label::kCheckboxUnselected:
-      return "checkbox_unselected";
-    case fk::Label::kSectionHeader:
-      return "section_header";
-    case fk::Label::kPageHeader:
-      return "page_header";
-    case fk::Label::kPageFooter:
-      return "page_footer";
-    case fk::Label::kTitle:
-      return "title";
-    case fk::Label::kFootnote:
-      return "footnote";
-    case fk::Label::kOther:
-      return "other";
-  }
-  return "other";
-}
-
 std::vector<int> integers(const Json& list) {
   std::vector<int> values;
   for (const Json& value : list.elements) values.push_back(integer(value));
@@ -132,9 +101,11 @@ void compare_key_texts(const fk::Assignment& got, const Json& want, Diff* diff) 
     same_list(key.atoms.iteration(), at(expected[k], "atoms"), what + ".atoms", diff);
     diff->scope(key.scope, at(expected[k], "scope"), what);
     const Json& label = at(expected[k], "label");
-    const std::string_view want_label =
-        is_null(label) ? std::string_view() : label_name(form_keying_fixture::label(label.string));
-    diff->same(label_name(key.label), want_label, what + ".label");
+    const std::optional<fk::Label> want_label =
+        is_null(label) ? std::nullopt : std::optional(form_keying_fixture::label(label.string));
+    if (key.label != want_label) {
+      diff->note(what + ".label: not " + (is_null(label) ? std::string("none") : label.string));
+    }
     diff->same(key.fragment, at(expected[k], "fragment").boolean, what + ".fragment");
     diff->same(key.stack, at(expected[k], "stack").boolean, what + ".stack");
   }
@@ -274,6 +245,10 @@ void run_fixture(const std::string& path, Totals* totals) {
     compare_key_texts(got, want, &diff);
     compare_candidates(got, want, &diff);
     compare_program(got, want, &diff);
+    for (std::string& line : form_keying_fixture::plan_differences(
+             got, fk::plan(got, page.regions), at(want, "plan"))) {
+      diff.note(std::move(line));
+    }
     ++totals->pages;
     totals->values += got.values.size();
     totals->programs += got.program.costs.empty() ? 0 : 1;
