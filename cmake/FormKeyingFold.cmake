@@ -23,9 +23,10 @@ target_sources(grparse_core PRIVATE
 if(BUILD_TESTING)
   # Hand-built pages: the tree edits, the printed lines of an item, form
   # areas taken apart, blocks cut at a leader, line ends joined, braced
-  # lines and cell heads joined, words printed inside fields, checkbox
-  # blocks, the page reader, the fold, and the backend call for a page's
-  # text cells and painted paths against an in-process backend.
+  # lines and cell heads joined, words printed inside fields, labels and
+  # fields in one printed cell, checkbox blocks, the page reader, the fold,
+  # and the backend call for a page's text cells and painted paths against
+  # an in-process backend.
   set(GRPARSE_FORM_KEYING_FOLD_TESTS
     document-tree-edit-test
     form-area-lines-test
@@ -36,6 +37,7 @@ if(BUILD_TESTING)
     form-keying-page-test
     form-leader-ends-test
     form-line-ends-test
+    form-printed-cells-test
     form-printed-words-test
     pdf-form-geometric-test
     pdf-form-page-content-test)

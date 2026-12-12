@@ -53,8 +53,8 @@ struct KeyingPage {
 // beside its label (form_keying_checkbox_blocks.h). An item with text on
 // another page too is read without its label (KeyingPage::kept_whole). A
 // FORM or KEY_VALUE_REGION text item that split_form_areas() left whole
-// reads as a paragraph. Rules are read only when the page has a table with
-// detected cells (printed_rule_boxes).
+// reads as a paragraph. `rules` are the page's printed rules
+// (printed_rule_boxes).
 KeyingPage read_keying_page(const ai::pipestream::document::v1::Document& document,
                             const PdfPageWidgets& page);
 

@@ -346,16 +346,11 @@ void verify_missing_rules_are_reported_for_a_page_with_tables() {
   require_equal(warnings[0].message,
                 "form field keying, page 1: the page's printed rules were not read (the "
                 "backend does not read painted paths); values in its tables were placed by "
-                "the detected table cells alone",
+                "the detected table cells alone, and no label was matched to its field by "
+                "the cell printed around them",
                 "the warning says what was missing and what the keying did instead");
   require_equal(page.document.tables(0).data().table_cells(3).ref().ref(), "#/field_regions/0",
                 "the detected cell still takes its field");
-
-  FormPage plain;
-  plain.text("Name", {72, 100, 110, 112});
-  plain.field(pdfv1::FORM_FIELD_KIND_TEXT, "name", {120, 97, 400, 115});
-  plain.widgets.shapes_read = false;
-  require(fold(&plain).empty(), "a page without tables reads no rules, so none are missed");
 }
 
 void verify_an_abstaining_page_keeps_its_values() {

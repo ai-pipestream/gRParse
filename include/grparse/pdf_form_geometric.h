@@ -47,8 +47,11 @@ namespace grparse {
 // lines set beside a tall brace are one text with what leads into the
 // brace (src/form_braced_lines.h). A box keyed by the number of its line,
 // printed again right before it after a leader, takes the line that number
-// repeats (src/form_keying/numbered_lines.h). The result is written into
-// the document:
+// repeats (src/form_keying/numbered_lines.h). A text over or under a field
+// in one printed cell with it is that field's label however far the form
+// sets them apart, and the head of a cell divided into a head and a row of
+// boxes names each box (AssignOptions::printed_cells). The result is
+// written into the document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the

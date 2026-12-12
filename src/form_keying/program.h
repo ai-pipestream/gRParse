@@ -6,6 +6,7 @@
 
 #include <vector>
 
+#include "form_keying/printed_cells.h"
 #include "form_keying/types.h"
 
 namespace grparse::form_keying {
@@ -28,6 +29,9 @@ struct ProgramRules {
   bool printed_across = false;
   // Text boxes side by side on one line share a key (AssignOptions::parts).
   bool parts = false;
+  // The fields under the head of one printed cell share the head
+  // (AssignOptions::printed_cells). Null, no rules are read.
+  const PrintedCells* printed_cells = nullptr;
 };
 
 // The program over `active`. `taken` holds the values a checkbox block

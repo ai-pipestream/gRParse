@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
-#include <tuple>
 #include <vector>
 
 #include "form_area_lines.h"
@@ -45,50 +44,6 @@ bool inside(const fk::Box& box, const fk::Box& cell) {
 
 bool same_edge(double a, double b) { return std::fabs(a - b) <= kCellEdge; }
 
-// Shorter marks are ticks, dots or glyph parts, not cell borders.
-constexpr double kMinLength = 5.0;
-
-// The thin boxes of `boxes` as rules: pieces within kCellEdge of one line
-// that touch or overlap along it, or are apart by no more than a crossing
-// rule's width, are one rule. (form_keying::rules_of joins the pieces of a
-// line wherever they are, which suits a table's grid and not a page of
-// separate boxes.)
-std::vector<fk::Rule> cell_rules(std::span<const fk::Box> boxes) {
-  std::vector<fk::Rule> pieces;
-  for (const fk::Box& box : boxes) {
-    if (box.height() <= fk::kThin && box.width() >= kMinLength) {
-      pieces.push_back({true, (box.t + box.b) / 2, box.l, box.r});
-    } else if (box.width() <= fk::kThin && box.height() >= kMinLength) {
-      pieces.push_back({false, (box.l + box.r) / 2, box.t, box.b});
-    }
-  }
-  std::ranges::sort(pieces, [](const fk::Rule& a, const fk::Rule& b) {
-    return std::tie(a.horizontal, a.at, a.start, a.end) <
-           std::tie(b.horizontal, b.at, b.start, b.end);
-  });
-  std::vector<fk::Rule> rules;
-  for (size_t first = 0; first < pieces.size();) {
-    // The pieces of one line, in the order they start.
-    size_t last = first;
-    while (last < pieces.size() && pieces[last].horizontal == pieces[first].horizontal &&
-           pieces[last].at - pieces[first].at <= kCellEdge) {
-      ++last;
-    }
-    std::sort(pieces.begin() + static_cast<std::ptrdiff_t>(first),
-              pieces.begin() + static_cast<std::ptrdiff_t>(last),
-              [](const fk::Rule& a, const fk::Rule& b) { return a.start < b.start; });
-    for (size_t at = first; at < last; ++at) {
-      if (at > first && pieces[at].start <= rules.back().end + fk::kThin) {
-        rules.back().end = std::max(rules.back().end, pieces[at].end);
-      } else {
-        rules.push_back(pieces[at]);
-      }
-    }
-    first = last;
-  }
-  return rules;
-}
-
 int32_t code_points(const std::string& text) {
   return static_cast<int32_t>(utf8_codepoint_count(text));
 }
@@ -118,7 +73,7 @@ void put_before(const PrintedLine& head, const docv1::TextItemBase& from,
 void join_cell_heads(docv1::Document* document, int page, const PageSpace& space,
                      const PageWords& words, std::span<const fk::Box> fields,
                      std::span<const fk::Box> rule_boxes, std::set<std::string>* emptied) {
-  const std::vector<fk::Rule> rules = cell_rules(rule_boxes);
+  const std::vector<fk::Rule> rules = fk::separate_rules(rule_boxes);
   if (rules.empty()) return;
   fk::Box frame;
   bool any = false;

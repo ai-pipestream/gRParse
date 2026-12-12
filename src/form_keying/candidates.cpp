@@ -41,8 +41,16 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
                      (key_text.label == Label::kCheckboxSelected ||
                       key_text.label == Label::kCheckboxUnselected) &&
                      gap_h <= kEntryReach;
+  // A text in the field's printed cell, however far over or under it. In a
+  // cell open on a side a line may still pass over the field.
+  bool ruled = false;
+  if (column && rules.printed_cells != nullptr) {
+    const auto around = rules.printed_cells->around(key_text.box, value.box);
+    ruled = around.has_value() && (around->closed || !passes) &&
+            one_line_of_fields(around->box, value.box, values);
+  }
   double cell = 0.0;
-  if (side == Side::kInside || entry || (column && gap_h <= 0.5 && !passes)) {
+  if (side == Side::kInside || entry || ruled || (column && gap_h <= 0.5 && !passes)) {
     cell = 0.0;
   } else {
     cell = (side == Side::kLeft || side == Side::kRight) ? 1.0 : 1.5;
@@ -208,6 +216,15 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       auto facing = side_of(key_text.box, values[i].box);
       if (rules.printed_across && printed_in(key_text.box, values[i])) {
         facing = std::pair{Side::kInside, 1.0};
+      }
+      if (!facing.has_value() && rules.printed_cells != nullptr) {
+        // The head of a divided cell names every field of the tier under
+        // it, also one it does not stand over.
+        const auto around = rules.printed_cells->around(key_text.box, values[i].box);
+        if (around.has_value() && around->closed && around->divided &&
+            one_line_of_fields(around->box, values[i].box, values)) {
+          facing = std::pair{key_text.box.b <= values[i].box.t ? Side::kUp : Side::kDown, 1.0};
+        }
       }
       if (!facing.has_value() || !has_letters) continue;
       const auto lane = corridor(key_text.box, values[i].box, facing->first);

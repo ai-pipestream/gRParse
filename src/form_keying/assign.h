@@ -77,16 +77,28 @@ struct AssignOptions {
   // its last words (numbered_lines.h); the program and its optimum are the
   // same either way. Off, the reference's rule holds alone.
   bool numbered_lines = false;
+  // A text touching a field from above or below is in the field's cell,
+  // and a text farther off is not, wherever the form's own rules put them:
+  // a label set under the top rule of a ruled line, with the field on the
+  // line's lower rule and the next line's label right under that rule, lost
+  // its field to that next label. On, a text over or under a field in one
+  // printed cell with it (printed_cells.h) is in the field's cell when the
+  // cell's fields all stand on that field's line, at any distance; the
+  // head of a cell that one rule divides into the head's tier and the
+  // fields' names every field of that tier, and those fields share it. The
+  // cells are read from `rules`. Off, the reference's rule holds alone.
+  bool printed_cells = false;
 };
 
 // Chooses the key of every widget value on one page.
 //
 // `regions` are the page's layout regions, flat and ordered by id, each
 // with its text cells; `table_cells` the detected cells of each table
-// region; `rules` the boxes of printed rules, read only for values in
-// detected tables. Every box is in top-left page coordinates. The result's
-// status is "optimal", or the reason free-form keying abstained (page over
-// a limit, solver out of time): the page then keeps its table keys only.
+// region; `rules` the boxes of printed rules, read for values in detected
+// tables and for AssignOptions::printed_cells. Every box is in top-left
+// page coordinates. The result's status is "optimal", or the reason
+// free-form keying abstained (page over a limit, solver out of time): the
+// page then keeps its table keys only.
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
                   const TableCells& table_cells, std::span<const Box> rules,
                   const AssignOptions& options = {});

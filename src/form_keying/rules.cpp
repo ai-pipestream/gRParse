@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <tuple>
 
 namespace grparse::form_keying {
@@ -61,6 +62,42 @@ std::vector<Rule> rules_of(std::span<const Box> boxes) {
     }
   }
   return merged;
+}
+
+std::vector<Rule> separate_rules(std::span<const Box> boxes) {
+  std::vector<Rule> pieces;
+  for (const Box& box : boxes) {
+    if (box.height() <= kThin && box.width() >= kMinLength) {
+      pieces.push_back({true, (box.t + box.b) / 2, box.l, box.r});
+    } else if (box.width() <= kThin && box.height() >= kMinLength) {
+      pieces.push_back({false, (box.l + box.r) / 2, box.t, box.b});
+    }
+  }
+  std::ranges::sort(pieces, [](const Rule& a, const Rule& b) {
+    return std::tie(a.horizontal, a.at, a.start, a.end) <
+           std::tie(b.horizontal, b.at, b.start, b.end);
+  });
+  std::vector<Rule> rules;
+  for (size_t first = 0; first < pieces.size();) {
+    // The pieces of one line, in the order they start.
+    size_t last = first;
+    while (last < pieces.size() && pieces[last].horizontal == pieces[first].horizontal &&
+           pieces[last].at - pieces[first].at <= kSameLine) {
+      ++last;
+    }
+    std::sort(pieces.begin() + static_cast<std::ptrdiff_t>(first),
+              pieces.begin() + static_cast<std::ptrdiff_t>(last),
+              [](const Rule& a, const Rule& b) { return a.start < b.start; });
+    for (size_t at = first; at < last; ++at) {
+      if (at > first && pieces[at].start <= rules.back().end + kThin) {
+        rules.back().end = std::max(rules.back().end, pieces[at].end);
+      } else {
+        rules.push_back(pieces[at]);
+      }
+    }
+    first = last;
+  }
+  return rules;
 }
 
 std::optional<Box> printed_cell(const Box& box, std::span<const Rule> rules, const Box& frame) {

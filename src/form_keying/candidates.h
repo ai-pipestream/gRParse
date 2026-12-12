@@ -4,6 +4,7 @@
 
 #include <vector>
 
+#include "form_keying/printed_cells.h"
 #include "form_keying/types.h"
 
 namespace grparse::form_keying {
@@ -37,6 +38,9 @@ struct CandidateRules {
   bool nearer_keys = false;
   // A blank right after a check box label is in that label's cell.
   bool option_entries = false;
+  // A text over or under a field in one printed cell with it, the cell of
+  // that field's line alone, is in the field's cell. Null, no rules are read.
+  const PrintedCells* printed_cells = nullptr;
 };
 
 // Every candidate of the page: single keys, inline clauses, composite

@@ -66,11 +66,14 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
           "the page's words were not read" + because(page->content_gap) +
               "; printed lines were formed from the document's own word boxes"));
     }
-    if (!page->shapes_read && !read.table_cells.empty()) {
+    if (!page->shapes_read) {
       warnings.push_back(page_warning(
           page->page_number,
-          "the page's printed rules were not read" + because(page->content_gap) +
-              "; values in its tables were placed by the detected table cells alone"));
+          "the page's printed rules were not read" + because(page->content_gap) + "; " +
+              (read.table_cells.empty() ? ""
+                                        : "values in its tables were placed by the detected "
+                                          "table cells alone, and ") +
+              "no label was matched to its field by the cell printed around them"));
     }
     fk::Assignment assignment;
     try {
@@ -83,7 +86,8 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
                                .nearer_keys = true,
                                .parts = true,
                                .option_entries = true,
-                               .numbered_lines = true});
+                               .numbered_lines = true,
+                               .printed_cells = true});
       if (assignment.status != "optimal") {
         warnings.push_back(page_warning(
             page->page_number, "the keying abstained (" + assignment.status +

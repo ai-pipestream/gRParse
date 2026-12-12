@@ -17,6 +17,8 @@ namespace fk = grparse::form_keying;
 struct Page {
   std::vector<fk::Widget> widgets;
   std::vector<fk::Region> regions;
+  // Printed rules, as thin boxes.
+  std::vector<fk::Box> rules;
 
   // A layout block of one printed line.
   void line(const std::string& text, const fk::Box& box, fk::Label label = fk::Label::kText) {
@@ -27,6 +29,11 @@ struct Page {
     region.cells.push_back(fk::TextCell{0, text, box});
     regions.push_back(region);
   }
+
+  // A printed rule from side to side at height `y`.
+  void rule_across(double left, double right, double y) { rules.push_back({left, y, right, y}); }
+  // An upright printed rule at `x`.
+  void rule_down(double x, double top, double bottom) { rules.push_back({x, top, x, bottom}); }
 
   // A text widget; returns its position.
   int field(const fk::Box& at) {
@@ -48,7 +55,7 @@ struct Page {
   fk::Assignment keyed(const fk::AssignOptions& options) const {
     fk::AssignOptions with = options;
     with.time_limit_seconds = 60.0;
-    return fk::assign(widgets, regions, {}, {}, with);
+    return fk::assign(widgets, regions, {}, rules, with);
   }
 };
 

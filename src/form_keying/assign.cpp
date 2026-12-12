@@ -127,11 +127,14 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   for (const Candidate& c : in_blocks) taken[c.members.front()] = true;
   // `pool` holds every candidate found, then the block keys; `proposed`
   // points at the ones still in play, in proposal order.
+  const PrintedCells cells(rules);
   std::vector<Candidate> pool = candidates_for(values, key_texts, read.h,
                                                {.printed_across = options.printed_across,
                                                 .passing_lines = options.passing_lines,
                                                 .nearer_keys = options.nearer_keys,
-                                                .option_entries = options.option_entries});
+                                                .option_entries = options.option_entries,
+                                                .printed_cells =
+                                                    options.printed_cells ? &cells : nullptr});
   const size_t found = pool.size();
   std::vector<int> proposed_index;
   for (size_t i = 0; i < found; ++i) {
@@ -182,7 +185,8 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
       active, proposed, values, key_texts, read.h, taken,
       {.printed_sides = options.printed_sides,
        .printed_across = options.printed_across,
-       .parts = options.parts});
+       .parts = options.parts,
+       .printed_cells = options.printed_cells ? &cells : nullptr});
   std::vector<int> selected;
   if (!assignment.program.costs.empty()) {
     const MilpResult result = solve_program(assignment.program, options.time_limit_seconds);

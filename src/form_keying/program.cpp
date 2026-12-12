@@ -63,8 +63,10 @@ class Builder {
   // line). So do, whatever their sizes, the fields of one line that each
   // hold a word of the key ("MM / DD / YYYY" across three date boxes,
   // ProgramRules::printed_across) and the boxes of one value set side by
-  // side (dollars and cents, ProgramRules::parts). Every other candidate is
-  // a group of its own.
+  // side (dollars and cents, ProgramRules::parts), and the fields under
+  // the head of one printed cell when the key is that head
+  // (ProgramRules::printed_cells). Every other candidate is a group of its
+  // own.
   std::vector<std::vector<int>> share_groups(const std::vector<int>& columns) const {
     std::vector<std::pair<int, int>> unions;
     for (size_t x = 0; x < columns.size(); ++x) {
@@ -75,7 +77,8 @@ class Builder {
         if (cx.side != cy.side || cx.key != cy.key) continue;
         const Value& vx = values_[cx.members.front()];
         const Value& vy = values_[cy.members.front()];
-        if (siblings(vx, vy, *cx.side) || across(vx, vy, cx.key) || parts(vx, vy)) {
+        if (siblings(vx, vy, *cx.side) || across(vx, vy, cx.key) || parts(vx, vy) ||
+            cell_mates(vx, vy, cx.key)) {
           unions.emplace_back(columns[x], columns[y]);
         }
       }
@@ -127,6 +130,17 @@ class Builder {
              text.box.b <= both.t + 0.25 * height && text.box.b >= both.t - height &&
              x_overlap(text.box, both) >= 0.5 * text.box.width();
     });
+  }
+
+  // Two fields of one kind in the tier under the head of one printed cell,
+  // the key being that head.
+  bool cell_mates(const Value& a, const Value& b, int key) const {
+    if (rules_.printed_cells == nullptr || a.checkbox != b.checkbox) return false;
+    const Box& text = key_texts_[static_cast<size_t>(key)].box;
+    const auto first = rules_.printed_cells->around(text, a.box);
+    const auto second = rules_.printed_cells->around(text, b.box);
+    return first.has_value() && second.has_value() && first->closed && first->divided &&
+           same_cell(*first, *second);
   }
 
   const std::vector<int>& active_;
