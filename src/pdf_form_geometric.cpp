@@ -6,6 +6,7 @@
 
 #include "document_tree_edit.h"
 #include "form_area_lines.h"
+#include "form_braced_lines.h"
 #include "form_cell_heads.h"
 #include "form_keying/assign.h"
 #include "form_keying/plan.h"
@@ -55,6 +56,7 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
     const std::vector<fk::Box> fields = pdf_form::field_boxes(*page, space);
     pdf_form::cut_leader_ends(document, page->page_number, space, words, fields);
     pdf_form::join_line_ends(document, page->page_number, space, words, fields, &removed);
+    pdf_form::join_braced_lines(document, page->page_number, space, words, &removed);
     pdf_form::join_cell_heads(document, page->page_number, space, words, fields,
                               pdf_form::printed_rule_boxes(*page, space), &removed);
     const pdf_form::KeyingPage read = pdf_form::read_keying_page(*document, *page);

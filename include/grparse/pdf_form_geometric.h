@@ -43,8 +43,10 @@ namespace grparse {
 // under it (src/form_leader_ends.h), and the blank right after a check box
 // label is that option's entry (AssignOptions::option_entries). A label
 // printed in a ruled cell of its own over one cell of the same width is
-// the first line of that cell's label (src/form_cell_heads.h). The result
-// is written into the document:
+// the first line of that cell's label (src/form_cell_heads.h), and the
+// lines set beside a tall brace are one text with what leads into the
+// brace (src/form_braced_lines.h). The result is written into the
+// document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the
