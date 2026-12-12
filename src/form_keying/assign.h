@@ -192,6 +192,13 @@ struct AssignOptions {
   // it and the blank, is put before the key (first_lines.h); the program
   // and its optimum are the same either way.
   bool first_lines = false;
+  // A numbered line may run on for a paragraph, or end in a list of
+  // cases, before its box, and the box was keyed by the last printed line
+  // alone ("in the instructions to figure the amount to enter on line
+  // 30"). On, a blank with a line's number printed right before it takes
+  // the block that begins with that number (numbered_boxes.h); the program
+  // and its optimum are the same either way.
+  bool numbered_boxes = false;
 };
 
 // Chooses the key of every widget value on one page.

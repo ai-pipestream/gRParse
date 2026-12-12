@@ -13,6 +13,7 @@
 #include "form_keying/hint_heads.h"
 #include "form_keying/inputs.h"
 #include "form_keying/milp.h"
+#include "form_keying/numbered_boxes.h"
 #include "form_keying/numbered_lines.h"
 #include "form_keying/program.h"
 #include "form_keying/symmetry.h"
@@ -233,6 +234,7 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   assignment.status = "optimal";
   if (options.grid_lines) name_grid_lines(&assignment);
   if (options.numbered_lines) name_numbered_lines(regions, &assignment);
+  if (options.numbered_boxes) name_numbered_boxes(regions, &assignment);
   if (options.first_lines) name_first_lines(printed, &assignment);
   if (options.entry_lines) name_entry_lines(&assignment);
   if (options.hint_heads) keep_heads(&assignment);

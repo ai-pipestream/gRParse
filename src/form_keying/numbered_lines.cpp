@@ -37,26 +37,6 @@ std::vector<std::string_view> printed_words(std::string_view text) {
   return words;
 }
 
-// The one word of a text that is a line's number; empty when it is none.
-std::string_view number_of(std::string_view text) {
-  const std::vector<std::string_view> words = printed_words(text);
-  if (words.size() != 1) return {};
-  const std::string_view word = without_last_dots(words.front());
-  const bool digit = std::ranges::any_of(word, [](char c) { return c >= '0' && c <= '9'; });
-  return digit ? word : std::string_view{};
-}
-
-// A line starts with `number`, in one word or several, and goes on.
-bool starts_with(std::string_view line, std::string_view number) {
-  const std::vector<std::string_view> words = printed_words(line);
-  std::string spelled;
-  size_t used = 0;
-  while (used < words.size() && spelled.size() < number.size()) {
-    spelled += without_last_dots(words[used++]);
-  }
-  return spelled == number && used < words.size();
-}
-
 KeyText together(const KeyText& line, const KeyText& number) {
   KeyText key_text;
   key_text.text = line.text + ' ' + number.text;
@@ -105,7 +85,7 @@ class Namer {
         if (line.box.area() <= 0 || line.box.l >= box.l ||
             line.box.r > box.l + kMeet * a_.h ||
             y_overlap(line.box, box) < kOnRow * std::min(line.box.height(), box.height()) ||
-            !starts_with(line.text, number)) {
+            !begins_with_number(line.text, number)) {
           continue;
         }
         if (best == nullptr || line.box.r > reach) {
@@ -117,32 +97,14 @@ class Namer {
     return best;
   }
 
-  // The key text that is all of a region's text; -1 when there is none.
-  int whole(const Region& region, const Scope& scope) const {
-    std::vector<int> atoms;
-    for (const auto& [atom, cells] : a_.sources) {
-      if (std::ranges::any_of(cells, [&](const CellRef& ref) { return ref.first == region.id; })) {
-        atoms.push_back(atom);
-      }
-    }
-    if (atoms.empty()) return -1;
-    for (size_t k = 0; k < a_.key_texts.size(); ++k) {
-      const KeyText& key_text = a_.key_texts[k];
-      if (!key_text.stack && key_text.scope == scope && key_text.atoms.sorted() == atoms) {
-        return static_cast<int>(k);
-      }
-    }
-    return -1;
-  }
-
   void rename(int number_key) {
     const KeyText number = a_.key_texts[static_cast<size_t>(number_key)];
     const std::optional<CellRef> cell = one_line(number);
-    const std::string_view word = number_of(number.text);
+    const std::string_view word = line_number(number.text);
     if (!cell.has_value() || word.empty()) return;
     const Region* region = line_of(word, number.box, cell->first);
     if (region == nullptr) return;
-    const int line_key = whole(*region, number.scope);
+    const int line_key = whole_block(a_, *region, number.scope);
     if (line_key < 0) return;
     const KeyText line = a_.key_texts[static_cast<size_t>(line_key)];
 
@@ -200,6 +162,41 @@ class Namer {
 };
 
 }  // namespace
+
+std::string_view line_number(std::string_view text) {
+  const std::vector<std::string_view> words = printed_words(text);
+  if (words.size() != 1) return {};
+  const std::string_view word = without_last_dots(words.front());
+  const bool digit = std::ranges::any_of(word, [](char c) { return c >= '0' && c <= '9'; });
+  return digit ? word : std::string_view{};
+}
+
+bool begins_with_number(std::string_view line, std::string_view number) {
+  const std::vector<std::string_view> words = printed_words(line);
+  std::string spelled;
+  size_t used = 0;
+  while (used < words.size() && spelled.size() < number.size()) {
+    spelled += without_last_dots(words[used++]);
+  }
+  return spelled == number && used < words.size();
+}
+
+int whole_block(const Assignment& a, const Region& region, const Scope& scope) {
+  std::vector<int> atoms;
+  for (const auto& [atom, cells] : a.sources) {
+    if (std::ranges::any_of(cells, [&](const CellRef& ref) { return ref.first == region.id; })) {
+      atoms.push_back(atom);
+    }
+  }
+  if (atoms.empty()) return -1;
+  for (size_t k = 0; k < a.key_texts.size(); ++k) {
+    const KeyText& key_text = a.key_texts[k];
+    if (!key_text.stack && key_text.scope == scope && key_text.atoms.sorted() == atoms) {
+      return static_cast<int>(k);
+    }
+  }
+  return -1;
+}
 
 void name_numbered_lines(std::span<const Region> regions, Assignment* assignment) {
   Namer(regions, assignment).run();
