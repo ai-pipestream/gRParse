@@ -110,6 +110,10 @@
    "sha256": "a62ba7ff830abc682686357cc58d3661882c18b0392f8ee754334b9d128cb48b",
    "bytes": 2403
   },
+  "ruled-table.pdf": {
+   "sha256": "976b19f90b48b141e404ca236dfbcee163ad45109b7dd847a2949eceb11815b8",
+   "bytes": 4110
+  },
   "sample1.pptx": {
    "sha256": "8765677cdf43181ef41657cedf28485b5f2cbf166667218c217af07f8336c96f",
    "bytes": 37859

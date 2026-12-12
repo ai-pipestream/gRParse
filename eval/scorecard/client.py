@@ -144,9 +144,11 @@ class GrparseClient:
             raise Unreachable(f"{self.target}: {error.code().name}: {error.details()}") from error
         return ServiceInfo(name=info.name, version=info.version, target=self.target)
 
-    def convert(self, path: Path, filename: str | None = None) -> ConvertResult:
-        """One ConvertSource with markdown requested; RPC failures are returned, not raised."""
-        return self.convert_bytes(path.read_bytes(), filename or path.name)
+    def convert(self, path: Path, filename: str | None = None,
+                collectors: tuple[str, ...] = ()) -> ConvertResult:
+        """One ConvertSource with markdown requested; RPC failures are returned, not raised.
+        ``collectors`` names the route, as in ``convert_bytes``."""
+        return self.convert_bytes(path.read_bytes(), filename or path.name, collectors=collectors)
 
     def convert_bytes(self, data: bytes, filename: str, *, formats: tuple[str, ...] = DEFAULT_FORMATS,
                       collectors: tuple[str, ...] = (), ebcdic_layout: bytes | None = None,
