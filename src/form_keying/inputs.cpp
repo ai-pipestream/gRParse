@@ -90,6 +90,13 @@ bool heading_or_furniture(const std::optional<Label>& label) {
          label == Label::kPageFooter || label == Label::kTitle;
 }
 
+// Whether a box that shares `overlap` of its `extent` with a table along
+// one axis reaches into the table there: by more than `edge`, or with all
+// of itself (a box thinner than the edge that lies inside).
+bool reaches(double overlap, double extent, double edge) {
+  return overlap > edge || (edge > 0 && overlap > 0 && overlap >= extent);
+}
+
 }  // namespace
 
 bool is_skipped(const Widget& widget) {
@@ -97,13 +104,15 @@ bool is_skipped(const Widget& widget) {
   return widget.button && (widget.flags & kPushButtonFlag) != 0;
 }
 
-Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells& table_cells) {
+Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells& table_cells,
+               double edge) {
   // min over (area, id) of the table regions the box touches.
   const Region* table = nullptr;
   std::vector<const Region*> tables;
   for (const Region& region : regions) {
     if ((region.label != Label::kTable && region.label != Label::kDocumentIndex) ||
-        !(intersection_area(region.box, box) > 0)) {
+        !(reaches(x_overlap(region.box, box), box.width(), edge) &&
+          reaches(y_overlap(region.box, box), box.height(), edge))) {
       continue;
     }
     tables.push_back(&region);
@@ -136,13 +145,13 @@ Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells
 }
 
 Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regions,
-                   const TableCells& table_cells, std::span<const Rule> breaks) {
+                   const TableCells& table_cells, std::span<const Rule> breaks, double edge) {
   Inputs read;
   for (size_t i = 0; i < widgets.size(); ++i) {
     const Widget& native = widgets[i];
     if (is_skipped(native)) continue;
     read.values.push_back({static_cast<int>(i), native.box,
-                           scope_of(native.box, regions, table_cells), native.button,
+                           scope_of(native.box, regions, table_cells, edge), native.button,
                            native.text, native.field_name, native.printed});
   }
 

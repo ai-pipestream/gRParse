@@ -19,14 +19,24 @@ inline constexpr size_t kMaxKeyTexts = 3000;
 // height or width is an artifact, and push buttons hold no value.
 bool is_skipped(const Widget& widget);
 
+// AssignOptions::table_edges: a field that reaches no farther than this
+// into a detected table's box, in points, touches the table's edge and is
+// not in the table.
+inline constexpr double kTableEdge = 1.0;
+
 // The detected table, and its cell, that a box belongs to. `regions` is
-// the flat list of layout regions.
-Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells& table_cells);
+// the flat list of layout regions. A box is in a table it overlaps, both
+// ways, by more than `edge` points or with its whole width or height; 0
+// is any overlap at all, the reference's rule.
+Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells& table_cells,
+               double edge = 0.0);
 
 // Values, key texts, median text height, atom sources and painted cells.
-// `breaks` are printed rules no joined key reaches across (join_stacks).
+// `breaks` are printed rules no joined key reaches across (join_stacks);
+// `edge` is scope_of's, for the widgets.
 Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regions,
-                   const TableCells& table_cells, std::span<const Rule> breaks = {});
+                   const TableCells& table_cells, std::span<const Rule> breaks = {},
+                   double edge = 0.0);
 
 // Text lines the layout split into side-by-side blocks, joined back.
 std::vector<KeyText> join_lines(const std::vector<KeyText>& blocks,

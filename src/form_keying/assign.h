@@ -139,6 +139,13 @@ struct AssignOptions {
   // head of its column is then its hint (column_heads.h); plan() keeps
   // that hint. Off, such a value has the head of its column as its key.
   bool row_labels = false;
+  // A field is in a detected table when it overlaps the table's box at
+  // all, and a field in a table is named by the table alone: one that
+  // only touches the table's edge, by the width of a rule, lay in no cell
+  // and was offered no label of the page either. On, a field that reaches
+  // no more than a point into a table's box is outside the table
+  // (inputs.h). Off, the reference's rule holds alone.
+  bool table_edges = false;
 };
 
 // Chooses the key of every widget value on one page.

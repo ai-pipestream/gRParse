@@ -95,7 +95,8 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
                   const AssignOptions& options) {
   const std::vector<Rule> breaks =
       options.printed_breaks ? separate_rules(rules) : std::vector<Rule>{};
-  Inputs read = read_inputs(widgets, regions, table_cells, breaks);
+  Inputs read =
+      read_inputs(widgets, regions, table_cells, breaks, options.table_edges ? kTableEdge : 0.0);
   // Before the table cell keys join key_texts: blocks are keyed by layout text.
   std::vector<Candidate> in_blocks = in_checkbox_blocks(read, regions);
 
