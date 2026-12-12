@@ -21,8 +21,9 @@ namespace grparse::form_keying {
 // and one word with a digit in it (the dots of a leader aside), and a line
 // of another block ends before it on the same printed row, starts with
 // that word (set as one word or several: "1 a") and goes on after it. The
-// field's key becomes that block and the number together; the fields the
-// block names already are values of the same field.
+// field's key becomes that block and the number together, and the fields
+// the block names already take that key too. Each stays a field of its
+// own, so every widget keeps its name and state.
 //
 // Nothing changes where the block's text is part of another field's key
 // (one of its lines, a key stacked from several blocks), or where the block

@@ -166,23 +166,20 @@ class Namer {
       }
     }
 
-    Candidate named = a_.candidates[static_cast<size_t>(
-        of_line.empty() ? of_number.front() : of_line.front())];
-    named.members.clear();
+    // Each field keeps its widgets, and so their names and state, under
+    // the new key: the line's own fields first, where the first of them
+    // stood.
+    const int key = static_cast<int>(a_.key_texts.size());
+    a_.key_texts.push_back(together(line, number));
+    std::vector<int> renamed;
     for (const std::vector<int>* group : {&of_line, &of_number}) {
       for (const int index : *group) {
-        for (const int member : a_.candidates[static_cast<size_t>(index)].members) {
-          if (std::ranges::find(named.members, member) == named.members.end()) {
-            named.members.push_back(member);
-          }
-        }
+        Candidate named = a_.candidates[static_cast<size_t>(index)];
+        named.key = key;
+        renamed.push_back(static_cast<int>(a_.candidates.size()));
+        a_.candidates.push_back(std::move(named));
       }
     }
-    named.key = static_cast<int>(a_.key_texts.size());
-    a_.key_texts.push_back(together(line, number));
-    const int added = static_cast<int>(a_.candidates.size());
-    a_.candidates.push_back(std::move(named));
-    // The new field stands where the first of the old ones stood.
     bool placed = false;
     std::vector<int> selected;
     for (const int index : a_.selected) {
@@ -191,7 +188,7 @@ class Namer {
       if (!old) {
         selected.push_back(index);
       } else if (!placed) {
-        selected.push_back(added);
+        selected.insert(selected.end(), renamed.begin(), renamed.end());
         placed = true;
       }
     }

@@ -87,8 +87,9 @@ void a_line_that_names_a_field_takes_the_box_with_it() {
   const std::string line = "1h Other income. Enter type and amount: 1h";
   require_equal(key_of(with, type), line, "the entry by the line and its number");
   require_equal(key_of(with, amount), line, "and the box with it");
-  require(field_of(with, amount) == std::vector<int>({type, amount}),
-          "one field with both values, the line's own first");
+  require(field_of(with, type) == std::vector<int>({type}) &&
+              field_of(with, amount) == std::vector<int>({amount}),
+          "each a field of its own under that key");
 }
 
 void a_number_that_repeats_nothing_stays_the_key() {
