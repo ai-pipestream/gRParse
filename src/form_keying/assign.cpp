@@ -6,6 +6,7 @@
 
 #include "form_keying/candidates.h"
 #include "form_keying/column_heads.h"
+#include "form_keying/entry_lines.h"
 #include "form_keying/geometry.h"
 #include "form_keying/inputs.h"
 #include "form_keying/milp.h"
@@ -214,6 +215,7 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   assignment.selected = std::move(selected);
   assignment.status = "optimal";
   if (options.numbered_lines) name_numbered_lines(regions, &assignment);
+  if (options.entry_lines) name_entry_lines(&assignment);
   return assignment;
 }
 

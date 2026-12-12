@@ -435,14 +435,14 @@ f1040sc	2	490.6 720.0 576.0 731.5	topmostSubform[0].Page2[0].f2_32[0]	same-right
 f1040sc	2	490.6 732.5 576.0 743.5	topmostSubform[0].Page2[0].f2_33[0]	same-wrong			amount of line 48, total other expenses; neither has a key
 f2848	1	36.0 8.0 244.8 32.0	topmostSubform[0].Page1[0].CheckForm[0]	same-right			
 f2848	1	36.0 144.0 337.6 156.0	topmostSubform[0].Page1[0].TaxpayerName[0]	same-right	Taxpayer name and address	Taxpayer name and address	
-f2848	1	36.0 156.0 337.6 180.0	topmostSubform[0].Page1[0].TaxpayerAddress[0]	same-wrong	hereby appoints the following representative(s) as attorney(s)-in-fact:	hereby appoints the following representative(s) as attorney(s)-in-fact:	second line of the taxpayer name and address; both take the sentence printed under it
+f2848	1	36.0 156.0 337.6 180.0	topmostSubform[0].Page1[0].TaxpayerAddress[0]	ours	Taxpayer name and address	hereby appoints the following representative(s) as attorney(s)-in-fact:	second line of the taxpayer name and address; the reference takes the sentence printed under it, ours the label of the entry's first line
 f2848	1	338.4 144.0 417.6 156.0	topmostSubform[0].Page1[0].TaxpayerIDSSN[0]	same-right	Taxpayer identification number(s)	Taxpayer identification number(s)	
 f2848	1	421.2 144.0 496.8 156.0	topmostSubform[0].Page1[0].TaxpayerIDITIN[0]	same-right	Taxpayer identification number(s)	Taxpayer identification number(s)	
 f2848	1	500.4 144.0 576.0 156.0	topmostSubform[0].Page1[0].TaxpayerIDEIN[0]	same-right	Taxpayer identification number(s)	Taxpayer identification number(s)	
 f2848	1	338.4 168.0 460.8 180.0	topmostSubform[0].Page1[0].TaxpayerTelephone[0]	same-right	Daytime telephone number	Daytime telephone number	
 f2848	1	460.8 168.0 576.0 180.0	topmostSubform[0].Page1[0].TaxpayerPlanNumber[0]	same-right	Plan number (if applicable)	Plan number (if applicable)	
 f2848	1	36.0 216.0 301.6 228.0	topmostSubform[0].Page1[0].RepresentativesName1[0]	same-right	Name and address	Name and address	
-f2848	1	36.0 228.0 301.6 252.0	topmostSubform[0].Page1[0].RepresentativesAddress1[0]	same-wrong			address line of representative 1 (Name and address); neither has a key
+f2848	1	36.0 228.0 301.6 252.0	topmostSubform[0].Page1[0].RepresentativesAddress1[0]	ours	Name and address		address line of representative 1 (Name and address); the reference has no key, ours the label of the entry's first line
 f2848	1	273.6 254.0 281.6 262.0	topmostSubform[0].Page1[0].SentCopies1[0]	same-right	Check if to be sent copies of notices and communications	Check if to be sent copies of notices and communications	
 f2848	1	388.8 204.0 532.8 216.0	topmostSubform[0].Page1[0].CAFNumber1[0]	neither	Daytime telephone number	Plan number (if applicable)	CAF No.; ours a neighbour's label, the reference another's
 f2848	1	378.0 216.0 532.8 228.0	topmostSubform[0].Page1[0].PTIN1[0]	same-wrong	CAF No.	CAF No.	PTIN of representative 1; both take CAF No. from the line over it
@@ -452,7 +452,7 @@ f2848	1	398.4 254.0 406.4 262.0	topmostSubform[0].Page1[0].NewAddress1[0]	same-r
 f2848	1	478.8 254.0 486.8 262.0	topmostSubform[0].Page1[0].NewTelephoneNo1[0]	same-right	Telephone No.	Telephone No.	
 f2848	1	547.2 254.0 555.2 262.0	topmostSubform[0].Page1[0].NewFaxNo1[0]	same-right	Fax No.	Fax No.	
 f2848	1	36.0 276.0 301.6 288.0	topmostSubform[0].Page1[0].RepresentativesName2[0]	same-right	Name and address	Name and address	
-f2848	1	36.0 288.0 301.6 312.0	topmostSubform[0].Page1[0].RepresentativesAddress2[0]	same-wrong			address line of representative 2 (Name and address); neither has a key
+f2848	1	36.0 288.0 301.6 312.0	topmostSubform[0].Page1[0].RepresentativesAddress2[0]	ours	Name and address		address line of representative 2 (Name and address); the reference has no key, ours the label of the entry's first line
 f2848	1	273.6 314.0 281.6 322.0	topmostSubform[0].Page1[0].SentCopies2[0]	same-right	Check if to be sent copies of notices and communications	Check if to be sent copies of notices and communications	
 f2848	1	388.8 264.0 532.8 276.0	topmostSubform[0].Page1[0].CAFNumber2[0]	same-right	CAF No.	CAF No.	
 f2848	1	378.0 276.0 532.8 288.0	topmostSubform[0].Page1[0].PTIN2[0]	same-right	PTIN	PTIN	
@@ -462,7 +462,7 @@ f2848	1	398.4 314.0 406.4 322.0	topmostSubform[0].Page1[0].NewAddress2[0]	same-r
 f2848	1	478.8 314.0 486.8 322.0	topmostSubform[0].Page1[0].NewTelephoneNo2[0]	same-right	Telephone No.	Telephone No.	
 f2848	1	547.2 314.0 555.2 322.0	topmostSubform[0].Page1[0].NewFaxNo2[0]	same-right	Fax No.	Fax No.	
 f2848	1	36.0 336.0 301.6 348.0	topmostSubform[0].Page1[0].RepresentativesName3[0]	same-right	Name and address	Name and address	
-f2848	1	36.0 348.0 301.6 372.0	topmostSubform[0].Page1[0].RepresentativesAddress3[0]	same-wrong	(Note: IRS sends notices and communications to only two representatives.)	(Note: IRS sends notices and communications to only two representatives.)	address line of representative 3 (Name and address); both take the note printed under it
+f2848	1	36.0 348.0 301.6 372.0	topmostSubform[0].Page1[0].RepresentativesAddress3[0]	ours	Name and address	(Note: IRS sends notices and communications to only two representatives.)	address line of representative 3 (Name and address); the reference takes the note printed under it, ours the label of the entry's first line
 f2848	1	388.8 324.0 532.8 336.0	topmostSubform[0].Page1[0].CAFNumber3[0]	same-right	CAF No.	CAF No.	
 f2848	1	378.0 336.0 532.8 348.0	topmostSubform[0].Page1[0].PTIN3[0]	same-right	PTIN	PTIN	
 f2848	1	413.0 348.0 532.8 360.0	topmostSubform[0].Page1[0].TelephoneNo3[0]	same-right	Telephone No.	Telephone No.	
@@ -471,7 +471,7 @@ f2848	1	398.4 374.0 406.4 382.0	topmostSubform[0].Page1[0].NewAddress3[0]	same-r
 f2848	1	478.8 374.0 486.8 382.0	topmostSubform[0].Page1[0].NewTelephoneNo3[0]	same-right	Telephone No.	Telephone No.	
 f2848	1	547.2 374.0 555.2 382.0	topmostSubform[0].Page1[0].NewFaxNo3[0]	same-right	Fax No.	Fax No.	
 f2848	1	36.0 396.0 301.6 408.0	topmostSubform[0].Page1[0].RepresentativesName4[0]	same-right	Name and address	Name and address	
-f2848	1	36.0 408.0 301.6 432.0	topmostSubform[0].Page1[0].RepresentativesAddress4[0]	same-wrong	(Note: IRS sends notices and communications to only two representatives.)	(Note: IRS sends notices and communications to only two representatives.)	address line of representative 4 (Name and address); both take the note printed under it
+f2848	1	36.0 408.0 301.6 432.0	topmostSubform[0].Page1[0].RepresentativesAddress4[0]	ours	Name and address	(Note: IRS sends notices and communications to only two representatives.)	address line of representative 4 (Name and address); the reference takes the note printed under it, ours the label of the entry's first line
 f2848	1	388.8 384.0 532.8 396.0	topmostSubform[0].Page1[0].CAFNumber4[0]	same-right	CAF No.	CAF No.	
 f2848	1	378.0 396.0 532.8 408.0	topmostSubform[0].Page1[0].PTIN4[0]	same-right	PTIN	PTIN	
 f2848	1	413.0 408.0 532.8 420.0	topmostSubform[0].Page1[0].TelephoneNo4[0]	same-right	Telephone No.	Telephone No.	
@@ -494,13 +494,13 @@ f2848	1	64.8 662.0 72.8 670.0	topmostSubform[0].Page1[0].AuthorizeDisclosure[0]	
 f2848	1	230.4 662.0 238.4 670.0	topmostSubform[0].Page1[0].SubtituteOrAdd[0]	same-right	Substitute or add representative(s);	Substitute or add representative(s);	
 f2848	1	381.6 662.0 389.6 670.0	topmostSubform[0].Page1[0].SignReturn[0]	same-right	Sign a return;	Sign a return;	
 f2848	1	446.4 660.0 576.0 672.0	topmostSubform[0].Page1[0].AdditionalActs1[0]	same-wrong	Sign a return;	Sign a return;	entry for additional acts (line 5a); both take the last option before it
-f2848	1	64.8 672.0 576.0 684.0	topmostSubform[0].Page1[0].AdditionalActs2[0]	same-wrong			second line of the entry for additional acts (line 5a); neither has a key
-f2848	1	64.8 684.0 576.0 696.0	topmostSubform[0].Page1[0].AdditionalActs3[0]	same-wrong			third line of the entry for additional acts (line 5a); neither has a key
+f2848	1	64.8 672.0 576.0 684.0	topmostSubform[0].Page1[0].AdditionalActs2[0]	neither	Sign a return;		second line of the entry for additional acts (line 5a); the reference has no key, ours the key of the entry's first line, which is the last option before it
+f2848	1	64.8 684.0 576.0 696.0	topmostSubform[0].Page1[0].AdditionalActs3[0]	neither	Sign a return;		third line of the entry for additional acts (line 5a); the reference has no key, ours the key of the entry's first line, which is the last option before it
 f2848	1	64.8 710.0 72.8 718.0	topmostSubform[0].Page1[0].OtherActs[0]	same-right	Other acts authorized:	Other acts authorized:	
 f2848	1	158.4 708.0 576.0 720.0	topmostSubform[0].Page1[0].OtherActs1[0]	same-right	Other acts authorized:	Other acts authorized:	
-f2848	1	64.8 720.0 576.0 732.0	topmostSubform[0].Page1[0].OtherActs2[0]	same-wrong			second line of Other acts authorized; neither has a key
+f2848	1	64.8 720.0 576.0 732.0	topmostSubform[0].Page1[0].OtherActs2[0]	ours	Other acts authorized:		second line of Other acts authorized; the reference has no key, ours the label of the entry's first line
 f2848	2	489.0 84.0 576.0 96.0	topmostSubform[0].Page2[0].SpecificDeletions1[0]	same-right	b Specific acts not authorized. My representative(s) is (are) not authorized to endorse or otherwise negotiate any check (including directing or accepting payment by any means, electronic or otherwise, into an account owned or controlled by the representative(s) or any firm or other entity with whom the representative(s) is (are) associated) issued by the government in respect of a federal tax liability.	b Specific acts not authorized. My representative(s) is (are) not authorized to endorse or otherwise negotiate any check (including directing or accepting payment by any means, electronic or otherwise, into an account owned or controlled by the representative(s) or any firm or other entity with whom the representative(s) is (are) associated) issued by the government in respect of a federal tax liability.	
-f2848	2	64.8 96.0 576.0 108.0	topmostSubform[0].Page2[0].SpecificDeletions2[0]	same-right	List any other specific deletions to the acts otherwise authorized in this power of attorney (see instructions for line 5b):	List any other specific deletions to the acts otherwise authorized in this power of attorney (see instructions for line 5b):	
+f2848	2	64.8 96.0 576.0 108.0	topmostSubform[0].Page2[0].SpecificDeletions2[0]	wording	b Specific acts not authorized. My representative(s) is (are) not authorized to endorse or otherwise negotiate any check (including directing or accepting payment by any means, electronic or otherwise, into an account owned or controlled by the representative(s) or any firm or other entity with whom the representative(s) is (are) associated) issued by the government in respect of a federal tax liability.	List any other specific deletions to the acts otherwise authorized in this power of attorney (see instructions for line 5b):	second line of the entry of line 5b; the reference takes the last line of the paragraph of line 5b, ours all of it as on the entry's first line
 f2848	2	568.0 133.0 576.0 141.0	topmostSubform[0].Page2[0].RetentionRevocation[1]	same-right	6 Retention/revocation of prior power(s) of attorney. The filing of this power of attorney automatically revokes all earlier power(s) of attorney on file with the Internal Revenue Service for the same matters and years or periods covered by this form. If you do not want to revoke a prior power of attorney, check here . . . . . . . . . . . . . . . . . . . . . . . . . . . ▶	6 Retention/revocation of prior power(s) of attorney. The filing of this power of attorney automatically revokes all earlier power(s) of attorney on file with the Internal Revenue Service for the same matters and years or periods covered by this form. If you do not want to revoke a prior power of attorney, check here . . . . . . . . . . . . . . . . . . . . . . . . . . . ▶	
 f2848	2	360.0 216.0 576.0 240.0	topmostSubform[0].Page2[0].Title[0]	ours	Title (if applicable)	▶ IF NOT COMPLETED, SIGNED, AND DATED, THE IRS WILL RETURN THIS POWER OF ATTORNEY TO THE TAXPAYER.	"Title (if applicable)" is printed below the field; the reference takes the line above
 f2848	2	36.0 252.0 259.2 276.0	topmostSubform[0].Page2[0].PrintName[0]	same-wrong	Signature	Signature	printed name of the signer (the label Print name is under the field); both take Signature over it
@@ -960,7 +960,7 @@ fss4	1	274.6 370.0 402.5 384.0	topmostSubform[0].Page1[0].f1_22[0]	same-right	St
 fss4	1	404.2 370.0 576.0 384.0	topmostSubform[0].Page1[0].f1_23[0]	same-right	Foreign country	Foreign country	
 fss4	1	60.8 398.0 68.8 406.0	topmostSubform[0].Page1[0].c1_5[0]	same-right	Started new business (specify type)	Started new business (specify type)	
 fss4	1	208.8 396.0 266.4 408.0	topmostSubform[0].Page1[0].f1_24[0]	same-right	Started new business (specify type)	Started new business (specify type)	
-fss4	1	57.6 408.0 266.4 420.0	topmostSubform[0].Page1[0].f1_25[0]	same-wrong	Purchased going business	Purchased going business	second line of the entry after Started new business (specify type); both take the option printed right of it
+fss4	1	57.6 408.0 266.4 420.0	topmostSubform[0].Page1[0].f1_25[0]	ours	Started new business (specify type)	Purchased going business	second line of the entry after Started new business (specify type); the reference takes the option printed right of it, ours the label of the entry's first line
 fss4	1	276.8 399.0 284.8 407.0	topmostSubform[0].Page1[0].c1_5[1]	same-right	Changed type of organization (specify new type)	Changed type of organization (specify new type)	
 fss4	1	468.0 396.0 576.0 408.0	topmostSubform[0].Page1[0].f1_26[0]	same-right	Changed type of organization (specify new type)	Changed type of organization (specify new type)	
 fss4	1	276.8 411.0 284.8 419.0	topmostSubform[0].Page1[0].c1_5[2]	same-right	Purchased going business	Purchased going business	

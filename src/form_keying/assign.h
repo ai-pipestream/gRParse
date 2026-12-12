@@ -88,6 +88,14 @@ struct AssignOptions {
   // fields' names every field of that tier, and those fields share it. The
   // cells are read from `rules`. Off, the reference's rule holds alone.
   bool printed_cells = false;
+  // An entry of several lines is a field per line, and only the first
+  // stands by the label: the address line under "Name and address" went
+  // without a key or took the sentence printed under it. On, a text field
+  // set right under another as the next line of its entry, with no text
+  // on its own line, takes the key of the entry's first line
+  // (entry_lines.h); the program and its optimum are the same either way.
+  // Off, the reference's rule holds alone.
+  bool entry_lines = false;
 };
 
 // Chooses the key of every widget value on one page.
