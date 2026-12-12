@@ -27,7 +27,8 @@ struct Unit {
   // Positions in Assignment::values, in the association's order.
   std::vector<int> values;
   // Index into Assignment::key_texts of extra context (a column header of a
-  // grid of like values); -1 for none. Never set for a field in a table cell.
+  // grid of like values); -1 for none. A field in a table cell has one only
+  // when it is named by the label of its row (AssignOptions::row_labels).
   int hint = -1;
   // The key was read from text cells, which leave the body. False for a key
   // that is the text of a table cell: the table keeps its text.

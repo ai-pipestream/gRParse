@@ -27,6 +27,24 @@ std::optional<int> head_of(const TableSlot& slot, const std::vector<TableCell>& 
   return head;
 }
 
+// The position in `cells` of the label of the rows of `slot`: the one cell
+// with lettered text that lies within those rows and ends at or before the
+// slot's first column. A cell that reaches into other rows is not of this
+// row; two cells of this row before the slot are entries, not its label.
+std::optional<int> row_label_of(const TableSlot& slot, const std::vector<TableCell>& cells) {
+  std::optional<int> label;
+  for (size_t k = 0; k < cells.size(); ++k) {
+    const TableCell& cell = cells[k];
+    if (!cell.box.has_value() || !lettered(cell.text) || cell.start_row < slot.rows.first ||
+        cell.end_row > slot.rows.second || cell.end_col > slot.columns.first) {
+      continue;
+    }
+    if (label.has_value()) return std::nullopt;
+    label = static_cast<int>(k);
+  }
+  return label;
+}
+
 // Whether a printed vertical rule runs through a cell with lettered text.
 bool crosses_printed_columns(const std::vector<TableCell>& cells, std::span<const Rule> rules) {
   for (const TableCell& cell : cells) {
@@ -48,16 +66,30 @@ std::vector<Candidate> column_head_fields(const TableCells& table_cells,
                                           std::span<const Box> rule_boxes,
                                           const std::vector<Value>& values,
                                           const std::map<int, TableSlot>& slots,
-                                          std::vector<KeyText>* key_texts) {
+                                          bool row_labels, std::vector<KeyText>* key_texts) {
   const std::vector<Rule> rules = rules_of(rule_boxes);
+  // key_texts index of a head or label cell's text, by (table, cell).
+  std::map<std::pair<int, int>, int> key_index;
+  // The key_texts index of a cell's text, added the first time it is used.
+  const auto text_of = [&](int table, int k, const std::vector<TableCell>& cells) {
+    const auto [found, inserted] =
+        key_index.try_emplace({table, k}, static_cast<int>(key_texts->size()));
+    if (inserted) {
+      const TableCell& cell = cells[static_cast<size_t>(k)];
+      KeyText key_text;
+      key_text.text = single_spaced(cell.text);
+      key_text.box = *cell.box;
+      key_text.scope = {table, std::nullopt};
+      key_texts->push_back(std::move(key_text));
+    }
+    return found->second;
+  };
   // The tables detected along their printed columns.
   std::map<int, bool> sound;
   // The cells whose own text the free-form search can still choose from.
   std::set<Scope> searched;
   for (const KeyText& key_text : *key_texts) searched.insert(key_text.scope);
   std::vector<Candidate> fields;
-  // key_texts index of a head cell's text, by (table, cell).
-  std::map<std::pair<int, int>, int> key_index;
   for (const auto& [i, slot] : slots) {
     const auto table = table_cells.find(slot.table);
     if (slot.key.has_value() || table == table_cells.end()) continue;
@@ -74,21 +106,13 @@ std::vector<Candidate> column_head_fields(const TableCells& table_cells,
          searched.contains(value.scope))) {
       continue;
     }
-    const std::optional<int> head = head_of(slot, cells);
-    if (!head.has_value()) continue;
-    const auto [found, inserted] =
-        key_index.try_emplace({slot.table, *head}, static_cast<int>(key_texts->size()));
-    if (inserted) {
-      const TableCell& cell = cells[static_cast<size_t>(*head)];
-      KeyText key_text;
-      key_text.text = single_spaced(cell.text);
-      key_text.box = *cell.box;
-      key_text.scope = {slot.table, std::nullopt};
-      key_texts->push_back(std::move(key_text));
-    }
+    const int head = head_of(slot, cells).value_or(-1);
+    const int label = row_labels ? row_label_of(slot, cells).value_or(-1) : -1;
+    if (head < 0 && label < 0) continue;
     Candidate field;
     field.members = {i};
-    field.key = found->second;
+    field.key = text_of(slot.table, label >= 0 ? label : head, cells);
+    if (label >= 0 && head >= 0 && head != label) field.hint = text_of(slot.table, head, cells);
     field.kind = Kind::kTableCell;
     fields.push_back(std::move(field));
   }

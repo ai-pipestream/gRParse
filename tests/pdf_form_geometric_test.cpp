@@ -199,15 +199,17 @@ void verify_table_cells_point_to_their_fields() {
                 "(2,0)\"Total\" (2,1)->#/field_regions/1\n"
                 "  field_region\n"
                 "    field name=rent kind=text value=\"950\"\n"
-                "      field_key \"Amount\"\n"
+                "      field_key \"Rent\"\n"
                 "      field_value \"950\"\n"
+                "      field_hint \"Amount\"\n"
                 "  field_region\n"
                 "    field name=total kind=text\n"
-                "      field_key \"Amount\"\n"
-                "      field_value \"\"\n",
+                "      field_key \"Total\"\n"
+                "      field_value \"\"\n"
+                "      field_hint \"Amount\"\n",
                 "each cell with a widget points to a field region under the table; a "
-                "field in a cell without text is keyed by the head of its column, which "
-                "stays in its own cell");
+                "field in a cell without text is keyed by the label of its row with the "
+                "head of its column as hint, and both stay in their own cells");
   const docv1::TableData& data = page.document.tables(table).data();
   require_equal(data.grid(1).cells(1).ref().ref(), "#/field_regions/0",
                 "the grid's copy of a cell points where the cell does");
@@ -231,8 +233,9 @@ void verify_printed_cell_text_stays_ahead_of_the_field() {
                 "  field_region\n"
                 "    text \"2024\"\n"
                 "    field name=total kind=text\n"
-                "      field_key \"Amount\"\n"
-                "      field_value \"\"\n",
+                "      field_key \"Total\"\n"
+                "      field_value \"\"\n"
+                "      field_hint \"Amount\"\n",
                 "text printed in the cell beside the widget is kept, ahead of the field");
   require_box(page.document.texts(0).text().base().prov(0).bbox(), {226, 168, 260, 180},
               "the kept text sits where the cell had it");
@@ -456,8 +459,9 @@ void verify_the_fold_is_deterministic() {
                 "(2,0)\"Total\"\n"
                 "  field_region\n"
                 "    field name=rent kind=text\n"
-                "      field_key \"Amount\"\n"
+                "      field_key \"Rent\"\n"
                 "      field_value \"\"\n"
+                "      field_hint \"Amount\"\n"
                 "field_region\n"
                 "  field name=notes kind=text\n"
                 "    field_key \"Notes\"\n"

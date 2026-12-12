@@ -62,7 +62,10 @@ namespace grparse {
 // the head over its column as hint (src/form_keying/grid_lines.h). A
 // blank that starts right after a whole label on the label's line is in
 // that label's cell, as a text touching a field from above is
-// (AssignOptions::label_blanks). The result is written into the document:
+// (AssignOptions::label_blanks). A field in an empty table cell whose row
+// begins with a label is named by that label, with the head of its column
+// as hint (AssignOptions::row_labels). The result is written into the
+// document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the

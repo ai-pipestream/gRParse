@@ -46,6 +46,7 @@ if(BUILD_TESTING)
     form-printed-breaks-test
     form-printed-cells-test
     form-printed-words-test
+    form-row-labels-test
     pdf-form-geometric-test
     pdf-form-page-content-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_FOLD_TESTS)

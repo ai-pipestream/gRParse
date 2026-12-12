@@ -134,6 +134,11 @@ struct AssignOptions {
   // the line, each no farther from the next than they are tall. Off, the
   // reference's rule holds alone.
   bool label_blanks = false;
+  // With column_heads: a table value that its own cell does not name is
+  // named by the label that begins its row, when the row has one, and the
+  // head of its column is then its hint (column_heads.h); plan() keeps
+  // that hint. Off, such a value has the head of its column as its key.
+  bool row_labels = false;
 };
 
 // Chooses the key of every widget value on one page.

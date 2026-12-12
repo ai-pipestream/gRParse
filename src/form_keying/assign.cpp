@@ -112,7 +112,8 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
     assignment.slots = std::move(tables.slots);
     if (options.column_heads) {
       for (Candidate& field :
-           column_head_fields(table_cells, rules, values, assignment.slots, &key_texts)) {
+           column_head_fields(table_cells, rules, values, assignment.slots, options.row_labels,
+                              &key_texts)) {
         tables.fields.push_back(std::move(field));
       }
     }

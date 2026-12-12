@@ -262,8 +262,8 @@ f1040es	13	360.0 216.0 431.2 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line
 f1040es	13	432.0 216.0 503.2 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line4[0].f13_23[0]	ours	(e) 2025 overpayment credit applied		payment record column (e); the reference none	
 f1040es	13	504.0 216.0 574.0 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line4[0].f13_24[0]	ours	(f) Total amount paid and credited (add (d) and (e))		payment record column (f); the reference none	
 f1040es	13	360.0 240.0 431.2 252.0	topmostSubform[0].Page13[0].Total[0].f13_25[0]	same-right	Total . . . . . . . . . . . . . . . . . . . . . . . .	Total . . . . . . . . . . . . . . . . . . . . . . . .		
-f1040es	13	432.0 240.0 503.2 252.0	topmostSubform[0].Page13[0].Total[0].f13_26[0]	partial	(e) 2025 overpayment credit applied	Total . . . . . . . . . . . . . . . . . . . . . . . .	total of column (e): ours the column, the reference the row	
-f1040es	13	504.0 240.0 574.0 252.0	topmostSubform[0].Page13[0].Total[0].f13_27[0]	partial	(f) Total amount paid and credited (add (d) and (e))	Total . . . . . . . . . . . . . . . . . . . . . . . .	total of column (f): ours the column, the reference the row	
+f1040es	13	432.0 240.0 503.2 252.0	topmostSubform[0].Page13[0].Total[0].f13_26[0]	same-right	Total . . . . . . . . . . . . . . . . . . . . . . . .	Total . . . . . . . . . . . . . . . . . . . . . . . .		(e) 2025 overpayment credit applied
+f1040es	13	504.0 240.0 574.0 252.0	topmostSubform[0].Page13[0].Total[0].f13_27[0]	same-right	Total . . . . . . . . . . . . . . . . . . . . . . . .	Total . . . . . . . . . . . . . . . . . . . . . . . .		(f) Total amount paid and credited (add (d) and (e))
 f1040es	14	482.4 600.0 574.0 612.0	topmostSubform[0].Page14[0].f14_1[0]	same-wrong	by check or money order.	by check or money order.	amount of estimated tax paid; both take the last line of its label only	
 f1040es	14	43.2 636.0 79.2 672.0	topmostSubform[0].Page14[0].LinkActivator[0]	same-right				
 f1040es	14	95.6 624.0 316.0 636.0	topmostSubform[0].Page14[0].f14_2[0]	same-right	Your first name and middle initial	Your first name and middle initial		
@@ -1100,10 +1100,10 @@ i-9	1	276.6 336.6 383.4 347.8	Form I94 Admission Number	same-right	Form I-94 Adm
 i-9	1	396.6 336.6 575.4 347.8	Foreign Passport Number and Country of IssuanceRow1	same-right	Foreign Passport Number and Country of Issuance	Foreign Passport Number and Country of Issuance		
 i-9	1	42.1 358.3 365.3 371.2	Signature of Employee	same-right	Signature of Employee	Signature of Employee		
 i-9	1	372.4 358.3 474.1 371.2	Today's Date mmddyyy	same-right	Today's Date (mm/dd/yyyy)	Today's Date (mm/dd/yyyy)		
-i-9	1	126.8 432.7 263.3 449.8	Document Title 1	ours	List A		ours the column head "List A", no row label; the reference none	
-i-9	1	126.8 450.7 263.3 467.8	Issuing Authority 1	ours	List A		column head only; the reference none	
-i-9	1	126.8 468.8 263.3 485.8	Document Number 0 (if any)	ours	List A		column head only; the reference none	
-i-9	1	126.8 486.8 263.3 503.3	Expiration Date if any	ours	List A		column head only; the reference none	
+i-9	1	126.8 432.7 263.3 449.8	Document Title 1	ours	Document Title 1		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List A
+i-9	1	126.8 450.7 263.3 467.8	Issuing Authority 1	ours	Issuing Authority		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List A
+i-9	1	126.8 468.8 263.3 485.8	Document Number 0 (if any)	ours	Document Number (if any)		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List A
+i-9	1	126.8 486.8 263.3 503.3	Expiration Date if any	ours	Expiration Date (if any)		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List A
 i-9	1	126.8 505.1 263.3 521.8	Document Title 2 If any	same-wrong			Document Title 2 (if any); neither has a key	
 i-9	1	126.8 522.8 263.3 539.8	Issuing Authority_2	same-right	Issuing Authority	Issuing Authority		
 i-9	1	126.8 540.8 263.3 557.8	Document Number If any_2	same-right	Document Number (if any)	Document Number (if any)		
@@ -1112,14 +1112,14 @@ i-9	1	126.8 577.1 263.3 593.8	List A.   Document Title 3.  If any	same-right	Doc
 i-9	1	126.8 594.8 263.3 611.8	List A. Document 3.  Enter Issuing Authority	same-right	Issuing Authority	Issuing Authority		
 i-9	1	127.3 613.5 263.7 630.4	List A.  Document 3 Number.  If any	same-right	Document Number (if any)	Document Number (if any)		
 i-9	1	126.8 630.8 263.3 647.8	Document Number if any_3	same-right	Expiration Date (if any)	Expiration Date (if any)		
-i-9	1	276.8 432.3 419.2 449.6	List B Document 1 Title	ours	List B AND List C		ours the column head "List B AND List C", no row label; the reference none	
-i-9	1	277.5 450.2 419.7 467.3	List B Issuing Authority 1	ours	List B AND List C		column head only; the reference none	
-i-9	1	276.8 468.1 419.1 485.2	List B Document Number 1	ours	List B AND List C		column head only; the reference none	
-i-9	1	276.8 486.1 419.1 503.1	List B Expiration Date 1	ours	List B AND List C		column head only; the reference none	
-i-9	1	420.8 432.5 575.4 449.6	List C Document Title 1	ours	List B AND List C		ours the column head "List B AND List C", no row label; the reference none	
-i-9	1	420.8 450.2 575.4 467.3	List C Issuing Authority 1	ours	List B AND List C		column head only; the reference none	
-i-9	1	420.8 468.1 575.4 485.2	List C Document Number 1	ours	List B AND List C		column head only; the reference none	
-i-9	1	420.8 486.1 575.4 503.1	List C Expiration Date 1	ours	List B AND List C		column head only; the reference none	
+i-9	1	276.8 432.3 419.2 449.6	List B Document 1 Title	ours	Document Title 1		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List B AND List C
+i-9	1	277.5 450.2 419.7 467.3	List B Issuing Authority 1	ours	Issuing Authority		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List B AND List C
+i-9	1	276.8 468.1 419.1 485.2	List B Document Number 1	ours	Document Number (if any)		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List B AND List C
+i-9	1	276.8 486.1 419.1 503.1	List B Expiration Date 1	ours	Expiration Date (if any)		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List B AND List C
+i-9	1	420.8 432.5 575.4 449.6	List C Document Title 1	ours	Document Title 1		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List B AND List C
+i-9	1	420.8 450.2 575.4 467.3	List C Issuing Authority 1	ours	Issuing Authority		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List B AND List C
+i-9	1	420.8 468.1 575.4 485.2	List C Document Number 1	ours	Document Number (if any)		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List B AND List C
+i-9	1	420.8 486.1 575.4 503.1	List C Expiration Date 1	ours	Expiration Date (if any)		the label that begins the row of the documents grid, with the head of the column as hint; the reference none	List B AND List C
 i-9	1	266.7 517.3 575.7 633.6	Additional Information	ours	Additional Information		Additional Information; the reference none	
 i-9	1	267.5 635.3 277.0 644.8	CB_Alt	same-right	Check here if you used an alternative procedure authorized by DHS to examine documents.	Check here if you used an alternative procedure authorized by DHS to examine documents.		
 i-9	1	462.6 665.4 547.7 680.7	FirstDayEmployed mmddyyyy	same-right	First Day of Employment (mm/dd/yyyy):	First Day of Employment (mm/dd/yyyy):		

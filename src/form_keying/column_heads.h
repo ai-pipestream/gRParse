@@ -32,6 +32,15 @@ inline constexpr double kRuleInside = 2.0;
 // keeps its slot: the field stays in its own cell. Appends the head texts
 // it uses to `key_texts`, one per head cell.
 //
+// With `row_labels` a value whose row begins with a label is named by that
+// label and takes the head of its column as its hint, the way a grid of
+// like fields outside a table is named: the label is the one cell with
+// lettered text that lies within the value's rows and ends at or before the
+// value's first column. A cell that reaches into other rows (a word set
+// between two groups of columns) is no row's label; a row with two such
+// cells is a row of labelled entries and has no label of its own, and
+// neither has a row that begins with a number alone.
+//
 // A table gives no head at all when a printed vertical rule (`rule_boxes`,
 // the page's painted shapes) runs through one of its detected cells with
 // lettered text, at the height of the cell's middle: the table was not
@@ -41,6 +50,6 @@ std::vector<Candidate> column_head_fields(const TableCells& table_cells,
                                           std::span<const Box> rule_boxes,
                                           const std::vector<Value>& values,
                                           const std::map<int, TableSlot>& slots,
-                                          std::vector<KeyText>* key_texts);
+                                          bool row_labels, std::vector<KeyText>* key_texts);
 
 }  // namespace grparse::form_keying

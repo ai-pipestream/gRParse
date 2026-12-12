@@ -133,7 +133,10 @@ std::vector<int> place_in_cells(const Assignment& assignment, Plan* plan) {
       rest.push_back(static_cast<int>(k));
       continue;
     }
-    unit.hint = -1;
+    // A key read from the page's text loses its hint in a table cell. A key
+    // that is the text of a cell keeps one: it is the label of the field's
+    // row with the head of its column (AssignOptions::row_labels).
+    if (unit.consumes) unit.hint = -1;
     auto cell = std::ranges::find_if(plan->table_cells, [slot](const CellFields& fields) {
       return fields.table == slot->table && fields.rows == slot->rows &&
              fields.columns == slot->columns;
