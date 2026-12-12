@@ -74,8 +74,11 @@ void name_entry_lines(Assignment* assignment) {
   for (const auto& [first, lines] : entries) {
     const int named = field_of(a, first);
     if (named < 0 || a.candidates[static_cast<size_t>(named)].kind == Kind::kTableCell) continue;
-    Candidate entry = a.candidates[static_cast<size_t>(named)];
+    const Candidate entry = a.candidates[static_cast<size_t>(named)];
+    // Each line a field of its own under the entry's key, as fields that
+    // share a key are: a widget keeps its name and its state.
     std::vector<int> dropped;
+    std::vector<int> added;
     for (const int line : lines) {
       const int own = field_of(a, line);
       if (own == named) continue;
@@ -84,18 +87,22 @@ void name_entry_lines(Assignment* assignment) {
         if (candidate.members.size() != 1 || candidate.key == entry.key) continue;
         dropped.push_back(own);
       }
-      entry.members.push_back(line);
+      Candidate named_line;
+      named_line.members = {line};
+      named_line.key = entry.key;
+      named_line.kind = Kind::kFieldKey;
+      named_line.features = entry.features;
+      named_line.side = entry.side;
+      added.push_back(static_cast<int>(a.candidates.size()));
+      a.candidates.push_back(std::move(named_line));
     }
-    if (entry.members.size() == a.candidates[static_cast<size_t>(named)].members.size()) continue;
-    const int added = static_cast<int>(a.candidates.size());
-    a.candidates.push_back(std::move(entry));
+    if (added.empty()) continue;
+    // The lines stand right after the first line.
     std::vector<int> selected;
     for (const int index : a.selected) {
-      if (index == named) {
-        selected.push_back(added);
-      } else if (std::ranges::find(dropped, index) == dropped.end()) {
-        selected.push_back(index);
-      }
+      if (std::ranges::find(dropped, index) != dropped.end()) continue;
+      selected.push_back(index);
+      if (index == named) selected.insert(selected.end(), added.begin(), added.end());
     }
     a.selected = std::move(selected);
   }

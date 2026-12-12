@@ -35,18 +35,20 @@ void verify_the_address_line_is_named_with_the_name() {
   require(warnings.empty(), "the page folds without a warning");
   require_equal(outline(page.document),
                 "field_region\n"
-                "  field kind=text\n"
+                "  field name=name kind=text\n"
                 "    field_key \"Taxpayer name and address\"\n"
                 "    field_value \"\"\n"
+                "  field name=address kind=text\n"
+                "    field_key \"Taxpayer name and address\"\n"
                 "    field_value \"\"\n"
                 "text \"hereby appoints the following representative(s):\"\n",
-                "one field of two lines named by the label, and the sentence stays a text");
+                "both lines keep their names under the label, and the sentence stays a text");
 }
 
 }  // namespace
 
 int main() {
   return grparse_test::run_test_main("form-entry-lines-test",
-                                     "the lines of one entry are one field",
+                                     "the lines of one entry are named alike",
                                      {verify_the_address_line_is_named_with_the_name});
 }

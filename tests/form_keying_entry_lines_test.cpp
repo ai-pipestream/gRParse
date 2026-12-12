@@ -42,7 +42,8 @@ void the_line_under_a_name_is_the_address() {
   require_equal(with.status, std::string("optimal"), "the page is keyed");
   require_equal(key_of(with, name), label, "the first line by the label");
   require_equal(key_of(with, address), label, "the line under it too");
-  require_equal(fields_of(with), size_t{2}, "as one field, beside the telephone number");
+  require_equal(fields_of(with), size_t{3},
+                "each line a field of its own, beside the telephone number");
 
   const auto without = page.keyed({});
   require_equal(key_of(without, address), sentence,

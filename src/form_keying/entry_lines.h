@@ -26,12 +26,13 @@ inline constexpr double kEntryGap = 0.25;
 inline constexpr double kEntryEdge = 2.0;
 
 // Gives every continuation line the key of its entry's first line: the
-// field that names the first line takes the lines in as members, and
-// whatever a line was keyed by alone is left as text. A line keyed together
-// with other fields, a line that already has its first line's key, and the
-// lines of an entry whose first line has no key stay as they are. Values in
-// detected tables are no entry lines. The program and its optimum are the
-// same either way.
+// line becomes a field of its own under that key, selected right after the
+// first line's field, as fields that share one key are (each widget keeps
+// its name and state), and whatever the line was keyed by alone is left as
+// text. A line keyed together with other fields, a line that already has
+// its first line's key, and the lines of an entry whose first line has no
+// key stay as they are. Values in detected tables are no entry lines. The
+// program and its optimum are the same either way.
 void name_entry_lines(Assignment* assignment);
 
 }  // namespace grparse::form_keying
