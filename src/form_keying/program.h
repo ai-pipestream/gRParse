@@ -29,6 +29,9 @@ struct ProgramRules {
   bool printed_across = false;
   // Text boxes side by side on one line share a key (AssignOptions::parts).
   bool parts = false;
+  // The text boxes of one line that follow one label, with no lettered
+  // text between them, share it (AssignOptions::label_runs).
+  bool label_runs = false;
   // The fields under the head of one printed cell share the head
   // (AssignOptions::printed_cells). Null, no rules are read.
   const PrintedCells* printed_cells = nullptr;

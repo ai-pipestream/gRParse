@@ -68,8 +68,8 @@ if(BUILD_TESTING)
   # cell test, the parts test, the option entry test, the numbered lines
   # test, the printed cells test, the entry lines test, the printed breaks
   # test, the furniture labels test, the grid lines test, the label blanks
-  # test, the row labels test and the table edges test cover the steps the
-  # reference does not have, on hand-built pages.
+  # test, the row labels test, the table edges test and the label runs test
+  # cover the steps the reference does not have, on hand-built pages.
   set(GRPARSE_FORM_KEYING_TESTS
     form-keying-units-test
     form-keying-parity-test
@@ -87,7 +87,8 @@ if(BUILD_TESTING)
     form-keying-grid-lines-test
     form-keying-label-blanks-test
     form-keying-row-labels-test
-    form-keying-table-edges-test)
+    form-keying-table-edges-test
+    form-keying-label-runs-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")

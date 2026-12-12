@@ -146,6 +146,15 @@ struct AssignOptions {
   // no more than a point into a table's box is outside the table
   // (inputs.h). Off, the reference's rule holds alone.
   bool table_edges = false;
+  // One label can name several blanks on its line ("name and phone number
+  // ____ ____"; a line with a write-in blank and the amount box at its
+  // end), and the program let one text key one line of like fields only:
+  // the second blank, of another size, was left without a key. On, the
+  // text boxes of one line that read one label from the left share it
+  // when no lettered text is printed between them and neither has a
+  // caption of its own, a text that ends within a line height over it.
+  // Off, the reference's rule holds alone.
+  bool label_runs = false;
 };
 
 // Chooses the key of every widget value on one page.

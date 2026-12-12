@@ -1,7 +1,7 @@
 form	page	box	widget	verdict	key	reference	why	hint
 f1040	1	228.8 48.5 316.8 59.5	topmostSubform[0].Page1[0].f1_01[0]	ours	For the year Jan. 1–Dec. 31, 2026, or other tax year beginning	U.S. Individual Income Tax Return	start of the tax year: the text before the field; the reference takes the form title	
 f1040	1	365.6 48.5 453.6 59.5	topmostSubform[0].Page1[0].f1_02[0]	same-right	, 2026, ending	, 2026, ending		
-f1040	1	468.6 48.5 485.6 59.5	topmostSubform[0].Page1[0].f1_03[0]	same-wrong	OMB No. 1545-0074 IRS Use Only—Do not write or staple in this space.	OMB No. 1545-0074 IRS Use Only-Do not write or staple in this space.	year digits after ", 20"; both take the note printed above	
+f1040	1	468.6 48.5 485.6 59.5	topmostSubform[0].Page1[0].f1_03[0]	ours	, 2026, ending	OMB No. 1545-0074 IRS Use Only-Do not write or staple in this space.	year digits of the date the tax year ends: the words before that date, which also name the blank before the digits; the reference takes the note printed above	
 f1040	1	36.0 62.0 44.0 70.0	topmostSubform[0].Page1[0].c1_1[0]	ours	Filed pursuant to section 301.9100-2		Filed pursuant box; the reference none	For the year Jan. 1–Dec. 31, 2026, or other tax year beginning
 f1040	1	155.2 62.0 163.2 70.0	topmostSubform[0].Page1[0].c1_2[0]	ours	Combat zone	Filed pursuant to section 301.9100-2 Combat zone	Combat zone box; the reference merges two labels	
 f1040	1	209.8 60.5 370.8 71.5	topmostSubform[0].Page1[0].f1_04[0]	ours	Combat zone	Filed pursuant to section 301.9100-2 Combat zone	Combat zone entry; the reference adds the neighbouring box's label	
@@ -150,7 +150,7 @@ f1040	2	312.6 170.0 320.6 178.0	topmostSubform[0].Page2[0].c2_9[0]	same-wrong	16
 f1040	2	363.0 170.0 371.0 178.0	topmostSubform[0].Page2[0].c2_10[0]	same-wrong	16 Tax (see instructions). Check if any from Form(s): 1	16 Tax (see instructions). Check if any from Form(s): 1	option 4972 of line 16; both give the three options the text of the line, the option label is digits	
 f1040	2	413.4 170.0 421.4 178.0	topmostSubform[0].Page2[0].c2_11[0]	same-right	16 Tax (see instructions). Check if any from Form(s): 1	16 Tax (see instructions). Check if any from Form(s): 1		
 f1040	2	424.8 168.0 475.2 179.5	topmostSubform[0].Page2[0].f2_08[0]	same-right	16 Tax (see instructions). Check if any from Form(s): 1	16 Tax (see instructions). Check if any from Form(s): 1		
-f1040	2	505.0 168.5 576.0 179.5	topmostSubform[0].Page2[0].f2_09[0]	same-wrong			amount of line 16; neither has a key	
+f1040	2	505.0 168.5 576.0 179.5	topmostSubform[0].Page2[0].f2_09[0]	ours	16 Tax (see instructions). Check if any from Form(s): 1		amount of line 16: the line, which also names the write-in blank before it; the reference none	
 f1040	2	505.0 180.5 576.0 191.5	topmostSubform[0].Page2[0].f2_10[0]	same-right	17 Amount from Schedule 2, line 3 .	17 Amount from Schedule 2, line 3 .		
 f1040	2	505.0 192.5 576.0 203.5	topmostSubform[0].Page2[0].f2_11[0]	ours	18 Add lines 16 and 17 .	• Head of	line 18; the reference takes the margin note beside it	
 f1040	2	505.0 204.5 576.0 215.5	topmostSubform[0].Page2[0].f2_12[0]	same-right	19 Child tax credit or credit for other dependents from Schedule 8812 .	19 Child tax credit or credit for other dependents from Schedule 8812 .		
@@ -556,7 +556,7 @@ f4506t	1	403.2 586.8 432.0 597.6	topmostSubform[0].Page1[0].f1_26[0]	same-right	
 f4506t	1	356.4 370.8 550.8 381.6	topmostSubform[0].Page1[0].hyperlink[0]	same-right				
 f4868	1	295.2 624.0 338.4 635.0	topmostSubform[0].Page1[0].VoucherHeader[0].f1_1[0]	same-right	For calendar year 2025, or other tax year beginning	For calendar year 2025, or other tax year beginning		
 f4868	1	403.2 624.0 446.4 635.0	topmostSubform[0].Page1[0].VoucherHeader[0].f1_2[0]	ours	, 2025, and ending	Application for Automatic Extension of Time To File U.S. Individual Income Tax Return	end of the tax year: the words right before the blank (", 2025, and ending"); the reference takes the form title over it	
-f4868	1	460.8 624.0 482.4 635.0	topmostSubform[0].Page1[0].VoucherHeader[0].f1_3[0]	neither		Application for Automatic Extension of Time To File U.S. Individual Income Tax Return	year digits after ", 20": ours none (the blank before it took the words before the date), the reference the form title	
+f4868	1	460.8 624.0 482.4 635.0	topmostSubform[0].Page1[0].VoucherHeader[0].f1_3[0]	ours	, 2025, and ending	Application for Automatic Extension of Time To File U.S. Individual Income Tax Return	year digits of the date the tax year ends: the words before that date, which also name the blank before the digits; the reference takes the form title	
 f4868	1	36.0 658.0 301.6 672.0	topmostSubform[0].Page1[0].PartI_ReadOrder[0].f1_4[0]	same-right	1 Your name(s) (see instructions)	1 Your name(s) (see instructions)		
 f4868	1	36.0 682.0 301.6 708.0	topmostSubform[0].Page1[0].PartI_ReadOrder[0].f1_5[0]	same-right	Address (see instructions)	Address (see instructions)		
 f4868	1	36.0 718.0 200.9 732.0	topmostSubform[0].Page1[0].PartI_ReadOrder[0].f1_6[0]	same-right	City, town, or post office	City, town, or post office		
@@ -799,7 +799,7 @@ f8949	2	403.2 672.0 446.4 684.0	topmostSubform[0].Page2[0].f2_93[0]	same-wrong		
 f8949	2	446.4 672.0 510.5 684.0	topmostSubform[0].Page2[0].f2_94[0]	same-wrong			blank cell of the transactions table; neither has a key, the head of its column names it (the table grid, see README)	
 f8949	2	511.2 672.0 576.0 684.0	topmostSubform[0].Page2[0].f2_95[0]	same-wrong			blank cell of the transactions table; neither has a key, the head of its column names it (the table grid, see README)	
 f941	1	153.3 66.0 197.5 84.0	topmostSubform[0].Page1[0].Header[0].EntityArea[0].f1_1[0]	same-right	Employer identification number (EIN)	Employer identification number (EIN)		
-f941	1	215.8 66.0 387.9 84.0	topmostSubform[0].Page1[0].Header[0].EntityArea[0].f1_2[0]	same-wrong	Department of the Treasury — Internal Revenue Service	Department of the Treasury - Internal Revenue Service	second box of the EIN; both take the line of the form head over it	
+f941	1	215.8 66.0 387.9 84.0	topmostSubform[0].Page1[0].Header[0].EntityArea[0].f1_2[0]	ours	Employer identification number (EIN)	Department of the Treasury - Internal Revenue Service	second box of the EIN: the label before the two boxes; the reference takes the line of the form head over it	
 f941	1	136.8 90.0 388.8 108.0	topmostSubform[0].Page1[0].Header[0].EntityArea[0].f1_3[0]	same-right	Name (not your trade name)	Name (not your trade name)		
 f941	1	115.2 114.0 388.8 132.0	topmostSubform[0].Page1[0].Header[0].EntityArea[0].f1_4[0]	same-right	Trade name (if any)	Trade name (if any)		
 f941	1	79.2 138.0 388.8 156.0	topmostSubform[0].Page1[0].Header[0].EntityArea[0].f1_5[0]	same-right	Address	Address		
@@ -887,7 +887,7 @@ f941	2	208.8 330.0 288.0 344.0	topmostSubform[0].Page2[0].f2_9[0]	ours	enter the
 f941	2	482.4 355.0 492.4 365.0	topmostSubform[0].Page2[0].c2_3[0]	same-wrong	Check here.	Check here.	check box of line 18; both take the words after the box, not the line	
 f941	2	64.8 412.0 74.8 422.0	topmostSubform[0].Page2[0].c2_4[0]	same-right	Yes. Designee’s name and phone number	Yes. Designee's name and phone number		
 f941	2	260.2 408.0 432.0 422.0	topmostSubform[0].Page2[0].f2_10[0]	ours	Yes. Designee’s name and phone number		designee's name; the reference none	
-f941	2	460.8 408.0 568.8 422.0	topmostSubform[0].Page2[0].f2_11[0]	neither		Do you want to allow an employee, a paid tax preparer, or another person to discuss this return with the IRS? See the instructions for details.	designee's phone number; ours none, the reference takes the question above	
+f941	2	460.8 408.0 568.8 422.0	topmostSubform[0].Page2[0].f2_11[0]	ours	Yes. Designee’s name and phone number	Do you want to allow an employee, a paid tax preparer, or another person to discuss this return with the IRS? See the instructions for details.	designee's phone number: the label before the two blanks for name and phone; the reference takes the question above	
 f941	2	432.0 432.0 539.2 446.0	topmostSubform[0].Page2[0].f2_12[0]	same-right	Select a 5-digit personal identification number (PIN) to use when talking to the IRS.	Select a 5-digit personal identification number (PIN) to use when talking to the IRS.		
 f941	2	64.8 452.0 74.8 462.0	topmostSubform[0].Page2[0].c2_4[1]	same-right	No.	No.		
 f941	2	389.8 510.0 568.8 524.0	topmostSubform[0].Page2[0].f2_13[0]	same-right	Print your name here	Print your name here		

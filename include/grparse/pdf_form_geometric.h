@@ -66,7 +66,9 @@ namespace grparse {
 // begins with a label is named by that label, with the head of its column
 // as hint (AssignOptions::row_labels). A field that only touches the edge
 // of a table is a field of the page, not of the table
-// (AssignOptions::table_edges). The result is written into the document:
+// (AssignOptions::table_edges). The blanks of one line that follow one
+// label with nothing lettered between them share it
+// (AssignOptions::label_runs). The result is written into the document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the

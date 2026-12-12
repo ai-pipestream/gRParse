@@ -34,12 +34,13 @@ class OrderedRows {
 class Builder {
  public:
   Builder(const std::vector<int>& active, const std::vector<const Candidate*>& proposed,
-          const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
+          const std::vector<Value>& values, const std::vector<KeyText>& key_texts, double h,
           const ProgramRules& rules)
       : active_(active),
         proposed_(proposed),
         values_(values),
         key_texts_(key_texts),
+        h_(h),
         rules_(rules) {
     for (const int index : active) program_.costs.push_back(proposed[index]->cost());
   }
@@ -63,10 +64,11 @@ class Builder {
   // line). So do, whatever their sizes, the fields of one line that each
   // hold a word of the key ("MM / DD / YYYY" across three date boxes,
   // ProgramRules::printed_across) and the boxes of one value set side by
-  // side (dollars and cents, ProgramRules::parts), and the fields under
-  // the head of one printed cell when the key is that head
-  // (ProgramRules::printed_cells). Every other candidate is a group of its
-  // own.
+  // side (dollars and cents, ProgramRules::parts), the fields under the
+  // head of one printed cell when the key is that head
+  // (ProgramRules::printed_cells), and the text boxes of one line that
+  // follow one label with nothing lettered between them
+  // (ProgramRules::label_runs). Every other candidate is a group of its own.
   std::vector<std::vector<int>> share_groups(const std::vector<int>& columns) const {
     std::vector<std::pair<int, int>> unions;
     for (size_t x = 0; x < columns.size(); ++x) {
@@ -78,7 +80,7 @@ class Builder {
         const Value& vx = values_[cx.members.front()];
         const Value& vy = values_[cy.members.front()];
         if (siblings(vx, vy, *cx.side) || across(vx, vy, cx.key) || parts(vx, vy) ||
-            cell_mates(vx, vy, cx.key)) {
+            cell_mates(vx, vy, cx.key) || run(vx, vy, *cx.side)) {
           unions.emplace_back(columns[x], columns[y]);
         }
       }
@@ -132,6 +134,31 @@ class Builder {
     });
   }
 
+  // Two text boxes of one line that read one label from the left, with no
+  // lettered text printed between them and no caption over either: a text
+  // that ends no more than a line height above the box and lies at least
+  // half over it. A box much taller than the other stands on more lines
+  // than that one.
+  bool run(const Value& a, const Value& b, Side side) const {
+    if (!rules_.label_runs || side != Side::kLeft || a.checkbox || b.checkbox) return false;
+    if (y_overlap(a.box, b.box) < 0.5 * std::max(a.box.height(), b.box.height())) return false;
+    const Box& first = a.box.l <= b.box.l ? a.box : b.box;
+    const Box& second = a.box.l <= b.box.l ? b.box : a.box;
+    if (second.l < first.r) return false;
+    const Box between{first.r, std::max(first.t, second.t), second.l,
+                      std::min(first.b, second.b)};
+    const auto captions = [&](const KeyText& text, const Box& box) {
+      return text.box.b <= box.t + 0.25 * box.height() && text.box.b >= box.t - h_ &&
+             x_overlap(text.box, box) >= 0.5 * text.box.width();
+    };
+    return std::ranges::none_of(key_texts_, [&](const KeyText& text) {
+      if (text.atoms.size() != 1 || !lettered(text.text)) return false;
+      return captions(text, a.box) || captions(text, b.box) ||
+             (x_overlap(text.box, between) > 0 &&
+              y_overlap(text.box, between) >= 0.5 * std::min(text.box.height(), between.height()));
+    });
+  }
+
   // Two fields of one kind in the tier under the head of one printed cell,
   // the key being that head.
   bool cell_mates(const Value& a, const Value& b, int key) const {
@@ -147,6 +174,8 @@ class Builder {
   const std::vector<const Candidate*>& proposed_;
   const std::vector<Value>& values_;
   const std::vector<KeyText>& key_texts_;
+  // Median height of the page's text lines.
+  double h_;
   ProgramRules rules_;
   Program program_;
 };
@@ -221,7 +250,7 @@ Program build_program(const std::vector<int>& active,
                       const std::vector<const Candidate*>& proposed,
                       const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
                       double h, const std::vector<bool>& taken, const ProgramRules& rules) {
-  Builder builder(active, proposed, values, key_texts, rules);
+  Builder builder(active, proposed, values, key_texts, h, rules);
   const int columns = static_cast<int>(active.size());
   std::map<int, Row> owners;
   OrderedRows prompts;

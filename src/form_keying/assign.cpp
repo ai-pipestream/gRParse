@@ -194,6 +194,7 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
       {.printed_sides = options.printed_sides,
        .printed_across = options.printed_across,
        .parts = options.parts,
+       .label_runs = options.label_runs,
        .printed_cells = options.printed_cells ? &cells : nullptr});
   std::vector<int> selected;
   if (!assignment.program.costs.empty()) {
