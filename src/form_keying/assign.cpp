@@ -173,7 +173,8 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
             &assignment);
     return assignment;
   }
-  assignment.program = build_program(active, proposed, values, key_texts, read.h, taken);
+  assignment.program = build_program(active, proposed, values, key_texts, read.h, taken,
+                                     options.printed_sides);
   std::vector<int> selected;
   if (!assignment.program.costs.empty()) {
     const MilpResult result = solve_program(assignment.program, options.time_limit_seconds);

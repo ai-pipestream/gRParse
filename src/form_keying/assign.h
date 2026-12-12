@@ -27,6 +27,15 @@ struct AssignOptions {
   // head of its column as its key (column_heads.h). Off, the reference's
   // rule holds alone: such a value has no key.
   bool column_heads = false;
+  // Aligned neighbours that read their keys from different sides pay a
+  // small cost, so that a field with a choice follows the fields around it.
+  // Where neither neighbour has a choice (each has keys on one side only,
+  // as a check box inside its own label has) the difference is printed, not
+  // chosen, and the cost can only take a key away: a lone check box at the
+  // end of a line, between rows of Yes and No boxes, went without the line
+  // that names it. On, such a pair pays nothing. Off, the reference's rule
+  // holds alone.
+  bool printed_sides = false;
 };
 
 // Chooses the key of every widget value on one page.

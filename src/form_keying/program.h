@@ -18,11 +18,13 @@ inline constexpr double kNullCost = 3.0;
 std::vector<int> active_candidates(const std::vector<const Candidate*>& proposed);
 
 // The program over `active`. `taken` holds the values a checkbox block
-// already keyed, which have no blank option.
+// already keyed, which have no blank option. With `printed_sides`, two
+// neighbours that can each be read from one side only pay nothing for
+// reading different sides (AssignOptions::printed_sides).
 Program build_program(const std::vector<int>& active,
                       const std::vector<const Candidate*>& proposed,
                       const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
-                      double h, const std::vector<bool>& taken);
+                      double h, const std::vector<bool>& taken, bool printed_sides = false);
 
 // A crossing or transition penalty between two active columns.
 struct PenalizedPair {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#include <optional>
 
 #include "form_keying/candidates.h"
 #include "form_keying/geometry.h"
@@ -128,6 +129,25 @@ void one_side_per_structure(const std::vector<std::vector<int>>& groups,
   }
 }
 
+// The values whose every key faces them from the same side: a side that is
+// printed, not chosen. A choice group's prompt is no key of its members.
+std::vector<bool> read_from_one_side(const Builder& builder, int columns, size_t values) {
+  std::vector<std::optional<Side>> side(values);
+  std::vector<bool> keyed(values, false);
+  std::vector<bool> several(values, false);
+  for (int column = 0; column < columns; ++column) {
+    const Candidate& candidate = builder.at(column);
+    if (candidate.kind == Kind::kChoiceGroup) continue;
+    for (const int i : candidate.members) {
+      if (!candidate.side.has_value() || (keyed[i] && side[i] != candidate.side)) several[i] = true;
+      side[i] = candidate.side;
+      keyed[i] = true;
+    }
+  }
+  for (size_t i = 0; i < values; ++i) keyed[i] = keyed[i] && !several[i];
+  return keyed;
+}
+
 }  // namespace
 
 std::vector<int> active_candidates(const std::vector<const Candidate*>& proposed) {
@@ -145,7 +165,7 @@ std::vector<int> active_candidates(const std::vector<const Candidate*>& proposed
 Program build_program(const std::vector<int>& active,
                       const std::vector<const Candidate*>& proposed,
                       const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
-                      double h, const std::vector<bool>& taken) {
+                      double h, const std::vector<bool>& taken, bool printed_sides) {
   Builder builder(active, proposed, values);
   const int columns = static_cast<int>(active.size());
   std::map<int, Row> owners;
@@ -210,7 +230,11 @@ Program build_program(const std::vector<int>& active,
     const Candidate& candidate = builder.at(column);
     if (candidate.side.has_value()) facing[candidate.members.front()].push_back(column);
   }
+  const std::vector<bool> printed =
+      printed_sides ? read_from_one_side(builder, columns, values.size())
+                    : std::vector<bool>(values.size(), false);
   for (size_t i = 0; i + 1 < values.size(); ++i) {
+    if (printed[i] && printed[i + 1]) continue;
     if (!(siblings(values[i], values[i + 1], Side::kLeft) ||
           siblings(values[i], values[i + 1], Side::kUp))) {
       continue;

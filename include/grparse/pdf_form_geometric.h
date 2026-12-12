@@ -29,8 +29,10 @@ namespace grparse {
 // small integer program per page). A field in a table cell that prints no
 // text of its own takes the head of its column as its key, unless the table
 // was detected across its printed column rules
-// (src/form_keying/column_heads.h). The result is written into the
-// document:
+// (src/form_keying/column_heads.h). A field with keys on one side only is
+// not left without a key because the fields around it read theirs from
+// another side (form_keying::AssignOptions::printed_sides). The result is
+// written into the document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the

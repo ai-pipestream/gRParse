@@ -60,12 +60,13 @@ if(BUILD_TESTING)
   # runtime (set order, sum, str predicates, solver messages). The parity test replays every page under
   # tests/form_keying/fixtures, each recorded from the reference implementation by
   # tests/form_keying/reference, and compares the whole answer. The column
-  # heads test covers the one step the reference does not have, on hand-built
-  # pages.
+  # heads test and the printed sides test cover the two steps the reference
+  # does not have, on hand-built pages.
   set(GRPARSE_FORM_KEYING_TESTS
     form-keying-units-test
     form-keying-parity-test
-    form-keying-column-heads-test)
+    form-keying-column-heads-test
+    form-keying-printed-sides-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")
