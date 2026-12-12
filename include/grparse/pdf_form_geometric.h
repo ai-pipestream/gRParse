@@ -77,8 +77,9 @@ namespace grparse {
 // its blank that runs on over the blank is the label's first line
 // (AssignOptions::first_lines). A blank with a line's number printed
 // right before it is named by the block that begins with that number
-// (AssignOptions::numbered_boxes). The result is written into the
-// document:
+// (AssignOptions::numbered_boxes), and the lone check box that ends a
+// numbered line by that line (AssignOptions::line_end_boxes). The result
+// is written into the document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the

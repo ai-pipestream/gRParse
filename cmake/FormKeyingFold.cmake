@@ -46,6 +46,7 @@ if(BUILD_TESTING)
     form-label-runs-test
     form-leader-labels-test
     form-leader-ends-test
+    form-line-end-boxes-test
     form-line-ends-test
     form-numbered-boxes-test
     form-option-labels-test

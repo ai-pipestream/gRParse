@@ -130,9 +130,13 @@ class Namer {
                other.atoms.disjoint(label.atoms) && lettered(other.text) &&
                intersection_area(other.box, gap) > 0;
       });
+      // A field on the line's own row is the line's, and the line is its
+      // label, whatever that field is keyed by.
       const bool field_between = std::ranges::any_of(a_.values, [&](const Value& other) {
-        return &other != &value && (intersection_area(other.box, gap) > 0 ||
-                                    intersection_area(other.box, line.box) > 0);
+        return &other != &value &&
+               (intersection_area(other.box, gap) > 0 ||
+                y_overlap(other.box, line.box) >=
+                    0.5 * std::min(other.box.height(), line.box.height()));
       });
       const double middle = 0.5 * (line.box.t + line.box.b);
       if (text_between || field_between ||

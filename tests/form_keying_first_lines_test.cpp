@@ -103,6 +103,14 @@ void a_line_that_names_another_field_is_no_first_line() {
   require_equal(key_of(keyed, voucher.amount), kRest, "the amount by its own lines");
 }
 
+void a_line_with_a_box_of_its_own_is_no_first_line() {
+  // A check box after the line, on its row, which the line does not key.
+  Voucher voucher({430, 578.5, 552, 585.5});
+  voucher.page.check_box({556, 577.5, 564, 585.5});
+  voucher.page.line("Yes", {566, 578.5, 574, 585.5});
+  require_equal(voucher.key({.first_lines = true}), kRest, "the amount by its own lines");
+}
+
 }  // namespace
 
 int main() {
@@ -114,5 +122,6 @@ int main() {
        a_rule_from_side_to_side_under_the_line_parts_it_from_the_blank,
        a_text_between_the_line_and_the_blank_keeps_them_apart,
        a_heading_over_the_key_is_no_first_line,
-       a_line_that_names_another_field_is_no_first_line});
+       a_line_that_names_another_field_is_no_first_line,
+       a_line_with_a_box_of_its_own_is_no_first_line});
 }

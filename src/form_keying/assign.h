@@ -199,6 +199,13 @@ struct AssignOptions {
   // the block that begins with that number (numbered_boxes.h); the program
   // and its optimum are the same either way.
   bool numbered_boxes = false;
+  // A check box is keyed by the text after it, as a box among options is,
+  // and the lone box that ends a numbered line came out as "Check here."
+  // although the line says what is checked. On, a check box keyed by the
+  // text right after it, alone on its row, with the last line of a
+  // numbered block running up to it, takes that block (line_end_boxes.h);
+  // the program and its optimum are the same either way.
+  bool line_end_boxes = false;
 };
 
 // Chooses the key of every widget value on one page.

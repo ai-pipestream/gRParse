@@ -13,6 +13,7 @@
 #include "form_keying/hint_heads.h"
 #include "form_keying/inputs.h"
 #include "form_keying/milp.h"
+#include "form_keying/line_end_boxes.h"
 #include "form_keying/numbered_boxes.h"
 #include "form_keying/numbered_lines.h"
 #include "form_keying/program.h"
@@ -96,7 +97,8 @@ void abstain(std::vector<Candidate> candidates, std::string status, Assignment* 
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
                   const TableCells& table_cells, std::span<const Box> rules,
                   const AssignOptions& options) {
-  const std::vector<Rule> printed = options.printed_breaks || options.first_lines
+  const std::vector<Rule> printed = options.printed_breaks || options.first_lines ||
+                                            options.line_end_boxes
                                          ? separate_rules(rules)
                                          : std::vector<Rule>{};
   const std::span<const Rule> breaks =
@@ -234,10 +236,13 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   assignment.status = "optimal";
   if (options.grid_lines) name_grid_lines(&assignment);
   if (options.numbered_lines) name_numbered_lines(regions, &assignment);
+  // Before the steps that give a field a text no other field uses: a hint
+  // that is no head uses none.
+  if (options.hint_heads) keep_heads(&assignment);
   if (options.numbered_boxes) name_numbered_boxes(regions, &assignment);
+  if (options.line_end_boxes) name_line_end_boxes(regions, printed, &assignment);
   if (options.first_lines) name_first_lines(printed, &assignment);
   if (options.entry_lines) name_entry_lines(&assignment);
-  if (options.hint_heads) keep_heads(&assignment);
   return assignment;
 }
 

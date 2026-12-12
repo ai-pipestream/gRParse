@@ -22,6 +22,8 @@
 // - nothing stands between the line and the blank: no text, no other
 //   field, and no printed rule but the blank's own frame; and no rule
 //   parts the line from the key;
+// - no field stands on the line's own row: a line with a field of its own
+//   is that field's label;
 // - no field is keyed or hinted by the line or a piece of it.
 
 #include <span>

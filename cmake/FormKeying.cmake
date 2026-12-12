@@ -46,6 +46,7 @@ add_library(grparse_form_keying STATIC
   src/form_keying/first_lines.cpp
   src/form_keying/grid_lines.cpp
   src/form_keying/hint_heads.cpp
+  src/form_keying/line_end_boxes.cpp
   src/form_keying/numbered_boxes.cpp
   src/form_keying/numbered_lines.cpp
   src/form_keying/printed_cells.cpp
@@ -98,7 +99,8 @@ if(BUILD_TESTING)
     form-keying-hint-heads-test
     form-keying-option-labels-test
     form-keying-first-lines-test
-    form-keying-numbered-boxes-test)
+    form-keying-numbered-boxes-test
+    form-keying-line-end-boxes-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")
