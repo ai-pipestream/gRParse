@@ -33,10 +33,11 @@ struct Row {
 
 inline const char* const kHeader = "form\tpage\tbox\twidget\tverdict\tkey\treference\twhy";
 
-// What each verdict says of a field; `same` alone needs no reason.
+// What each verdict says of a field; `same` and `same-right` need no reason.
 inline const std::set<std::string>& verdicts() {
   static const std::set<std::string> all = {
-      "same",        // the key is the reference's
+      "same",        // the key is the reference's, not read against the form
+      "same-right",  // the key is the reference's and names the field
       "same-wrong",  // the key is the reference's and does not name the field
       "wording",     // the same printed label, cut or spelled another way
       "ours",        // the key names the field and the reference's does not
@@ -141,8 +142,8 @@ inline void write_table(const std::string& path, const std::vector<Row>& rows) {
 }
 
 // What is wrong with the table itself, one line each: a verdict outside
-// the list, `same` or `same-wrong` on keys that differ or another verdict
-// on keys that do not, a verdict without its reason.
+// the list, `same`, `same-right` or `same-wrong` on keys that differ or
+// another verdict on keys that do not, a verdict without its reason.
 inline std::vector<std::string> check_table(const std::vector<Row>& rows) {
   std::vector<std::string> problems;
   for (const Row& row : rows) {
@@ -153,12 +154,13 @@ inline std::vector<std::string> check_table(const std::vector<Row>& rows) {
       continue;
     }
     const bool equal = plain(row.key) == plain(row.reference);
-    const bool says_equal = row.verdict == "same" || row.verdict == "same-wrong";
+    const bool says_equal =
+        row.verdict == "same" || row.verdict == "same-right" || row.verdict == "same-wrong";
     if (equal != says_equal) {
       problems.push_back(where + (equal ? ": the key is the reference's"
                                         : ": the key is not the reference's"));
     }
-    if (row.verdict != "same" && row.why.empty()) {
+    if (row.verdict != "same" && row.verdict != "same-right" && row.why.empty()) {
       problems.push_back(where + ": a key that is not the reference's, or is wrong, needs its "
                                  "reason");
     }

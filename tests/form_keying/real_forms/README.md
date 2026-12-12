@@ -36,11 +36,12 @@ One row per widget, tab separated:
 | `verdict` | See below. |
 | `key` | The key the keying gives the field. Empty: no key. |
 | `reference` | The key the reference keying gave the same widget (see `docs/DOCLING-PARITY.md`). Empty: no key, or the reference does not list the widget. |
-| `why` | The reason for the verdict. Required for every verdict but `same`. |
+| `why` | The reason for the verdict. Required for every verdict but `same` and `same-right`. |
 
 | Verdict | Meaning |
 | --- | --- |
-| `same` | The key equals the reference's (quotes, dashes and white space aside). **Not read against the printed form**: equal is not the same as right. |
+| `same` | The key equals the reference's (quotes, dashes and white space aside). **Not read against the printed form**: equal is not the same as right. A row that moved onto the reference's key comes out like this until it is read. |
+| `same-right` | The key equals the reference's and was read against the form: it names the field. |
 | `same-wrong` | The key equals the reference's and was read against the form: it does not name the field. |
 | `wording` | Both took the same printed label, cut or spelled differently. |
 | `ours` | The key names the field and the reference's does not (or the reference has none). |
@@ -48,10 +49,22 @@ One row per widget, tab separated:
 | `partial` | Each names the field in part. |
 | `neither` | Neither names the field. |
 
-Every row that is not `same` was read against the printed form. The 39
-`reference` rows and the 68 `neither` rows of Form 8949 come from its table
-grid, which the table path reads with seven columns where eight are printed;
-they change when the grid is read from the printed rules.
+Every row that is not `same` was read against the printed form; since
+2026-12-12 that is every row. What counts as naming the field: the label
+printed for it, whole or cut where the cut still says what goes in the
+field. An option's own words ("Yes", "Checking") name a check box, a
+sub-label names a box under a line ("Agricultural"), and the rows of a list
+are named by the heading of their part. These do not name a field: the words
+after a check box alone ("Check here.") where the line before it says what
+is checked, the head of a column where the rows have labels of their own, a
+heading, note or neighbouring label where the field's label is printed
+elsewhere, the number of a line, and no key at all where a label is
+printed. A field with no key and no printed label is `same-right`.
+
+The 39 `reference` rows, the 68 `neither` rows and 79 of the `same-wrong`
+rows of Form 8949 come from its table grid, which the table path reads with
+seven columns where eight are printed; they change when the grid is read
+from the printed rules.
 
 ## What fails the test
 
@@ -59,7 +72,8 @@ they change when the grid is read from the printed rules.
   change to the keying therefore shows every field it touches.
 - A widget that is not in the table, or a row without a widget.
 - A row whose key differs from the reference's without a verdict from the
-  list and a reason, and a `same` row whose keys differ.
+  list and a reason, and a `same`, `same-right` or `same-wrong` row whose
+  keys differ.
 
 ## After a change to the keying
 
