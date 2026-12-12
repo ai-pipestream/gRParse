@@ -185,6 +185,13 @@ PdfRouteDecision route_pdf_by_classification(const PdfClassification& classifica
   return decision;
 }
 
+PdfRouteDecision route_pdf_for_request(const PdfClassification& classification,
+                                       bool needs_layout_items) {
+  PdfRouteDecision decision = route_pdf_by_classification(classification);
+  if (needs_layout_items) decision.fast_path = false;
+  return decision;
+}
+
 PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
                            const std::string& bytes,
                            CollectorDeadline inbound_deadline,
