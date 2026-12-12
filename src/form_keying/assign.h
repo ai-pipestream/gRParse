@@ -112,6 +112,14 @@ struct AssignOptions {
   // the field's own cell (touching it, or in one printed cell with it) is
   // a label like any other text. Off, the reference's rule holds alone.
   bool furniture_labels = false;
+  // In a grid of like fields a head set right over the first row touches
+  // that row's fields, and they took the head as key and the row's label
+  // as hint while the rows under it took their label as key and the head
+  // as hint. On, a field keyed by a head that the other fields of the
+  // head's line carry as their hint is named like them, by its hint, with
+  // the head as its hint (grid_lines.h); the program and its optimum are
+  // the same either way. Off, the reference's rule holds alone.
+  bool grid_lines = false;
 };
 
 // Chooses the key of every widget value on one page.

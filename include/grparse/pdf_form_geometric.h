@@ -57,8 +57,10 @@ namespace grparse {
 // printed rule between them that runs past both are two labels, never one
 // (AssignOptions::printed_breaks). A text set over a field in the field's
 // own cell names it also where the layout took the text for a page header
-// or footer (AssignOptions::furniture_labels). The result is written into
-// the document:
+// or footer (AssignOptions::furniture_labels). The first row of a grid of
+// like fields is named by its row's label like the rows under it, with
+// the head over its column as hint (src/form_keying/grid_lines.h). The
+// result is written into the document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the
