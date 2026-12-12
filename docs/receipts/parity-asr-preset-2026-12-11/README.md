@@ -33,7 +33,7 @@ Code: src/asr_preset.{h,cpp}, resolve_collector_rules in src/source_parse.cpp.
 
 | repo | PR | merge SHA | local checks |
 | --- | --- | --- | --- |
-| grpc-asr | #18 | see merged.tsv | 42 ctest 0 failed 9 skipped (models) |
+| grpc-asr | #18 | 6e00fe7ecf14227c1488810b53fc8478d68b76e3 (merged 2026-12-11 21:50 ET, 4 CI checks green) | 21 ctest passed 0 failed (local CUDA image grpc-asr:cuda-1211, label asr), smoke OK |
 
 collectors/asr_service.proto and the web-demo peer copy are byte-identical to
 the grpc-asr merge commit; collectors/PINS.tsv points at it.
@@ -49,3 +49,12 @@ the grpc-asr merge commit; collectors/PINS.tsv points at it.
   forwarding through a fake grpc-asr peer (74 typed presets, default, raw,
   UNIMPLEMENTED and INVALID_ARGUMENT passthrough).
 - buf-breaking-gate.txt: self-test 6 checks passed; 0 findings against main.
+- vendored-protos.txt: collectors/PINS.tsv asr_service.proto row moved to the
+  grpc-asr merge commit 6e00fe7e. scripts/test/vendored-protos-test.sh:
+  57 pinned copies match, self-test ok. collectors/asr_service.proto and the
+  web-demo peer copy were already byte-identical to 6e00fe7e (sha256
+  a50cae19...), so neither was re-copied.
+- ctest-cpu-image-pin.txt: Dockerfile.cpu rebuild with the pin moved:
+  161 tests, 0 failed, 11 skipped (allowed tiers); asr-preset-test passed.
+- grpc-asr-cuda-smoke.txt: scripts/smoke-test.sh on grpc-asr:cuda-1211
+  (built from 6b00670d, the #18 head; same proto bytes as 6e00fe7e): OK.
