@@ -1,6 +1,7 @@
 #include "form_area_lines.h"
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <utility>
 #include <vector>
@@ -127,6 +128,30 @@ void prepend_line(const PrintedLine& line, const docv1::TextItemBase& from,
   base->mutable_prov()->Swap(&prov);
 }
 
+// Whether `next` is `line` gone on: a label wrapped at the end of the
+// measure. `line` ends in a word (a letter, a comma or a hyphen: not a
+// leader's dot, a line number or the end of a sentence), `next` is the line
+// set directly under it in the same size, starting at or after its start
+// and before its middle, and the first word of `next` would not have fitted
+// after `line` within `right`, the right edge of the area's text.
+bool wraps(const PrintedLine& line, const PrintedLine& next,
+           const docv1::TextItemBase& whole, const PageSpace& space, double right) {
+  if (line.text.empty() || next.pieces.empty()) return false;
+  const unsigned char last = static_cast<unsigned char>(line.text.back());
+  if (!(std::isalpha(last) != 0 || last == ',' || last == '-' || last >= 0x80)) return false;
+  const double height = line.box.height();
+  if (std::min(height, next.box.height()) < 0.8 * std::max(height, next.box.height())) {
+    return false;
+  }
+  if (next.box.t < line.box.t + 0.5 * height || next.box.t > line.box.b + height) return false;
+  if (next.box.l < line.box.l - 0.5 * height || next.box.l > (line.box.l + line.box.r) / 2) {
+    return false;
+  }
+  const form_keying::Box word = keying_box(whole.prov(next.pieces.front()).bbox(), space);
+  const double advance = line.box.width() / std::max(1, code_points(line.text));
+  return line.box.r + advance + word.width() > right;
+}
+
 }  // namespace
 
 void split_form_areas(docv1::Document* document, int page, const PageSpace& space,
@@ -164,7 +189,13 @@ void split_form_areas(docv1::Document* document, int page, const PageSpace& spac
     std::vector<PrintedLine> lines =
         printed_lines(whole.prov(), whole.orig(), whole.text(), page, space, words);
     if (lines.empty()) continue;
+    double right = lines.front().box.r;
+    for (const PrintedLine& line : lines) right = std::max(right, line.box.r);
+    // The lines that stay the area's own, and for each whether it goes on
+    // the line before it in the list.
     std::vector<const PrintedLine*> own;
+    std::vector<bool> goes_on;
+    const PrintedLine* before = nullptr;
     for (const PrintedLine& line : lines) {
       const auto stop = stops.find(line.page_line);
       const auto start = starts.find(line.page_line);
@@ -177,8 +208,11 @@ void split_form_areas(docv1::Document* document, int page, const PageSpace& spac
                      mutable_text_base_of(document->mutable_texts(start->second.item)));
         start->second.word = line.first_word;
       } else {
+        goes_on.push_back(before != nullptr && !own.empty() && own.back() == before &&
+                          wraps(*before, line, whole, space, right));
         own.push_back(&line);
       }
+      before = &line;
     }
     const std::string first = "#/texts/" + std::to_string(index);
     if (own.empty()) {
@@ -193,8 +227,14 @@ void split_form_areas(docv1::Document* document, int page, const PageSpace& spac
     std::vector<std::string> added;
     become_line(*own.front(), whole,
                 document->mutable_texts(index)->mutable_text()->mutable_base());
+    int last = index;
     for (size_t line = 1; line < own.size(); ++line) {
-      std::string ref = "#/texts/" + std::to_string(document->texts_size());
+      if (goes_on[line]) {
+        append_line(*own[line], whole, mutable_text_base_of(document->mutable_texts(last)));
+        continue;
+      }
+      last = document->texts_size();
+      std::string ref = "#/texts/" + std::to_string(last);
       docv1::TextItemBase* base = document->add_texts()->mutable_text()->mutable_base();
       *base = whole;
       base->set_self_ref(ref);

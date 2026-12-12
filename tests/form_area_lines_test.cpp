@@ -6,6 +6,7 @@
 #include <format>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "document_tree_edit.h"
 #include "form_area_lines.h"
@@ -120,6 +121,50 @@ void verify_a_line_joins_the_block_it_is_printed_with() {
                 "a numbered item takes nothing in front of its marker");
 }
 
+void verify_a_wrapped_label_stays_one_block() {
+  // A label that runs to the end of the measure and goes on in the next
+  // line, a leader that ends its line, and a short line under a short line.
+  FormPage page;
+  const std::string area =
+      page.block({{"15", {36, 544, 44, 551}},
+                  {"First", {57, 544, 75, 551}},
+                  {"date", {78, 544, 93, 551}},
+                  {"income", {480, 544, 510, 551}},
+                  {"will", {513, 544, 526, 551}},
+                  {"be", {529, 544, 538, 551}},
+                  {"paid", {541, 544, 557, 551}},
+                  {"to", {560, 544, 568, 551}},
+                  {"nonresident", {57, 555, 100, 562}},
+                  {"alien", {103, 555, 120, 562}},
+                  {"Total", {57, 580, 77, 587}},
+                  {"taxes", {80, 580, 100, 587}},
+                  {"13", {560, 580, 568, 587}},
+                  {"Overpayments", {57, 591, 110, 598}},
+                  {"Name", {57, 620, 77, 627}},
+                  {"Title", {57, 631, 75, 638}}},
+                 docv1::DOC_ITEM_LABEL_FORM);
+  page.base(area)->set_label_raw("form");
+  // The text layer sets the page in lines; each gap inside a line is wide.
+  const std::vector<int> line_of = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 3, 4, 5};
+  for (size_t at = 0; at < page.widgets.text_cells.size(); ++at) {
+    page.widgets.text_cells[at].set_line(line_of[at]);
+  }
+
+  require(split(&page).empty(), "no item is left without text");
+
+  require_equal(outline(page.document),
+                "text \"15 First date income will be paid to nonresident alien\"\n"
+                "text \"Total taxes 13\"\n"
+                "text \"Overpayments\"\n"
+                "text \"Name\"\n"
+                "text \"Title\"\n",
+                "the wrapped label is one block; a line that ends in its number is whole, and "
+                "a short line is not gone on by the line under it");
+  require_equal(spans_of(*grparse::text_base_of(page.document.texts(0))),
+                std::string("0-2 3-8 9-13 14-20 21-25 26-28 29-33 34-36 37-48 49-54 "),
+                "the pieces of both lines span the joined text");
+}
+
 void verify_an_area_that_gave_every_line_is_left_empty() {
   FormPage page;
   const std::string label = page.block({{"Amount", {72, 100, 102, 112}}});
@@ -184,6 +229,7 @@ int main() {
       "form-area-lines-test", "form areas are taken apart into their lines",
       {verify_an_area_becomes_its_lines,
        verify_a_line_joins_the_block_it_is_printed_with,
+       verify_a_wrapped_label_stays_one_block,
        verify_an_area_that_gave_every_line_is_left_empty,
        verify_lines_join_nothing_without_the_pages_words,
        verify_other_items_are_left_as_they_are});

@@ -12,6 +12,10 @@
 //   and the line number after a numbered line of a tax form), or that leads
 //   into a block's first line, joins that block: a printed line belongs to
 //   one block;
+// - a line that is the line before it gone on stays with it: a label
+//   wrapped at the end of the measure, where the first line ends in a word
+//   and the first word of the next, set directly under it, would not have
+//   fitted after it;
 // - every other line becomes a TEXT item of its own, in the item's place
 //   and in its order. The first of them keeps the item's reference; the
 //   others are new items after it under the same parent.
