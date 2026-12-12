@@ -80,11 +80,11 @@ All hints were read against the forms on 2026-12-12. The keying then gave
 reference's): a column of amounts hinted by the label of the line printed
 over it, check boxes by the label of the box under them, the fields of
 Form SS-4 by `Type or print clearly.` from the margin. With
-`AssignOptions::hint_heads` a hint stays only where it is such a head, and
-`keys.tsv` has 63: the 62, and one that is still wrong, `Spouse itemizes on
-a separate return` on the first box of line 12d on page 2 of Form 1040 (the
-label of the box of line 12b, which is itself keyed by its line number
-alone; both keyings give that hint).
+`AssignOptions::hint_heads` a hint stays only where it is such a head. One
+wrong hint was left then, `Spouse itemizes on a separate return` on the
+first box of line 12d on page 2 of Form 1040 (the label of the box of line
+12b); `AssignOptions::option_labels` gives that label to its own box, and
+`keys.tsv` has the 62 right hints and no other.
 
 Not read: whether a field without a hint should have one. The check boxes
 of rows 5 to 7 of the dependents grid of Form 1040, for one, are told

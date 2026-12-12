@@ -81,9 +81,16 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
     ruled = around.has_value() && (around->closed || !passes) &&
             one_line_of_fields(around->box, value.box, values);
   }
+  // The label of another check box is not in this field's cell, however
+  // near it is printed.
+  bool anothers = false;
+  if (rules.option_labels && column) {
+    const int labelled = box_before(key_text.box, values, h);
+    anothers = labelled >= 0 && &values[static_cast<size_t>(labelled)] != &value;
+  }
   double cell = 0.0;
   if (side == Side::kInside || entry || blank || ruled ||
-      (column && gap_h <= 0.5 && !passes)) {
+      (column && gap_h <= 0.5 && !passes && !anothers)) {
     cell = 0.0;
   } else {
     cell = (side == Side::kLeft || side == Side::kRight) ? 1.0 : 1.5;
@@ -285,7 +292,7 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
     add_multi_value_candidates(values, key_texts, h, static_cast<int>(li), eligible,
                                &candidates);
   }
-  add_choice_groups(values, key_texts, h, &candidates);
+  add_choice_groups(values, key_texts, h, rules.option_labels, &candidates);
 
   // Within a key, the whole text is the key, not one of its lines: a line
   // seen from the same side as its whole stacked key pays extra.

@@ -173,6 +173,15 @@ struct AssignOptions {
   // blank's line, hint_heads.h); a field whose hint is no head has none.
   // Keys are not touched. Off, the reference's rule holds alone.
   bool hint_heads = false;
+  // A run of check boxes may share a prompt, the text over the run or
+  // before its first box, and the nearest such text wins: the label of a
+  // box in the row above ("12b [ ] Spouse itemizes on a separate return"
+  // over "12d You: [ ] ... [ ] ...") became the prompt of the row under
+  // it, and its own box was left with the number of its line. On, the text
+  // that starts on a check box's line no farther than a line height after
+  // the box is that box's label and is no prompt of a group the box is
+  // not among. Off, the reference's rule holds alone.
+  bool option_labels = false;
 };
 
 // Chooses the key of every widget value on one page.

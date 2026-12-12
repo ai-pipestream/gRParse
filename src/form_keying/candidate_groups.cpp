@@ -129,8 +129,20 @@ void add_multi_value_candidates(const std::vector<Value>& values,
   }
 }
 
+int box_before(const Box& text, const std::vector<Value>& values, double h) {
+  for (size_t i = 0; i < values.size(); ++i) {
+    const Box& box = values[i].box;
+    const double after = text.l - box.r;
+    if (values[i].checkbox && after >= 0 && after <= h &&
+        y_overlap(box, text) >= 0.5 * std::min(box.height(), text.height())) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
 void add_choice_groups(const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
-                       double h, std::vector<Candidate>* candidates) {
+                       double h, bool option_labels, std::vector<Candidate>* candidates) {
   // Shared PDF names are corroboration, not an assertion of field identity.
   // Contiguous native checkbox runs are kept as alternatives when keys form
   // a repeated, compact arrangement (including a column reset).
@@ -176,6 +188,11 @@ void add_choice_groups(const std::vector<Value>& values, const std::vector<KeyTe
       const bool beside = key_text.box.r <= first_box.l - h && key_text.box.t <= first_box.b;
       if (!(above || beside) || gap(key_text.box, first_box) > 10 * h) continue;
       if (split(key_text.text).size() < 2) continue;
+      // The label of a check box is no prompt of boxes that box is not among.
+      if (option_labels) {
+        const int labelled = box_before(key_text.box, values, h);
+        if (labelled >= 0 && std::ranges::find(members, labelled) == members.end()) continue;
+      }
       Candidate candidate;
       candidate.members = members;
       candidate.key = static_cast<int>(li);

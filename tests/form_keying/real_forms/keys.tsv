@@ -134,9 +134,9 @@ f1040	1	505.0 750.5 576.0 761.5	topmostSubform[0].Page1[0].f1_75[0]	ours	11a Sub
 f1040	2	505.0 36.5 576.0 47.5	topmostSubform[0].Page2[0].f2_01[0]	ours	11b Amount from line 11a (adjusted gross income) . . 11b	Page 2	amount of line 11b: the line, which ends right before the box; the reference takes the page number printed over the box	
 f1040	2	203.6 50.0 211.6 58.0	topmostSubform[0].Page2[0].c2_1[0]	same-right	You as a dependent	You as a dependent		
 f1040	2	304.4 50.0 312.4 58.0	topmostSubform[0].Page2[0].c2_2[0]	same-right	Your spouse as a dependent	Your spouse as a dependent		
-f1040	2	115.2 62.0 123.2 70.0	topmostSubform[0].Page2[0].c2_3[0]	same-wrong	12b	12b	Spouse itemizes on a separate return; both take the line number before the box	
+f1040	2	115.2 62.0 123.2 70.0	topmostSubform[0].Page2[0].c2_3[0]	ours	Spouse itemizes on a separate return	12b	the label printed right after the box; the reference takes the number of the line before it, the label having become the prompt of the two boxes of the line under it	
 f1040	2	318.8 62.0 326.8 70.0	topmostSubform[0].Page2[0].c2_4[0]	same-right	12c You were a dual-status alien	12c You were a dual-status alien		
-f1040	2	153.2 74.0 161.2 82.0	topmostSubform[0].Page2[0].c2_5[0]	same-right	Were born before January 2, 1962	Were born before January 2, 1962		Spouse itemizes on a separate return
+f1040	2	153.2 74.0 161.2 82.0	topmostSubform[0].Page2[0].c2_5[0]	same-right	Were born before January 2, 1962	Were born before January 2, 1962		
 f1040	2	304.4 74.0 312.4 82.0	topmostSubform[0].Page2[0].c2_6[0]	same-right	Are blind	Are blind		
 f1040	2	153.2 86.0 161.2 94.0	topmostSubform[0].Page2[0].c2_7[0]	same-right	Spouse: Was born before January 2, 1962	Spouse: Was born before January 2, 1962		
 f1040	2	304.4 86.0 312.4 94.0	topmostSubform[0].Page2[0].c2_8[0]	same-right	Is blind	Is blind		

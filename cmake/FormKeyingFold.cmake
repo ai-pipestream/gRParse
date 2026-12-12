@@ -46,6 +46,7 @@ if(BUILD_TESTING)
     form-leader-labels-test
     form-leader-ends-test
     form-line-ends-test
+    form-option-labels-test
     form-printed-breaks-test
     form-printed-cells-test
     form-printed-words-test

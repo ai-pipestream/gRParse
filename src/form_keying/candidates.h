@@ -52,6 +52,9 @@ struct CandidateRules {
   // A page header or footer that a leader of dots ties to a field on its
   // line does not pay furniture's cost. Null, no leader is read.
   const Leaders* leaders = nullptr;
+  // The text printed right after a check box on its line is that box's
+  // label: it is no prompt of a group of boxes the box is not among.
+  bool option_labels = false;
 };
 
 // Every candidate of the page: single keys, inline clauses, composite
@@ -67,8 +70,15 @@ void add_multi_value_candidates(const std::vector<Value>& values,
                                 const std::vector<int>& eligible,
                                 std::vector<Candidate>* candidates);
 
+// The check box that a text at `text` is the label of: the one on whose
+// line the text starts, no farther than a line height after the box. -1
+// when there is none.
+int box_before(const Box& text, const std::vector<Value>& values, double h);
+
 // Appends the shared prompts of checkbox runs and same-named checkboxes.
+// With `option_labels` the label of a check box (box_before) is no prompt
+// of a group that box is not in.
 void add_choice_groups(const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
-                       double h, std::vector<Candidate>* candidates);
+                       double h, bool option_labels, std::vector<Candidate>* candidates);
 
 }  // namespace grparse::form_keying
