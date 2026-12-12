@@ -137,7 +137,8 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
                                                 .nearer_keys = options.nearer_keys,
                                                 .option_entries = options.option_entries,
                                                 .printed_cells =
-                                                    options.printed_cells ? &cells : nullptr});
+                                                    options.printed_cells ? &cells : nullptr,
+                                                .furniture_labels = options.furniture_labels});
   const size_t found = pool.size();
   std::vector<int> proposed_index;
   for (size_t i = 0; i < found; ++i) {

@@ -22,6 +22,8 @@ constexpr double kNearer = 0.001;
 // CandidateRules::option_entries: how far after the end of a check box
 // label, in line heights, the blank for that option's entry may start.
 constexpr double kEntryReach = 2.0;
+// What a page header, a page footer or a footnote pays as a key.
+constexpr double kFurniture = 3.0;
 
 // Cost of one candidate key for one value: cell, then alignment, then
 // distance. A key in the value's own printed cell (inside, or touching it
@@ -63,7 +65,14 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
   const double far = std::max(0.0, std::log1p(gap_h) - kDistanceCap);
   features.set("distance", 0.25 * std::min(std::log1p(gap_h), kDistanceCap) +
                                (rules.nearer_keys ? kNearer * far : 0.0));
-  features.set("role", role_cost(key_text, values, h));
+  double role = role_cost(key_text, values, h);
+  // A text set over a field in the field's own cell is no page furniture,
+  // whatever the layout took it for: it does not pay furniture's cost.
+  if (rules.furniture_labels && side == Side::kUp && cell == 0.0 &&
+      (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter)) {
+    role -= kFurniture;
+  }
+  features.set("role", role);
   features.set("fragment", 0.5 * (key_text.fragment ? 1 : 0));
   return features;
 }
@@ -150,7 +159,7 @@ bool siblings(const Value& a, const Value& b, Side side) {
 
 double role_cost(const KeyText& key_text, const std::vector<Value>& values, double h) {
   double role = 3.0 * (lettered(key_text.text) ? 0 : 1);
-  role += 3.0 * (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter ||
+  role += kFurniture * (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter ||
                          key_text.label == Label::kFootnote
                      ? 1
                      : 0);

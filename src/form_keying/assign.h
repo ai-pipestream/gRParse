@@ -104,6 +104,14 @@ struct AssignOptions {
   // between them that runs past both ends of both stay two keys. The
   // rules are read from `rules`. Off, the reference's rule holds alone.
   bool printed_breaks = false;
+  // The layout takes what is printed at the head and the foot of a page
+  // for page furniture, and furniture is weak evidence for a key: it costs
+  // as much as no key at all. A form that repeats its name line at the
+  // head of each page prints a label there, and its field was named by
+  // the heading under it. On, a page header or footer set over a field in
+  // the field's own cell (touching it, or in one printed cell with it) is
+  // a label like any other text. Off, the reference's rule holds alone.
+  bool furniture_labels = false;
 };
 
 // Chooses the key of every widget value on one page.

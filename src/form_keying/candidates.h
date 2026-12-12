@@ -41,6 +41,9 @@ struct CandidateRules {
   // A text over or under a field in one printed cell with it, the cell of
   // that field's line alone, is in the field's cell. Null, no rules are read.
   const PrintedCells* printed_cells = nullptr;
+  // A page header or footer set over a field in the field's own cell does
+  // not pay furniture's cost.
+  bool furniture_labels = false;
 };
 
 // Every candidate of the page: single keys, inline clauses, composite

@@ -55,8 +55,10 @@ namespace grparse {
 // line, is named with the entry's first line
 // (src/form_keying/entry_lines.h). Two lines set under one another with a
 // printed rule between them that runs past both are two labels, never one
-// (AssignOptions::printed_breaks). The result is written into the
-// document:
+// (AssignOptions::printed_breaks). A text set over a field in the field's
+// own cell names it also where the layout took the text for a page header
+// or footer (AssignOptions::furniture_labels). The result is written into
+// the document:
 // - one FieldItem per key, holding the key (a field_key text at the printed
 //   key's box), a value item per widget it names (as fold_pdf_form_widgets
 //   builds them) and, for a grid of like values, a field_hint text with the
