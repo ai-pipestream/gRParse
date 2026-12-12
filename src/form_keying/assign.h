@@ -163,6 +163,16 @@ struct AssignOptions {
   // of the text to the field, leaders.h) is a label like any other text.
   // Off, the reference's rule holds alone.
   bool leader_labels = false;
+  // A field in a grid of like fields carries the nearest aligned text
+  // across the other axis as its hint, and on a page that is not a grid
+  // all over that text is often no head: the label of the line printed
+  // over a column of amounts, a text under or after the fields, a line
+  // that runs across the page. On, a hint stays only where it is the head
+  // of the field's row or column (it stands over or before the field, is
+  // no other field's label, and over a blank reaches no farther than the
+  // blank's line, hint_heads.h); a field whose hint is no head has none.
+  // Keys are not touched. Off, the reference's rule holds alone.
+  bool hint_heads = false;
 };
 
 // Chooses the key of every widget value on one page.

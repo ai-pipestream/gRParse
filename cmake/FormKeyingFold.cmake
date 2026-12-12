@@ -37,6 +37,7 @@ if(BUILD_TESTING)
     form-entry-lines-test
     form-furniture-labels-test
     form-grid-lines-test
+    form-hint-heads-test
     form-keying-checkbox-blocks-test
     form-keying-lines-test
     form-keying-page-test

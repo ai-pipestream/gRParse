@@ -37,7 +37,7 @@ One row per widget, tab separated:
 | `key` | The key the keying gives the field. Empty: no key. |
 | `reference` | The key the reference keying gave the same widget (see `docs/DOCLING-PARITY.md`). Empty: no key, or the reference does not list the widget. |
 | `why` | The reason for the verdict. Required for every verdict but `same` and `same-right`. |
-| `hint` | The hint the keying gives the field: the head along the other axis of a grid of like fields (the column over a field named by its row). Empty: no hint. Recorded as the fold gives it, without a verdict. |
+| `hint` | The hint the keying gives the field: the head along the other axis of a grid of like fields (the column over a field named by its row). Empty: no hint. Read against the form, see Hints below; the column has no verdict of its own. |
 
 | Verdict | Meaning |
 | --- | --- |
@@ -66,6 +66,29 @@ The 39 `reference` rows, the 68 `neither` rows and 79 of the `same-wrong`
 rows of Form 8949 come from its table grid, which the table path reads with
 seven columns where eight are printed; they change when the grid is read
 from the printed rules.
+
+## Hints
+
+A hint is right when it is the head of the field's row or column on the
+printed form (the person a column of a grid of persons is for, `Column 1`,
+the list a document belongs to) or the question a block of check boxes
+answers (`9a Type of entity`). The label of another line, a note, the
+heading of a part and a text in the margin are no heads, however near.
+
+All hints were read against the forms on 2026-12-12. The keying then gave
+131, of which 62 were right and 69 were not (83 of the 131 equalled the
+reference's): a column of amounts hinted by the label of the line printed
+over it, check boxes by the label of the box under them, the fields of
+Form SS-4 by `Type or print clearly.` from the margin. With
+`AssignOptions::hint_heads` a hint stays only where it is such a head, and
+`keys.tsv` has 63: the 62, and one that is still wrong, `Spouse itemizes on
+a separate return` on the first box of line 12d on page 2 of Form 1040 (the
+label of the box of line 12b, which is itself keyed by its line number
+alone; both keyings give that hint).
+
+Not read: whether a field without a hint should have one. The check boxes
+of rows 5 to 7 of the dependents grid of Form 1040, for one, are told
+apart only by their column and carry no hint.
 
 ## What fails the test
 

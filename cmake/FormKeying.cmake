@@ -44,6 +44,7 @@ add_library(grparse_form_keying STATIC
   src/form_keying/milp.cpp
   src/form_keying/entry_lines.cpp
   src/form_keying/grid_lines.cpp
+  src/form_keying/hint_heads.cpp
   src/form_keying/numbered_lines.cpp
   src/form_keying/printed_cells.cpp
   src/form_keying/penalties.cpp
@@ -69,9 +70,9 @@ if(BUILD_TESTING)
   # cell test, the parts test, the option entry test, the numbered lines
   # test, the printed cells test, the entry lines test, the printed breaks
   # test, the furniture labels test, the grid lines test, the label blanks
-  # test, the row labels test, the table edges test, the label runs test
-  # and the leader labels test cover the steps the reference does not have,
-  # on hand-built pages.
+  # test, the row labels test, the table edges test, the label runs test,
+  # the leader labels test and the hint heads test cover the steps the
+  # reference does not have, on hand-built pages.
   set(GRPARSE_FORM_KEYING_TESTS
     form-keying-units-test
     form-keying-parity-test
@@ -91,7 +92,8 @@ if(BUILD_TESTING)
     form-keying-row-labels-test
     form-keying-table-edges-test
     form-keying-label-runs-test
-    form-keying-leader-labels-test)
+    form-keying-leader-labels-test
+    form-keying-hint-heads-test)
   foreach(test_name IN LISTS GRPARSE_FORM_KEYING_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")

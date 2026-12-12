@@ -9,6 +9,7 @@
 #include "form_keying/entry_lines.h"
 #include "form_keying/geometry.h"
 #include "form_keying/grid_lines.h"
+#include "form_keying/hint_heads.h"
 #include "form_keying/inputs.h"
 #include "form_keying/milp.h"
 #include "form_keying/numbered_lines.h"
@@ -228,6 +229,7 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   if (options.grid_lines) name_grid_lines(&assignment);
   if (options.numbered_lines) name_numbered_lines(regions, &assignment);
   if (options.entry_lines) name_entry_lines(&assignment);
+  if (options.hint_heads) keep_heads(&assignment);
   return assignment;
 }
 
