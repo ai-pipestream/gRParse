@@ -20,7 +20,12 @@ four bytes, big end first. All files are gzip.
 The forms are the 13 files listed with their addresses and checksums in
 `../fixtures/real-sources.tsv`. They were parsed on 2026-12-12 by the CPU image
 built from commit d577b5f with the PDFium backend at a7a7e73 (27 pages with
-widgets). The test serves the two backend answers from an in-process backend,
+widgets). The no-fold documents of Form 1040-ES, Form 2848, Form 8949,
+Form SS-4 and Form W-9 were recorded again on 2026-12-13 by the image built
+from commit 3eeb1a1 with the PDFium backend at 966ef7f, once the table path
+read a ruled grid from its printed rules (#565): only their tables changed,
+and every backend answer of the 13 forms came out byte for byte the same.
+The test serves the two backend answers from an in-process backend,
 so no model and no PDF engine runs in it; everything after the fetch is the
 code a parse runs.
 
@@ -62,10 +67,15 @@ heading, note or neighbouring label where the field's label is printed
 elsewhere, the number of a line, and no key at all where a label is
 printed. A field with no key and no printed label is `same-right`.
 
-The 39 `reference` rows, the 68 `neither` rows and 79 of the `same-wrong`
-rows of Form 8949 come from its table grid, which the table path reads with
-seven columns where eight are printed; they change when the grid is read
-from the printed rules.
+Form 8949 is a ruled grid of eight columns whose rows have no label of
+their own, so each field is named by the head of its column, and each field
+of the totals row by the row's label with the head of its column as hint.
+Until the table path read the grid from its printed rules it found seven
+columns where eight are printed, and 186 of its 202 rows were `reference`,
+`neither` or `same-wrong`; since 2026-12-13 every row names its field. 17
+rows are `wording`: the reference puts the line number 1 before the head
+of column (a), and joins to the head of column (f) the words of the column
+before it.
 
 ## Hints
 
@@ -84,7 +94,9 @@ Form SS-4 by `Type or print clearly.` from the margin. With
 wrong hint was left then, `Spouse itemizes on a separate return` on the
 first box of line 12d on page 2 of Form 1040 (the label of the box of line
 12b); `AssignOptions::option_labels` gives that label to its own box, and
-`keys.tsv` has the 62 right hints and no other.
+`keys.tsv` had the 62 right hints and no other. The grid of Form 8949 read
+from its printed rules adds 11: the heads of the columns of the totals row
+of Form 8949 (10) and of the total of page 13 of Form 1040-ES (1).
 
 Not read: whether a field without a hint should have one. The check boxes
 of rows 5 to 7 of the dependents grid of Form 1040, for one, are told
