@@ -58,6 +58,10 @@
    "sha256": "4bd6e7ef1016b30f75bd6ba38d09cd36833ffe7b0fc30bdde8367bdede3b01a7",
    "bytes": 1112
   },
+  "irs-form-8949.pdf": {
+   "sha256": "274513891e4e281d11e14286f14b9df724c24b6030fca0f0681da64fb2e7f525",
+   "bytes": 128770
+  },
   "jats-article.xml": {
    "sha256": "1fe9f2448e757fa0949e73203f0aa685e0f243b123d9366161307497fa3d61c5",
    "bytes": 2344

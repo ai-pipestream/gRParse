@@ -109,6 +109,13 @@ fixtures {
   note: "grpc-pdf-inspector sample: two text pages"
 }
 fixtures {
+  path: "irs-form-8949.pdf"
+  format: INPUT_FORMAT_PDF
+  collector: COLLECTOR_GRPARSE_CV
+  full_golden: GOLDEN_TIER_STACK
+  note: "IRS Form 8949 (2025) copied byte for byte from irs.gov: two pages, each a ruled table of 8 columns with two header rows and a totals row (#565)"
+}
+fixtures {
   path: "jats-article.xml"
   format: INPUT_FORMAT_XML_JATS
   collector: COLLECTOR_XML
