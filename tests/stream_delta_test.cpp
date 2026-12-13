@@ -318,12 +318,50 @@ void verify_delta_carries_the_form_subtree() {
 
 }  // namespace
 
+// A page preview's bytes are not kept a second time in the fold (#531): the
+// page event already took them to the client. The fold keeps their digest,
+// and the delta still tells an unchanged preview from a changed one, so a
+// client's previews are never dropped or resent for nothing.
+void verify_fold_keeps_no_preview_bytes() {
+  docv1::Document document = report();
+  for (auto& [page_no, page] : *document.mutable_pages()) {
+    page.mutable_image()->set_mimetype("image/png");
+    page.mutable_image()->set_data("preview-bytes-of-page-" + std::to_string(page_no));
+  }
+  const auto pages = grparse::project_page_data(document, parsev1::TEXT_SOURCE_DIGITAL_PDF);
+  const grparse::PageFold fold = fold_of(pages);
+  require(fold.preview_digests().size() == static_cast<size_t>(document.pages_size()),
+          "a digest for every page that carried preview bytes");
+  for (const auto& [page_no, page] : fold.document().pages()) {
+    require(page.has_image() && !page.image().has_data(),
+            "the fold keeps no preview bytes for page " + std::to_string(page_no));
+    require(page.image().mimetype() == "image/png", "the rest of the preview's metadata stays");
+  }
+  require(!grparse::repair_delta(fold.document(), document, {}, parsev1::COLLECTOR_PDF,
+                                 &fold.preview_digests())
+               .has_value(),
+          "a collector Document with the same previews needs no repair event");
+  require(!grparse::repair_delta(fold.document(), fold.document(), {}, parsev1::COLLECTOR_PDF,
+                                 &fold.preview_digests())
+               .has_value(),
+          "passes run on the fold itself change no page");
+
+  docv1::Document changed = document;
+  (*changed.mutable_pages())[2].mutable_image()->set_data("another-render");
+  const auto delta = grparse::repair_delta(fold.document(), changed, {}, parsev1::COLLECTOR_PDF,
+                                           &fold.preview_digests());
+  require(delta.has_value() && delta->pages_size() == 1 && delta->pages().contains(2) &&
+              delta->pages().at(2).image().data() == "another-render",
+          "a changed preview goes out whole, bytes included, and only that page");
+}
+
 int main() {
   verify_projection_carries_groups_and_fold_rebuilds_the_tree();
   verify_rename_log_composes_steps();
   verify_collector_delta_rebuilds_the_repaired_document();
   verify_cv_pages_delta_matches_the_unary_treatment();
   verify_delta_carries_the_form_subtree();
+  verify_fold_keeps_no_preview_bytes();
   std::println("stream delta tests passed");
   return 0;
 }
