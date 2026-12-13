@@ -3,6 +3,7 @@
 // order no matter where the scrambled backend is in the target list, a
 // backend that cannot load the document must drop out of the vote, and
 // target splitting must trim.
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <print>
@@ -22,6 +23,7 @@
 #include "grparse/remote_page_source.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
+#include "support/unary_parse_stream.h"
 
 namespace {
 
@@ -36,8 +38,10 @@ constexpr double kPageHeightPts = 792.0;
 // One page per entry, cells the words handed to the constructor, one word
 // per cell, laid out left to right with uniform line-height boxes. Parse
 // fails chosen pages with an RPC error, Render fails wholesale, and both
-// count their calls so the tests can assert exactly what was dialed.
-class FakeBackend final : public pdfv1::PdfBackendService::Service {
+// count their calls so the tests can assert exactly what was dialed. The
+// source's ParseStream reaches them through UnaryParseStreamBackend: an
+// open is one Probe, each page's text one Parse, each raster one Render.
+class FakeBackend final : public grparse_test::UnaryParseStreamBackend {
  public:
   FakeBackend(std::string name, std::vector<std::vector<std::string>> pages,
               bool loads)
@@ -154,6 +158,7 @@ Server start(std::string name, std::vector<std::vector<std::string>> pages,
   builder.RegisterService(out.service.get());
   out.server = builder.BuildAndStart();
   require(out.server != nullptr && port != 0, "fake backend started");
+  out.service->serve_stream_on(*out.server);
   out.target = "127.0.0.1:" + std::to_string(port);
   return out;
 }
@@ -772,8 +777,10 @@ int main() {
     Server gone_b = start("gone-b", story, true);
     const auto source = grparse::open_consensus_pdf_document(
         bytes, {gone_a.target, gone_b.target}, 144.0);
-    gone_a.server->Shutdown();
-    gone_b.server->Shutdown();
+    // The source holds a ParseStream session open on each leg: shutting
+    // down now cancels them, as a backend going away would.
+    gone_a.server->Shutdown(std::chrono::system_clock::now());
+    gone_b.server->Shutdown(std::chrono::system_clock::now());
     require(failure_reason([&] { static_cast<void>(source->extract_digital_page(1)); }) ==
                 grparse::PdfBackendFailure::kUnavailable,
             "every leg unreachable fails the text page as an outage");

@@ -2,7 +2,8 @@
 // PdfBackendService, so the wire conversion (bottom-left points to
 // top-left pixels, font table joins, subset stripping, the OCR-skip gate,
 // raster format conversion, typed load failures) is covered without a
-// real backend running.
+// real backend running. The fakes here are written against the unary
+// calls and serve gRParse's ParseStream through UnaryParseStreamBackend.
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <grpcpp/grpcpp.h>
@@ -22,6 +24,8 @@
 #include "grparse/remote_page_source.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
+#include "support/unary_parse_stream.h"
+#include "targets/sha256.h"
 
 namespace {
 
@@ -34,7 +38,7 @@ constexpr double kPageHeightPts = 792.0;
 // A one-page backend whose text layer clears the digital-coverage gate:
 // five cells spread over most of the page height, each with enough
 // characters.
-class FakeBackend final : public pdfv1::PdfBackendService::Service {
+class FakeBackend final : public grparse_test::UnaryParseStreamBackend {
  public:
   grpc::Status Probe(grpc::ServerContext*, const pdfv1::ProbeRequest* request,
                      pdfv1::ProbeResponse* response) override {
@@ -177,7 +181,7 @@ void write_cells(pdfv1::ParseResponse* page, uint32_t page_index) {
 // hash-only request misses with LOAD_STATUS_BYTES_REQUIRED until the bytes
 // arrive once, after which the hash alone serves. Every request is counted
 // by shape so the test can assert what crossed the wire.
-class CachingFakeBackend final : public pdfv1::PdfBackendService::Service {
+class CachingFakeBackend final : public grparse_test::UnaryParseStreamBackend {
  public:
   struct WireCount {
     int calls = 0;
@@ -299,7 +303,7 @@ class CachingFakeBackend final : public pdfv1::PdfBackendService::Service {
 // A backend that claims the bytes do not match the hash the client computed.
 // The client computed that hash itself, so the verdict is a hard error, not
 // a retry.
-class HashMismatchBackend final : public pdfv1::PdfBackendService::Service {
+class HashMismatchBackend final : public grparse_test::UnaryParseStreamBackend {
  public:
   int parse_calls = 0;
   int render_calls = 0;
@@ -337,7 +341,7 @@ class HashMismatchBackend final : public pdfv1::PdfBackendService::Service {
 
 // A backend whose cache never fills: BYTES_REQUIRED even after the bytes
 // arrive. The client retries exactly once, then fails hard.
-class NeverCachedBackend final : public pdfv1::PdfBackendService::Service {
+class NeverCachedBackend final : public grparse_test::UnaryParseStreamBackend {
  public:
   int parse_calls = 0;
   bool probe_misses = false;
@@ -370,7 +374,7 @@ class NeverCachedBackend final : public pdfv1::PdfBackendService::Service {
 
 // A one-page backend whose Render answers with whatever raster the test
 // shapes, and whose Parse and Render can hang until the client gives up.
-class QuirkBackend final : public pdfv1::PdfBackendService::Service {
+class QuirkBackend final : public grparse_test::UnaryParseStreamBackend {
  public:
   enum class Raster {
     kGood,
@@ -456,7 +460,7 @@ class QuirkBackend final : public pdfv1::PdfBackendService::Service {
 // password is PASSWORD_REQUIRED and a wrong one PASSWORD_INCORRECT, on
 // every call, the way a backend that loads the document afresh per call
 // answers. It records the passwords each RPC carried.
-class PasswordBackend final : public pdfv1::PdfBackendService::Service {
+class PasswordBackend final : public grparse_test::UnaryParseStreamBackend {
  public:
   static constexpr const char* kPassword = "open-sesame";
   std::mutex mutex;
@@ -555,6 +559,9 @@ std::string serve(Service& backend, std::unique_ptr<grpc::Server>& server) {
   builder.RegisterService(&backend);
   server = builder.BuildAndStart();
   require(server != nullptr && port != 0, "fake backend started");
+  if constexpr (std::is_base_of_v<grparse_test::UnaryParseStreamBackend, Service>) {
+    backend.serve_stream_on(*server);
+  }
   return "127.0.0.1:" + std::to_string(port);
 }
 
@@ -580,12 +587,13 @@ int main() {
   builder.RegisterService(&backend);
   auto server = builder.BuildAndStart();
   require(server != nullptr && port != 0, "fake backend started");
+  backend.serve_stream_on(*server);
   const std::string target = "127.0.0.1:" + std::to_string(port);
 
   const auto bytes = std::make_shared<const std::string>("%PDF-fake");
   const double dpi = 144.0;  // scale factor 2 keeps the pixel math legible
   const auto source = grparse::open_remote_pdf_document(bytes, target, dpi);
-  require(source->page_count() == 1, "page count from Probe");
+  require(source->page_count() == 1, "page count from the open's header");
 
   const auto page = source->extract_digital_page(1);
   require(page.has_value(), "digital page extracted");
@@ -642,9 +650,11 @@ int main() {
               std::getenv("GRPARSE_PDF_BACKEND") != nullptr,
           "target helper only reports when the variable is set");
 
-  // --- Content-addressed handshake ----------------------------------------
-  // The client hashes the document once and addresses it by sha256 on every
-  // call; a cache miss earns exactly one retry carrying the bytes.
+  // --- The open's hash ----------------------------------------------------
+  // The open carries the document's sha256 beside the bytes, so the backend
+  // checks what it assembled and may cache it under the hash; the bytes go
+  // up once, on the open, and no call is a hash-only lookup.
+  // GRPARSE_PDF_BACKEND_HANDSHAKE=off leaves the hash out.
   const auto doc = std::make_shared<const std::string>("%PDF-handshake-fixture");
   {
     CachingFakeBackend caching;
@@ -653,48 +663,23 @@ int main() {
 
     const auto source = grparse::open_remote_pdf_document(doc, caching_target, dpi);
     require(source->page_count() == 2, "caching fake reports two pages");
-    require(caching.probe.calls == 2, "a cache-miss Probe retries once with the bytes");
-    require(caching.probe.hash_only == 1 && caching.probe.with_bytes == 1,
-            "the first Probe is a hash-only lookup, the retry carries the bytes");
-    require(caching.probe.data_bytes == doc->size(), "Probe uploads the document exactly once");
-    require(!caching.hash_on_lookup.empty() &&
-                caching.hash_on_lookup == caching.hash_on_upload,
-            "lookup and upload name the same hash");
+    require(caching.probe.calls == 1 && caching.probe.with_bytes == 1 &&
+                caching.probe.hash_only == 0 && caching.probe.data_bytes == doc->size(),
+            "the open uploads the document once, with no hash-only lookup first");
+    require(caching.hash_on_upload == grparse::targets::sha256_hex(*doc),
+            "the open names the sha256 of the bytes it carries");
+    require(source->extract_digital_page(1).has_value() &&
+                source->extract_digital_page(2).has_value() && !source->render_page(1).empty(),
+            "both pages parse and one renders on the open stream");
 
-    caching.clear_cache();
-    const auto page1 = source->extract_digital_page(1);
-    require(page1.has_value(), "page one extracts after the Parse cache miss");
-    require(caching.parse.calls == 2, "a cache-miss Parse retries once with the bytes");
-    require(caching.parse.hash_only == 1 && caching.parse.with_bytes == 1,
-            "the first Parse is hash-only, its retry carries the bytes");
-    const auto page2 = source->extract_digital_page(2);
-    require(page2.has_value(), "page two extracts");
-    require(caching.parse.calls == 3, "page two costs one Parse");
-    require(caching.parse.with_bytes == 1 && caching.parse.hash_only == 2,
-            "the second page's Parse goes by hash alone");
-
-    caching.clear_cache();
-    const cv::Mat rendered = source->render_page(1);
-    require(!rendered.empty(), "render succeeds after the head cache miss");
-    require(caching.render.calls == 2 && caching.render.hash_only == 1 &&
-                caching.render.with_bytes == 1,
-            "a Render head BYTES_REQUIRED retries once with the bytes");
-
-    // The kill switch restores always-send-bytes, with no hash on the wire.
     setenv("GRPARSE_PDF_BACKEND_HANDSHAKE", "off", 1);
-    caching.clear_cache();
     caching.reset_counts();
     const auto plain = grparse::open_remote_pdf_document(doc, caching_target, dpi);
-    require(caching.probe.calls == 1 && caching.probe.with_bytes == 1,
-            "handshake off sends the bytes on Probe");
-    require(plain->extract_digital_page(1).has_value() &&
-                plain->extract_digital_page(2).has_value(),
-            "handshake off still parses both pages");
-    require(caching.parse.calls == 2 && caching.parse.with_bytes == 2 &&
-                caching.parse.data_bytes == 2 * doc->size(),
-            "handshake off sends the bytes with every Parse");
+    require(plain->page_count() == 2 && caching.probe.with_bytes == 1 &&
+                caching.hash_on_upload.empty(),
+            "handshake off opens with the bytes and no hash");
     unsetenv("GRPARSE_PDF_BACKEND_HANDSHAKE");
-    caching_server->Shutdown();
+    caching_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   }
 
   // HASH_MISMATCH is a hard error on every surface: the client computed the
@@ -711,11 +696,11 @@ int main() {
     require(throws_load_status([&] { static_cast<void>(source->render_page(1)); },
                                "HASH_MISMATCH"),
             "a Render head HASH_MISMATCH raises the typed error");
-    mismatch_server->Shutdown();
+    mismatch_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   }
 
-  // A second BYTES_REQUIRED after the bytes were sent is a hard error; the
-  // client retries exactly once on both the Parse and the Probe surface.
+  // A BYTES_REQUIRED for bytes the stream carried is a hard error, on a
+  // page call and on the open alike; nothing is retried.
   {
     NeverCachedBackend never_cached;
     std::unique_ptr<grpc::Server> never_cached_server;
@@ -723,15 +708,15 @@ int main() {
     const auto source = grparse::open_remote_pdf_document(doc, never_cached_target, dpi);
     require(throws_load_status([&] { static_cast<void>(source->extract_digital_page(1)); },
                                "BYTES_REQUIRED"),
-            "a second BYTES_REQUIRED on Parse is a hard error");
-    require(never_cached.parse_calls == 2, "the Parse retry happens exactly once");
+            "a BYTES_REQUIRED on a page's parse is a hard error");
+    require(never_cached.parse_calls == 1, "the parse is not retried");
     never_cached.probe_misses = true;
     require(throws_load_status(
                 [&] { static_cast<void>(grparse::open_remote_pdf_document(doc, never_cached_target, dpi)); },
                 "BYTES_REQUIRED"),
-            "a second BYTES_REQUIRED on Probe fails the open");
-    require(never_cached.probe_calls == 3, "the Probe retry happens exactly once");
-    never_cached_server->Shutdown();
+            "a BYTES_REQUIRED on the open fails it");
+    require(never_cached.probe_calls == 2, "each open is one call, not retried");
+    never_cached_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   }
 
   // --- Raster validation --------------------------------------------------
@@ -762,7 +747,7 @@ int main() {
     const cv::Mat resized = source->render_page(1);
     require(resized.cols == 1224 && resized.rows == 1584,
             "a raster at half the DPI is resized to the requested one");
-    quirk_server->Shutdown();
+    quirk_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   }
 
   // --- Cancellation and the request deadline ------------------------------
@@ -817,12 +802,12 @@ int main() {
     }
     require(threw && quirk.calls_seen.load() == seen_after,
             "a cancelled source fails later calls without dialing");
-    quirk_server->Shutdown();
+    quirk_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   }
 
   // --- Per-request document passwords ------------------------------------
-  // The request's candidates reach the opening Probe in order, the first
-  // that opens the document rides every later call, and a document none of
+  // The request's candidates reach the open in order, the first that opens
+  // the document rides every later call, and a document none of
   // them opens fails with PASSWORD_REQUIRED naming how many were tried,
   // never which.
   {
@@ -846,7 +831,7 @@ int main() {
       require(source->page_count() == 1, "the right candidate opens the document");
       require(locked.probe_passwords ==
                   std::vector<std::string>{"<none>", "wrong-guess", PasswordBackend::kPassword},
-              "the Probe tries no password, then each candidate in order, stopping at the "
+              "the open tries no password, then each candidate in order, stopping at the "
               "one that opens it");
       const auto page = source->extract_digital_page(1);
       require(page.has_value() && page->lines.size() == 1 &&
@@ -856,7 +841,7 @@ int main() {
       require(!raster.empty(), "the unlocked page renders");
       require(locked.parse_passwords == std::vector<std::string>{PasswordBackend::kPassword} &&
                   locked.render_passwords == std::vector<std::string>{PasswordBackend::kPassword},
-              "Parse and Render carry the password that opened the document");
+              "the page calls carry the password that opened the document");
     }
 
     {
@@ -888,10 +873,10 @@ int main() {
       passwords.candidates = {"not-needed"};
       source->set_passwords(passwords);
       require(source->page_count() == 2, "an unencrypted document opens as before");
-      require(plain.probe.calls == 2, "candidates cost no Probe on a document that opens");
-      plain_server->Shutdown();
+      require(plain.probe.calls == 1, "candidates cost no second open on a document that opens");
+      plain_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
     }
-    locked_server->Shutdown();
+    locked_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   }
 
   // --- ParseStream ---------------------------------------------------------
@@ -900,7 +885,6 @@ int main() {
   // for on that stream; no Probe, Parse or Render call is made.
   {
     grparse_test::FakePdfBackend streaming;
-    streaming.enable_parse_stream();
     const std::string big(600 * 1024, ' ');  // spans three upload chunks
     const std::string streamed_bytes = "%PDF-streamed" + big;
     streaming.add_document(streamed_bytes, {grparse_test::text_page({"first page line"}),
@@ -911,10 +895,8 @@ int main() {
 
     const auto source = grparse::open_remote_pdf_document(streamed, streaming_target, dpi);
     require(source->page_count() == 2, "the stream's header counts the pages");
-    require(grparse::pdf_backend_protocol(*source) == grparse::PdfBackendProtocol::kCurrent,
-            "the source reports the ParseStream wire");
     require(source->backend_name() == "fake-pdf-backend", "backend name from the stream header");
-    require(streaming.probe_calls() == 0, "no Probe when the backend serves ParseStream");
+    require(streaming.opens() == 1, "no Probe beside the stream");
     require(streaming.stream_opens() == 1 && streaming.stream_bytes() == streamed_bytes.size(),
             "one stream carries every byte, once");
 
@@ -963,46 +945,43 @@ int main() {
             "cancel aborts a render on the stream");
     streaming.stall_renders(std::chrono::milliseconds(0));
 
-    // GRPARSE_PDF_BACKEND_STREAM=off keeps the unary calls, and says so.
-    setenv("GRPARSE_PDF_BACKEND_STREAM", "off", 1);
-    const auto pinned = grparse::open_remote_pdf_document(streamed, streaming_target, dpi);
-    require(grparse::pdf_backend_protocol(*pinned) == grparse::PdfBackendProtocol::kLegacyByConfig &&
-                streaming.probe_calls() > 0 && pinned->extract_digital_page(1).has_value(),
-            "the stream switch off pins Probe/Parse/Render");
-    unsetenv("GRPARSE_PDF_BACKEND_STREAM");
     // The sources above still hold their streams open; a bounded shutdown
     // cancels them instead of waiting for their half-close.
     streaming_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   }
 
-  // A backend that predates ParseStream answers UNIMPLEMENTED: the source
-  // falls back to Probe/Parse/Render and records it, typed.
+  // A backend built before ParseStream answers it UNIMPLEMENTED. gRParse
+  // refuses it, naming the backend, instead of reading the document page by
+  // page over Probe, Parse and Render.
   {
     grparse_test::FakePdfBackend unary_only;
+    unary_only.disable_parse_stream();
     unary_only.add_document(*doc, {grparse_test::text_page({"unary line"})});
     std::unique_ptr<grpc::Server> unary_server;
     const std::string unary_target = serve(unary_only, unary_server);
-    const auto source = grparse::open_remote_pdf_document(doc, unary_target, dpi);
-    require(grparse::pdf_backend_protocol(*source) == grparse::PdfBackendProtocol::kLegacyFallback,
-            "an UNIMPLEMENTED ParseStream is recorded as the legacy fallback");
-    require(source->page_count() == 1 && unary_only.probe_calls() == 2,
-            "the fallback opens with the hash-only Probe and its one upload");
-    const auto page = source->extract_digital_page(1);
-    require(page.has_value() && page->lines.front().text == "unary line",
-            "the fallback parses through Parse");
-    require(!source->render_page(1).empty() && unary_only.render_calls() == 1,
-            "the fallback renders through Render");
-    unary_server->Shutdown();
+    bool refused = false;
+    std::string message;
+    try {
+      static_cast<void>(grparse::open_remote_pdf_document(doc, unary_target, dpi));
+    } catch (const grparse::PdfBackendUnavailable& error) {
+      refused = error.reason() == grparse::PdfBackendFailure::kUnavailable;
+      message = error.what();
+    }
+    require(refused && message.contains("does not serve ParseStream") &&
+                message.contains(unary_target),
+            "a backend without ParseStream is refused, by name: " + message);
+    require(unary_only.opens() == 0 && unary_only.render_calls() == 0,
+            "no Probe, Parse or Render goes to it instead");
+    unary_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   }
 
   // --- Render warnings ------------------------------------------------------
   // A raster the engine drew around something it could not read says so on
-  // the Render answer. The source keeps that for page_warnings(), typed and
-  // on the page, beside what the page's Parse said, on both wires.
-  for (const bool on_stream : {false, true}) {
-    const std::string wire = on_stream ? "ParseStream" : "Render";
+  // the render answer. The source keeps that for page_warnings(), typed and
+  // on the page, beside what the page's parse said.
+  {
+    const std::string wire = "ParseStream";
     grparse_test::FakePdfBackend drawing;
-    if (on_stream) drawing.enable_parse_stream();
     grparse_test::FakePdfPage damaged = grparse_test::text_page({"a line above the picture"});
     damaged.warnings = {{"content stream 7 0 R is damaged; 2 text objects skipped",
                          pdfv1::PDF_FAMILY_TEXT_CELLS}};
@@ -1069,7 +1048,9 @@ int main() {
     unsetenv("GRPARSE_PDF_BACKEND");
   }
 
-  server->Shutdown();
+  // Documents opened above still hold their ParseStream sessions open, so
+  // the shutdown is bounded: past it, gRPC cancels those streams.
+  server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
   std::println("remote-pdf-source-test: all checks passed");
   return 0;
 }

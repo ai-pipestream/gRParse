@@ -170,7 +170,7 @@ void verify_no_structure_pass_reads_no_rules() {
 }
 
 // The page source asks for the painted paths with the text and places their
-// rules in the rendered page's pixels, on both wires.
+// rules in the rendered page's pixels.
 void verify_the_page_source_reads_the_rules() {
   const auto check = [](ScopedPdfBackend& pdf_backend, const std::string& wire) {
     FakePdfPage page = text_page({"Ruled"});
@@ -200,12 +200,7 @@ void verify_the_page_source_reads_the_rules() {
             wire + ": 100 points under the top edge, in pixels");
     require(source->page_warnings(1).empty(), wire + ": reading the paths adds no warning");
   };
-  {
-    ScopedPdfBackend unary;
-    check(unary, "unary Parse");
-  }
   ScopedPdfBackend stream;
-  stream.backend().enable_parse_stream();
   check(stream, "ParseStream");
 }
 

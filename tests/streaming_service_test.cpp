@@ -6165,7 +6165,7 @@ void verify_streaming_pdf_fast_path_renders_previews() {
   }
   const auto& document = run.events.at(2).collector_document().document();
   require(document.pages().at(2).has_image(), "the whole document carries the previews too");
-  require(pdf_backend.backend().probe_calls() == 2,
+  require(pdf_backend.backend().opens() == 1,
           "both streamed pages share one preview session open");
 }
 
@@ -9056,8 +9056,8 @@ void verify_stream_hands_the_chunk_digest_to_the_source() {
     require(seen.size() == 1 && seen.front() == grparse::targets::sha256_hex(streamed),
             "the source factory gets the streamed upload's SHA-256, once");
   }
-  require(backend.probes_with_bytes() == 1 &&
-              backend.probe_upload_hashes().front() == grparse::targets::sha256_hex(streamed),
+  require(backend.uploads() == 1 &&
+              backend.upload_hashes().front() == grparse::targets::sha256_hex(streamed),
           "the backend sees exactly one upload of the streamed PDF, addressed by its digest");
 
   auto unary_client = pipestream::parse::v1::ParseService::NewStub(channel);
@@ -9075,8 +9075,8 @@ void verify_stream_hands_the_chunk_digest_to_the_source() {
     require(seen.size() == 2 && seen.back() == grparse::targets::sha256_hex(unary),
             "the unary CV leg hands its source the request's SHA-256");
   }
-  require(backend.probes_with_bytes() == 2 &&
-              backend.probe_upload_hashes().back() == grparse::targets::sha256_hex(unary),
+  require(backend.uploads() == 2 &&
+              backend.upload_hashes().back() == grparse::targets::sha256_hex(unary),
           "the backend sees exactly one upload of the unary PDF");
   server->Shutdown(std::chrono::system_clock::now() + 2s);
   server->Wait();
