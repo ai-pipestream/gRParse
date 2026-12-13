@@ -926,6 +926,7 @@ add_library(grparse_core STATIC
   src/vlm_custom_options.cpp
   src/preset_options.cpp
   src/form_field_keying.cpp
+  src/asr_preset.cpp
   src/selector_types.cpp
   src/embedding_model_validation.cpp
   src/table_cell_offsets.cpp
@@ -976,6 +977,11 @@ add_library(grparse_core STATIC
   src/placement_metrics.cpp
   src/reading_order.cpp
   src/region_geometry.cpp
+  src/pdf_printed_rules.cpp
+  src/printed_rules.cpp
+  src/ruled_table.cpp
+  src/ruled_table_guards.cpp
+  src/ruled_table_lattice.cpp
   src/table_column_anchor.cpp
   src/table_structure.cpp
   src/table_structure_engine.cpp
@@ -1046,6 +1052,7 @@ if(BUILD_TESTING)
     selector-enums-test
     slim-2155-options-test
     form-field-keying-test
+    asr-preset-test
     table-cell-offsets-test
     track-schema-112-test
     track-schema-113-test
@@ -1097,6 +1104,9 @@ if(BUILD_TESTING)
     table-structure-engine-test
     table-structure-test
     table-column-anchor-test
+    ruled-table-test
+    ruled-table-pass-test
+    pdf-printed-rules-test
     targets-test
     text-geometry-test
     warc-stub-wire-test

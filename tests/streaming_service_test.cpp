@@ -3182,7 +3182,8 @@ struct UnaryPdfRun {
 UnaryPdfRun run_unary_pdf(const std::string& pdf_target, bool page_images = false,
                           const std::string& bytes = "%PDF-in-memory",
                           const std::string& password = {},
-                          const std::string& enrich_target = {}, bool chart_passes = false) {
+                          const std::string& enrich_target = {}, bool chart_passes = false,
+                          bool formula_enrichment = false) {
   FakeRecognizer recognizer;
   ChartRegionDetector detector;
   BarChartClassifier classifier;
@@ -3217,6 +3218,9 @@ UnaryPdfRun run_unary_pdf(const std::string& pdf_target, bool page_images = fals
   source->set_filename("routing.pdf");
   source->set_base64_string(grparse::encode_base64(bytes.data(), bytes.size()));
   if (page_images) request.mutable_request()->mutable_options()->set_include_page_images(true);
+  if (formula_enrichment) {
+    request.mutable_request()->mutable_options()->set_do_formula_enrichment(true);
+  }
   UnaryPdfRun run;
   run.status = client->ConvertSource(&context, request, &run.response);
   server->Shutdown(std::chrono::system_clock::now() + 2s);
@@ -5173,6 +5177,23 @@ void verify_pdf_fast_path_skips_the_cv_pipeline() {
           "the fast-path document keeps the collector's source tag");
   require(document.source_meta().language() == "fr-FR",
           "the fast path keeps the /Lang the inspector read from the file's catalog");
+}
+
+// Formula enrichment rewrites formula items, and the inspector's text-layer
+// Document has none: a request for it takes the text-based document through
+// layout instead of handing back the fold unchanged.
+void verify_pdf_formula_enrichment_leaves_a_fold_without_formulas() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun run = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                        {}, false, /*formula_enrichment=*/true);
+  require(run.status.ok(), "formula-enrichment parse failed: " + run.status.error_message());
+  const auto& document = run.response.response().document().doc();
+  require(document.texts_size() > 0, "the layout path produced the document");
+  for (const auto& item : document.texts()) {
+    require(item.text().base().text() != "from pdf inspector",
+            "a fold without formula items is not the parse result of a formula-enrichment request");
+  }
 }
 
 // True when the document carries a warning from `collector` whose message
@@ -9232,6 +9253,7 @@ int main() {
         verify_unary_cancellation_finishes_without_wedging();
         verify_pdf_fast_path_skips_the_cv_pipeline();
         verify_unary_parse_says_when_enrichment_crops_are_missing();
+        verify_pdf_formula_enrichment_leaves_a_fold_without_formulas();
         verify_stream_holds_a_collectors_data_uri_image_as_bytes();
         verify_pdf_searchable_scan_takes_the_cv_path();
         verify_pdf_classification_restricts_recognition();

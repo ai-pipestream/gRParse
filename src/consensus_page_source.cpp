@@ -401,6 +401,11 @@ class ConsensusPdfPageSource final : public PageSource {
     // in both directions, with deviations marked. Wire slot:
     // PageData.reconciliation.
     OcrPage page = std::move(candidates[winner]);
+    // The printed rules are the page's own, whichever backend read them: a
+    // winner whose engine reads no paths takes them from a leg that does.
+    for (size_t i = 0; i < candidates.size() && page.printed_rules.rules.empty(); ++i) {
+      if (i != winner) page.printed_rules = candidates[i].printed_rules;
+    }
     const double tolerance_px = 3.0 * render_dpi_ / 72.0;
     for (size_t i = 0; i < candidates.size(); ++i) {
       if (i == winner) continue;

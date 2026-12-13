@@ -172,13 +172,18 @@ CodeFormulaCrops render_code_formula_crops(
     const std::shared_ptr<const std::string>& bytes, const docv1::Document& document, bool code,
     bool formula, double expansion, const std::function<bool()>& stop,
     std::chrono::system_clock::time_point deadline) {
-  if ((!code && !formula) || bytes == nullptr || !bytes->starts_with("%PDF-")) return {};
+  if ((!code && !formula) || bytes == nullptr) return {};
+  // A PDF is rendered through the backend; an image input (a page photo or scan, whose
+  // Document says image/*) is cut from its own decoded raster. Other inputs carry no
+  // page to cut from.
+  const bool pdf = bytes->starts_with("%PDF-");
+  if (!pdf && !document.origin().mimetype().starts_with("image/")) return {};
   const PendingCrops pending = pending_crops(document, code, formula, expansion);
   if (pending.empty()) return {};
   std::shared_ptr<PageSource> source;
   std::unique_ptr<PageSourceWatch> watch;
   try {
-    source = open_in_memory_document(bytes, /*pdf=*/true, kCodeFormulaRenderDpi,
+    source = open_in_memory_document(bytes, pdf, kCodeFormulaRenderDpi,
                                      SourceOpening::kOnFirstUse);
     watch = std::make_unique<PageSourceWatch>(source, deadline, stop);
     // The opening Probe, made here under the watch so a document that does

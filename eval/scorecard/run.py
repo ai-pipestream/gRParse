@@ -110,7 +110,7 @@ def convert(client: Any, doc: CorpusDocument, repeat: int) -> Conversion:
     markdown = ""
     timings: dict[str, float] = {}
     for _ in range(repeat):
-        result = client.convert(doc.path)
+        result = client.convert(doc.path, collectors=doc.collectors)
         summaries.append(summarize(result.document, result.markdown, doc_id=doc.doc_id, fmt=doc.format,
                                    content_type=doc.content_type, status=result.status, errors=result.errors,
                                    rpc_error=result.rpc_error))

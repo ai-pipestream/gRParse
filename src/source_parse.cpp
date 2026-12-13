@@ -52,6 +52,7 @@
 #include "grparse/vlm_convert.h"
 #include "heading_numbering_lexicon.h"
 #include "model_pass_report.h"
+#include "asr_preset.h"
 #include "form_field_keying.h"
 #include "parse_support.h"
 #include "preset_options.h"
@@ -224,6 +225,8 @@ bool implemented_option(std::string_view name) {
       "extract_form_fields",
       "form_field_keying",
       "form_field_keying_raw",
+      "asr_preset",
+      "asr_preset_raw",
       "ocr_options",
       "ocr_auto",
       "easyocr",
@@ -978,15 +981,18 @@ grpc::Status validate_heading_options(
 // The typed fields are the only form: the JSON spellings that once sat at
 // tags 45 and 46 are retired and refused up front (retired_option_status).
 grpc::Status resolve_collector_rules(const pipestream::parse::v1::ConvertDocumentOptions& options,
-                                     const std::string& /*surface*/, CollectorRules* rules) {
+                                     const std::string& surface, CollectorRules* rules) {
   if (options.has_ebcdic_layout()) {
     *rules->ebcdic.mutable_layout() = options.ebcdic_layout();
   }
   if (options.has_lol_html_options()) {
     rules->lol_html = options.lol_html_options();
   }
-  if (options.has_asr_options()) {
-    rules->asr_options = options.asr_options();
+  // asr_options with the asr_preset applied, or the refusal of a preset that
+  // conflicts with them (asr_preset.h).
+  if (const grpc::Status asr_status = resolve_asr_options(options, surface, &rules->asr_options);
+      !asr_status.ok()) {
+    return asr_status;
   }
   return grpc::Status::OK;
 }
@@ -2245,6 +2251,20 @@ CollectorOutcome take_inspector_extraction(const ParseInputs& inputs,
   return fast.outcome;
 }
 
+// Whether the enrichment the request asked for needs layout items the inspector's own
+// Document does not carry: formula enrichment with no formula item in it, or code
+// enrichment with no code item. The inspector labels neither today, so such a request
+// goes through layout; an extraction that already has them keeps the fast path.
+bool enrichment_needs_layout(const ParseInputs& inputs,
+                             const pipestream::document::v1::Document& extraction) {
+  using pipestream::document::v1::BaseTextItem;
+  const bool has_formula = std::ranges::any_of(
+      extraction.texts(), [](const BaseTextItem& item) { return item.has_formula(); });
+  const bool has_code = std::ranges::any_of(
+      extraction.texts(), [](const BaseTextItem& item) { return item.has_code(); });
+  return (inputs.do_formula_enrichment && !has_formula) || (inputs.do_code_enrichment && !has_code);
+}
+
 // The pdf routing leg: the inspector's classification decides between the
 // collector's own fast-path Document and a CV run restricted to the pages it
 // named as needing OCR. A failed classification degrades to the unrouted CV
@@ -2257,7 +2277,8 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
       collect_pdf(inputs.endpoints->channel(pipestream::parse::v1::COLLECTOR_PDF),
                   *inputs.bytes, inputs.inbound_deadline, inputs.tuning.page_range,
                   [call = inputs.call] { return call.cancelled(); });
-  const PdfRouteDecision route = route_pdf_by_classification(parsed.classification);
+  const PdfRouteDecision route = route_pdf_for_request(
+      parsed.classification, enrichment_needs_layout(inputs, parsed.outcome.document));
   if (parsed.outcome.success && (route.fast_path || inputs.native_pipeline)) {
     return take_inspector_extraction(inputs, parsed, route);
   }

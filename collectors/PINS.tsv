@@ -1,5 +1,5 @@
 # file	repo	path	commit
-collectors/asr_service.proto	grpc-asr	proto/ai/pipestream/asr/v1/asr_service.proto	afc894c0d5dcd0ca7337a09e4b06511b63d4c9e7
+collectors/asr_service.proto	grpc-asr	proto/ai/pipestream/asr/v1/asr_service.proto	6e00fe7ecf14227c1488810b53fc8478d68b76e3
 collectors/calamine_service.proto	grpc-calamine	proto/calamine/v1/calamine_service.proto	8313b3181cb406e636b23c741dc8ae4ee655d8bb
 collectors/calamine_types.proto	grpc-calamine	proto/calamine/v1/types.proto	8313b3181cb406e636b23c741dc8ae4ee655d8bb
 collectors/ebcdic.proto	grpc-ebcdic	proto/ai/pipestream/ebcdic/v1/ebcdic.proto	0e4e2cfa3b6ec2fed6cc8a2e23414ccb2b0ac7f2
