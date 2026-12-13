@@ -13,9 +13,11 @@
 
 namespace grparse {
 
-// One Parse call to `target` for PDF_FAMILY_TEXT_CELLS and
-// PDF_FAMILY_VECTOR_SHAPES over the page range that spans `pages`, with the
-// handshake of the widget call (`sha256` empty sends the bytes up front).
+// Parse calls to `target` for PDF_FAMILY_TEXT_CELLS and
+// PDF_FAMILY_VECTOR_SHAPES, one per run of consecutive pages of `pages`, so
+// the pages between two runs are not read, each with the handshake of the
+// widget call (`sha256` empty sends the bytes up front). All calls share
+// one deadline.
 // Fills text_cells, shapes, text_cells_read and shapes_read of each page; a
 // family the backend does not read for this document, a load failure or a
 // broken call leaves the page's flag false and the reason in content_gap.

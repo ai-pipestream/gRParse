@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
+#include <utility>
 
 #include <grpcpp/grpcpp.h>
 
@@ -15,6 +17,7 @@ namespace grparse {
 namespace {
 
 namespace pdfv1 = ai::protomolt::parse::pdf::v1;
+namespace docv1 = ai::pipestream::document::v1;
 
 // Text and paths of the widget pages only, no rasters.
 constexpr auto kContentDeadline = std::chrono::seconds(120);
@@ -71,6 +74,25 @@ Answer ask(pdfv1::PdfBackendService::Stub* stub, const std::string& bytes, bool 
   return answer;
 }
 
+// What a page's words lack that the keying reads, said for a warning; empty
+// when nothing is missing or there are no words. Without the backend's
+// lines, words are joined by the space between their boxes; without the
+// baseline and the font's measures, each word is measured by its own box.
+// Both read most labels alike, but not all of them.
+std::string unmeasured(const std::vector<pdfv1::TextCell>& cells, const std::string& name) {
+  if (cells.empty()) return {};
+  const bool lines = std::ranges::any_of(cells, [](const auto& cell) { return cell.has_line(); });
+  const bool measures = std::ranges::any_of(cells, [](const auto& cell) {
+    return cell.has_baseline() && cell.has_ascent() && cell.has_descent();
+  });
+  if (lines && measures) return {};
+  std::string what = !lines && !measures ? "printed lines or font measures"
+                     : !lines            ? "printed lines"
+                                         : "font measures";
+  return name + " sent the page's words without " + what +
+         "; the keying formed them from the words' boxes, which names some fields differently";
+}
+
 void leave_gap(const std::string& reason, std::vector<PdfPageWidgets>* pages) {
   for (PdfPageWidgets& page : *pages) page.content_gap = reason;
 }
@@ -84,37 +106,61 @@ void fetch_pdf_form_page_content(const std::string& bytes, const std::string& ta
                                  std::vector<Warning>* warnings) {
   if (pages == nullptr || pages->empty()) return;
   try {
-    uint32_t begin = 0;
-    uint32_t end = 0;
-    bool any = false;
+    // One call per run of consecutive widget pages, so the pages between
+    // two runs are neither streamed nor held.
+    std::set<uint32_t> wanted;
     for (const PdfPageWidgets& page : *pages) {
-      if (page.page_number <= 0) continue;
-      const auto index = static_cast<uint32_t>(page.page_number - 1);
-      begin = any ? std::min(begin, index) : index;
-      end = any ? std::max(end, index + 1) : index + 1;
-      any = true;
+      if (page.page_number > 0) wanted.insert(static_cast<uint32_t>(page.page_number - 1));
     }
-    if (!any) return;
+    if (wanted.empty()) return;
+    std::vector<std::pair<uint32_t, uint32_t>> runs;
+    for (const uint32_t index : wanted) {
+      if (!runs.empty() && runs.back().second == index) {
+        runs.back().second = index + 1;
+      } else {
+        runs.emplace_back(index, index + 1);
+      }
+    }
     auto stub = pdfv1::PdfBackendService::NewStub(pdf_backend_channel(target));
     const auto budget =
         std::min(deadline, std::chrono::system_clock::now() + kContentDeadline);
-    bool send_bytes = sha256.empty();
-    Answer answer = ask(stub.get(), bytes, send_bytes, sha256, begin, end, budget, cancelled);
-    if (answer.status.ok() && answer.load_status == pdfv1::LOAD_STATUS_BYTES_REQUIRED &&
-        !send_bytes) {
-      answer = ask(stub.get(), bytes, true, sha256, begin, end, budget, cancelled);
-    }
-    if (!answer.status.ok()) {
-      leave_gap(target + ": " + answer.status.error_message(), pages);
-      return;
-    }
-    if (answer.load_status != pdfv1::LOAD_STATUS_OK) {
-      leave_gap(target + ": " +
-                    pdfv1::LoadStatus_Name(
-                        answer.load_status.value_or(pdfv1::LOAD_STATUS_UNSPECIFIED)) +
-                    (answer.load_detail.empty() ? "" : " (" + answer.load_detail + ")"),
-                pages);
-      return;
+    Answer answer;
+    // Each call's account, with its page when the call was for one page.
+    std::vector<std::pair<PdfParseTally, std::optional<int32_t>>> tallies;
+    for (const auto& [begin, end] : runs) {
+      Answer run = ask(stub.get(), bytes, sha256.empty(), sha256, begin, end, budget, cancelled);
+      if (run.status.ok() && run.load_status == pdfv1::LOAD_STATUS_BYTES_REQUIRED &&
+          !sha256.empty()) {
+        run = ask(stub.get(), bytes, true, sha256, begin, end, budget, cancelled);
+      }
+      if (!run.status.ok()) {
+        leave_gap(target + ": " + run.status.error_message(), pages);
+        return;
+      }
+      if (run.load_status != pdfv1::LOAD_STATUS_OK) {
+        leave_gap(target + ": " +
+                      pdfv1::LoadStatus_Name(
+                          run.load_status.value_or(pdfv1::LOAD_STATUS_UNSPECIFIED)) +
+                      (run.load_detail.empty() ? "" : " (" + run.load_detail + ")"),
+                  pages);
+        return;
+      }
+      // A family one call lacks the backend lacks.
+      if (tallies.empty() || run.text == pdfv1::FAMILY_SUPPORT_UNSUPPORTED_BY_BACKEND) {
+        answer.text = run.text;
+      }
+      if (tallies.empty() || run.shapes == pdfv1::FAMILY_SUPPORT_UNSUPPORTED_BY_BACKEND) {
+        answer.shapes = run.shapes;
+      }
+      for (auto& [index, cells] : run.cells) {
+        if (wanted.contains(index)) answer.cells[index] = std::move(cells);
+      }
+      for (auto& [index, paths] : run.paths) {
+        if (wanted.contains(index)) answer.paths[index] = std::move(paths);
+      }
+      const std::optional<int32_t> one_page =
+          end == begin + 1 ? std::optional<int32_t>(static_cast<int32_t>(end)) : std::nullopt;
+      tallies.emplace_back(std::move(run.tally), one_page);
     }
     // A document without a text layer, or without a painted path, was read:
     // the family is absent from it, not from the backend.
@@ -135,15 +181,26 @@ void fetch_pdf_form_page_content(const std::string& bytes, const std::string& ta
       if (auto found = answer.cells.find(index); found != answer.cells.end()) {
         page.text_cells = std::move(found->second);
       }
+      if (warnings != nullptr) {
+        if (std::string missing = unmeasured(page.text_cells, name); !missing.empty()) {
+          Warning warning(docv1::WARNING_CODE_PAGE_PASS_INCOMPLETE,
+                          "form field keying, page " + std::to_string(page.page_number) + ": " +
+                              missing);
+          warning.page_no = page.page_number;
+          warnings->push_back(std::move(warning));
+        }
+      }
       if (auto found = answer.paths.find(index); found != answer.paths.end()) {
         page.shapes = std::move(found->second);
       }
     }
     if (warnings != nullptr) {
-      // The call covers a page range, so a total that does not match names
-      // no page; what the engine skipped names the page the engine named.
-      for (Warning& warning : answer.tally.warnings(name, std::nullopt)) {
-        warnings->push_back(std::move(warning));
+      // A call that covers several pages leaves a total that does not match
+      // on no page; what the engine skipped names the page the engine named.
+      for (auto& [tally, page] : tallies) {
+        for (Warning& warning : tally.warnings(name, page)) {
+          warnings->push_back(std::move(warning));
+        }
       }
     }
   } catch (const std::exception& error) {

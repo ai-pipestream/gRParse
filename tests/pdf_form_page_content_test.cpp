@@ -41,6 +41,8 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
   bool cache_required = false;
   // Set, the content call ends INTERNAL with this message after the header.
   std::string content_failure;
+  // Off, the words come without their printed lines and font measures.
+  bool measured = true;
 
   std::vector<pdfv1::ParseRequest> content_requests;
 
@@ -95,7 +97,15 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
         const FormPage source = printed();
         if (text == pdfv1::FAMILY_SUPPORT_SUPPORTED) {
           for (const auto& cell : source.widgets.text_cells) {
-            *page.mutable_page()->add_text_cells() = cell;
+            pdfv1::TextCell* sent = page.mutable_page()->add_text_cells();
+            *sent = cell;
+            if (!measured) {
+              sent->clear_line();
+              sent->clear_baseline();
+              sent->clear_ascent();
+              sent->clear_descent();
+              sent->clear_cap_height();
+            }
           }
         }
         if (shapes == pdfv1::FAMILY_SUPPORT_SUPPORTED) {
@@ -115,6 +125,14 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
     page.field(pdfv1::FORM_FIELD_KIND_TEXT, "name", {160, 97, 400, 115}, "Ada")
         .set_alternate_name("Legal name");
     page.stroked_rectangle({160, 97, 400, 115});
+    // As a backend that forms lines sends the word: its line, its baseline
+    // 2.5 over the box's bottom and its font's measures.
+    pdfv1::TextCell& word = page.widgets.text_cells[0];
+    word.set_line(0);
+    word.set_baseline(FormPage::kHeight - 112 + 2.5);
+    word.set_ascent(9.5);
+    word.set_descent(-2.5);
+    word.set_cap_height(7);
     return page;
   }
 
@@ -157,14 +175,19 @@ void verify_the_call_asks_for_the_widget_pages_only() {
   grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "", {}, "fake-forms",
                                        &pages, &warnings);
 
-  require_equal(backend.content_requests.size(), size_t{1}, "one call");
-  const pdfv1::ParseRequest& request = backend.content_requests[0];
-  require(request.families_size() == 2 && request.families(0) == pdfv1::PDF_FAMILY_TEXT_CELLS &&
-              request.families(1) == pdfv1::PDF_FAMILY_VECTOR_SHAPES,
-          "for text cells and vector shapes, nothing else");
-  require_equal(request.pages().begin(), 1u, "from the first page with widgets (zero-based)");
-  require_equal(request.pages().end(), 4u, "to the last one, the end excluded");
-  require_equal(request.document().data(), kBytes, "without a hash the bytes go up front");
+  require_equal(backend.content_requests.size(), size_t{2},
+                "one call per run of pages with widgets: page 3 is not asked for");
+  for (const pdfv1::ParseRequest& request : backend.content_requests) {
+    require(request.families_size() == 2 &&
+                request.families(0) == pdfv1::PDF_FAMILY_TEXT_CELLS &&
+                request.families(1) == pdfv1::PDF_FAMILY_VECTOR_SHAPES,
+            "for text cells and vector shapes, nothing else");
+    require_equal(request.document().data(), kBytes, "without a hash the bytes go up front");
+  }
+  require_equal(backend.content_requests[0].pages().begin(), 1u, "page 2 (zero-based 1)");
+  require_equal(backend.content_requests[0].pages().end(), 2u, "alone, the end excluded");
+  require_equal(backend.content_requests[1].pages().begin(), 3u, "then page 4");
+  require_equal(backend.content_requests[1].pages().end(), 4u, "alone");
   require(warnings.empty(), "a clean answer leaves no warning");
 
   require(pages[0].text_cells_read && pages[0].shapes_read, "both families were read");
@@ -176,6 +199,29 @@ void verify_the_call_asks_for_the_widget_pages_only() {
           "page 4 was read and is empty");
 }
 
+void verify_words_without_lines_or_measures_are_named() {
+  ContentBackend backend;
+  backend.measured = false;
+  const Served served(&backend);
+  std::vector<grparse::PdfPageWidgets> pages = widget_pages();
+  std::vector<grparse::Warning> warnings;
+
+  grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "", {}, "fake-forms",
+                                       &pages, &warnings);
+
+  require_equal(warnings.size(), size_t{1}, "one warning, for the page with words");
+  require(warnings[0].code == docv1::WARNING_CODE_PAGE_PASS_INCOMPLETE &&
+              warnings[0].page_no.value_or(0) == 2,
+          "an incomplete pass on page 2");
+  require_equal(warnings[0].message,
+                std::string("form field keying, page 2: fake-forms sent the page's words without "
+                            "printed lines or font measures; the keying formed them from the "
+                            "words' boxes, which names some fields differently"),
+                "naming the backend and what it did not send");
+  require(pages[0].text_cells_read && pages[0].text_cells.size() == 1,
+          "the words are read all the same");
+}
+
 void verify_the_handshake_sends_the_bytes_once_asked() {
   ContentBackend backend;
   backend.cache_required = true;
@@ -185,12 +231,15 @@ void verify_the_handshake_sends_the_bytes_once_asked() {
   grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "abc123", {}, "fake-forms",
                                        &pages, nullptr);
 
-  require_equal(backend.content_requests.size(), size_t{2}, "the hash alone, then the bytes");
+  require_equal(backend.content_requests.size(), size_t{3},
+                "the hash alone, then the bytes, then the hash for the next run");
   require(backend.content_requests[0].document().data().empty() &&
               backend.content_requests[0].document().sha256() == "abc123",
           "the first call carries the hash");
   require_equal(backend.content_requests[1].document().data(), kBytes,
                 "the second carries the bytes");
+  require(backend.content_requests[2].document().data().empty(),
+          "the backend has the document by then");
   require(pages[0].text_cells_read && pages[0].text_cells.size() == 1, "and is answered");
 }
 
@@ -307,6 +356,7 @@ int main() {
   return grparse_test::run_test_main(
       "pdf-form-page-content-test", "the page content call and both keyings over the wire hold",
       {verify_the_call_asks_for_the_widget_pages_only,
+       verify_words_without_lines_or_measures_are_named,
        verify_the_handshake_sends_the_bytes_once_asked,
        verify_a_family_the_backend_lacks_is_named,
        verify_a_failed_call_leaves_the_widgets_and_the_reason,
