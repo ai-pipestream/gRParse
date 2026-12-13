@@ -109,6 +109,23 @@ void verify_a_frame_a_little_off_the_region_is_the_frame() {
           "and the cell starts at the printed rule");
 }
 
+void verify_a_region_over_a_framed_table_adds_no_empty_band() {
+  // The layout box runs 10 points past the printed frame on every side,
+  // more than a frame rule's own tolerance. Nothing is printed or ruled in
+  // that strip: it is no row or column of the table, and the header stays
+  // the first printed row.
+  OcrPage page = page_with(full_grid(), {word("Head", 110, 120), word("12.5", 110, 170)});
+  page.regions[0] = LayoutRegion{"table", 0.9F, 90, 90, 410, 310};
+  const auto cells = grparse::ruled_table_cells(page, page.regions[0]);
+  require(cells.has_value() && size_of(*cells) == std::pair<int, int>{4, 3},
+          "the frame closes the table, not the layout box around it");
+  const StructuredCell* head = cell_at(*cells, 0, 0);
+  require(head != nullptr && head->top == 100 && head->left == 100 && head->header,
+          "the first printed row is the header");
+  const StructuredCell* body = cell_at(*cells, 1, 0);
+  require(body != nullptr && !body->header, "the row under it is body");
+}
+
 void verify_a_rule_that_stops_short_leaves_a_spanning_cell() {
   // The rule at x=300 starts under the first row: the header cell above it
   // spans both columns. The rule at y=200 stops at x=200: the first column's
@@ -319,6 +336,7 @@ int main() {
       verify_a_full_frame_gives_its_grid,
       verify_open_sides_close_at_the_region,
       verify_a_frame_a_little_off_the_region_is_the_frame,
+      verify_a_region_over_a_framed_table_adds_no_empty_band,
       verify_a_rule_that_stops_short_leaves_a_spanning_cell,
       verify_a_spanning_header_takes_its_sub_headers_with_it,
       verify_a_double_rule_is_one_grid_line,
