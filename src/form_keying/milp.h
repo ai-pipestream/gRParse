@@ -21,6 +21,11 @@ struct MilpResult {
   std::vector<double> x;
 };
 
-MilpResult solve_program(const Program& program, double time_limit_seconds);
+// Without `probing`, presolve does not fix each column both ways to follow
+// its implications. The optimum's value is the same; where several choices
+// reach it, which one comes back can differ, so the reference's program is
+// solved with probing, as scipy does.
+MilpResult solve_program(const Program& program, double time_limit_seconds,
+                         bool probing = true);
 
 }  // namespace grparse::form_keying

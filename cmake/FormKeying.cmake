@@ -95,6 +95,7 @@ if(BUILD_TESTING)
     form-keying-row-labels-test
     form-keying-table-edges-test
     form-keying-label-runs-test
+    form-keying-compact-program-test
     form-keying-leader-labels-test
     form-keying-hint-heads-test
     form-keying-option-labels-test

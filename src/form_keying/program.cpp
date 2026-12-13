@@ -4,6 +4,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 
 #include "form_keying/candidates.h"
 #include "form_keying/geometry.h"
@@ -180,6 +181,36 @@ class Builder {
   Program program_;
 };
 
+// The groups that use one text atom exclude each other, but for a row's
+// flags and amounts, which co-own it. When no two of them co-own it, one
+// row keeps them apart, else one row per pair that does not. A row that an
+// atom before already gave is not given again: the program allows the same
+// choices, and the solver's presolve need not find that out
+// (AssignOptions::compact_program).
+void exclude(const std::vector<std::vector<int>>& groups, const std::vector<int>& switches,
+             Builder* builder, std::set<std::vector<int>>* excluded) {
+  std::vector<std::pair<size_t, size_t>> apart;
+  for (size_t a = 0; a < groups.size(); ++a) {
+    for (size_t b = a + 1; b < groups.size(); ++b) {
+      if (!builder->co_owners(builder->at(groups[a].front()), builder->at(groups[b].front()))) {
+        apart.emplace_back(a, b);
+      }
+    }
+  }
+  const auto add = [&](std::vector<int> columns) {
+    std::ranges::sort(columns);
+    if (!excluded->insert(columns).second) return;
+    Row row;
+    for (const int column : columns) row.emplace_back(column, 1.0);
+    builder->constraint(std::move(row), 0, 1);
+  };
+  if (groups.size() > 2 && apart.size() == groups.size() * (groups.size() - 1) / 2) {
+    add(switches);
+    return;
+  }
+  for (const auto& [a, b] : apart) add({switches[a], switches[b]});
+}
+
 // A repeated structure of like fields reads its keys from one side. The
 // structure picks one side (one switch per side seen, exactly one on), and
 // each field reading another side pays kSideCost. The side is not fixed in
@@ -255,6 +286,8 @@ Program build_program(const std::vector<int>& active,
   std::map<int, Row> owners;
   OrderedRows prompts;
   OrderedRows spans;
+  std::map<std::vector<int>, int> group_switches;
+  std::set<std::vector<int>> excluded;
   for (int column = 0; column < columns; ++column) {
     const Candidate& candidate = builder.at(column);
     for (const int i : candidate.members) {
@@ -287,10 +320,27 @@ Program build_program(const std::vector<int>& active,
         switches.push_back(group.front());
         continue;
       }
-      switches.push_back(builder.add_column(0.0));
-      for (const int column : group) {
-        builder.constraint({{column, 1.0}, {switches.back(), -1.0}}, -kInfinity, 0);
+      if (!rules.compact) {
+        switches.push_back(builder.add_column(0.0));
+        for (const int column : group) {
+          builder.constraint({{column, 1.0}, {switches.back(), -1.0}}, -kInfinity, 0);
+        }
+        continue;
       }
+      // A group that shares the lines of a key shares all of them: one
+      // switch serves every line.
+      const auto [found, added] = group_switches.try_emplace(group, 0);
+      if (added) {
+        found->second = builder.add_column(0.0);
+        for (const int column : group) {
+          builder.constraint({{column, 1.0}, {found->second, -1.0}}, -kInfinity, 0);
+        }
+      }
+      switches.push_back(found->second);
+    }
+    if (rules.compact) {
+      exclude(groups, switches, &builder, &excluded);
+      continue;
     }
     for (size_t a = 0; a < groups.size(); ++a) {
       for (size_t b = a + 1; b < groups.size(); ++b) {

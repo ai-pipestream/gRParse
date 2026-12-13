@@ -207,10 +207,12 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
        .printed_across = options.printed_across,
        .parts = options.parts,
        .label_runs = options.label_runs,
-       .printed_cells = options.printed_cells ? &cells : nullptr});
+       .printed_cells = options.printed_cells ? &cells : nullptr,
+       .compact = options.compact_program});
   std::vector<int> selected;
   if (!assignment.program.costs.empty()) {
-    const MilpResult result = solve_program(assignment.program, options.time_limit_seconds);
+    const MilpResult result = solve_program(assignment.program, options.time_limit_seconds,
+                                            !options.compact_program);
     if (!result.optimal) {
       // Abstain on timeout: no unsupported confidence claims about a
       // partial solution and no missing native values.

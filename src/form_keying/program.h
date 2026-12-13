@@ -35,6 +35,9 @@ struct ProgramRules {
   // The fields under the head of one printed cell share the head
   // (AssignOptions::printed_cells). Null, no rules are read.
   const PrintedCells* printed_cells = nullptr;
+  // One exclusion row per word and one switch per group
+  // (AssignOptions::compact_program).
+  bool compact = false;
 };
 
 // The program over `active`. `taken` holds the values a checkbox block

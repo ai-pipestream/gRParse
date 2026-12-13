@@ -206,6 +206,19 @@ struct AssignOptions {
   // numbered block running up to it, takes that block (line_end_boxes.h);
   // the program and its optimum are the same either way.
   bool line_end_boxes = false;
+  // The program keeps apart every two candidates that would use one line
+  // of text with a row of their own, once for each line they share: on a
+  // page with a dozen boxes under one label that was 43,000 rows, and the
+  // solver's presolve probed them (fixing each column both ways and
+  // following what follows) for seconds before a search that closes at the
+  // root. On, the candidates that use one line, no two of them co-owning
+  // it, are kept apart by one row, a group that shares a key has one switch
+  // for all its lines, a row a line before already gave is not given again,
+  // and presolve does not probe. The program allows the same choices and
+  // its optimum has the same value; where several choices reach it (boxes
+  // in rows under one label, each column as near to it), which one comes
+  // back can differ.
+  bool compact_program = false;
 };
 
 // Chooses the key of every widget value on one page.
