@@ -40,7 +40,8 @@
   "pdf-rotated-scan-mixed",
   "pdf-quickstart-sample",
   "warc-commoncrawl",
-  "pdf-ruled-table"
+  "pdf-ruled-table",
+  "pdf-irs-form-8949"
  ],
  "gates": {
   "docx-figures": {
@@ -174,6 +175,17 @@
   "pdf-hello-text": {
    "latency_ms": 11.1,
    "stable": true
+  },
+  "pdf-irs-form-8949": {
+   "latency_ms": 147.2,
+   "stable": true,
+   "truth": {
+    "truth_anchors_found": 1.0,
+    "truth_heading_levels": 0.0,
+    "truth_headings": 0.6667,
+    "truth_order": 1.0,
+    "truth_table_cells": 1.0
+   }
   },
   "pdf-long-text": {
    "latency_ms": 55.0,
@@ -971,6 +983,15 @@
    "reason": "59019c6: new document, ruled table read from printed rules (#565)",
    "service": "gRParse grparse-0.3.0-openvino",
    "timestamp": "2026-12-12T16:48:39+00:00"
+  },
+  {
+   "documents": [
+    "pdf-irs-form-8949"
+   ],
+   "partial": true,
+   "reason": "2b691dd: Form 8949 in the corpus, ruled table read from printed rules (#565)",
+   "service": "gRParse grparse-0.3.0-openvino",
+   "timestamp": "2026-12-13T07:31:27+00:00"
   }
  ],
  "manifest": "eval/scorecard/corpus.json",
