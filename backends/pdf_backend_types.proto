@@ -338,20 +338,27 @@ message TextCell {
   optional uint32 font_id = 7;
   // Font size in points.
   optional double font_size = 8;
-  // The printed line the cell is on, numbered from 0 in the page's content
-  // order. Cells with one number follow each other along one baseline, each
-  // starting no further from the end of the one before than four character
-  // advances and stepping back by no more than one; a wider gap, another
-  // baseline or another writing direction starts the next line. Unset for
-  // text that does not run along the page's x axis, and when the backend
-  // does not form lines.
+  // The printed line the cell is on. Numbers count from 0 per page, across
+  // all of the page's PageChunk messages, and rise by one at each new line
+  // in text_cells order; cells with one number are consecutive there. A
+  // cell continues the line of the cell before it when the vertical reach
+  // of their fonts (descent to ascent) overlaps at the two facing
+  // characters and the gap from the end of the one to the start of the
+  // other is at most four, and at least minus one, advances of the wider of
+  // those two characters. Cells of one line need not share a baseline (a
+  // superscript continues its line). Unset for text that is not set
+  // upright along the page's x axis, which also ends the line before it,
+  // and when the backend does not form lines.
   optional uint32 line = 9;
-  // The y of the cell's baseline in page space, for text that runs along
-  // the page's x axis. Unset for any other text.
+  // The y of the cell's baseline in page space: where its first character
+  // sits. Unset for text that is not set upright along the page's x axis,
+  // and when the backend does not report it.
   optional double baseline = 10;
-  // The cell's font at the cell's size, in points: how far its tallest
-  // glyphs rise above the baseline, how far its deepest fall below it (a
-  // negative number), and how far its flat capitals rise. Each is unset
+  // The cell's font at the cell's size, as distances in page space along
+  // the y axis from baseline, in points as drawn (after the text matrix,
+  // so not ems times font_size): how far the font reaches above the
+  // baseline, how far it reaches below it (zero or negative), and how far
+  // its flat capitals rise above it. Set only with baseline; each is unset
   // when the backend cannot read it.
   optional double ascent = 11;
   optional double descent = 12;
