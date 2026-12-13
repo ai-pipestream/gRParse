@@ -165,6 +165,8 @@ PageWords::PageWords(const std::vector<pdfv1::TextCell>& cells, const PageSpace&
   const auto usable = [](const fk::Box& box) {
     return std::isfinite(box.l + box.t + box.r + box.b) && box.area() > 0;
   };
+  const bool numbered =
+      std::ranges::any_of(cells, [](const pdfv1::TextCell& cell) { return cell.has_line(); });
   for (const pdfv1::TextCell& cell : cells) {
     const std::string_view text = fk::strip(cell.text());
     if (text.empty()) continue;
@@ -173,11 +175,13 @@ PageWords::PageWords(const std::vector<pdfv1::TextCell>& cells, const PageSpace&
     fk::Box box = placed(measured(cell));
     if (!usable(box)) box = own;
     const int chars = code_points(text);
-    // The backend's own lines where it formed them.
-    const bool same_line = before != nullptr &&
-                           (before->has_line() && cell.has_line()
-                                ? before->line() == cell.line()
-                                : continues(before_box, before_chars, box, chars));
+    // The backend's own lines where it formed them: on a page it numbered,
+    // a cell without a number is text not set upright, which is a line of
+    // its own and ends the line before it.
+    const bool same_line =
+        before != nullptr &&
+        (numbered ? before->has_line() && cell.has_line() && before->line() == cell.line()
+                  : continues(before_box, before_chars, box, chars));
     if (!same_line) ++line;
     by_text_[std::string(text)].push_back({box, own, line, order++});
     before = &cell;
