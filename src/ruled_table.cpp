@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
+#include "grparse/text_geometry.h"
 #include "ruled_table_guards.h"
 #include "ruled_table_lattice.h"
 
@@ -51,8 +53,12 @@ std::vector<double> positions(std::vector<double> at, double same) {
 }
 
 // Closes one side of the table: the outermost rule when it lies within
-// `edge` of the region's side, else the region's side itself.
-void close_side(std::vector<double>* lines, double side, double edge, bool low) {
+// `edge` of the region's side, or when the strip between them shows nothing
+// (`empty(from, to)`: the layout box only runs past a printed frame there),
+// else the region's side itself.
+template <typename Empty>
+void close_side(std::vector<double>* lines, double side, double edge, bool low,
+                const Empty& empty) {
   if (!lines->empty()) {
     double& outer = low ? lines->front() : lines->back();
     if (std::fabs(outer - side) <= edge) return;
@@ -60,8 +66,29 @@ void close_side(std::vector<double>* lines, double side, double edge, bool low) 
       outer = side;
       return;
     }
+    if (empty(std::min(outer, side), std::max(outer, side))) return;
   }
   lines->insert(low ? lines->begin() : lines->end(), side);
+}
+
+// Whether a strip of the table's box holds no text and no rule runs into
+// it: `horizontal` strips lie across the top or bottom, [from, to] in y;
+// the others down a side, [from, to] in x. `across` is the strip's extent
+// along the other axis.
+bool strip_is_empty(const std::vector<const PrintedRule*>& own, std::span<const OcrLine> lines,
+                    bool horizontal, double from, double to, Span across, double min_rule) {
+  for (const PrintedRule* rule : own) {
+    // Only a rule across the strip's length divides it.
+    if (rule->horizontal == horizontal) continue;
+    if (std::min(rule->end, to) - std::max(rule->start, from) >= min_rule) return false;
+  }
+  for (const OcrLine& line : lines) {
+    const cv::Point centre = bounding_box(line).center();
+    const double along = horizontal ? centre.y : centre.x;
+    const double other = horizontal ? centre.x : centre.y;
+    if (along >= from && along <= to && other >= across.start && other <= across.end) return false;
+  }
+  return true;
 }
 
 size_t nearest(const std::vector<double>& lines, double at) {
@@ -113,10 +140,17 @@ std::optional<std::vector<StructuredCell>> ruled_table_cells(const OcrPage& page
   if (xs_at.empty() || ys_at.empty()) return std::nullopt;
   std::vector<double> xs = positions(std::move(xs_at), kSameLine * unit);
   std::vector<double> ys = positions(std::move(ys_at), kSameLine * unit);
-  close_side(&xs, left, edge, true);
-  close_side(&xs, right, edge, false);
-  close_side(&ys, top, edge, true);
-  close_side(&ys, bottom, edge, false);
+  const auto empty_column = [&](double from, double to) {
+    return strip_is_empty(own, page.lines, false, from, to, {top, bottom}, kMinRule * unit);
+  };
+  const auto empty_row = [&](double from, double to) {
+    return strip_is_empty(own, page.lines, true, from, to, {xs.front(), xs.back()},
+                          kMinRule * unit);
+  };
+  close_side(&xs, left, edge, true, empty_column);
+  close_side(&xs, right, edge, false, empty_column);
+  close_side(&ys, top, edge, true, empty_row);
+  close_side(&ys, bottom, edge, false, empty_row);
   if (xs.size() < 3 || ys.size() < 3) return std::nullopt;
 
   // Each rule goes to its grid line, cut to the table's frame.
