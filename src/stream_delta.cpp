@@ -14,6 +14,7 @@
 
 #include "grparse/document_geometry.h"
 #include "grparse/document_merge.h"
+#include "targets/sha256.h"
 
 namespace grparse {
 
@@ -191,6 +192,27 @@ bool rebuild(google::protobuf::RepeatedPtrField<Item>* arena,
   return true;
 }
 
+// Whether `page` (of the passes' result) is the folded page `page_no`. With
+// `folded_previews`, the fold kept a digest of the preview bytes, not the
+// bytes: bytes in `page` match when they hash to that digest, and a page
+// without bytes is compared with the folded page, which has none either.
+bool same_page(const google::protobuf::Map<int32_t, docv1::PageItem>& folded, int32_t page_no,
+               const docv1::PageItem& page,
+               const std::map<int32_t, std::string>* folded_previews) {
+  const auto found = folded.find(page_no);
+  if (found == folded.end()) return false;
+  if (folded_previews == nullptr || !page.has_image() || !page.image().has_data()) {
+    return google::protobuf::util::MessageDifferencer::Equals(found->second, page);
+  }
+  const auto digest = folded_previews->find(page_no);
+  if (digest == folded_previews->end() || digest->second != targets::sha256(page.image().data())) {
+    return false;
+  }
+  docv1::PageItem bare = page;
+  bare.mutable_image()->clear_data();
+  return google::protobuf::util::MessageDifferencer::Equals(found->second, bare);
+}
+
 }  // namespace
 
 void PageFold::fold(const parsev1::PageData& page) {
@@ -201,7 +223,14 @@ void PageFold::fold(const parsev1::PageData& page) {
   for (const auto& picture : page.pictures()) {
     place(document_.mutable_pictures(), picture, kPictures);
   }
-  (*document_.mutable_pages())[page.page_number()] = page.page_meta();
+  docv1::PageItem& meta = (*document_.mutable_pages())[page.page_number()];
+  meta = page.page_meta();
+  if (meta.has_image() && meta.image().has_data()) {
+    preview_digests_[page.page_number()] = targets::sha256(meta.image().data());
+    meta.mutable_image()->clear_data();
+  } else {
+    preview_digests_.erase(page.page_number());
+  }
   std::unordered_set<std::string> in_body;
   for (const auto& child : page.body_order()) {
     in_body.insert(child.ref());
@@ -237,7 +266,8 @@ void apply_section_header_levels(const std::map<std::string, int32_t>& levels,
 
 std::optional<parsev1::DocumentRepairDelta> repair_delta(
     const docv1::Document& before, const docv1::Document& after,
-    const std::map<std::string, std::string>& renamed, parsev1::Collector collector) {
+    const std::map<std::string, std::string>& renamed, parsev1::Collector collector,
+    const std::map<int32_t, std::string>* folded_previews) {
   docv1::Document fold = before;
   if (!renamed.empty()) rewrite_references(renamed, &fold);
   parsev1::DocumentRepairDelta delta;
@@ -265,9 +295,7 @@ std::optional<parsev1::DocumentRepairDelta> repair_delta(
     changed = true;
   }
   for (const auto& [page_no, page] : after.pages()) {
-    const auto folded = fold.pages().find(page_no);
-    if (folded == fold.pages().end() ||
-        !google::protobuf::util::MessageDifferencer::Equals(folded->second, page)) {
+    if (!same_page(fold.pages(), page_no, page, folded_previews)) {
       (*delta.mutable_pages())[page_no] = page;
       changed = true;
     }

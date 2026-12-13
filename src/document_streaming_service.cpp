@@ -1716,14 +1716,16 @@ class DocumentStreamReactor final
           // is settled even when it was kept only for that check.
           fold_settled_ = true;
           if (repair_delta_wanted()) {
-            delta = repair_delta(stream_fold_.document(), outcome.document, renamed, collector);
+            delta = repair_delta(stream_fold_.document(), outcome.document, renamed, collector,
+                                 &stream_fold_.preview_digests());
           }
         }
       } else if (repair_delta_wanted() && !pages.empty()) {
         PageFold fold;
         for (const auto& [_, event] : pages) fold.fold(event->message.page());
         count_folded_pages(pages.size());
-        delta = repair_delta(fold.document(), outcome.document, {}, collector);
+        delta = repair_delta(fold.document(), outcome.document, {}, collector,
+                             &fold.preview_digests());
       }
       const bool paged = pages_streamed || !pages.empty();
       if (!pages.empty()) {
@@ -1953,7 +1955,8 @@ class DocumentStreamReactor final
     try {
       auto delta = repair_delta(before, after, renamed,
                                 fold_has_cv_ ? pipestream::parse::v1::COLLECTOR_GRPARSE_CV
-                                             : pipestream::parse::v1::COLLECTOR_PDF);
+                                             : pipestream::parse::v1::COLLECTOR_PDF,
+                                &stream_fold_.preview_digests());
       if (!delta.has_value()) return grpc::Status::OK;
       auto event = std::make_unique<Event>();
       event->message.set_document_id(document_id_);

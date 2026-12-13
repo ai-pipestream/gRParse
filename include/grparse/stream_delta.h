@@ -17,14 +17,24 @@ namespace grparse {
 // map, and the top-level body and furniture children recovered from the
 // pages' body orders and parent refs. The server folds the pages it streams
 // so it can tell clients what the whole-document passes changed.
+//
+// A page preview's bytes (page_meta.image.data) are not kept: the page event
+// already took them to the client, and no whole-document pass reads them, so
+// the fold holds their SHA-256 instead (preview_digests) and a stream keeps no
+// second copy of every preview. repair_delta takes the digests to tell an
+// unchanged preview from a changed one.
 class PageFold {
  public:
   void fold(const ai::pipestream::parse::v1::PageData& page);
   bool empty() const { return pages_ == 0; }
   const ai::pipestream::document::v1::Document& document() const { return document_; }
+  // SHA-256 of each folded page's preview bytes, by page number; a page whose
+  // event carried no preview bytes has no entry.
+  const std::map<int32_t, std::string>& preview_digests() const { return preview_digests_; }
 
  private:
   ai::pipestream::document::v1::Document document_;
+  std::map<int32_t, std::string> preview_digests_;
   std::unordered_set<std::string> body_;
   std::unordered_set<std::string> furniture_;
   int pages_ = 0;
@@ -38,12 +48,16 @@ void apply_section_header_levels(const std::map<std::string, int32_t>& levels,
 // What turns `before` (a fold of page events) into `after` (the same
 // document once the whole-document passes ran), given the ref renumbering
 // those passes applied (ReferenceRenameLog). Empty when `after` already is
-// the fold, renamed.
+// the fold, renamed. `folded_previews` is the PageFold's preview_digests when
+// `before` is (a copy of) a PageFold's document: a page of `after` whose
+// preview bytes hash to the folded digest is unchanged, and one without bytes
+// is compared with the folded page, which has none either.
 std::optional<ai::pipestream::parse::v1::DocumentRepairDelta> repair_delta(
     const ai::pipestream::document::v1::Document& before,
     const ai::pipestream::document::v1::Document& after,
     const std::map<std::string, std::string>& renamed,
-    ai::pipestream::parse::v1::Collector collector);
+    ai::pipestream::parse::v1::Collector collector,
+    const std::map<int32_t, std::string>* folded_previews = nullptr);
 
 // Applies a delta to a fold, the client's side of repair_delta. False when
 // the delta names an arena slot neither it nor the fold fills.
