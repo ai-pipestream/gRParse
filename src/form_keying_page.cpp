@@ -268,7 +268,7 @@ KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidget
     if (!widget.button) widget.printed = words.lettered_inside(widget.box, widget.text);
   }
   read_regions(document, page.page_number, words, &read);
-  take_in_checkboxes(read.widgets, &read.regions);
+  read.checkbox_blocks = take_in_checkboxes(read.widgets, &read.regions);
   read.rules = printed_rule_boxes(page, read.space);
   return read;
 }

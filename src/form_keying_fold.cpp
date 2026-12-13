@@ -121,6 +121,26 @@ void trim(const PageFold& fold, int region, const std::set<int>& used) {
                static_cast<int32_t>(utf8_codepoint_count(base->text())), base);
 }
 
+// A checkbox block whose box is a widget: the widget's field shows the box,
+// so the words of the block that stay in the body (none named the field)
+// are text, or the one box would read as two.
+void plain_checkbox_words(const PageFold& fold, const std::set<std::string>& leaving) {
+  for (const int region : fold.read.checkbox_blocks) {
+    const std::string& ref = fold.read.refs[static_cast<size_t>(region)];
+    if (leaving.contains(ref) || fold.read.kept_whole.contains(region) ||
+        fold.plan.hosts.contains(region)) {
+      continue;
+    }
+    docv1::BaseTextItem* item = text_item(fold.document, ref);
+    docv1::TextItemBase* base = item == nullptr ? nullptr : mutable_text_base_of(item);
+    if (base == nullptr || item->item_case() != docv1::BaseTextItem::kText) continue;
+    if (base->label() == docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED ||
+        base->label() == docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED) {
+      base->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+    }
+  }
+}
+
 // Where the page's blocks sit among the body's children, for the fields to
 // be placed among them.
 struct Siblings {
@@ -319,6 +339,7 @@ void fold_keyed_page(const PageFold& fold, std::set<std::string>* removed) {
       trim(fold, region, used);
     }
   }
+  plain_checkbox_words(fold, leaving);
   removed->insert(leaving.begin(), leaving.end());
 }
 

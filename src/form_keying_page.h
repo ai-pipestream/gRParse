@@ -35,6 +35,9 @@ struct KeyingPage {
   // page break split, merged back into one item), whose lines here are only
   // part of it, and a code block.
   std::set<int> kept_whole;
+  // Checkbox regions that took in a check box widget beside their label
+  // (form_keying_checkbox_blocks.h): the widget is that box.
+  std::set<int> checkbox_blocks;
   // For a table region: the position in the table's data.table_cells of
   // each entry of table_cells[id].
   std::map<int, std::vector<int>> table_cell_positions;

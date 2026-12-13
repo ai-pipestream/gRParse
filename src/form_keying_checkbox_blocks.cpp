@@ -31,7 +31,8 @@ std::optional<double> distance_on_line(const fk::Box& widget, const fk::Box& lin
 
 }  // namespace
 
-void take_in_checkboxes(std::span<const fk::Widget> widgets, std::vector<fk::Region>* regions) {
+std::set<int> take_in_checkboxes(std::span<const fk::Widget> widgets,
+                                 std::vector<fk::Region>* regions) {
   // (distance, region, widget)
   std::vector<std::tuple<double, size_t, size_t>> pairs;
   for (size_t r = 0; r < regions->size(); ++r) {
@@ -63,6 +64,9 @@ void take_in_checkboxes(std::span<const fk::Widget> widgets, std::vector<fk::Reg
     box.r = std::max(box.r, widget.r);
     box.b = std::max(box.b, widget.b);
   }
+  std::set<int> took;
+  for (const size_t r : taken_regions) took.insert(static_cast<int>(r));
+  return took;
 }
 
 }  // namespace grparse::pdf_form

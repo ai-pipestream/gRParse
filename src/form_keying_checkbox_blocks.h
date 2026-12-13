@@ -9,6 +9,7 @@
 // the keying would then look for the checkbox's name among every text near
 // it, and the label would be free to name a neighbour.
 
+#include <set>
 #include <span>
 #include <vector>
 
@@ -28,8 +29,9 @@ inline constexpr double kCheckboxReach = 3.0;
 // kCheckboxReach line heights, or on the line itself. A region takes one
 // widget and a widget joins one region, the closest pairs first (then the
 // earlier region, then the earlier widget). Regions with no line, and
-// widgets no label is close to, are left as they are.
-void take_in_checkboxes(std::span<const form_keying::Widget> widgets,
+// widgets no label is close to, are left as they are. Returns the regions
+// that took in a widget.
+std::set<int> take_in_checkboxes(std::span<const form_keying::Widget> widgets,
                         std::vector<form_keying::Region>* regions);
 
 }  // namespace grparse::pdf_form

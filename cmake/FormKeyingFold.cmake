@@ -34,6 +34,7 @@ if(BUILD_TESTING)
     form-area-lines-test
     form-braced-lines-test
     form-cell-heads-test
+    form-checkbox-words-test
     form-entry-lines-test
     form-first-lines-test
     form-furniture-labels-test
