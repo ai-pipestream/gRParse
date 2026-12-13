@@ -28,6 +28,7 @@
 #include "grparse/data_totals.h"
 #include "grparse/orientation_recovery.h"
 #include "grparse/region_geometry.h"
+#include "grparse/ruled_table.h"
 #include "grparse/table_structure.h"
 
 namespace grparse {
@@ -820,6 +821,13 @@ class PageScheduler::Impl final {
           // crops, figure crops, the preview) must see the upright raster.
           OcrPage assembled;
           const bool settled_by_text_layer = !job.run_ocr && job.digital_seed.has_value();
+          // The page's printed rules outlive the text layer they came with:
+          // a layer that recognition replaces or completes leaves the rules
+          // where the page prints them.
+          PrintedRules printed_rules;
+          if (job.digital_seed.has_value()) {
+            printed_rules = std::move(job.digital_seed->printed_rules);
+          }
           if (job.run_ocr) {
             OcrPage ocr;
             {
@@ -872,6 +880,7 @@ class PageScheduler::Impl final {
             assembled.width = job.image.cols;
             assembled.height = job.image.rows;
           }
+          assembled.printed_rules = std::move(printed_rules);
 
           std::vector<LayoutRegion> regions;
           std::string layout_model;
@@ -965,6 +974,14 @@ class PageScheduler::Impl final {
                 // the cells past it are not the model's.
                 region.structure_cut = region.structured_cells.size();
                 extend_truncated_table(region, assembled.lines);
+              }
+              // A table the page draws with rules reads through them: the
+              // printed grid replaces the model's cells, which stay only
+              // where the rules frame groups of rows or columns.
+              if (auto ruled = ruled_table_cells(assembled, region); ruled.has_value()) {
+                region.structured_cells = std::move(*ruled);
+                region.structure_score.reset();
+                region.structure_cut.reset();
               }
             }
           }

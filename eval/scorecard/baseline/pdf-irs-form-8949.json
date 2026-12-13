@@ -1,0 +1,6111 @@
+{
+ "agreement": {
+  "agreed": 0,
+  "claimed_fields": {
+   "grparse": 4
+  },
+  "collectors": [
+   "grparse"
+  ],
+  "conflicts": [],
+  "shared": 0,
+  "winners": {
+   "origin.binary_hash": "grparse",
+   "origin.filename": "grparse",
+   "origin.mimetype": "grparse",
+   "origin.mimetype_evidence": "grparse"
+  }
+ },
+ "collectors": [
+  "grparse"
+ ],
+ "content_type": "application/pdf",
+ "counts": {
+  "body_items": 644,
+  "by_label": {
+   "field_item": 202,
+   "field_region": 2,
+   "field_value": 190,
+   "section_header": 2,
+   "table": 2,
+   "text": 246
+  },
+  "form_items": 0,
+  "furniture_items": 7,
+  "groups": 0,
+  "headings": 2,
+  "key_value_items": 0,
+  "orphans": 0,
+  "pages": 2,
+  "pictures": 0,
+  "reading_chars": 18971,
+  "tables": 2,
+  "texts": 445
+ },
+ "doc_id": "pdf-irs-form-8949",
+ "filename": "irs-form-8949.pdf",
+ "format": "pdf",
+ "furniture_reading": [
+  {
+   "hash": "d96c9b146868cd40",
+   "key": "for paperwork reduction act notice see",
+   "label": "text",
+   "ref": "#/texts/21",
+   "text": "For Paperwork Reduction Act Notice, see your tax return inst"
+  },
+  {
+   "hash": "486103946cfcc3f1",
+   "key": "cat. no. 37768z",
+   "label": "text",
+   "ref": "#/texts/22",
+   "text": "Cat. No. 37768Z"
+  },
+  {
+   "hash": "4d237e40633e22b3",
+   "key": "form 8949 2025 created 5 5",
+   "label": "text",
+   "ref": "#/texts/23",
+   "text": "Form 8949 (2025) Created 5/5/25"
+  },
+  {
+   "hash": "d58147bcec74ac2a",
+   "key": "form 8949 (2025)",
+   "label": "text",
+   "ref": "#/texts/24",
+   "text": "Form 8949 (2025)"
+  },
+  {
+   "hash": "ed6204fc60627619",
+   "key": "attachment sequence no. 12a",
+   "label": "text",
+   "ref": "#/texts/26",
+   "text": "Attachment Sequence No. 12A"
+  },
+  {
+   "hash": "794f7062cf3f56f2",
+   "key": "page 2",
+   "label": "text",
+   "ref": "#/texts/27",
+   "text": "Page 2"
+  },
+  {
+   "hash": "d58147bcec74ac2a",
+   "key": "form 8949 (2025)",
+   "label": "text",
+   "ref": "#/texts/40",
+   "text": "Form 8949 (2025)"
+  }
+ ],
+ "groups": [],
+ "headings": [
+  {
+   "level": 1,
+   "ref": "#/texts/0",
+   "text": "Form 8949"
+  },
+  {
+   "level": 1,
+   "ref": "#/texts/3",
+   "text": "Sales and Other Dispositions of Capital Assets"
+  }
+ ],
+ "markdown": {
+  "chars": 58301,
+  "headings": 2,
+  "images": 0,
+  "sha256": "57ff5175ca83c4e8e0bf3d23f80d25aafd06cf17c58931ca3b9aa54737eaf4af",
+  "table_rows": 28
+ },
+ "origin_mimetype": "application/pdf",
+ "pictures": [],
+ "reading": [
+  {
+   "hash": "7b78afdf829be3a2",
+   "key": "form 8949",
+   "label": "section_header",
+   "level": 1,
+   "ref": "#/texts/0",
+   "text": "Form 8949"
+  },
+  {
+   "hash": "57c80547a4fb7190",
+   "key": "department of the treasury internal revenue",
+   "label": "text",
+   "ref": "#/texts/1",
+   "text": "Department of the Treasury Internal Revenue Service"
+  },
+  {
+   "hash": "83435a41cae5e425",
+   "key": "name(s) shown on return",
+   "label": "text",
+   "ref": "#/texts/2",
+   "text": "Name(s) shown on return"
+  },
+  {
+   "hash": "c5c6ab62393fa181",
+   "key": "sales and other dispositions of capital",
+   "label": "section_header",
+   "level": 1,
+   "ref": "#/texts/3",
+   "text": "Sales and Other Dispositions of Capital Assets"
+  },
+  {
+   "hash": "6f9e3458bb7ada6e",
+   "key": "file with your schedule d to",
+   "label": "text",
+   "ref": "#/texts/4",
+   "text": "File with your Schedule D to list your transactions for line"
+  },
+  {
+   "hash": "43f4a731849d4edc",
+   "key": "go to www irs gov form8949",
+   "label": "text",
+   "ref": "#/texts/5",
+   "text": "Go to www.irs.gov/Form8949 for instructions and the latest i"
+  },
+  {
+   "hash": "43d5f0ca1900b107",
+   "key": "omb no. 1545-0074",
+   "label": "text",
+   "ref": "#/texts/6",
+   "text": "OMB No. 1545-0074"
+  },
+  {
+   "hash": "b2b2f104d32c6389",
+   "key": "2025",
+   "label": "text",
+   "ref": "#/texts/7",
+   "text": "2025"
+  },
+  {
+   "hash": "ed6204fc60627619",
+   "key": "attachment sequence no. 12a",
+   "label": "text",
+   "ref": "#/texts/8",
+   "text": "Attachment Sequence No. 12A"
+  },
+  {
+   "hash": "c0c4059128a5069c",
+   "key": "social security number or taxpayer identification",
+   "label": "text",
+   "ref": "#/texts/9",
+   "text": "Social security number or taxpayer identification number"
+  },
+  {
+   "hash": "62cb44fce9bbfa2d",
+   "key": "before you check box a b",
+   "label": "text",
+   "ref": "#/texts/10",
+   "text": "Before you check Box A, B, C, G, H, or I below, see whether "
+  },
+  {
+   "hash": "c9ebe6a57607ced5",
+   "key": "part i short term transactions involving",
+   "label": "text",
+   "ref": "#/texts/11",
+   "text": "Part I Short-Term. Transactions involving capital assets you"
+  },
+  {
+   "hash": "21798f02b620b6a2",
+   "key": "note you may aggregate all short",
+   "label": "text",
+   "ref": "#/texts/12",
+   "text": "Note: You may aggregate all short-term transactions reported"
+  },
+  {
+   "hash": "873f20e0aaa26764",
+   "key": "you must check box a b",
+   "label": "text",
+   "ref": "#/texts/13",
+   "text": "You must check Box A, B, C, G, H, or I below. Check only one"
+  },
+  {
+   "hash": "df616651a431d785",
+   "key": "a short term transactions reported on",
+   "label": "text",
+   "ref": "#/texts/14",
+   "text": "(A) Short-term transactions reported on Form(s) 1099-B showi"
+  },
+  {
+   "hash": "213b5b1a21c7615f",
+   "key": "b short term transactions reported on",
+   "label": "text",
+   "ref": "#/texts/15",
+   "text": "(B) Short-term transactions reported on Form(s) 1099-B showi"
+  },
+  {
+   "hash": "3834dfab4a035cb4",
+   "key": "c short term transactions other than",
+   "label": "text",
+   "ref": "#/texts/16",
+   "text": "(C) Short-term transactions, other than digital asset transa"
+  },
+  {
+   "hash": "6eec6be879d621d6",
+   "key": "g short term transactions reported on",
+   "label": "text",
+   "ref": "#/texts/17",
+   "text": "(G) Short-term transactions reported on Form(s) 1099-DA show"
+  },
+  {
+   "hash": "a4ebb9e3f0a9ede6",
+   "key": "h short term transactions reported on",
+   "label": "text",
+   "ref": "#/texts/18",
+   "text": "(H) Short-term transactions reported on Form(s) 1099-DA show"
+  },
+  {
+   "hash": "2c2001680360efb1",
+   "key": "i short term digital asset transactions",
+   "label": "text",
+   "ref": "#/texts/19",
+   "text": "(I) Short-term digital asset transactions not reported to yo"
+  },
+  {
+   "hash": "99b9c23ef8deeef1",
+   "key": "14x8",
+   "label": "table",
+   "ref": "#/tables/0",
+   "text": "14x8"
+  },
+  {
+   "hash": "76323bf8554db3e2",
+   "key": "note if you checked box a",
+   "label": "text",
+   "ref": "#/texts/20",
+   "text": "Note: If you checked Box A or Box G above but the basis repo"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_region",
+   "ref": "#/field_regions/0",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/0",
+   "text": ""
+  },
+  {
+   "hash": "f66a91e01dbedb8a",
+   "key": "topmostsubform 0 page1 0 f1_01 0",
+   "label": "text",
+   "ref": "#/texts/41",
+   "text": "topmostSubform[0].Page1[0].f1_01[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/42",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/1",
+   "text": ""
+  },
+  {
+   "hash": "d61d349e7a926479",
+   "key": "topmostsubform 0 page1 0 f1_02 0",
+   "label": "text",
+   "ref": "#/texts/43",
+   "text": "topmostSubform[0].Page1[0].f1_02[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/44",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/2",
+   "text": ""
+  },
+  {
+   "hash": "9c42c48b2730eea2",
+   "key": "topmostsubform 0 page1 0 c1_1 0",
+   "label": "text",
+   "ref": "#/texts/45",
+   "text": "topmostSubform[0].Page1[0].c1_1[0]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/46",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/3",
+   "text": ""
+  },
+  {
+   "hash": "f2479315e48813ec",
+   "key": "topmostsubform 0 page1 0 c1_1 1",
+   "label": "text",
+   "ref": "#/texts/47",
+   "text": "topmostSubform[0].Page1[0].c1_1[1]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/48",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/4",
+   "text": ""
+  },
+  {
+   "hash": "d777e8673832040c",
+   "key": "topmostsubform 0 page1 0 c1_1 2",
+   "label": "text",
+   "ref": "#/texts/49",
+   "text": "topmostSubform[0].Page1[0].c1_1[2]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/50",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/5",
+   "text": ""
+  },
+  {
+   "hash": "333de105c3912740",
+   "key": "topmostsubform 0 page1 0 c1_1 3",
+   "label": "text",
+   "ref": "#/texts/51",
+   "text": "topmostSubform[0].Page1[0].c1_1[3]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/52",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/6",
+   "text": ""
+  },
+  {
+   "hash": "2bff4f93277d9da0",
+   "key": "topmostsubform 0 page1 0 c1_1 4",
+   "label": "text",
+   "ref": "#/texts/53",
+   "text": "topmostSubform[0].Page1[0].c1_1[4]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/54",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/7",
+   "text": ""
+  },
+  {
+   "hash": "013da1856425130c",
+   "key": "topmostsubform 0 page1 0 c1_1 5",
+   "label": "text",
+   "ref": "#/texts/55",
+   "text": "topmostSubform[0].Page1[0].c1_1[5]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/56",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/8",
+   "text": ""
+  },
+  {
+   "hash": "4dc43038fe78f3cd",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/57",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/58",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/9",
+   "text": ""
+  },
+  {
+   "hash": "ef75240940525f47",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/59",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/60",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/10",
+   "text": ""
+  },
+  {
+   "hash": "3fc73838f331c657",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/61",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/62",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/11",
+   "text": ""
+  },
+  {
+   "hash": "c96d06d8675fb831",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/63",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/64",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/12",
+   "text": ""
+  },
+  {
+   "hash": "d7e230bb9b9cccb2",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/65",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/66",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/13",
+   "text": ""
+  },
+  {
+   "hash": "ade318b4e2581f5b",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/67",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/68",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/14",
+   "text": ""
+  },
+  {
+   "hash": "b945ff815bb26ff8",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/69",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/70",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/15",
+   "text": ""
+  },
+  {
+   "hash": "365f64a41e816846",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/71",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/72",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/16",
+   "text": ""
+  },
+  {
+   "hash": "f695a65332f60972",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/73",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/74",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/17",
+   "text": ""
+  },
+  {
+   "hash": "d5470655b01b0ae8",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/75",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/76",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/18",
+   "text": ""
+  },
+  {
+   "hash": "28e9925124e855ab",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/77",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/78",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/19",
+   "text": ""
+  },
+  {
+   "hash": "ba240e8e4a51e5a7",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/79",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/80",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/20",
+   "text": ""
+  },
+  {
+   "hash": "b4669892fe1e1f57",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/81",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/82",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/21",
+   "text": ""
+  },
+  {
+   "hash": "c8c7bc4d8153f20e",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/83",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/84",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/22",
+   "text": ""
+  },
+  {
+   "hash": "fdf5ca88159568a7",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/85",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/86",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/23",
+   "text": ""
+  },
+  {
+   "hash": "dc2573e3940eee25",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/87",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/88",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/24",
+   "text": ""
+  },
+  {
+   "hash": "88240802e96c614d",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/89",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/90",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/25",
+   "text": ""
+  },
+  {
+   "hash": "437f9cd689592823",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/91",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/92",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/26",
+   "text": ""
+  },
+  {
+   "hash": "a703f2156fb06bb9",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/93",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/94",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/27",
+   "text": ""
+  },
+  {
+   "hash": "65d3e6dbc6a84a10",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/95",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/96",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/28",
+   "text": ""
+  },
+  {
+   "hash": "2c48b415deafb969",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/97",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/98",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/29",
+   "text": ""
+  },
+  {
+   "hash": "566805fb57a02329",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/99",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/100",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/30",
+   "text": ""
+  },
+  {
+   "hash": "8db240a7b1f4df87",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/101",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/102",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/31",
+   "text": ""
+  },
+  {
+   "hash": "9a466fd66dcad98d",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/103",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/104",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/32",
+   "text": ""
+  },
+  {
+   "hash": "712737506466183e",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/105",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/106",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/33",
+   "text": ""
+  },
+  {
+   "hash": "5d364a27fed3b52b",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/107",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/108",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/34",
+   "text": ""
+  },
+  {
+   "hash": "d70ea5e94c3a61c5",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/109",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/110",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/35",
+   "text": ""
+  },
+  {
+   "hash": "e8af4baedb0c5810",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/111",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/112",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/36",
+   "text": ""
+  },
+  {
+   "hash": "b4027132060ae2ac",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/113",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/114",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/37",
+   "text": ""
+  },
+  {
+   "hash": "e919536f20e5e5ce",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/115",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/116",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/38",
+   "text": ""
+  },
+  {
+   "hash": "3ff56fc5b64bc784",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/117",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/118",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/39",
+   "text": ""
+  },
+  {
+   "hash": "0f1e7afd5e9fdc41",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/119",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/120",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/40",
+   "text": ""
+  },
+  {
+   "hash": "2e89be3b120affaf",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/121",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/122",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/41",
+   "text": ""
+  },
+  {
+   "hash": "d68145aa2aea7dff",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/123",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/124",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/42",
+   "text": ""
+  },
+  {
+   "hash": "38be9fcabbef037c",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/125",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/126",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/43",
+   "text": ""
+  },
+  {
+   "hash": "b8fb1e23681f14d4",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/127",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/128",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/44",
+   "text": ""
+  },
+  {
+   "hash": "94a6d98bed623497",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/129",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/130",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/45",
+   "text": ""
+  },
+  {
+   "hash": "a85a205a49534991",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/131",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/132",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/46",
+   "text": ""
+  },
+  {
+   "hash": "69b2e282fea35f1d",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/133",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/134",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/47",
+   "text": ""
+  },
+  {
+   "hash": "f3e5279691d131e3",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/135",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/136",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/48",
+   "text": ""
+  },
+  {
+   "hash": "92f7748df90566d9",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/137",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/138",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/49",
+   "text": ""
+  },
+  {
+   "hash": "7354b893b1207b58",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/139",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/140",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/50",
+   "text": ""
+  },
+  {
+   "hash": "819fb91183178823",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/141",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/142",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/51",
+   "text": ""
+  },
+  {
+   "hash": "7ce7a093b6c3d240",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/143",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/144",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/52",
+   "text": ""
+  },
+  {
+   "hash": "16d2e8a6fe244cd1",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/145",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/146",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/53",
+   "text": ""
+  },
+  {
+   "hash": "3bfd7f44374eaeef",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/147",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/148",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/54",
+   "text": ""
+  },
+  {
+   "hash": "bdc3cdb4c053375e",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/149",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/150",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/55",
+   "text": ""
+  },
+  {
+   "hash": "b55cecfcd5aca0dd",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/151",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/152",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/56",
+   "text": ""
+  },
+  {
+   "hash": "f475de99d81e14e0",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/153",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/154",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/57",
+   "text": ""
+  },
+  {
+   "hash": "85aa4d419a21b6ad",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/155",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/156",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/58",
+   "text": ""
+  },
+  {
+   "hash": "54742d074e57c160",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/157",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/158",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/59",
+   "text": ""
+  },
+  {
+   "hash": "8991c7b9c453c020",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/159",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/160",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/60",
+   "text": ""
+  },
+  {
+   "hash": "c7860af69e2056d6",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/161",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/162",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/61",
+   "text": ""
+  },
+  {
+   "hash": "6b72c47373794832",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/163",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/164",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/62",
+   "text": ""
+  },
+  {
+   "hash": "64b6519badd46702",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/165",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/166",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/63",
+   "text": ""
+  },
+  {
+   "hash": "f51ba0390dc4eb44",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/167",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/168",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/64",
+   "text": ""
+  },
+  {
+   "hash": "666ae9d60a37b6f9",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/169",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/170",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/65",
+   "text": ""
+  },
+  {
+   "hash": "27e35b20b55bb829",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/171",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/172",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/66",
+   "text": ""
+  },
+  {
+   "hash": "d40c804faaf69898",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/173",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/174",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/67",
+   "text": ""
+  },
+  {
+   "hash": "5cff38b913bb58aa",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/175",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/176",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/68",
+   "text": ""
+  },
+  {
+   "hash": "cadd76e2d6158b5e",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/177",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/178",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/69",
+   "text": ""
+  },
+  {
+   "hash": "fff09bdaf03e41d9",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/179",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/180",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/70",
+   "text": ""
+  },
+  {
+   "hash": "cbc8f189e426d177",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/181",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/182",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/71",
+   "text": ""
+  },
+  {
+   "hash": "440ee8da4d86ca68",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/183",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/184",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/72",
+   "text": ""
+  },
+  {
+   "hash": "3bd4f2baa9845653",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/185",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/186",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/73",
+   "text": ""
+  },
+  {
+   "hash": "560e530b1af45a55",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/187",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/188",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/74",
+   "text": ""
+  },
+  {
+   "hash": "3741952e30930969",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/189",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/190",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/75",
+   "text": ""
+  },
+  {
+   "hash": "8554ad9e5b5c4554",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/191",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/192",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/76",
+   "text": ""
+  },
+  {
+   "hash": "c0c2a4de89a33fb6",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/193",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/194",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/77",
+   "text": ""
+  },
+  {
+   "hash": "76150e75c32d5fdc",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/195",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/196",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/78",
+   "text": ""
+  },
+  {
+   "hash": "6ec567bac9595ae3",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/197",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/198",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/79",
+   "text": ""
+  },
+  {
+   "hash": "181004241a86b37a",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/199",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/200",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/80",
+   "text": ""
+  },
+  {
+   "hash": "1fe290b4aacbe68f",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/201",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/202",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/81",
+   "text": ""
+  },
+  {
+   "hash": "324306e0532efde2",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/203",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/204",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/82",
+   "text": ""
+  },
+  {
+   "hash": "61ebdbce7b137b89",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/205",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/206",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/83",
+   "text": ""
+  },
+  {
+   "hash": "6e53f6016fb773cb",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/207",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/208",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/84",
+   "text": ""
+  },
+  {
+   "hash": "672e8caf0bc12055",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/209",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/210",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/85",
+   "text": ""
+  },
+  {
+   "hash": "944e98d875605c4a",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/211",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/212",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/86",
+   "text": ""
+  },
+  {
+   "hash": "01f2cb62140aefb9",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/213",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/214",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/87",
+   "text": ""
+  },
+  {
+   "hash": "c8cb523cce7a874a",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/215",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/216",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/88",
+   "text": ""
+  },
+  {
+   "hash": "df0da8004fefc329",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/217",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/218",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/89",
+   "text": ""
+  },
+  {
+   "hash": "1b67b4a8cccc89d5",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/219",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/220",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/90",
+   "text": ""
+  },
+  {
+   "hash": "e53873e9386def0d",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/221",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/222",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/91",
+   "text": ""
+  },
+  {
+   "hash": "5b8a2950c7448912",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/223",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/224",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/92",
+   "text": ""
+  },
+  {
+   "hash": "1166a713a15c80fa",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/225",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/226",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/93",
+   "text": ""
+  },
+  {
+   "hash": "45697393456fe400",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/227",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/228",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/94",
+   "text": ""
+  },
+  {
+   "hash": "af399e7125d7cf42",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/229",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/230",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/95",
+   "text": ""
+  },
+  {
+   "hash": "ce20df8bb1607ed5",
+   "key": "topmostsubform 0 page1 0 table_line1_part1 0",
+   "label": "text",
+   "ref": "#/texts/231",
+   "text": "topmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/232",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/96",
+   "text": ""
+  },
+  {
+   "hash": "e29b2c429d78fc8a",
+   "key": "topmostsubform 0 page1 0 f1_91 0",
+   "label": "text",
+   "ref": "#/texts/233",
+   "text": "topmostSubform[0].Page1[0].f1_91[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/234",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/97",
+   "text": ""
+  },
+  {
+   "hash": "2d150c150d5c81c9",
+   "key": "topmostsubform 0 page1 0 f1_92 0",
+   "label": "text",
+   "ref": "#/texts/235",
+   "text": "topmostSubform[0].Page1[0].f1_92[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/236",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/98",
+   "text": ""
+  },
+  {
+   "hash": "0da370e418fdf779",
+   "key": "topmostsubform 0 page1 0 f1_93 0",
+   "label": "text",
+   "ref": "#/texts/237",
+   "text": "topmostSubform[0].Page1[0].f1_93[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/238",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/99",
+   "text": ""
+  },
+  {
+   "hash": "0b16f0ecc08e870a",
+   "key": "topmostsubform 0 page1 0 f1_94 0",
+   "label": "text",
+   "ref": "#/texts/239",
+   "text": "topmostSubform[0].Page1[0].f1_94[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/240",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/100",
+   "text": ""
+  },
+  {
+   "hash": "ed87b5e92b9b9070",
+   "key": "topmostsubform 0 page1 0 f1_95 0",
+   "label": "text",
+   "ref": "#/texts/241",
+   "text": "topmostSubform[0].Page1[0].f1_95[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/242",
+   "text": ""
+  },
+  {
+   "hash": "e49347e5a650fea8",
+   "key": "name s shown on return name",
+   "label": "text",
+   "ref": "#/texts/25",
+   "text": "Name(s) shown on return. Name and SSN or taxpayer identifica"
+  },
+  {
+   "hash": "c0c4059128a5069c",
+   "key": "social security number or taxpayer identification",
+   "label": "text",
+   "ref": "#/texts/28",
+   "text": "Social security number or taxpayer identification number"
+  },
+  {
+   "hash": "3fe65d6d9299f5ab",
+   "key": "before you check box d e",
+   "label": "text",
+   "ref": "#/texts/29",
+   "text": "Before you check Box D, E, F, J, K, or L below, see whether "
+  },
+  {
+   "hash": "5514d2675462db01",
+   "key": "part ii long term transactions involving",
+   "label": "text",
+   "ref": "#/texts/30",
+   "text": "Part II Long-Term. Transactions involving capital assets you"
+  },
+  {
+   "hash": "714db8676731d310",
+   "key": "note you may aggregate all long",
+   "label": "text",
+   "ref": "#/texts/31",
+   "text": "Note: You may aggregate all long-term transactions reported "
+  },
+  {
+   "hash": "60abc07ebfa19827",
+   "key": "you must check box d e",
+   "label": "text",
+   "ref": "#/texts/32",
+   "text": "You must check Box D, E, F, J, K, or L below. Check only one"
+  },
+  {
+   "hash": "4714e2fdbceb12ff",
+   "key": "d long term transactions reported on",
+   "label": "text",
+   "ref": "#/texts/33",
+   "text": "(D) Long-term transactions reported on Form(s) 1099-B showin"
+  },
+  {
+   "hash": "c02b926cdda62859",
+   "key": "e long term transactions reported on",
+   "label": "text",
+   "ref": "#/texts/34",
+   "text": "(E) Long-term transactions reported on Form(s) 1099-B showin"
+  },
+  {
+   "hash": "0c092c58918f35d4",
+   "key": "f long term transactions other than",
+   "label": "text",
+   "ref": "#/texts/35",
+   "text": "(F) Long-term transactions, other than digital asset transac"
+  },
+  {
+   "hash": "dc788d17641a1a5e",
+   "key": "j long term transactions reported on",
+   "label": "text",
+   "ref": "#/texts/36",
+   "text": "(J) Long-term transactions reported on Form(s) 1099-DA showi"
+  },
+  {
+   "hash": "42450714ec84fc5d",
+   "key": "k long term transactions reported on",
+   "label": "text",
+   "ref": "#/texts/37",
+   "text": "(K) Long-term transactions reported on Form(s) 1099-DA showi"
+  },
+  {
+   "hash": "55719515f6223651",
+   "key": "l long term digital asset transactions",
+   "label": "text",
+   "ref": "#/texts/38",
+   "text": "(L) Long-term digital asset transactions not reported to you"
+  },
+  {
+   "hash": "7afeddbf41369d12",
+   "key": "14x8",
+   "label": "table",
+   "ref": "#/tables/1",
+   "text": "14x8"
+  },
+  {
+   "hash": "4e6fd00d6a1bb83c",
+   "key": "note if you checked box d",
+   "label": "text",
+   "ref": "#/texts/39",
+   "text": "Note: If you checked Box D or Box J above but the basis repo"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_region",
+   "ref": "#/field_regions/1",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/101",
+   "text": ""
+  },
+  {
+   "hash": "7e8922a14bf6fe2a",
+   "key": "topmostsubform 0 page2 0 f2_01 0",
+   "label": "text",
+   "ref": "#/texts/243",
+   "text": "topmostSubform[0].Page2[0].f2_01[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/244",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/102",
+   "text": ""
+  },
+  {
+   "hash": "87ea6338570de928",
+   "key": "topmostsubform 0 page2 0 f2_02 0",
+   "label": "text",
+   "ref": "#/texts/245",
+   "text": "topmostSubform[0].Page2[0].f2_02[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/246",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/103",
+   "text": ""
+  },
+  {
+   "hash": "f11de1ec5d5560f4",
+   "key": "topmostsubform 0 page2 0 c2_1 0",
+   "label": "text",
+   "ref": "#/texts/247",
+   "text": "topmostSubform[0].Page2[0].c2_1[0]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/248",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/104",
+   "text": ""
+  },
+  {
+   "hash": "e20977f67a3684d9",
+   "key": "topmostsubform 0 page2 0 c2_1 1",
+   "label": "text",
+   "ref": "#/texts/249",
+   "text": "topmostSubform[0].Page2[0].c2_1[1]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/250",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/105",
+   "text": ""
+  },
+  {
+   "hash": "4ced0494b7a8f3c6",
+   "key": "topmostsubform 0 page2 0 c2_1 2",
+   "label": "text",
+   "ref": "#/texts/251",
+   "text": "topmostSubform[0].Page2[0].c2_1[2]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/252",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/106",
+   "text": ""
+  },
+  {
+   "hash": "bc45cc6ad2092e0a",
+   "key": "topmostsubform 0 page2 0 c2_1 3",
+   "label": "text",
+   "ref": "#/texts/253",
+   "text": "topmostSubform[0].Page2[0].c2_1[3]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/254",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/107",
+   "text": ""
+  },
+  {
+   "hash": "88ecbd5703dbd9ee",
+   "key": "topmostsubform 0 page2 0 c2_1 4",
+   "label": "text",
+   "ref": "#/texts/255",
+   "text": "topmostSubform[0].Page2[0].c2_1[4]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/256",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/108",
+   "text": ""
+  },
+  {
+   "hash": "ea527a767c150c9b",
+   "key": "topmostsubform 0 page2 0 c2_1 5",
+   "label": "text",
+   "ref": "#/texts/257",
+   "text": "topmostSubform[0].Page2[0].c2_1[5]"
+  },
+  {
+   "hash": "ca7981b46ecf2c17",
+   "key": "off",
+   "label": "text",
+   "ref": "#/texts/258",
+   "text": "Off"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/109",
+   "text": ""
+  },
+  {
+   "hash": "b86c2721098c2935",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/259",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/260",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/110",
+   "text": ""
+  },
+  {
+   "hash": "383233485e47c976",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/261",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/262",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/111",
+   "text": ""
+  },
+  {
+   "hash": "a843914a15b9261a",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/263",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/264",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/112",
+   "text": ""
+  },
+  {
+   "hash": "047b24ceebac0d22",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/265",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/266",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/113",
+   "text": ""
+  },
+  {
+   "hash": "404526d456982324",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/267",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/268",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/114",
+   "text": ""
+  },
+  {
+   "hash": "3b766702bafa23de",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/269",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/270",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/115",
+   "text": ""
+  },
+  {
+   "hash": "06833c27e456860f",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/271",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_0"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/272",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/116",
+   "text": ""
+  },
+  {
+   "hash": "9a91dce78e3023e4",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/273",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/274",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/117",
+   "text": ""
+  },
+  {
+   "hash": "7f392683f9b9471a",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/275",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/276",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/118",
+   "text": ""
+  },
+  {
+   "hash": "54d7fc8457096e15",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/277",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/278",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/119",
+   "text": ""
+  },
+  {
+   "hash": "f942e04df5f0dc5e",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/279",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/280",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/120",
+   "text": ""
+  },
+  {
+   "hash": "e94e1077a82af339",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/281",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/282",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/121",
+   "text": ""
+  },
+  {
+   "hash": "bb8089df551e5abf",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/283",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/284",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/122",
+   "text": ""
+  },
+  {
+   "hash": "016c6e4804ee3ea8",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/285",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/286",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/123",
+   "text": ""
+  },
+  {
+   "hash": "c35f40433d183737",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/287",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/288",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/124",
+   "text": ""
+  },
+  {
+   "hash": "e58c819ca700ed3d",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/289",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/290",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/125",
+   "text": ""
+  },
+  {
+   "hash": "a1b2c06b36e2e650",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/291",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_1"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/292",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/126",
+   "text": ""
+  },
+  {
+   "hash": "4a53fa82dad194bd",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/293",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/294",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/127",
+   "text": ""
+  },
+  {
+   "hash": "19f48c7c5511834f",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/295",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/296",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/128",
+   "text": ""
+  },
+  {
+   "hash": "6f909b85aba171b6",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/297",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/298",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/129",
+   "text": ""
+  },
+  {
+   "hash": "f6b070aa1a398285",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/299",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/300",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/130",
+   "text": ""
+  },
+  {
+   "hash": "ec62f3934596e17f",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/301",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/302",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/131",
+   "text": ""
+  },
+  {
+   "hash": "6eadbdd101fef38f",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/303",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/304",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/132",
+   "text": ""
+  },
+  {
+   "hash": "7b100129d4b5b569",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/305",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/306",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/133",
+   "text": ""
+  },
+  {
+   "hash": "9b35f3241e5520cd",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/307",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/308",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/134",
+   "text": ""
+  },
+  {
+   "hash": "dc8d94ba0c257f60",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/309",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/310",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/135",
+   "text": ""
+  },
+  {
+   "hash": "37ceda0ccd525211",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/311",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_2"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/312",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/136",
+   "text": ""
+  },
+  {
+   "hash": "35ce0527252e14ae",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/313",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/314",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/137",
+   "text": ""
+  },
+  {
+   "hash": "f136de1c84139236",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/315",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/316",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/138",
+   "text": ""
+  },
+  {
+   "hash": "09a92c78778b6650",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/317",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/318",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/139",
+   "text": ""
+  },
+  {
+   "hash": "4b29662583400c58",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/319",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/320",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/140",
+   "text": ""
+  },
+  {
+   "hash": "23677ae882378327",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/321",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/322",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/141",
+   "text": ""
+  },
+  {
+   "hash": "e03d72da607d12e6",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/323",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/324",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/142",
+   "text": ""
+  },
+  {
+   "hash": "dcd3a253264c10f0",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/325",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/326",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/143",
+   "text": ""
+  },
+  {
+   "hash": "9131fd52b760eedd",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/327",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/328",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/144",
+   "text": ""
+  },
+  {
+   "hash": "374ac41fc9fec92a",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/329",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/330",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/145",
+   "text": ""
+  },
+  {
+   "hash": "1f9d6b1a508cf1be",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/331",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_3"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/332",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/146",
+   "text": ""
+  },
+  {
+   "hash": "9557feb863f58f1b",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/333",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/334",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/147",
+   "text": ""
+  },
+  {
+   "hash": "da3f730b96d4f6f3",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/335",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/336",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/148",
+   "text": ""
+  },
+  {
+   "hash": "c5c6cf5746c1a38a",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/337",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/338",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/149",
+   "text": ""
+  },
+  {
+   "hash": "1e0a3da47d3196f4",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/339",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/340",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/150",
+   "text": ""
+  },
+  {
+   "hash": "382ac95fa7234dd6",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/341",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/342",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/151",
+   "text": ""
+  },
+  {
+   "hash": "2b0ec8e4828bd346",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/343",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/344",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/152",
+   "text": ""
+  },
+  {
+   "hash": "7a430d0aea9ae0f2",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/345",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/346",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/153",
+   "text": ""
+  },
+  {
+   "hash": "f9ad44a1ee03654d",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/347",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/348",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/154",
+   "text": ""
+  },
+  {
+   "hash": "b990f0379fa0a497",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/349",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/350",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/155",
+   "text": ""
+  },
+  {
+   "hash": "6e443d9eadd1bd62",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/351",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_4"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/352",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/156",
+   "text": ""
+  },
+  {
+   "hash": "1445c23c7a279444",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/353",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/354",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/157",
+   "text": ""
+  },
+  {
+   "hash": "1239678acb164c8e",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/355",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/356",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/158",
+   "text": ""
+  },
+  {
+   "hash": "6619777d8ad6a4fc",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/357",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/358",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/159",
+   "text": ""
+  },
+  {
+   "hash": "5a3c59a858de1313",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/359",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/360",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/160",
+   "text": ""
+  },
+  {
+   "hash": "99fe23f0a54e7595",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/361",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/362",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/161",
+   "text": ""
+  },
+  {
+   "hash": "3cb4b5761a8f4e94",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/363",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/364",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/162",
+   "text": ""
+  },
+  {
+   "hash": "ce41bc26ba948cf1",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/365",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/366",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/163",
+   "text": ""
+  },
+  {
+   "hash": "730c69529e7ad148",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/367",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/368",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/164",
+   "text": ""
+  },
+  {
+   "hash": "a8d7c9ad3958a0ac",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/369",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/370",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/165",
+   "text": ""
+  },
+  {
+   "hash": "3cb2c66e39946ee8",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/371",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_5"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/372",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/166",
+   "text": ""
+  },
+  {
+   "hash": "5345a0dd47cc59a7",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/373",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/374",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/167",
+   "text": ""
+  },
+  {
+   "hash": "e269a49b330121c0",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/375",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/376",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/168",
+   "text": ""
+  },
+  {
+   "hash": "6322a6bdda824806",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/377",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/378",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/169",
+   "text": ""
+  },
+  {
+   "hash": "168cedbff376155b",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/379",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/380",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/170",
+   "text": ""
+  },
+  {
+   "hash": "c64028159c2efb89",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/381",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/382",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/171",
+   "text": ""
+  },
+  {
+   "hash": "634f139aa43bfbaf",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/383",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/384",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/172",
+   "text": ""
+  },
+  {
+   "hash": "b5ac2337c7759030",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/385",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/386",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/173",
+   "text": ""
+  },
+  {
+   "hash": "cafa37765db0db94",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/387",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/388",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/174",
+   "text": ""
+  },
+  {
+   "hash": "4276b2596362e690",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/389",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/390",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/175",
+   "text": ""
+  },
+  {
+   "hash": "8728ef189ffe7d5d",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/391",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_6"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/392",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/176",
+   "text": ""
+  },
+  {
+   "hash": "809637a9e1e52625",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/393",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/394",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/177",
+   "text": ""
+  },
+  {
+   "hash": "f84de51dee4621ae",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/395",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/396",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/178",
+   "text": ""
+  },
+  {
+   "hash": "9524dea329566c70",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/397",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/398",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/179",
+   "text": ""
+  },
+  {
+   "hash": "041835a968a4cd3c",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/399",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/400",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/180",
+   "text": ""
+  },
+  {
+   "hash": "fb5d8ed6b42ae526",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/401",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_7"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/402",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/181",
+   "text": ""
+  },
+  {
+   "hash": "a0d290cb21a6e1c6",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/403",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/404",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/182",
+   "text": ""
+  },
+  {
+   "hash": "7f2f7e63e867a615",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/405",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/406",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/183",
+   "text": ""
+  },
+  {
+   "hash": "70705089605bcb67",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/407",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/408",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/184",
+   "text": ""
+  },
+  {
+   "hash": "a1ab34e0a1f8698c",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/409",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/410",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/185",
+   "text": ""
+  },
+  {
+   "hash": "3ce73baa44e6472f",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/411",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/412",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/186",
+   "text": ""
+  },
+  {
+   "hash": "95d93b89c30a21da",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/413",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/414",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/187",
+   "text": ""
+  },
+  {
+   "hash": "66e9a769fd5a88e9",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/415",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/416",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/188",
+   "text": ""
+  },
+  {
+   "hash": "60d7d02d6feed7d5",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/417",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/418",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/189",
+   "text": ""
+  },
+  {
+   "hash": "389487987de8b633",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/419",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/420",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/190",
+   "text": ""
+  },
+  {
+   "hash": "82db7c88bf3edd2d",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/421",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/422",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/191",
+   "text": ""
+  },
+  {
+   "hash": "46c908d72bc93eed",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/423",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/424",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/192",
+   "text": ""
+  },
+  {
+   "hash": "cd21c0975183e83f",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/425",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/426",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/193",
+   "text": ""
+  },
+  {
+   "hash": "c229cad8db8427e5",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/427",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/428",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/194",
+   "text": ""
+  },
+  {
+   "hash": "6888992666329db8",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/429",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/430",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/195",
+   "text": ""
+  },
+  {
+   "hash": "18077feb158afb3d",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/431",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/432",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/196",
+   "text": ""
+  },
+  {
+   "hash": "37df01209c53bd93",
+   "key": "topmostsubform 0 page2 0 table_line1_part2 0",
+   "label": "text",
+   "ref": "#/texts/433",
+   "text": "topmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/434",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/197",
+   "text": ""
+  },
+  {
+   "hash": "08fb555fc87766bc",
+   "key": "topmostsubform 0 page2 0 f2_91 0",
+   "label": "text",
+   "ref": "#/texts/435",
+   "text": "topmostSubform[0].Page2[0].f2_91[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/436",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/198",
+   "text": ""
+  },
+  {
+   "hash": "bfb3ddcdd3b8734e",
+   "key": "topmostsubform 0 page2 0 f2_92 0",
+   "label": "text",
+   "ref": "#/texts/437",
+   "text": "topmostSubform[0].Page2[0].f2_92[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/438",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/199",
+   "text": ""
+  },
+  {
+   "hash": "e7a6f15d84fc10fe",
+   "key": "topmostsubform 0 page2 0 f2_93 0",
+   "label": "text",
+   "ref": "#/texts/439",
+   "text": "topmostSubform[0].Page2[0].f2_93[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/440",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/200",
+   "text": ""
+  },
+  {
+   "hash": "821ebf7a60da3f2f",
+   "key": "topmostsubform 0 page2 0 f2_94 0",
+   "label": "text",
+   "ref": "#/texts/441",
+   "text": "topmostSubform[0].Page2[0].f2_94[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/442",
+   "text": ""
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_item",
+   "ref": "#/field_items/201",
+   "text": ""
+  },
+  {
+   "hash": "d1d1f9341fa04f52",
+   "key": "topmostsubform 0 page2 0 f2_95 0",
+   "label": "text",
+   "ref": "#/texts/443",
+   "text": "topmostSubform[0].Page2[0].f2_95[0]"
+  },
+  {
+   "hash": "e3b0c44298fc1c14",
+   "key": "",
+   "label": "field_value",
+   "ref": "#/texts/444",
+   "text": ""
+  }
+ ],
+ "reading_text": "Form 8949\nDepartment of the Treasury Internal Revenue Service\nName(s) shown on return\nSales and Other Dispositions of Capital Assets\nFile with your Schedule D to list your transactions for lines 1b, 2, 3, 8b, 9, and 10 of Schedule D.\nGo to www.irs.gov/Form8949 for instructions and the latest information.\nOMB No. 1545-0074\n2025\nAttachment Sequence No. 12A\nSocial security number or taxpayer identification number\nBefore you check Box A, B, C, G, H, or I below, see whether you received any Form(s) 1099-B, Form(s) 1099-DA, or substitute statement(s) from your broker. A substitute statement will have the same information as Form 1099-B or Form 1099-DA. They will show whether your basis (usually your cost) was reported to the IRS by your broker and may even tell you which box to check.\nPart I Short-Term. Transactions involving capital assets you held 1 year or less are generally short-term (see instructions). For long-term transactions, see page 2.\nNote: You may aggregate all short-term transactions reported on Form(s) 1099-B and Form(s) 1099-DA showing basis was reported to the IRS and for which no adjustments or codes are required. Enter the totals directly on Schedule D, line 1a; you aren’t required to report these transactions on Form 8949 (see instructions).\nYou must check Box A, B, C, G, H, or I below. Check only one box. If more than one box applies for your short-term transactions, complete a separate Form 8949, page 1, for each applicable box. If you have more short-term transactions than will fit on this page for one or more of the boxes, complete as many forms with the same box checked as you need.\n(A) Short-term transactions reported on Form(s) 1099-B showing basis was reported to the IRS (see Note above)\n(B) Short-term transactions reported on Form(s) 1099-B showing basis was not reported to the IRS\n(C) Short-term transactions, other than digital asset transactions, not reported to you on Form 1099-B or Form 1099-DA\n(G) Short-term transactions reported on Form(s) 1099-DA showing basis was reported to the IRS (see Note above)\n(H) Short-term transactions reported on Form(s) 1099-DA showing basis was not reported to the IRS\n(I) Short-term digital asset transactions not reported to you on Form 1099-DA or Form 1099-B\n1 (a) Description of property (Example: 100 sh. XYZ Co.)\n(b) Date acquired (Mo., day, yr.)\n(c) Date sold or disposed of (Mo., day, yr.)\n(d) Proceeds (sales price) (see instructions)\n(e) Cost or other basis See the Note below and see Column (e) in the separate instructions.\nAdjustment, if any, to gain or loss If you enter an amount in column (g), enter a code in column (f). See the separate instructions.\n(h) Gain or (loss) Subtract column (e) from column (d) and combine the result with column (g).\n(f) Code(s) from instructions\n(g) Amount of adjustment\n2 Totals. Add the amounts in columns (d), (e), (g), and (h) (subtract negative amounts). Enter each total here and include on your Schedule D, line 1b (if Box A or Box G above is checked), line 2 (if Box B or Box H above is checked), or line 3 (if Box C or Box I above is checked)\nNote: If you checked Box A or Box G above but the basis reported to the IRS was incorrect, enter in column (e) the basis as reported to the IRS, and enter an adjustment in column (g) to correct the basis. See Column (g) in the separate instructions for how to figure the amount of the adjustment.\ntopmostSubform[0].Page1[0].f1_01[0]\ntopmostSubform[0].Page1[0].f1_02[0]\ntopmostSubform[0].Page1[0].c1_1[0]\nOff\ntopmostSubform[0].Page1[0].c1_1[1]\nOff\ntopmostSubform[0].Page1[0].c1_1[2]\nOff\ntopmostSubform[0].Page1[0].c1_1[3]\nOff\ntopmostSubform[0].Page1[0].c1_1[4]\nOff\ntopmostSubform[0].Page1[0].c1_1[5]\nOff\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_03[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_04[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_05[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_06[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_07[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_08[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_09[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row1[0].f1_10[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_11[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_12[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_13[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_14[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_15[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_16[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_17[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row2[0].f1_18[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_19[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_20[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_21[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_22[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_23[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_24[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_25[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row3[0].f1_26[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_27[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_28[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_29[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_30[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_31[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_32[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_33[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row4[0].f1_34[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_35[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_36[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_37[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_38[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_39[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_40[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_41[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row5[0].f1_42[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_43[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_44[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_45[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_46[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_47[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_48[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_49[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row6[0].f1_50[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_51[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_52[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_53[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_54[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_55[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_56[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_57[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row7[0].f1_58[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_59[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_60[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_61[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_62[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_63[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_64[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_65[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row8[0].f1_66[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_67[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_68[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_69[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_70[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_71[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_72[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_73[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row9[0].f1_74[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_75[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_76[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_77[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_78[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_79[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_80[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_81[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row10[0].f1_82[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_83[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_84[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_85[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_86[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_87[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_88[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_89[0]\ntopmostSubform[0].Page1[0].Table_Line1_Part1[0].Row11[0].f1_90[0]\ntopmostSubform[0].Page1[0].f1_91[0]\ntopmostSubform[0].Page1[0].f1_92[0]\ntopmostSubform[0].Page1[0].f1_93[0]\ntopmostSubform[0].Page1[0].f1_94[0]\ntopmostSubform[0].Page1[0].f1_95[0]\nName(s) shown on return. Name and SSN or taxpayer identification no. not required if shown on other side\nSocial security number or taxpayer identification number\nBefore you check Box D, E, F, J, K, or L below, see whether you received any Form(s) 1099-B, Form(s) 1099-DA, or substitute statement(s) from your broker. A substitute statement will have the same information as Form 1099-B or Form 1099-DA. They will show whether your basis (usually your cost) was reported to the IRS by your broker and may even tell you which box to check.\nPart II Long-Term. Transactions involving capital assets you held more than 1 year are generally long-term (see instructions). For short-term transactions, see page 1.\nNote: You may aggregate all long-term transactions reported on Form(s) 1099-B and Form(s) 1099-DA showing basis was reported to the IRS and for which no adjustments or codes are required. Enter the totals directly on Schedule D, line 8a; you aren’t required to report these transactions on Form 8949 (see instructions).\nYou must check Box D, E, F, J, K, or L below. Check only one box. If more than one box applies for your long-term transactions, complete a separate Form 8949, page 2, for each applicable box. If you have more long-term transactions than will fit on this page for one or more of the boxes, complete as many forms with the same box checked as you need.\n(D) Long-term transactions reported on Form(s) 1099-B showing basis was reported to the IRS (see Note above)\n(E) Long-term transactions reported on Form(s) 1099-B showing basis was not reported to the IRS\n(F) Long-term transactions, other than digital asset transactions, not reported to you on Form 1099-B or Form 1099-DA\n(J) Long-term transactions reported on Form(s) 1099-DA showing basis was reported to the IRS (see Note above)\n(K) Long-term transactions reported on Form(s) 1099-DA showing basis was not reported to the IRS\n(L) Long-term digital asset transactions not reported to you on Form 1099-DA or Form 1099-B\n1 (a) Description of property (Example: 100 sh. XYZ Co.)\n(b) Date acquired (Mo., day, yr.)\n(c) Date sold or disposed of (Mo., day, yr.)\n(d) Proceeds (sales price) (see instructions)\n(e) Cost or other basis See the Note below and see Column (e) in the separate instructions.\nAdjustment, if any, to gain or loss If you enter an amount in column (g), enter a code in column (f). See the separate instructions.\n(h) Gain or (loss) Subtract column (e) from column (d) and combine the result with column (g).\n(f) Code(s) from instructions\n(g) Amount of adjustment\n2 Totals. Add the amounts in columns (d), (e), (g), and (h) (subtract negative amounts). Enter each total here and include on your Schedule D, line 8b (if Box D or Box J above is checked), line 9 (if Box E or Box K above is checked), or line 10 (if Box F or Box L above is checked)\nNote: If you checked Box D or Box J above but the basis reported to the IRS was incorrect, enter in column (e) the basis as reported to the IRS, and enter an adjustment in column (g) to correct the basis. See Column (g) in the separate instructions for how to figure the amount of the adjustment.\ntopmostSubform[0].Page2[0].f2_01[0]\ntopmostSubform[0].Page2[0].f2_02[0]\ntopmostSubform[0].Page2[0].c2_1[0]\nOff\ntopmostSubform[0].Page2[0].c2_1[1]\nOff\ntopmostSubform[0].Page2[0].c2_1[2]\nOff\ntopmostSubform[0].Page2[0].c2_1[3]\nOff\ntopmostSubform[0].Page2[0].c2_1[4]\nOff\ntopmostSubform[0].Page2[0].c2_1[5]\nOff\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_03[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_04[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_05[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_06[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_07[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_08[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_09[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row1[0].f2_10[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_11[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_12[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_13[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_14[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_15[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_16[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_17[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row2[0].f2_18[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_19[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_20[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_21[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_22[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_23[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_24[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_25[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row3[0].f2_26[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_27[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_28[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_29[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_30[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_31[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_32[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_33[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row4[0].f2_34[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_35[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_36[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_37[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_38[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_39[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_40[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_41[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row5[0].f2_42[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_43[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_44[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_45[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_46[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_47[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_48[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_49[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row6[0].f2_50[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_51[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_52[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_53[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_54[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_55[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_56[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_57[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row7[0].f2_58[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_59[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_60[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_61[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_62[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_63[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_64[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_65[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row8[0].f2_66[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_67[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_68[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_69[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_70[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_71[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_72[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_73[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row9[0].f2_74[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_75[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_76[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_77[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_78[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_79[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_80[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_81[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row10[0].f2_82[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_83[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_84[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_85[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_86[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_87[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_88[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_89[0]\ntopmostSubform[0].Page2[0].Table_Line1_Part2[0].Row11[0].f2_90[0]\ntopmostSubform[0].Page2[0].f2_91[0]\ntopmostSubform[0].Page2[0].f2_92[0]\ntopmostSubform[0].Page2[0].f2_93[0]\ntopmostSubform[0].Page2[0].f2_94[0]\ntopmostSubform[0].Page2[0].f2_95[0]",
+ "schema": 1,
+ "status": "CONVERSION_STATUS_SUCCESS",
+ "tables": [
+  {
+   "caption": "",
+   "cells": [
+    [
+     0,
+     0,
+     2,
+     1,
+     "1 (a) Description of property (Example: 100 sh. XYZ Co.)"
+    ],
+    [
+     0,
+     1,
+     2,
+     1,
+     "(b) Date acquired (Mo., day, yr.)"
+    ],
+    [
+     0,
+     2,
+     2,
+     1,
+     "(c) Date sold or disposed of (Mo., day, yr.)"
+    ],
+    [
+     0,
+     3,
+     2,
+     1,
+     "(d) Proceeds (sales price) (see instructions)"
+    ],
+    [
+     0,
+     4,
+     2,
+     1,
+     "(e) Cost or other basis See the Note below and see Column (e) in the separate instructions."
+    ],
+    [
+     0,
+     5,
+     1,
+     2,
+     "Adjustment, if any, to gain or loss If you enter an amount in column (g), enter a code in column (f). See the separate instructions."
+    ],
+    [
+     0,
+     7,
+     2,
+     1,
+     "(h) Gain or (loss) Subtract column (e) from column (d) and combine the result with column (g)."
+    ],
+    [
+     1,
+     5,
+     1,
+     1,
+     "(f) Code(s) from instructions"
+    ],
+    [
+     1,
+     6,
+     1,
+     1,
+     "(g) Amount of adjustment"
+    ],
+    [
+     2,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     0,
+     1,
+     3,
+     "2 Totals. Add the amounts in columns (d), (e), (g), and (h) (subtract negative amounts). Enter each total here and include on your Schedule D, line 1b (if Box A or Box G above is checked), line 2 (if Box B or Box H above is checked), or line 3 (if Box C or Box I above is checked)"
+    ],
+    [
+     13,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     7,
+     1,
+     1,
+     ""
+    ]
+   ],
+   "cols": 8,
+   "column_headers": 9,
+   "ref": "#/tables/0",
+   "rows": 14
+  },
+  {
+   "caption": "",
+   "cells": [
+    [
+     0,
+     0,
+     2,
+     1,
+     "1 (a) Description of property (Example: 100 sh. XYZ Co.)"
+    ],
+    [
+     0,
+     1,
+     2,
+     1,
+     "(b) Date acquired (Mo., day, yr.)"
+    ],
+    [
+     0,
+     2,
+     2,
+     1,
+     "(c) Date sold or disposed of (Mo., day, yr.)"
+    ],
+    [
+     0,
+     3,
+     2,
+     1,
+     "(d) Proceeds (sales price) (see instructions)"
+    ],
+    [
+     0,
+     4,
+     2,
+     1,
+     "(e) Cost or other basis See the Note below and see Column (e) in the separate instructions."
+    ],
+    [
+     0,
+     5,
+     1,
+     2,
+     "Adjustment, if any, to gain or loss If you enter an amount in column (g), enter a code in column (f). See the separate instructions."
+    ],
+    [
+     0,
+     7,
+     2,
+     1,
+     "(h) Gain or (loss) Subtract column (e) from column (d) and combine the result with column (g)."
+    ],
+    [
+     1,
+     5,
+     1,
+     1,
+     "(f) Code(s) from instructions"
+    ],
+    [
+     1,
+     6,
+     1,
+     1,
+     "(g) Amount of adjustment"
+    ],
+    [
+     2,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     2,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     3,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     4,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     5,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     6,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     7,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     8,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     9,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     10,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     11,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     0,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     1,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     2,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     12,
+     7,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     0,
+     1,
+     3,
+     "2 Totals. Add the amounts in columns (d), (e), (g), and (h) (subtract negative amounts). Enter each total here and include on your Schedule D, line 8b (if Box D or Box J above is checked), line 9 (if Box E or Box K above is checked), or line 10 (if Box F or Box L above is checked)"
+    ],
+    [
+     13,
+     3,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     4,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     5,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     6,
+     1,
+     1,
+     ""
+    ],
+    [
+     13,
+     7,
+     1,
+     1,
+     ""
+    ]
+   ],
+   "cols": 8,
+   "column_headers": 9,
+   "ref": "#/tables/1",
+   "rows": 14
+  }
+ ],
+ "warnings": [
+  "empty-text:#/texts/42",
+  "empty-text:#/texts/44",
+  "empty-text:#/texts/58",
+  "empty-text:#/texts/60",
+  "empty-text:#/texts/62",
+  "empty-text:#/texts/64",
+  "empty-text:#/texts/66",
+  "empty-text:#/texts/68",
+  "empty-text:#/texts/70",
+  "empty-text:#/texts/72",
+  "empty-text:...(+180 more)"
+ ]
+}

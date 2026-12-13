@@ -1,0 +1,137 @@
+{
+ "doc_id": "pdf-irs-form-8949",
+ "source": "tests/golden/corpus/irs-form-8949.pdf (IRS Form 8949, 2025, irs.gov): texts read with pdftotext -layout and pdftotext -bbox-layout, cells placed in the printed grid from a pdftoppm render",
+ "notes": [
+  "Each page carries one ruled table of 14 rows x 8 columns as printed: rows 0 and 1 are the two header rows, rows 2 to 12 the eleven entry rows, row 13 the totals row; columns 0 to 7 are (a) to (h). Spanning cells are listed by their top-left position.",
+  "Headers (a) to (e) and (h) run down both header rows; 'Adjustment, if any, to gain or loss ...' spans columns 5 and 6 in row 0 over (f) and (g) in row 1. The line number 1 is printed inside the (a) header box (top left, no rule between it and the header text), so it opens that cell's text.",
+  "The totals label spans columns 0 to 2 (its lines end before the (d) column rule); the totals text differs between the pages only in the Schedule D lines it names.",
+  "A cell's text is its printed lines joined by single spaces in reading order. Entry cells are blank on the form and are not sampled.",
+  "The table has no outer frame. On main (3d4d0af) the structure model's grid gets it wrong: 13 rows, one header row with text from neighbouring columns mixed into each cell, and the totals label split over three cells.",
+  "The document is sent on the CV route (corpus.json collectors), so its scores say what layout and the table structure pass make of a born-digital page."
+ ],
+ "headings": [
+  {
+   "text": "Sales and Other Dispositions of Capital Assets",
+   "level": 0
+  }
+ ],
+ "anchors": [
+  "Short-Term. Transactions involving capital assets you held 1 year or less",
+  "You must check Box A, B, C, G, H, or I below.",
+  "Long-Term. Transactions involving capital assets you held more than 1 year",
+  "You must check Box D, E, F, J, K, or L below."
+ ],
+ "tables": [
+  {
+   "table": "page 1",
+   "cells": [
+    [
+     0,
+     0,
+     "1 (a) Description of property (Example: 100 sh. XYZ Co.)"
+    ],
+    [
+     0,
+     1,
+     "(b) Date acquired (Mo., day, yr.)"
+    ],
+    [
+     0,
+     2,
+     "(c) Date sold or disposed of (Mo., day, yr.)"
+    ],
+    [
+     0,
+     3,
+     "(d) Proceeds (sales price) (see instructions)"
+    ],
+    [
+     0,
+     4,
+     "(e) Cost or other basis See the Note below and see Column (e) in the separate instructions."
+    ],
+    [
+     0,
+     5,
+     "Adjustment, if any, to gain or loss If you enter an amount in column (g), enter a code in column (f). See the separate instructions."
+    ],
+    [
+     0,
+     7,
+     "(h) Gain or (loss) Subtract column (e) from column (d) and combine the result with column (g)."
+    ],
+    [
+     1,
+     5,
+     "(f) Code(s) from instructions"
+    ],
+    [
+     1,
+     6,
+     "(g) Amount of adjustment"
+    ],
+    [
+     13,
+     0,
+     "2 Totals. Add the amounts in columns (d), (e), (g), and (h) (subtract negative amounts). Enter each total here and include on your Schedule D, line 1b (if Box A or Box G above is checked), line 2 (if Box B or Box H above is checked), or line 3 (if Box C or Box I above is checked)"
+    ]
+   ]
+  },
+  {
+   "table": "page 2",
+   "cells": [
+    [
+     0,
+     0,
+     "1 (a) Description of property (Example: 100 sh. XYZ Co.)"
+    ],
+    [
+     0,
+     1,
+     "(b) Date acquired (Mo., day, yr.)"
+    ],
+    [
+     0,
+     2,
+     "(c) Date sold or disposed of (Mo., day, yr.)"
+    ],
+    [
+     0,
+     3,
+     "(d) Proceeds (sales price) (see instructions)"
+    ],
+    [
+     0,
+     4,
+     "(e) Cost or other basis See the Note below and see Column (e) in the separate instructions."
+    ],
+    [
+     0,
+     5,
+     "Adjustment, if any, to gain or loss If you enter an amount in column (g), enter a code in column (f). See the separate instructions."
+    ],
+    [
+     0,
+     7,
+     "(h) Gain or (loss) Subtract column (e) from column (d) and combine the result with column (g)."
+    ],
+    [
+     1,
+     5,
+     "(f) Code(s) from instructions"
+    ],
+    [
+     1,
+     6,
+     "(g) Amount of adjustment"
+    ],
+    [
+     13,
+     0,
+     "2 Totals. Add the amounts in columns (d), (e), (g), and (h) (subtract negative amounts). Enter each total here and include on your Schedule D, line 8b (if Box D or Box J above is checked), line 9 (if Box E or Box K above is checked), or line 10 (if Box F or Box L above is checked)"
+    ]
+   ]
+  }
+ ],
+ "figures": []
+}

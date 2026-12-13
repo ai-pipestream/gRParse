@@ -5,6 +5,12 @@ external documents are referenced by absolute path and never copied in.
 ``EVAL_EXTERNAL_CORPUS`` names a directory that overrides the directory part
 of every external path, so a checkout on another machine can point at its
 own copy of the same files.
+
+An entry may name ``collectors`` (Collector enum names without the prefix):
+the request then carries them, for a document that has to take one route.
+``["GRPARSE_CV"]`` keeps a born-digital PDF on the in-process CV path, where
+the default route hands it to the PDF inspector and layout, table structure
+and the other model passes never see it.
 """
 
 from __future__ import annotations
@@ -28,6 +34,9 @@ class CorpusDocument:
     path: Path
     external: bool
     note: str = ""
+    # Collector enum names without their prefix, sent as the request's
+    # ``collectors``; empty leaves the routing to gRParse.
+    collectors: tuple[str, ...] = ()
 
     @property
     def present(self) -> bool:
@@ -69,6 +78,7 @@ def load_manifest(manifest: Path = DEFAULT_MANIFEST, repo: Path = REPO) -> list[
         documents.append(CorpusDocument(
             doc_id=doc_id, format=entry["format"], content_type=entry["content_type"],
             path=path, external=external, note=entry.get("note", ""),
+            collectors=tuple(entry.get("collectors", ())),
         ))
     return documents
 

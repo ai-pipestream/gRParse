@@ -739,7 +739,19 @@ structure on (`GRPARSE_TABLE_STRUCTURE=on|off`, same contract as layout:
 `on` is the default and needs `models/slanet_plus.onnx`), SLANet-plus runs on
 each detected table crop and
 supplies the real grid: cell spans, `<thead>` rows as `column_header`, and
-model cell boxes, with text lines bound to cells by box center. With it off
+model cell boxes, with text lines bound to cells by box center. A table
+that a PDF draws with rules is read from the rules instead
+(`include/grparse/ruled_table.h`): the page source asks the PDF backend for
+the page's painted paths with its text, and where the straight rules inside
+a table region form a grid, the cells are the printed ones, a rule that
+stops short leaving a spanning cell and a side without a rule closing at
+the region's box. Rules that only frame groups of rows or columns (a table
+ruled around its header and frame, with the rows set apart by white space)
+do not draw the grid: when the model's cells show several rows or columns
+with text across them inside one ruled band, or a ruled column keeps a clear
+gutter between text on both sides, the model's cells stay. Rasters, scans
+and backends that read no paths have no rules, and nothing changes for
+them. With it off
 (or for a request that sets `do_table_structure` to `false`), a geometry
 fallback clusters the table's text lines into row bands by
 vertical overlap and columns by merging horizontal spans (a gap wider than

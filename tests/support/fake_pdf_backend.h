@@ -77,6 +77,8 @@ struct FakePdfPage {
   // AcroForm widgets, rects in user space; answered for
   // PDF_FAMILY_FORM_FIELDS.
   std::vector<pdfv1::FormField> form_fields = {};
+  // Painted paths in user space; answered for PDF_FAMILY_VECTOR_SHAPES.
+  std::vector<pdfv1::VectorShape> shapes = {};
   // Trailer warnings about this page, sent on every Parse whose range
   // covers it.
   std::vector<FakeParseWarning> warnings = {};
@@ -411,9 +413,11 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     // here, as they were before the fake read the list for anything else.
     bool wants_fields = false;
     bool wants_cells = request->families().empty();
+    bool wants_shapes = request->families().empty();
     for (const int family : request->families()) {
       wants_fields = wants_fields || family == pdfv1::PDF_FAMILY_FORM_FIELDS;
       wants_cells = wants_cells || family == pdfv1::PDF_FAMILY_TEXT_CELLS;
+      wants_shapes = wants_shapes || family == pdfv1::PDF_FAMILY_VECTOR_SHAPES;
     }
     const pdfv1::PageSpace space = page_space();
     // Per page, what the frame subtracts from user space.
@@ -455,6 +459,7 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     pdfv1::ParseResponse trailer;
     uint64_t cells_counted = 0;
     uint64_t fields_counted = 0;
+    uint64_t shapes_counted = 0;
     for (uint32_t index = begin; index < end && index < pages.size(); ++index) {
       const FakePdfPage& page = pages[index];
       for (const FakeParseWarning& said : page.warnings) {
@@ -497,6 +502,22 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
         }
         cells_counted += page.cells.size() + page.lost_cells;
       }
+      if (wants_shapes) {
+        for (const pdfv1::VectorShape& source : page.shapes) {
+          auto* shape = chunk.mutable_page()->add_shapes();
+          *shape = source;
+          if (shape->has_bbox()) shift(shape->mutable_bbox(), dx, dy);
+          for (pdfv1::PathSegment& step : *shape->mutable_segments()) {
+            pdfv1::PathPoint* point = step.has_move_to()   ? step.mutable_move_to()
+                                      : step.has_line_to() ? step.mutable_line_to()
+                                                           : nullptr;
+            if (point == nullptr) continue;
+            point->set_x(point->x() - dx);
+            point->set_y(point->y() - dy);
+          }
+        }
+        shapes_counted += page.shapes.size();
+      }
       emit(chunk);
     }
     const auto count = [&trailer](pdfv1::PdfFamily family, uint64_t items) {
@@ -508,6 +529,7 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     count(pdfv1::PDF_FAMILY_TEXT_CELLS, cells_counted);
     count(pdfv1::PDF_FAMILY_FONTS, fonts.size());
     count(pdfv1::PDF_FAMILY_FORM_FIELDS, fields_counted);
+    if (wants_shapes) count(pdfv1::PDF_FAMILY_VECTOR_SHAPES, shapes_counted);
     emit(trailer);
     return grpc::Status::OK;
   }

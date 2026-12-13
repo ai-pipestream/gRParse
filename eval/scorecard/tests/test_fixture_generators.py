@@ -32,7 +32,7 @@ FLAT_ODT = FIXTURES / "two-column.fodt"
 NONDETERMINISTIC = ("datetime.now", "datetime.today", "time.time", "random.", "uuid.", "os.urandom")
 # Generators that write a fixture and therefore have to be reproducible.
 GENERATORS = ("two_column_pdf.py", "pptx_notes.py", "docx_figures.py",
-              "xlsx_sixty_sheets.py", "docx_form.py")
+              "xlsx_sixty_sheets.py", "docx_form.py", "ruled_table_pdf.py")
 
 
 def _load(name: str):
@@ -82,6 +82,16 @@ def test_two_column_layout_is_a_pure_function_of_its_prose() -> None:
     assert paragraphs, "the Gatsby excerpt loaded no paragraphs"
     assert module.render(list(paragraphs)) == module.render(list(paragraphs)), (
         "render() is not a pure function of its paragraph list"
+    )
+
+
+def test_ruled_table_regenerates_byte_for_byte() -> None:
+    """The ruled table page is written with the standard library alone, so it is re-run here."""
+    generator = _load("ruled_table_pdf.py")
+    pinned = EVAL_DIR.parent / "tests" / "golden" / "corpus" / generator.NAME
+    assert generator.render() == pinned.read_bytes(), (
+        "ruled_table_pdf.py no longer writes the committed ruled-table.pdf; regenerate it, "
+        "rewrite fixtures/manifest.json and say why the bytes moved"
     )
 
 
