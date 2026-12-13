@@ -62,9 +62,8 @@ struct PrintedLine {
 //
 // A backend that forms the printed lines itself (TextCell.line) has the
 // glyphs to measure the spaces between words exactly; its lines are taken
-// as they are, and on a page it numbered a word without a number, text not
-// set upright, is a line of its own. Without numbers a word continues the
-// one before it by the space between them. A backend that sends the baseline and the font's measures
+// as they are. A word it did not number joins by the space before it, as
+// every word does from a backend that numbers none. A backend that sends the baseline and the font's measures
 // (TextCell.baseline, ascent, descent, cap_height) gets each word measured
 // from the height of the capitals down to the same share of the descent,
 // the height the keying's distances are counted in; a font's full line box

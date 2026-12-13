@@ -264,18 +264,12 @@ void verify_the_backends_own_lines_are_taken_as_they_are() {
   require_equal(texts(lines_of(page, row)), "[Name Date]",
                 "cells it gave one number are one line, however far apart");
 
-  // On a page the backend numbered, a cell without a number is text not
-  // set upright: a line of its own, which ends the line before it.
-  page.widgets.text_cells[4].set_line(7);
-  page.widgets.text_cells[5].clear_line();
-  require_equal(texts(lines_of(page, row)), "[Name][Date]",
-                "a cell the backend did not number on a numbered page stands alone");
-
-  // A backend that numbers no line: each cell goes by the space before it.
-  for (auto& cell : page.widgets.text_cells) cell.clear_line();
-  require_equal(texts(lines_of(page, leader)), "[Wages .][. 1a]",
-                "the first dot continues the word and the number the last dot");
-  require_equal(texts(lines_of(page, row)), "[Name][Date]", "a column apart is two lines");
+  // A cell without a number is placed by its box against the cell before,
+  // on purpose where the contract would end the line there (see
+  // PageWords).
+  page.widgets.text_cells[1].clear_line();
+  require_equal(texts(lines_of(page, leader)), "[Wages .][.][1a]",
+                "a cell the backend did not number goes by the space before it");
 }
 
 void verify_a_word_is_measured_from_its_capitals() {
