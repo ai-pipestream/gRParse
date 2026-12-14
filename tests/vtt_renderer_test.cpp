@@ -26,6 +26,7 @@ using grparse_test::add_group;
 using grparse_test::add_paragraph;
 using grparse_test::add_text;
 using grparse_test::base_document;
+using grparse_test::require;
 using grparse_test::require_equal;
 
 namespace {
@@ -287,7 +288,6 @@ void verify_cues_inside_a_group_are_reached() {
                 "the walk descends into groups to find timed items");
 }
 
-}  // namespace
 
 // docling-core #1127 test_webvtt_export_fails_on_cues_out_of_order: the
 // error names the cue positions and the two start times, never the text,
@@ -432,6 +432,8 @@ void verify_the_export_carries_the_untimed_count() {
   grparse::render_exports(options, clean, &clean_exports);
   require(clean_exports.omissions_size() == 0, "a complete export carries no omissions entry");
 }
+
+}  // namespace
 
 int main() {
   return grparse_test::run_test_main("vtt-renderer-test", "ok", {
