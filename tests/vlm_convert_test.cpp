@@ -73,7 +73,7 @@ class FakeVlmConvertService final : public vlmv1::VlmConvertService::Service {
       // reason only, the way a producer older than VlmStopReason does.
       auto* generation = text->mutable_base()->add_source()->mutable_generation();
       generation->set_model("granite-docling");
-      generation->set_finish_reason("length");
+      generation->set_finish_reason(finish_reason());
       if (const int level = heading_level_.load(); level != 0) {
         auto* header = page->mutable_document()->add_texts()->mutable_section_header();
         header->mutable_base()->set_self_ref("#/texts/" + std::to_string(page_no));
@@ -86,6 +86,12 @@ class FakeVlmConvertService final : public vlmv1::VlmConvertService::Service {
       warning->set_message("kept 500 of 90000 rows");
       warning->set_ref("#/tables/0");
       page->add_warnings()->set_code(static_cast<vlmv1::PageWarningCode>(77));
+      if (finish_reason() == "repetition") {
+        // grpc-vlm-convert counts a repetition stop as a short page.
+        auto* cut = page->add_warnings();
+        cut->set_code(vlmv1::PAGE_WARNING_CODE_GENERATION_TRUNCATED);
+        cut->set_message("the model's answer ended early (finish reason "repetition")");
+      }
       stream->Write(event);
     }
     vlmv1::ConvertPagesResponse done;
@@ -110,9 +116,20 @@ class FakeVlmConvertService final : public vlmv1::VlmConvertService::Service {
   // Non-zero: every page document also carries one section header at this
   // raw depth, the way a raw-heading-depth peer format answers.
   void set_heading_level(int level) { heading_level_.store(level); }
+  // The verbatim finish_reason every page's generation carries ("length"
+  // unless set).
+  void set_finish_reason(std::string reason) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    finish_reason_ = std::move(reason);
+  }
+  std::string finish_reason() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return finish_reason_;
+  }
 
  private:
   mutable std::mutex mutex_;
+  std::string finish_reason_ = "length";
   Seen seen_;
   std::atomic<int> calls_{0};
   std::atomic<int> heading_level_{0};
@@ -526,6 +543,8 @@ void verify_vlm_stop_reason_classifies_like_docling() {
       {"end_of_sequence", docv1::VLM_STOP_REASON_END_OF_SEQUENCE},
       {"stop", docv1::VLM_STOP_REASON_END_OF_SEQUENCE},
       {"content_filter", docv1::VLM_STOP_REASON_CONTENT_FILTERED},
+      {"repetition", docv1::VLM_STOP_REASON_REPETITION},
+      {"REPETITION", docv1::VLM_STOP_REASON_UNSPECIFIED},
       {"inference_error", docv1::VLM_STOP_REASON_INFERENCE_ERROR},
       {"unspecified", docv1::VLM_STOP_REASON_UNSPECIFIED},
       {"tool_calls", docv1::VLM_STOP_REASON_UNSPECIFIED},
@@ -594,6 +613,46 @@ void verify_type_generation_stop_reasons_walks_the_document() {
   require(wire.tables(0).source(0).generation().stop_reason() ==
               docv1::VLM_STOP_REASON_END_OF_SEQUENCE,
           "stop_reason survives the wire");
+}
+
+// docling #5621: vLLM finish_reason "repetition" is VlmStopReason.REPETITION,
+// tag 6 on the wire. It is the endpoint's own stop, so it never sets the
+// separate streaming flag GenerationTruncation.REPETITION, and a streaming
+// cut that set that flag keeps its own finish_reason classification.
+void verify_repetition_stop_reason_is_apart_from_the_streaming_flag() {
+  const auto* value = docv1::VlmStopReason_descriptor()->FindValueByNumber(6);
+  require(value != nullptr && value->name() == "VLM_STOP_REASON_REPETITION",
+          "VlmStopReason tag 6 is VLM_STOP_REASON_REPETITION");
+  require(docv1::VlmStopReason_descriptor()->FindValueByNumber(5)->name() ==
+              "VLM_STOP_REASON_INFERENCE_ERROR",
+          "INFERENCE_ERROR keeps tag 5");
+  require(docv1::GenerationTruncation_descriptor()->FindValueByNumber(1)->name() ==
+              "GENERATION_TRUNCATION_REPETITION",
+          "the streaming flag keeps its own enum and tag");
+
+  docv1::Document document;
+  auto* endpoint =
+      document.add_texts()->mutable_text()->mutable_base()->add_source()->mutable_generation();
+  endpoint->set_finish_reason("repetition");
+  auto* streamed =
+      document.add_texts()->mutable_text()->mutable_base()->add_source()->mutable_generation();
+  streamed->set_finish_reason("stop");
+  streamed->set_truncation(docv1::GENERATION_TRUNCATION_REPETITION);
+
+  grparse::type_generation_stop_reasons(&document);
+
+  docv1::Document wire;
+  require(wire.ParseFromString(document.SerializeAsString()), "parse serialized document");
+  const auto& endpoint_out = wire.texts(0).text().base().source(0).generation();
+  require(endpoint_out.stop_reason() == docv1::VLM_STOP_REASON_REPETITION,
+          "finish_reason repetition is typed REPETITION and survives the wire");
+  require(endpoint_out.finish_reason() == "repetition", "finish_reason is kept verbatim");
+  require(!endpoint_out.has_truncation(),
+          "an endpoint repetition stop does not set GenerationTruncation");
+  const auto& streamed_out = wire.texts(1).text().base().source(0).generation();
+  require(streamed_out.stop_reason() == docv1::VLM_STOP_REASON_END_OF_SEQUENCE &&
+              streamed_out.truncation() == docv1::GENERATION_TRUNCATION_REPETITION,
+          "a streaming repetition cut keeps its flag and its own stop reason");
 }
 
 // True when `message`, or any message reachable from it through its fields
@@ -1093,6 +1152,47 @@ void verify_cancel_reaches_a_hung_open() {
           "the convert ends cancelled: " + report.error);
 }
 
+// A page the peer answered with finish_reason "repetition" merges with a
+// typed REPETITION stop reason, and the peer's truncated-generation warning
+// reaches the report by page: the page is partial, as docling reports it.
+void verify_a_repetition_stop_merges_typed_and_reported() {
+  FakeVlmConvertService fake;
+  fake.set_finish_reason("repetition");
+  ServerFixture server(&fake);
+  cv::Mat image(16, 12, CV_8UC3, cv::Scalar(1, 2, 3));
+  std::vector<unsigned char> png;
+  require(cv::imencode(".png", image, png, grparse::kPngEncodeParams), "encode fixture");
+  auto bytes = std::make_shared<const std::string>(reinterpret_cast<const char*>(png.data()),
+                                                   png.size());
+  grparse::VlmConvertOptions options;
+  options.target = server.target();
+  options.timeout = std::chrono::milliseconds(5000);
+  options.preset = vlmv1::VLM_PRESET_GRANITE_DOCLING;
+  options.endpoint = "http://vlm.test:9";
+  docv1::Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  const grparse::VlmConvertReport report =
+      grparse::convert_vlm_pages(server.channel(), options, bytes, /*pdf=*/false, &document);
+  require(report.success && report.pages_ok == 1, "the page converts: " + report.error);
+  const docv1::GenerationSource* generation = nullptr;
+  for (const auto& source : document.texts(0).text().base().source()) {
+    if (source.has_generation()) generation = &source.generation();
+  }
+  require(generation != nullptr &&
+              generation->stop_reason() == docv1::VLM_STOP_REASON_REPETITION &&
+              generation->finish_reason() == "repetition" && !generation->has_truncation(),
+          "the merged fragment carries REPETITION, the verbatim reason, and no streaming flag");
+  bool reported = false;
+  for (const auto& warning : report.warnings) {
+    if (warning.page_no == 1 &&
+        warning.message.contains("PAGE_WARNING_CODE_GENERATION_TRUNCATED") &&
+        warning.message.contains("repetition")) {
+      reported = true;
+    }
+  }
+  require(reported, "the repetition stop is reported for its page");
+}
+
 void verify_missing_target_is_failed_precondition() {
   docv1::Document document;
   document.mutable_body()->set_self_ref("#/body");
@@ -1447,8 +1547,10 @@ int main() {
       verify_raw_heading_formats_normalize_the_converted_document,
       verify_vlm_stop_reason_classifies_like_docling,
       verify_type_generation_stop_reasons_walks_the_document,
+      verify_repetition_stop_reason_is_apart_from_the_streaming_flag,
       verify_no_map_in_document_reaches_a_generation_source,
       verify_convert_rasters_dials_and_merges,
+      verify_a_repetition_stop_merges_typed_and_reported,
       verify_missing_target_is_failed_precondition,
       verify_abort_cancels_the_stream,
       verify_cancel_and_deadline_stop_before_rendering,
