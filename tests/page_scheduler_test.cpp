@@ -1642,11 +1642,11 @@ void verify_cancel_and_deadline_reach_the_source() {
   require(result.finish_calls == 1, "a cancelled document finishes exactly once");
 }
 
-// Opening a PDF makes a backend call, the Probe. It runs on an opener
-// thread with the source already tied to the request: while one
-// document's Probe hangs, other documents still open, schedule and finish,
+// Opening a PDF makes a backend call, the ParseStream open. It runs on an
+// opener thread with the source already tied to the request: while one
+// document's open hangs, other documents still open, schedule and finish,
 // and cancelling the hung one, or its deadline passing, ends it promptly
-// instead of after the Probe's own 30-second cap.
+// instead of after the open's own budget.
 void verify_blocked_open_does_not_stall_scheduling() {
   grparse_test::ScopedPdfBackend pdf_backend;
   auto& backend = pdf_backend.backend();
@@ -1656,14 +1656,14 @@ void verify_blocked_open_does_not_stall_scheduling() {
   backend.add_document(stuck, {grparse_test::text_page({"Stuck"})});
   backend.add_document(late, {grparse_test::text_page({"Late"})});
   backend.add_document(quick, {grparse_test::text_page({"Quick"})});
-  backend.block_probe(stuck);
-  backend.block_probe(late);
+  backend.block_open(stuck);
+  backend.block_open(late);
   const auto wait_for_held = [&backend](int count) {
     const auto give_up = std::chrono::steady_clock::now() + 5s;
-    while (backend.held_probes() < count && std::chrono::steady_clock::now() < give_up) {
+    while (backend.held_opens() < count && std::chrono::steady_clock::now() < give_up) {
       std::this_thread::sleep_for(10ms);
     }
-    return backend.held_probes() >= count;
+    return backend.held_opens() >= count;
   };
   const auto reason_of = [](const std::exception_ptr& failure) {
     try {
@@ -1681,9 +1681,9 @@ void verify_blocked_open_does_not_stall_scheduling() {
   Result stuck_result;
   const auto stuck_ticket = scheduler.submit(std::make_shared<const std::string>(stuck), true,
                                              callbacks_for(&stuck_result));
-  require(wait_for_held(1), "the first document's opening Probe must reach the backend");
+  require(wait_for_held(1), "the first document's open must reach the backend");
 
-  // Two more documents open, schedule and finish behind the hung Probe.
+  // Two more documents open, schedule and finish behind the hung open.
   for (int round = 0; round < 2; ++round) {
     Result quick_result;
     scheduler.submit(std::make_shared<const std::string>(quick), true,
@@ -1695,20 +1695,19 @@ void verify_blocked_open_does_not_stall_scheduling() {
   }
   {
     std::lock_guard<std::mutex> lock(stuck_result.mutex);
-    require(!stuck_result.finished, "the hung open is still waiting on its Probe");
+    require(!stuck_result.finished, "the hung open is still waiting on the backend");
   }
 
   const auto cancelled_at = std::chrono::steady_clock::now();
   stuck_ticket.cancel();
   wait_until_finished(&stuck_result);
   require(std::chrono::steady_clock::now() - cancelled_at < 5s,
-          "cancel must abort the opening Probe, not wait it out");
+          "cancel must abort the open, not wait it out");
   require(reason_of(stuck_result.failure) == grparse::PdfBackendFailure::kCancelled,
           "a cancelled open fails as cancelled");
   require(stuck_result.finish_calls == 1, "a cancelled open finishes exactly once");
 
-  // The request's deadline caps the opening Probe the way it caps later
-  // calls.
+  // The request's deadline caps the open the way it caps later calls.
   grparse::PageScheduler::OcrTuning tuning;
   tuning.deadline = std::chrono::system_clock::now() + 300ms;
   const auto submitted_at = std::chrono::steady_clock::now();
@@ -1717,10 +1716,10 @@ void verify_blocked_open_does_not_stall_scheduling() {
                    callbacks_for(&late_result));
   wait_until_finished(&late_result);
   require(std::chrono::steady_clock::now() - submitted_at < 5s,
-          "the request deadline must end the opening Probe");
+          "the request deadline must end the open");
   require(reason_of(late_result.failure) == grparse::PdfBackendFailure::kDeadlineExceeded,
           "an open past the request deadline fails as deadline exceeded");
-  backend.release_probes();
+  backend.release_opens();
 }
 
 void verify_render_dpi_reaches_source_factory() {
@@ -1795,7 +1794,7 @@ void verify_precomputed_digest_reaches_the_backend() {
     require(seen.size() == 1 && seen.front() == foreign,
             "the tuning's digest reaches the source factory, once per document");
   }
-  require(backend.probes_with_bytes() == 1 && backend.probe_upload_hashes().back() == foreign,
+  require(backend.uploads() == 1 && backend.upload_hashes().back() == foreign,
           "the source uploads once, addressed by the digest it was handed");
 
   Result unhashed_result;
@@ -1807,8 +1806,8 @@ void verify_precomputed_digest_reaches_the_backend() {
     std::lock_guard<std::mutex> lock(seen_mutex);
     require(seen.size() == 2 && seen.back().empty(), "no digest reaches the factory as empty");
   }
-  require(backend.probes_with_bytes() == 2 &&
-              backend.probe_upload_hashes().back() == grparse::targets::sha256_hex(unhashed),
+  require(backend.uploads() == 2 &&
+              backend.upload_hashes().back() == grparse::targets::sha256_hex(unhashed),
           "without a digest the source hashes the bytes itself");
 
   // The scheduler's own factory hands the digest on the same way. A digest
@@ -1821,8 +1820,8 @@ void verify_precomputed_digest_reaches_the_backend() {
                            callbacks_for(&default_result));
   wait_until_finished(&default_result);
   require(!default_result.failure, "the default factory reads a digested document");
-  require(backend.probes_with_bytes() == 3 &&
-              backend.probe_upload_hashes().back() == other_foreign,
+  require(backend.uploads() == 3 &&
+              backend.upload_hashes().back() == other_foreign,
           "the default factory's source is addressed by the handed digest");
 }
 
