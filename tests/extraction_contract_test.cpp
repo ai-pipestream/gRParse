@@ -20,6 +20,7 @@ namespace parsev1 = ai::pipestream::parse::v1;
 using google::protobuf::Descriptor;
 using google::protobuf::EnumDescriptor;
 using google::protobuf::FieldDescriptor;
+using grparse_test::require;
 
 namespace {
 
