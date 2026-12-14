@@ -10,6 +10,7 @@
 
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_service.grpc.pb.h"
 #include "collectors/collector_support.h"
+#include "form_keying_lines.h"
 #include "grparse/pdf_backend_trailer.h"
 #include "grparse/remote_page_source.h"
 
@@ -77,14 +78,17 @@ Answer ask(pdfv1::PdfBackendService::Stub* stub, const std::string& bytes, bool 
 // What a page's words lack that the keying reads, said for a warning; empty
 // when nothing is missing or there are no words. Without the backend's
 // lines, words are joined by the space between their boxes; without the
-// baseline and the font's measures, each word is measured by its own box.
-// Both read most labels alike, but not all of them.
+// baseline and the font's measures (has_font_measures, the test the
+// keying measures a word by), each word is measured by its own box. Both
+// read most labels alike, but not all of them. The page is judged by
+// whether the backend sent these at all: a backend that reads them leaves
+// a word without them where it cannot read them (a glyph it cannot
+// measure, a font whose capitals stand outside its ascent), which the
+// keying handles word by word and is no gap in the page.
 std::string unmeasured(const std::vector<pdfv1::TextCell>& cells, const std::string& name) {
   if (cells.empty()) return {};
   const bool lines = std::ranges::any_of(cells, [](const auto& cell) { return cell.has_line(); });
-  const bool measures = std::ranges::any_of(cells, [](const auto& cell) {
-    return cell.has_baseline() && cell.has_ascent() && cell.has_descent();
-  });
+  const bool measures = std::ranges::any_of(cells, pdf_form::has_font_measures);
   if (lines && measures) return {};
   std::string what = !lines && !measures ? "printed lines or font measures"
                      : !lines            ? "printed lines"

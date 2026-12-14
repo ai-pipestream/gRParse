@@ -272,6 +272,22 @@ void verify_the_backends_own_lines_are_taken_as_they_are() {
                 "a cell the backend did not number goes by the space before it");
 }
 
+void verify_the_head_of_form_1040_is_one_line() {
+  FormPage page;
+  // The head of Form 1040 as the PDFium backend sends it: "Form", set small
+  // beside the large "1040", comes without a line number or font measures;
+  // the words after it are numbered. By the contract "Form" would be a line
+  // of its own and follow the number in the body; by the space before
+  // "1040" it starts the line, as printed.
+  const std::string head = page.block({{"Form", {34.93, 27.66, 43.1, 44}},
+                                       {"1040", {43.2, 20.61, 90.84, 49.46}},
+                                       {"U.S.", {97.6, 33.02, 119.92, 47.23}}});
+  page.widgets.text_cells[1].set_line(0);
+  page.widgets.text_cells[2].set_line(0);
+  require_equal(texts(lines_of(page, head)), "[Form 1040 U.S.]",
+                "the word the backend did not number starts the line it is printed on");
+}
+
 void verify_a_word_is_measured_from_its_capitals() {
   FormPage page;
   const std::string word = page.block({{"Total", {72, 100, 102, 114}}});
@@ -309,5 +325,6 @@ int main() {
        verify_a_line_is_cut_where_another_blocks_words_lie,
        verify_recognized_pieces_do_not_join_a_line_of_the_page,
        verify_the_backends_own_lines_are_taken_as_they_are,
+       verify_the_head_of_form_1040_is_one_line,
        verify_a_word_is_measured_from_its_capitals});
 }

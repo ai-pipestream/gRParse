@@ -254,7 +254,7 @@ f1040es	13	244.8 192.0 360.0 204.0	topmostSubform[0].Page13[0].Pg13Table[0].Line
 f1040es	13	360.0 192.0 431.2 204.0	topmostSubform[0].Page13[0].Pg13Table[0].Line3[0].f13_16[0]	ours	(d) Amount paid (do not include any convenience fee)		payment record column (d); the reference none	
 f1040es	13	432.0 192.0 503.2 204.0	topmostSubform[0].Page13[0].Pg13Table[0].Line3[0].f13_17[0]	ours	(e) 2025 overpayment credit applied		payment record column (e); the reference none	
 f1040es	13	504.0 192.0 574.0 204.0	topmostSubform[0].Page13[0].Pg13Table[0].Line3[0].f13_18[0]	ours	(f) Total amount paid and credited (add (d) and (e))		payment record column (f); the reference none	
-f1040es	13	107.0 204.0 108.0 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line4[0].Date4[0]	same-wrong			hidden due date widget, 1 pt wide on a column border; neither keying gives it a key	
+f1040es	13	107.0 204.0 108.0 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line4[0].Date4[0]	same-wrong			hidden due date widget of payment 4; neither has a key (column Payment due date)	
 f1040es	13	108.0 216.0 179.2 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line4[0].f13_19[0]	ours	(a) Amount due		payment record column (a); the reference none	
 f1040es	13	180.0 216.0 244.8 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line4[0].f13_20[0]	ours	(b) Date paid		payment record column (b); the reference none	
 f1040es	13	244.8 216.0 360.0 228.0	topmostSubform[0].Page13[0].Pg13Table[0].Line4[0].f13_21[0]	ours	(c) Check or money order number, or credit or debit card confirmation number		payment record column (c); the reference none	

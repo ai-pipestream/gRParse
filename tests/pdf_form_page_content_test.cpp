@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,14 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
   std::string content_failure;
   // Off, the words come without their printed lines and font measures.
   bool measured = true;
+  // Set, the words come without the font's capital height only.
+  bool without_cap_height = false;
+  // The verdict on vector shapes of a call that starts at page 4, when it
+  // differs from the first call's.
+  std::optional<pdfv1::FamilySupport> later_shapes;
+  // Set, each content call closes with a trailer that counts one text cell
+  // more than it sent.
+  bool overcount = false;
 
   std::vector<pdfv1::ParseRequest> content_requests;
 
@@ -70,8 +79,10 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
     if (forms) {
       verdict(pdfv1::PDF_FAMILY_FORM_FIELDS, pdfv1::FAMILY_SUPPORT_SUPPORTED);
     } else {
+      const bool later = request->has_pages() && request->pages().begin() >= 3;
       verdict(pdfv1::PDF_FAMILY_TEXT_CELLS, text);
-      verdict(pdfv1::PDF_FAMILY_VECTOR_SHAPES, shapes);
+      verdict(pdfv1::PDF_FAMILY_VECTOR_SHAPES,
+              later && later_shapes.has_value() ? *later_shapes : shapes);
     }
     for (uint32_t index = 0; index < 4; ++index) {
       auto* info = header.mutable_header()->add_pages();
@@ -90,6 +101,7 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
     if (!content_failure.empty()) return grpc::Status(grpc::StatusCode::INTERNAL, content_failure);
     const uint32_t begin = request->has_pages() ? request->pages().begin() : 0;
     const uint32_t end = request->has_pages() ? request->pages().end() : 4;
+    uint64_t cells = 0;
     for (uint32_t index = begin; index < end; ++index) {
       pdfv1::ParseResponse page;
       page.mutable_page()->set_page_index(index);
@@ -106,13 +118,22 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
               sent->clear_descent();
               sent->clear_cap_height();
             }
+            if (without_cap_height) sent->clear_cap_height();
           }
         }
         if (shapes == pdfv1::FAMILY_SUPPORT_SUPPORTED) {
           for (const auto& shape : source.widgets.shapes) *page.mutable_page()->add_shapes() = shape;
         }
       }
+      cells += static_cast<uint64_t>(page.page().text_cells_size());
       writer->Write(page);
+    }
+    if (overcount) {
+      pdfv1::ParseResponse trailer;
+      pdfv1::FamilyCount* count = trailer.mutable_trailer()->add_counts();
+      count->set_family(pdfv1::PDF_FAMILY_TEXT_CELLS);
+      count->set_count(cells + 1);
+      writer->Write(trailer);
     }
     return grpc::Status::OK;
   }
@@ -220,6 +241,77 @@ void verify_words_without_lines_or_measures_are_named() {
                 "naming the backend and what it did not send");
   require(pages[0].text_cells_read && pages[0].text_cells.size() == 1,
           "the words are read all the same");
+}
+
+void verify_words_without_a_capital_height_are_named() {
+  // The keying measures a word by its baseline and all three of the font's
+  // measures; a backend that sends the rest but no capital height is named
+  // as well.
+  ContentBackend backend;
+  backend.without_cap_height = true;
+  const Served served(&backend);
+  std::vector<grparse::PdfPageWidgets> pages = widget_pages();
+  std::vector<grparse::Warning> warnings;
+
+  grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "", {}, "fake-forms",
+                                       &pages, &warnings);
+
+  require_equal(warnings.size(), size_t{1}, "one warning, for the page with words");
+  require_equal(warnings[0].message,
+                std::string("form field keying, page 2: fake-forms sent the page's words without "
+                            "font measures; the keying formed them from the words' boxes, which "
+                            "names some fields differently"),
+                "the lines were sent, the measures were not");
+}
+
+void verify_a_count_mismatch_names_the_page_of_a_one_page_call() {
+  ContentBackend backend;
+  backend.overcount = true;
+  const Served served(&backend);
+  std::vector<grparse::PdfPageWidgets> pages = widget_pages();
+  std::vector<grparse::Warning> warnings;
+
+  grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "", {}, "fake-forms",
+                                       &pages, &warnings);
+
+  require_equal(warnings.size(), size_t{2}, "one mismatch per call");
+  require(warnings[0].code == docv1::WARNING_CODE_BACKEND_COUNT_MISMATCH &&
+              warnings[0].page_no.value_or(0) == 2 && warnings[0].message.contains("for page 2"),
+          "the call for page 2 alone names page 2: " + warnings[0].message);
+  require(warnings[1].code == docv1::WARNING_CODE_BACKEND_COUNT_MISMATCH &&
+              warnings[1].page_no.value_or(0) == 4 && warnings[1].message.contains("for page 4"),
+          "the call for page 4 alone names page 4: " + warnings[1].message);
+
+  // Widgets on pages 2 and 3: one call for both, and a total that does not
+  // match on no page.
+  std::vector<grparse::PdfPageWidgets> run(2);
+  run[0].page_number = 2;
+  run[1].page_number = 3;
+  warnings.clear();
+  grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "", {}, "fake-forms", &run,
+                                       &warnings);
+  require_equal(warnings.size(), size_t{1}, "one call, one mismatch");
+  require(warnings[0].code == docv1::WARNING_CODE_BACKEND_COUNT_MISMATCH &&
+              !warnings[0].page_no.has_value() && !warnings[0].message.contains("for page"),
+          "on no page: " + warnings[0].message);
+}
+
+void verify_a_family_a_later_call_lacks_is_lacking() {
+  // The first call reads vector shapes, the call for page 4 says the
+  // backend cannot: the backend lacks them, for every page.
+  ContentBackend backend;
+  backend.later_shapes = pdfv1::FAMILY_SUPPORT_UNSUPPORTED_BY_BACKEND;
+  const Served served(&backend);
+  std::vector<grparse::PdfPageWidgets> pages = widget_pages();
+
+  grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "", {}, "fake-forms",
+                                       &pages, nullptr);
+
+  require_equal(backend.content_requests.size(), size_t{2}, "two runs, two calls");
+  require(!pages[0].shapes_read && !pages[1].shapes_read, "no page counts its shapes as read");
+  require_equal(pages[0].content_gap, "fake-forms does not read vector shapes",
+                "the gap names the family the later call lacked");
+  require(pages[0].text_cells_read && pages[0].text_cells.size() == 1, "the words are read");
 }
 
 void verify_the_handshake_sends_the_bytes_once_asked() {
@@ -357,6 +449,9 @@ int main() {
       "pdf-form-page-content-test", "the page content call and both keyings over the wire hold",
       {verify_the_call_asks_for_the_widget_pages_only,
        verify_words_without_lines_or_measures_are_named,
+       verify_words_without_a_capital_height_are_named,
+       verify_a_count_mismatch_names_the_page_of_a_one_page_call,
+       verify_a_family_a_later_call_lacks_is_lacking,
        verify_the_handshake_sends_the_bytes_once_asked,
        verify_a_family_the_backend_lacks_is_named,
        verify_a_failed_call_leaves_the_widgets_and_the_reason,

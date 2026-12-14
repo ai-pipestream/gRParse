@@ -36,6 +36,12 @@
 
 namespace grparse::pdf_form {
 
+// Whether the backend sent what the keying needs to measure a word as a
+// printed line: the baseline and the font's ascent, descent and capital
+// height, the ascent and capital height above zero and the descent not.
+// A word without them is measured by its own box.
+bool has_font_measures(const ai::protomolt::parse::pdf::v1::TextCell& cell);
+
 struct PrintedLine {
   // The pieces' text, joined by single spaces.
   std::string text;

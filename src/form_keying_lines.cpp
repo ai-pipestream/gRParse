@@ -131,16 +131,22 @@ std::vector<std::vector<const Piece*>> grouped(const std::vector<Piece>& pieces)
   return runs;
 }
 
+}  // namespace
+
+bool has_font_measures(const pdfv1::TextCell& cell) {
+  return cell.has_baseline() && cell.has_ascent() && cell.has_descent() &&
+         cell.has_cap_height() && cell.ascent() > 0 && cell.cap_height() > 0 &&
+         !(cell.descent() > 0);
+}
+
+namespace {
+
 // The cell's box as the keying measures a line: from the height of the
 // font's capitals above the baseline down to the same share of its descent
 // below. The cell's own box where the backend sent no measures of the font.
 pdfv1::BoundingBox measured(const pdfv1::TextCell& cell) {
   pdfv1::BoundingBox box = cell.bbox();
-  if (!cell.has_baseline() || !cell.has_ascent() || !cell.has_descent() ||
-      !cell.has_cap_height() || !(cell.ascent() > 0) || !(cell.cap_height() > 0) ||
-      cell.descent() > 0) {
-    return box;
-  }
+  if (!has_font_measures(cell)) return box;
   const double share = cell.cap_height() / cell.ascent();
   const bool up = box.y1() >= box.y0();
   const double top = cell.baseline() + cell.cap_height();
