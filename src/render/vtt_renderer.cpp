@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <print>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,7 +76,9 @@ std::string single_line(const std::string& text) {
 
 class VttRenderer : RendererBase {
  public:
-  explicit VttRenderer(const docv1::Document& document) : RendererBase(document) {}
+  VttRenderer(const docv1::Document& document,
+              ai::pipestream::parse::v1::RenderOmissions* omissions)
+      : RendererBase(document), omissions_(omissions) {}
 
   std::string render() {
     walk(document_.body());
@@ -99,12 +102,23 @@ class VttRenderer : RendererBase {
   double cue_start_ = 0.0;
   double cue_end_ = 0.0;
   std::string cue_payload_;
+  // The start of the last cue written, to hold the cues to time order.
+  bool have_previous_start_ = false;
+  long long previous_start_ms_ = 0;
+  ai::pipestream::parse::v1::RenderOmissions* omissions_;
 
   void flush_cue() {
     if (!cue_open_) return;
     std::string block;
     if (!cue_identifier_.empty()) block.append(cue_identifier_ + "\n");
     const auto [start_ms, end_ms] = vtt_cue_bounds_ms(cue_start_, cue_end_);
+    // A track need not be in time order, but WebVTT cues must be; an
+    // untimed cue in between is not written and does not count.
+    if (have_previous_start_ && start_ms < previous_start_ms_) {
+      throw VttCueOrderError(static_cast<int>(blocks_.size()) + 1, start_ms, previous_start_ms_);
+    }
+    have_previous_start_ = true;
+    previous_start_ms_ = start_ms;
     block.append(vtt_timestamp_ms(start_ms) + " --> " + vtt_timestamp_ms(end_ms) + "\n");
     block.append(cue_payload_ + "\n");
     blocks_.push_back(std::move(block));
@@ -134,6 +148,25 @@ class VttRenderer : RendererBase {
     handle_text(document_.texts(ref.index));
   }
 
+  // Whether a cue carries text: its own, or the runs of an inline group
+  // among its children (docling-core _has_cue_text).
+  bool has_cue_text(const docv1::TextItemBase& base) const {
+    if (!base.text().empty()) return true;
+    for (const auto& child : base.children()) {
+      const ArenaRef ref = parse_ref(child.ref());
+      if (ref.kind != ArenaRef::kGroup || ref.index >= document_.groups_size()) continue;
+      const auto& group = document_.groups(ref.index);
+      if (group.label() == docv1::GROUP_LABEL_INLINE && group.children_size() > 0) return true;
+    }
+    return false;
+  }
+
+  void note_untimed(const std::string& self_ref) {
+    if (omissions_ == nullptr) return;
+    omissions_->set_untimed_cues(omissions_->untimed_cues() + 1);
+    omissions_->add_untimed_cue_refs(self_ref);
+  }
+
   // The item's first track source. Our wire also stamps CollectorSource
   // attribution into the same list, so the scan skips past those instead of
   // testing only the first entry as docling does.
@@ -152,12 +185,17 @@ class VttRenderer : RendererBase {
       if (!base->text().empty()) title_ = trimmed(single_line(base->text()));
       return;
     }
-    if (base->text().empty()) return;
     const docv1::TrackSource* track = track_source(*base);
     if (track == nullptr) return;
     // WebVTT cues need timing. Like docling-core #1125, an untimed cue
-    // (schema 1.13) is left out of the WebVTT output.
-    if (!track->has_start_time() || !track->has_end_time()) return;
+    // (schema 1.13) is left out of the WebVTT output; like #1127, one that
+    // carries text, its own or in a formatted turn's inline runs, is
+    // counted as left out.
+    if (!track->has_start_time() || !track->has_end_time()) {
+      if (has_cue_text(*base)) note_untimed(base->self_ref());
+      return;
+    }
+    if (base->text().empty()) return;
 
     std::string text = vtt_cue_text(base->text());
     if (text.empty()) return;
@@ -185,8 +223,28 @@ class VttRenderer : RendererBase {
 
 }  // namespace
 
+VttCueOrderError::VttCueOrderError(int position, long long start_ms, long long previous_start_ms)
+    : std::invalid_argument("Cannot export to WebVTT: cue " + std::to_string(position) +
+                            " starts at " + vtt_timestamp_ms(start_ms) + ", after cue " +
+                            std::to_string(position - 1) + " at " +
+                            vtt_timestamp_ms(previous_start_ms)),
+      position_(position),
+      start_ms_(start_ms),
+      previous_start_ms_(previous_start_ms) {}
+
+std::string render_vtt(const docv1::Document& document,
+                       ai::pipestream::parse::v1::RenderOmissions* omissions) {
+  return VttRenderer(document, omissions).render();
+}
+
 std::string render_vtt(const docv1::Document& document) {
-  return VttRenderer(document).render();
+  ai::pipestream::parse::v1::RenderOmissions omissions;
+  std::string out = render_vtt(document, &omissions);
+  if (omissions.untimed_cues() > 0) {
+    std::println(stderr, "{} track cue(s) without timing are not exported to WebVTT",
+                 omissions.untimed_cues());
+  }
+  return out;
 }
 
 }  // namespace grparse

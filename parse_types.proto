@@ -2696,6 +2696,13 @@ message RenderOmissions {
   int32 items_not_serialized = 8;
   // The self_refs of those items.
   repeated string not_serialized_refs = 9;
+  // WebVTT only: track cues that carry text, in their own text or in the
+  // runs of an inline group (a formatted turn), and have no timing. WebVTT
+  // cannot hold a cue without times, so the export leaves them out and
+  // counts them here (docling-core #1127).
+  int32 untimed_cues = 10;
+  // The self_refs of those cues, in walk order.
+  repeated string untimed_cue_refs = 11;
 }
 
 // What one export format left out (DocumentExports.omissions).
@@ -3125,4 +3132,267 @@ message TaskResultRequest {
 // ClearResponse mirrors the REST clear response body.
 message ClearResponse {
   optional string status = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Extraction (docling #4218 service models, docling-serve #695). Typed
+// mirror of docling's pydantic models at docling main 180f9de7
+// (docling/datamodel/extraction.py, extraction_options.py,
+// service/options.py ExtractDocumentsOptions, service/requests.py
+// ExtractSourcesRequest, service/responses.py ExtractionDocumentResult and
+// ExtractDocumentResponse). gRParse has no extraction collector yet, so
+// ParseService.ExtractSource answers UNIMPLEMENTED; the contract is typed on
+// the wire so a client can be written against it now. Extraction is its own
+// task and never rides ConvertDocumentOptions.
+
+// JsonValue is one JSON value, typed: docling's pydantic JsonValue. Used
+// wherever docling carries nested JSON (a JSON Schema, a native template,
+// extracted data, provider usage), so no JSON travels as a string and no
+// google.protobuf.Struct (whose numbers are all double) is used. An integer
+// is int64; a JSON number with a fraction or exponent is double.
+message JsonValue {
+  oneof kind {
+    JsonNull null_value = 1;
+    bool bool_value = 2;
+    int64 int_value = 3;
+    double double_value = 4;
+    string string_value = 5;
+    JsonArray array_value = 6;
+    JsonObject object_value = 7;
+  }
+}
+
+// The single value of JSON null (JsonValue.null_value).
+enum JsonNull {
+  JSON_NULL_VALUE = 0;
+}
+
+// A JSON array, in order.
+message JsonArray {
+  repeated JsonValue values = 1;
+}
+
+// A JSON object: docling's dict[str, JsonValue].
+message JsonObject {
+  map<string, JsonValue> fields = 1;
+}
+
+// docling ExtractionSpec: what to extract. At least one of json_schema and
+// native_template is set (docling rejects a spec with neither).
+message ExtractionSpec {
+  // The contract: a JSON Schema (Draft 2020-12) that always defines output
+  // validation.
+  optional JsonObject json_schema = 1;
+  // The model-input override in the selected preset's native template
+  // format; sent as is, never used for validation.
+  optional JsonObject native_template = 2;
+  // Free-text guidance added to the prompt.
+  optional string instructions = 3;
+}
+
+// docling extraction_output_mode / ExtractionVlmOptions.output_mode.
+enum ExtractionOutputMode {
+  EXTRACTION_OUTPUT_MODE_UNSPECIFIED = 0;
+  // "prompt_only" (docling's default).
+  EXTRACTION_OUTPUT_MODE_PROMPT_ONLY = 1;
+  // "schema_constrained": the decoder is also constrained by json_schema;
+  // requires json_schema and the vLLM API engine.
+  EXTRACTION_OUTPUT_MODE_SCHEMA_CONSTRAINED = 2;
+}
+
+// The preset ids docling registers on ExtractionVlmOptions, plus the
+// request registry's "default" (the operator's choice). An id this enum
+// lacks goes in ExtractDocumentsOptions.extraction_preset_raw.
+enum ExtractionPreset {
+  EXTRACTION_PRESET_UNSPECIFIED = 0;
+  EXTRACTION_PRESET_DEFAULT = 1;
+  EXTRACTION_PRESET_LIFT = 2;
+  EXTRACTION_PRESET_NUEXTRACT_3 = 3;
+  EXTRACTION_PRESET_NUEXTRACT_2B = 4;
+  EXTRACTION_PRESET_GRANITE_VISION_4_1 = 5;
+}
+
+// docling ChannelSelection: which payload channel(s) go to the model.
+enum ExtractionChannelSelection {
+  EXTRACTION_CHANNEL_SELECTION_UNSPECIFIED = 0;
+  // "auto": the page image when the format has one, otherwise text.
+  EXTRACTION_CHANNEL_SELECTION_AUTO = 1;
+  EXTRACTION_CHANNEL_SELECTION_IMAGE = 2;
+  EXTRACTION_CHANNEL_SELECTION_TEXT = 3;
+  // "image_and_text": explicit opt-in, never chosen by auto.
+  EXTRACTION_CHANNEL_SELECTION_IMAGE_AND_TEXT = 4;
+}
+
+// docling extraction_raw_text: when an item carries the raw model answer.
+enum ExtractionRawText {
+  EXTRACTION_RAW_TEXT_UNSPECIFIED = 0;
+  // "on_failure" (docling's default): only for failed items.
+  EXTRACTION_RAW_TEXT_ON_FAILURE = 1;
+  // "always".
+  EXTRACTION_RAW_TEXT_ALWAYS = 2;
+}
+
+// docling ExtractionPromptStyle.
+enum ExtractionPromptStyle {
+  EXTRACTION_PROMPT_STYLE_UNSPECIFIED = 0;
+  EXTRACTION_PROMPT_STYLE_NUEXTRACT = 1;
+  EXTRACTION_PROMPT_STYLE_GRANITE_VISION = 2;
+}
+
+// docling ExtractionVlmModelSpec.preparation.
+enum ExtractionPreparation {
+  EXTRACTION_PREPARATION_UNSPECIFIED = 0;
+  EXTRACTION_PREPARATION_NUEXTRACT = 1;
+  EXTRACTION_PREPARATION_GENERIC_CHAT = 2;
+}
+
+// docling ExtractionVlmModelSpec.local_preprocessing.
+enum ExtractionLocalPreprocessing {
+  EXTRACTION_LOCAL_PREPROCESSING_UNSPECIFIED = 0;
+  EXTRACTION_LOCAL_PREPROCESSING_PROCESSOR = 1;
+  EXTRACTION_LOCAL_PREPROCESSING_TOKENIZER_QWEN = 2;
+}
+
+// docling AcceleratorDevice.
+enum AcceleratorDevice {
+  ACCELERATOR_DEVICE_UNSPECIFIED = 0;
+  ACCELERATOR_DEVICE_AUTO = 1;
+  ACCELERATOR_DEVICE_CPU = 2;
+  ACCELERATOR_DEVICE_CUDA = 3;
+  ACCELERATOR_DEVICE_MPS = 4;
+  ACCELERATOR_DEVICE_XPU = 5;
+}
+
+// docling ExtractionVlmModelSpec: VlmModelSpec plus the extraction fields.
+// Unset optional fields take docling's defaults server-side.
+message ExtractionVlmModelSpec {
+  // The inherited VlmModelSpec fields.
+  VlmModelSpec base = 1;
+  optional ExtractionPromptStyle prompt_style = 2;
+  optional ExtractionPreparation preparation = 3;
+  optional ExtractionLocalPreprocessing local_preprocessing = 4;
+  optional bool accepts_image = 5;
+  optional bool accepts_text = 6;
+  optional bool requires_output_schema = 7;
+  // A known torch dtype; an unknown one goes in torch_dtype_raw.
+  optional TorchDtype torch_dtype = 8;
+  optional TransformersModelType transformers_model_type = 9;
+  // Empty means docling's default list (cpu, cuda, mps, xpu).
+  repeated AcceleratorDevice supported_devices = 10;
+  // docling's open dicts, kept typed and nested.
+  map<string, JsonValue> extra_processor_kwargs = 11;
+  map<string, JsonValue> extra_chat_template_kwargs = 12;
+  // gt 0; unset disables the input-length check.
+  optional int32 max_input_tokens = 13;
+  // A torch dtype string TorchDtype lacks.
+  optional string torch_dtype_raw = 14;
+}
+
+// docling ExtractionVlmOptions: an extraction model spec with its engine.
+message ExtractionVlmOptions {
+  BaseVlmEngineOptions engine_options = 1;
+  ExtractionVlmModelSpec model_spec = 2;
+  optional ExtractionOutputMode output_mode = 3;
+  // Image scale for the image channel; gt 0, docling default 2.0.
+  optional double scale = 4;
+  // Maximum image dimension; gt 0.
+  optional int32 max_size = 5;
+}
+
+// docling ExtractDocumentsOptions: operator-gated model configuration.
+// Every field unset means server defaults. extraction_preset (or its raw
+// form) and extraction_custom_config are exclusive.
+message ExtractDocumentsOptions {
+  optional ExtractionOutputMode extraction_output_mode = 1;
+  optional ExtractionPreset extraction_preset = 2;
+  optional string extraction_preset_raw = 3;
+  optional ExtractionVlmOptions extraction_custom_config = 4;
+  optional ExtractionChannelSelection extraction_input_channels = 5;
+  // 1-based, inclusive; unset is docling's DEFAULT_PAGE_RANGE (all pages).
+  optional ai.pipestream.document.v1.IntSpan page_range = 6;
+  optional ExtractionRawText extraction_raw_text = 7;
+}
+
+// docling ExtractSourcesRequest. docling's callbacks list has no gRParse
+// counterpart: no gRParse request delivers callbacks.
+message ExtractSourcesRequest {
+  ExtractionSpec extraction_spec = 1;
+  repeated Source sources = 2;
+  ExtractDocumentsOptions options = 3;
+  // Unset is docling's InBodyTarget.
+  optional Target target = 4;
+}
+
+// docling ExtractionValidationStatus.
+enum ExtractionValidationStatus {
+  EXTRACTION_VALIDATION_STATUS_UNSPECIFIED = 0;
+  // No json_schema was supplied.
+  EXTRACTION_VALIDATION_STATUS_NOT_REQUESTED = 1;
+  // A schema was supplied but inference or parsing failed first.
+  EXTRACTION_VALIDATION_STATUS_NOT_RUN = 2;
+  EXTRACTION_VALIDATION_STATUS_PASSED = 3;
+  EXTRACTION_VALIDATION_STATUS_FAILED = 4;
+}
+
+// docling DocumentScope (kind "document").
+message ExtractionDocumentScope {}
+
+// docling PageScope (kind "page").
+message ExtractionPageScope {
+  // 1-based.
+  int32 page_no = 1;
+}
+
+// docling ExtractionScope, discriminated on kind.
+message ExtractionScope {
+  oneof kind {
+    ExtractionDocumentScope document = 1;
+    ExtractionPageScope page = 2;
+  }
+}
+
+// docling VlmInferenceMetadata: backend inference telemetry of one item.
+message VlmInferenceMetadata {
+  // Seconds; docling's default is -1 (not measured).
+  optional double generation_time = 1;
+  optional int64 num_tokens = 2;
+  optional int64 input_tokens = 3;
+  optional int64 output_tokens = 4;
+  // The provider usage mapping, nested JSON.
+  optional JsonObject usage = 5;
+  ai.pipestream.document.v1.VlmStopReason stop_reason = 6;
+}
+
+// docling ExtractionItem: one durable outcome.
+message ExtractionItem {
+  ExtractionScope scope = 1;
+  optional JsonObject extracted_data = 2;
+  optional string raw_text = 3;
+  repeated ErrorItem errors = 4;
+  ExtractionValidationStatus validation_status = 5;
+  optional VlmInferenceMetadata inference_metadata = 6;
+}
+
+// docling ExtractionDocumentResult: the envelope of one source document.
+message ExtractionDocumentResult {
+  // Extraction result schema version ("1.0.0").
+  string version = 1;
+  int32 source_index = 2;
+  string source_uri = 3;
+  string filename = 4;
+  ConversionStatus status = 5;
+  repeated ErrorItem errors = 6;
+  repeated ExtractionItem items = 7;
+}
+
+// docling ExtractDocumentResponse (with ConvertedOutcomeCountsMixin).
+message ExtractDocumentResponse {
+  string version = 1;
+  repeated ExtractionDocumentResult documents = 2;
+  int32 num_converted = 3;
+  int32 num_succeeded = 4;
+  int32 num_partially_succeeded = 5;
+  int32 num_failed = 6;
+  // Seconds.
+  double processing_time = 7;
 }

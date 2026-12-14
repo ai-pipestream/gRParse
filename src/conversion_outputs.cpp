@@ -155,7 +155,9 @@ void render_exports(const pipestream::parse::v1::ConvertDocumentOptions& options
     attach_omissions(pipestream::parse::v1::OUTPUT_FORMAT_DOCLANG, omissions, exports);
   }
   if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_VTT)) {
-    exports->set_vtt(render_vtt(document));
+    pipestream::parse::v1::RenderOmissions omissions;
+    exports->set_vtt(render_vtt(document, &omissions));
+    attach_omissions(pipestream::parse::v1::OUTPUT_FORMAT_VTT, omissions, exports);
   }
   if (requested(options, pipestream::parse::v1::OUTPUT_FORMAT_HTML_SPLIT_PAGE)) {
     pipestream::parse::v1::RenderOmissions omissions;

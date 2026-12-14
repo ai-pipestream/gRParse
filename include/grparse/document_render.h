@@ -6,6 +6,7 @@
 #define GRPARSE_DOCUMENT_RENDER_H
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 
 #include "ai/pipestream/document/v1/document.pb.h"
@@ -25,8 +26,9 @@ namespace grparse {
 // a RenderOmissions (parse_types.proto) that it fills with what it left
 // out: the counts, and the tables by self_ref. It is left untouched when
 // the rendering is complete, and the overload without it renders the same
-// bytes and reports the cut on stderr alone. render_json, render_yaml and
-// render_vtt build no grid and have nothing to report.
+// bytes and reports the cut on stderr alone. render_json and render_yaml
+// build no grid and have nothing to report; render_vtt counts the untimed
+// cues it leaves out on the same RenderOmissions.
 
 // Renders the document as Markdown, byte for byte as the reference Markdown
 // serializer does with its export defaults: "#" headings by level, paragraph
@@ -215,6 +217,37 @@ std::string render_doclang(const ai::pipestream::document::v1::Document& documen
 // & < > and collapses blank lines, so it cannot end its cue early. A document
 // with no timed items renders the bare "WEBVTT" header, matching docling.
 std::string render_vtt(const ai::pipestream::document::v1::Document& document);
+
+// The same bytes, with the cues WebVTT cannot hold counted on omissions
+// (untimed_cues, untimed_cue_refs): a track cue that carries text, its own
+// or that of an inline group's runs, but no timing (docling-core #1127). A
+// cue with timing but no text, or one without text at all, loses nothing
+// and is not counted. The overload without omissions reports the count on
+// stderr alone. Both throw VttCueOrderError when the cues are not in time
+// order of start.
+std::string render_vtt(const ai::pipestream::document::v1::Document& document,
+                       ai::pipestream::parse::v1::RenderOmissions* omissions);
+
+// WebVTT cues must come in time order of start, and reordering a track
+// would not keep the document, so such a track cannot be exported. The
+// message is docling-core's (#1127): it names the two cue positions
+// (1-based, among the cues written) and their start times, never the cue
+// text. The service answers it as INVALID_ARGUMENT.
+class VttCueOrderError : public std::invalid_argument {
+ public:
+  VttCueOrderError(int position, long long start_ms, long long previous_start_ms);
+  // 1-based position of the cue that starts too early; the cue before it
+  // is position - 1.
+  int position() const { return position_; }
+  // Its start and the previous cue's start, in milliseconds as written.
+  long long start_ms() const { return start_ms_; }
+  long long previous_start_ms() const { return previous_start_ms_; }
+
+ private:
+  int position_;
+  long long start_ms_;
+  long long previous_start_ms_;
+};
 
 // Renders docling's split-page HTML layout: the same skeleton and element
 // vocabulary as render_html, but body content grouped per page inside a
