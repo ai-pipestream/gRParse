@@ -90,7 +90,7 @@ class FakeVlmConvertService final : public vlmv1::VlmConvertService::Service {
         // grpc-vlm-convert counts a repetition stop as a short page.
         auto* cut = page->add_warnings();
         cut->set_code(vlmv1::PAGE_WARNING_CODE_GENERATION_TRUNCATED);
-        cut->set_message("the model's answer ended early (finish reason "repetition")");
+        cut->set_message("the model's answer ended early (finish reason repetition)");
       }
       stream->Write(event);
     }
