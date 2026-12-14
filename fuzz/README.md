@@ -91,3 +91,12 @@ CI runs every target for a 30 s smoke window on every push and PR (the
 the nightly heavy tier (`fuzz-long` in `.github/workflows/nightly.yml`),
 which keeps the grown corpora as an artifact. Longer campaigns run with the
 commands above, without `-max_total_time`.
+
+The smoke window runs through `scripts/fuzz-smoke-run.sh`, which refuses a
+run without both `-max_total_time=N` and `-timeout=N`, kills a fuzzer that
+outlives them plus 20 s (after dumping what the process and the host were
+doing), retries once, and keeps libpng's per-input diagnostics out of the log.
+A hung step cannot run past four minutes (each step carries a
+`timeout-minutes`). `scripts/test/fuzz-smoke-run-test.sh` pins all of it, and
+pins that every fuzz step in `ci.yml` uses the wrapper. Run 1504 on main
+(2026-12-14) is why: a 30 s JSON-LD step ran 13 min 35 s and its log was gone.
