@@ -1613,6 +1613,7 @@ if(BUILD_TESTING)
     structured-data-test
     target-step-test
     vtt-renderer-test
+    extraction-contract-test
     warning-test)
   foreach(test_name IN LISTS GRPARSE_UNIT_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
