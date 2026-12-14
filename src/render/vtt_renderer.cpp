@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "ai/pipestream/parse/v1/parse_types.pb.h"
 #include "grparse/document_render.h"
 #include "renderer_base.h"
 
