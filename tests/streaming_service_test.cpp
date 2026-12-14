@@ -4024,7 +4024,8 @@ void verify_convert_task_matches_the_unary_conversion(TestServer* server) {
         pipestream::parse::v1::EXTRACTION_PRESET_NUEXTRACT_2B);
     extract.set_accept_extraction_version("1.0.0");
     const pipestream::parse::v1::ExtractSourceRequest empty;
-    for (const pipestream::parse::v1::ExtractSourceRequest* request : {&extract, &empty}) {
+    const pipestream::parse::v1::ExtractSourceRequest& full = extract;
+    for (const pipestream::parse::v1::ExtractSourceRequest* request : {&full, &empty}) {
       grpc::ClientContext extract_context;
       pipestream::parse::v1::ExtractSourceResponse extracted;
       const grpc::Status status = client->ExtractSource(&extract_context, *request, &extracted);
