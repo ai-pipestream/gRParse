@@ -506,14 +506,23 @@ jobs:
       # runner sets neither; its key is then fuzz-smoke-apt-v1-<os>--.
       - name: Key the fuzz-smoke apt packages on the runner image
         id: apt-key
-        run: echo "key=fuzz-smoke-apt-v1-${RUNNER_OS}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+        # RUNNER_OS is Linux on one runner version and linux on another, and
+        # the cache lookup of runner v12.13.2 did not find the key saved as
+        # fuzz-smoke-apt-v1-linux-ubuntu20- when asked for
+        # fuzz-smoke-apt-v1-Linux-ubuntu20- (PR #114, job 45813: cold install,
+        # 5-minute step timeout). Lowercase the OS so every runner asks for
+        # the saved key. scripts/test/fuzz-smoke-apt-key-test.sh pins it.
+        run: |
+          os=$(printf '%s' "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+          echo "key=fuzz-smoke-apt-v1-${os}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
       - name: Restore the fuzz-smoke apt packages
         uses: actions/cache@v6
         with:
           path: ~/fuzz-smoke-apt-archives
           key: ${{ steps.apt-key.outputs.key }}
           restore-keys: |
-            fuzz-smoke-apt-v1-${{ runner.os }}-
+            fuzz-smoke-apt-v1-linux-
+            fuzz-smoke-apt-v1-Linux-
       - name: Install Clang and the in-process door dependencies
         # The self-hosted runner image runs jobs as root and ships no sudo;
         # GitHub-hosted runners need it. Use sudo only when it exists.
@@ -707,5 +716,7 @@ jobs:
         run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh
+      - name: The fuzz-smoke apt cache key ignores RUNNER_OS casing
+        run: sh scripts/test/fuzz-smoke-apt-key-test.sh
       - name: The hard cap around every fuzz-smoke target
         run: sh scripts/test/fuzz-smoke-run-test.sh

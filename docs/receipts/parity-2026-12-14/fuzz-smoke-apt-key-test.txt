@@ -1,0 +1,53 @@
+fuzz-smoke apt cache key test, 2026-12-14 20:15:06 EST, host krick
+
+=== Diagnosis: fuzz-smoke job logs ===
+-- job 45445: Runner 43917178-6fad-47f7-ab24-eace681d7397 (version:v12.12.0)
+2026-12-14T16:23:47Z Cache not found for input keys: fuzz-smoke-apt-v1-Linux-ubuntu20-, fuzz-smoke-apt-v1-Linux-
+2026-12-14T16:28:40Z Cache saved with key: fuzz-smoke-apt-v1-Linux-ubuntu20-
+-- job 45619: Runner 43917178-6fad-47f7-ab24-eace681d7397 (version:v12.12.0)
+2026-12-14T22:16:57Z Cache restored from key: fuzz-smoke-apt-v1-linux-ubuntu20-
+2026-12-14T22:23:34Z Cache hit occurred on the primary key fuzz-smoke-apt-v1-Linux-ubuntu20-, not saving cache.
+-- job 45759: Runner 43917178-6fad-47f7-ab24-eace681d7397 (version:v12.12.0)
+2026-12-14T23:53:32Z Cache restored from key: fuzz-smoke-apt-v1-linux-ubuntu20-
+2026-12-14T23:59:09Z Cache hit occurred on the primary key fuzz-smoke-apt-v1-Linux-ubuntu20-, not saving cache.
+-- job 45813: Runner 683e997f-ea82-4273-ad2b-16e11f8b2f32 (version:v12.13.2)
+2026-12-15T00:51:03Z HEAD is now at 7b619e1 pins: document.proto at the docling #5621 sweep merges; vendored-protos receipt
+2026-12-15T00:51:03Z Cache not found for input keys: fuzz-smoke-apt-v1-Linux-ubuntu20-, fuzz-smoke-apt-v1-Linux-
+2026-12-15T00:56:03Z ⚙️ [runner]: context deadline exceeded
+
+=== OLD ci.yml (7b619e19, before fix) ===
+ci.yml: /tmp/aptkey/ci-old.yml
+cache key expression: ${{ steps.apt-key.outputs.key }}
+restore-keys: ['fuzz-smoke-apt-v1-${{ runner.os }}-']
+RUNNER_OS=Linux: key=fuzz-smoke-apt-v1-Linux-ubuntu20-
+RUNNER_OS=linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+FAIL: key depends on RUNNER_OS casing: 'fuzz-smoke-apt-v1-Linux-ubuntu20-' vs 'fuzz-smoke-apt-v1-linux-ubuntu20-'
+FAIL: RUNNER_OS=Linux builds 'fuzz-smoke-apt-v1-Linux-ubuntu20-', saved cache key is 'fuzz-smoke-apt-v1-linux-ubuntu20-'
+FAIL: restore-keys ['fuzz-smoke-apt-v1-${{ runner.os }}-'] do not list the lowercase prefix 'fuzz-smoke-apt-v1-linux-'
+FAIL: restore-key 'fuzz-smoke-apt-v1-${{ runner.os }}-' is an expression whose casing follows the runner
+RESULT: FAIL (4 problem(s))
+exit=1
+
+=== NEW ci.yml (working tree, fix) ===
+ci.yml: .github/workflows/ci.yml
+cache key expression: ${{ steps.apt-key.outputs.key }}
+restore-keys: ['fuzz-smoke-apt-v1-linux-', 'fuzz-smoke-apt-v1-Linux-']
+RUNNER_OS=Linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+RUNNER_OS=linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+RESULT: PASS
+exit=0
+
+=== main ci.yml after merging #113 (504f8d43 HEAD) key lines unchanged from 7b619e19: ===
+0
+
+=== Diagnosis note ===
+Both runner versions asked for the same key string, fuzz-smoke-apt-v1-Linux-ubuntu20-
+(RUNNER_OS=Linux on both). Runner v12.12.0 lowercases stored keys and matches
+case-insensitively: job 45619/45759 restored fuzz-smoke-apt-v1-linux-ubuntu20- and
+the post step called it a hit on the primary key fuzz-smoke-apt-v1-Linux-ubuntu20-.
+Runner v12.13.2 (job 45813, host cache dir /data/.cache/act) did not find that
+saved entry with the same request. Asking for the lowercase key that is stored
+removes the case dependency either way. Cold install on 45813: 85 of 336
+"Unpacking" lines done when the 5-minute step timeout hit at 00:56:03Z (7:56 PM ET).
+The -v1 suffix is kept: the package list is unchanged and the lowercase key is
+exactly the saved key.
