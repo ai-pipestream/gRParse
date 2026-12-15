@@ -1095,8 +1095,9 @@ void verify_raw_page_text_is_kept_and_typed() {
 // A page over the peer's byte cap comes back as a PageRaw with
 // PAGE_ERROR_CODE_PAGE_TOO_LARGE while the stream goes on (grpc-vlm-convert
 // #55). It fails alone: the pages around it merge, its outcome carries the
-// peer's code, and its warning says by code that the render was refused, not
-// that a model call failed. Under abort_on_error it is the leg's failure.
+// peer's code, and its warning says by its own code (PAGE_TOO_LARGE) that the
+// page was refused for its size, not that a model call failed. Under
+// abort_on_error it is the leg's failure.
 void verify_an_oversized_page_fails_alone_and_typed() {
   const ScriptedVlmConvertService::Script script{
       .documents = {1, 3}, .raws = {too_large_raw_of(2)}, .trailer = trailer_of(3, 2, 1)};
@@ -1115,7 +1116,7 @@ void verify_an_oversized_page_fails_alone_and_typed() {
           "page 2's outcome carries the peer's typed code: " +
               vlmv1::PageErrorCode_Name(report.pages[1].error_code));
   require(report.warnings.size() == 1 &&
-              report.warnings[0].code == docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE &&
+              report.warnings[0].code == docv1::WARNING_CODE_PAGE_TOO_LARGE &&
               report.warnings[0].page_no == 2 &&
               report.warnings[0].message ==
                   "vlm convert: page 2 is over the peer's page size cap and was not read: "
@@ -1132,7 +1133,7 @@ void verify_an_oversized_page_fails_alone_and_typed() {
           "the pages around it merge in order and the refused page leaves no trace: " +
               std::to_string(convert.document.texts_size()) + " texts");
 
-  // Only PAGE_TOO_LARGE reads as a refused render: another typed failure
+  // Only PAGE_TOO_LARGE reads as a refused page: another typed failure
   // with no model output stays a failed model call.
   vlmv1::PageRaw timed_out = raw_of(2, "", "endpoint timed out");
   timed_out.set_error_code(vlmv1::PAGE_ERROR_CODE_TIMEOUT);

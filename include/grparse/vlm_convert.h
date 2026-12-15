@@ -210,8 +210,8 @@ std::chrono::milliseconds vlm_leg_budget(const VlmConvertOptions& options, int p
 // PageDocument into `document` under claimant "vlm-convert", and keeps a
 // PageRaw's model output as a Document.generation_traces entry for its page.
 // A PageRaw fails its page only, as a warning on that page: a page over the
-// peer's size cap (PAGE_ERROR_CODE_PAGE_TOO_LARGE) is PAGE_RENDER_UNREADABLE,
-// a failed model call PAGE_MODEL_CALL_FAILED, an answer that could not be
+// peer's size cap (PAGE_ERROR_CODE_PAGE_TOO_LARGE) is PAGE_TOO_LARGE, a
+// failed model call PAGE_MODEL_CALL_FAILED, an answer that could not be
 // mapped PAGE_OUTPUT_UNMAPPED.
 // Never throws; dial / peer failures set report.success false and
 // report.error. The stream counts as finished only with its ConvertComplete
