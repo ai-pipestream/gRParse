@@ -1,0 +1,25 @@
+grpc-vlm-convert local image build (branch proto/vlm-stop-repetition-5621, f3f52f10), krick, finished 2026-12-14 16:10:52 EST
+#13 [build 5/5] RUN --mount=type=cache,id=grpc-vlm-convert-ubuntu26-cxx23-grpc1.83.0-httplib0.53.1-amd64,target=/build     cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON         -DGRPC_VLM_WERROR=ON     && cmake --build /build --target grpc-vlm-convert-server grpc-vlm-convert-tests --parallel     && ctest --test-dir /build -L vlm --output-on-failure     && mkdir -p /out && cp /build/grpc-vlm-convert-server /out/
+#13 896.4  1/14 Test  #1: adversarial-test .................   Passed    0.46 sec
+#13 896.4  2/14 Test  #2: config-test ......................   Passed    0.01 sec
+#13 896.5  3/14 Test  #3: docling-formats-test .............   Passed    0.05 sec
+#13 896.5  4/14 Test  #4: doctags-mapper-test ..............   Passed    0.02 sec
+#13 896.7  5/14 Test  #5: endpoint-health-test .............   Passed    0.23 sec
+#13 897.6  6/14 Test  #6: http-api-test ....................   Passed    0.92 sec
+#13 897.6  7/14 Test  #7: markdown-mapper-test .............   Passed    0.01 sec
+#13 897.7  8/14 Test  #8: nemotron-multipass-test ..........   Passed    0.01 sec
+#13 898.7  9/14 Test  #9: nemotron-passes-test .............   Passed    1.06 sec
+#13 898.7 10/14 Test #10: otsl-mapper-test .................   Passed    0.02 sec
+#13 902.8 11/14 Test #11: vlm-client-test ..................   Passed    4.08 sec
+#13 907.4 12/14 Test #12: vlm-convert-service-test .........   Passed    4.54 sec
+#13 907.4 13/14 Test #13: vlm-golden-test ..................***Skipped   0.01 sec
+#13 907.4 14/14 Test #14: vlm-golden-required-test .........   Passed    0.01 sec
+#13 907.4 100% tests passed, 0 tests failed out of 14
+#13 907.4 Total Test time (real) =  11.45 sec
+== smoke: library closure of the shipped binary
+== smoke: image runs as the non-root user 65532
+== smoke: image exposes only the gRPC port
+== smoke: server boots with no VLM endpoint and reaches its listeners
+== smoke: SIGTERM shuts the server down cleanly
+smoke-test: OK (grpc-vlm-convert:rep5621)
+BUILD-RC=0

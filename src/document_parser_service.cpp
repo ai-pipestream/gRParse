@@ -876,6 +876,14 @@ grpc::ServerUnaryReactor* DocumentParserService::GetChunkResult(
   return finish_inline(context, grpc::Status::OK);
 }
 
+grpc::ServerUnaryReactor* DocumentParserService::ExtractSource(
+    grpc::CallbackServerContext* context, const pipestream::parse::v1::ExtractSourceRequest*,
+    pipestream::parse::v1::ExtractSourceResponse*) {
+  return finish_inline(context, grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                                             "ExtractSource: gRParse has no extraction collector "
+                                             "yet (docling #4218, docling-serve #695)"));
+}
+
 grpc::ServerUnaryReactor* DocumentParserService::ClearConverters(
     grpc::CallbackServerContext* context, const pipestream::parse::v1::ClearConvertersRequest*,
     pipestream::parse::v1::ClearConvertersResponse* response) {

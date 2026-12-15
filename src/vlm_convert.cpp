@@ -141,6 +141,8 @@ docv1::VlmStopReason vlm_stop_reason(std::string_view finish_reason) {
     return docv1::VLM_STOP_REASON_END_OF_SEQUENCE;
   }
   if (finish_reason == "content_filter") return docv1::VLM_STOP_REASON_CONTENT_FILTERED;
+  // vLLM's repetition detection (docling #5621); a partial conversion.
+  if (finish_reason == "repetition") return docv1::VLM_STOP_REASON_REPETITION;
   if (finish_reason == "inference_error") return docv1::VLM_STOP_REASON_INFERENCE_ERROR;
   return docv1::VLM_STOP_REASON_UNSPECIFIED;
 }

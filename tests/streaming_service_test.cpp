@@ -4013,6 +4013,28 @@ void verify_convert_task_matches_the_unary_conversion(TestServer* server) {
   require(client->ClearResults(&clear_context, clear, &cleared).ok() &&
               cleared.response().status() == "ok",
           "ClearResults acknowledges");
+  {
+    // Extraction is typed on the wire and UNIMPLEMENTED until a collector
+    // exists, for a full request as for an empty one.
+    pipestream::parse::v1::ExtractSourceRequest extract;
+    auto* spec = extract.mutable_request()->mutable_extraction_spec();
+    (*spec->mutable_json_schema()->mutable_fields())["type"].set_string_value("object");
+    spec->set_instructions("totals only");
+    extract.mutable_request()->mutable_options()->set_extraction_preset(
+        pipestream::parse::v1::EXTRACTION_PRESET_NUEXTRACT_2B);
+    extract.set_accept_extraction_version("1.0.0");
+    const pipestream::parse::v1::ExtractSourceRequest empty;
+    const pipestream::parse::v1::ExtractSourceRequest& full = extract;
+    for (const pipestream::parse::v1::ExtractSourceRequest* request : {&full, &empty}) {
+      grpc::ClientContext extract_context;
+      pipestream::parse::v1::ExtractSourceResponse extracted;
+      const grpc::Status status = client->ExtractSource(&extract_context, *request, &extracted);
+      require(status.error_code() == grpc::StatusCode::UNIMPLEMENTED &&
+                  status.error_message().contains("no extraction collector") &&
+                  !extracted.has_response(),
+              "ExtractSource is UNIMPLEMENTED: " + status.error_message());
+    }
+  }
   grpc::Status gone;
   poll_task(*client, accepted.task_id(), 0, &gone);
   require(gone.error_code() == grpc::StatusCode::NOT_FOUND,
