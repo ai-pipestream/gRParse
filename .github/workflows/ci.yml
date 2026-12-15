@@ -539,56 +539,68 @@ jobs:
         run: |
           cmake -S fuzz -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++
           cmake --build build-fuzz
+      # Each fuzz step runs through scripts/fuzz-smoke-run.sh: a hard cap
+      # outside libFuzzer, a state dump and one retry when a fuzzer outlives
+      # -max_total_time + -timeout, and libpng's per-input noise kept out of
+      # the log (run 1504 lost a 30 s step for 13 min 35 s and its log).
+      # scripts/test/fuzz-smoke-run-test.sh pins it, and pins that every fuzz
+      # step here uses it with both caps and a step timeout.
       - name: Fuzz the raster ingest door
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-raster
-          ./build-fuzz/raster-source-fuzzer corpus-raster tests/data \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/raster-source-fuzzer corpus-raster tests/data \
             -max_total_time=30 -max_len=1048576 -rss_limit_mb=4096 -timeout=25 -print_final_stats=1
       - name: Fuzz the compound-file walker
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-cfb
-          ./build-fuzz/cfb-fuzzer corpus-cfb fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/cfb-fuzzer corpus-cfb fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
             -max_total_time=30 -max_len=1048576 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz the content sniff
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-content-sniff
-          ./build-fuzz/content-sniff-fuzzer corpus-content-sniff tests/golden/corpus \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/content-sniff-fuzzer corpus-content-sniff tests/golden/corpus \
             fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
             -max_total_time=30 -max_len=1048576 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz the wiki storage parser
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-confluence-storage
-          ./build-fuzz/confluence-storage-fuzzer corpus-confluence-storage \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/confluence-storage-fuzzer corpus-confluence-storage \
             fuzz/corpus/confluence-storage fuzz/regressions/confluence-storage-fuzzer \
             -max_total_time=30 -max_len=65536 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz base64 against its scalar oracle
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-base64
-          ./build-fuzz/base64-differential-fuzzer corpus-base64 \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/base64-differential-fuzzer corpus-base64 \
             fuzz/corpus/base64 fuzz/regressions/base64-differential-fuzzer \
             -max_total_time=30 -max_len=16384 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz the JSON-LD reader and fold
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-json-ld
-          ./build-fuzz/json-ld-fuzzer corpus-json-ld \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/json-ld-fuzzer corpus-json-ld \
             fuzz/corpus/json-ld \
             -max_total_time=30 -max_len=65536 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Keep any crash input
@@ -695,3 +707,5 @@ jobs:
         run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh
+      - name: The hard cap around every fuzz-smoke target
+        run: sh scripts/test/fuzz-smoke-run-test.sh
