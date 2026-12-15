@@ -1,7 +1,8 @@
 
 #!/bin/sh
 # Pins the fuzz-smoke apt cache key in .github/workflows/ci.yml against
-# RUNNER_OS casing. Run from the repository root; stdlib Python only.
+# RUNNER_OS casing. Run from the repository root; Python stdlib only (the
+# eval-tests runner has no PyYAML), so the two blocks are read as text.
 #
 # Why it exists: PR #114 fuzz-smoke job 45813 (run 17769, runner v12.13.2)
 # asked for fuzz-smoke-apt-v1-Linux-ubuntu20- and got "Cache not found",
@@ -16,29 +17,83 @@
 set -eu
 exec python3 - "${1:-.github/workflows/ci.yml}" <<'PY'
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-import yaml
-
 ci_path = Path(sys.argv[1])
-doc = yaml.safe_load(ci_path.read_text())
-job = doc["jobs"]["fuzz-smoke"]
-steps = job["steps"]
+lines = ci_path.read_text().splitlines()
 
-key_steps = [s for s in steps if s.get("id") == "apt-key"]
-cache_steps = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache")
-               and "fuzz-smoke-apt-archives" in str(s.get("with", {}).get("path", ""))]
-if len(key_steps) != 1 or len(cache_steps) != 1:
-    print(f"FAIL: expected one apt-key step and one apt cache step in {ci_path}, "
-          f"found {len(key_steps)} and {len(cache_steps)}")
+
+def indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def block_after(start: int, base: int) -> list[str]:
+    # Lines following start that are indented deeper than base.
+    out: list[str] = []
+    for ln in lines[start + 1:]:
+        if ln.strip() and indent(ln) <= base:
+            break
+        out.append(ln)
+    return out
+
+
+def dedent(block: list[str]) -> str:
+    body = [ln for ln in block if ln.strip()]
+    if not body:
+        return ""
+    cut = min(indent(ln) for ln in body)
+    return "\n".join(ln[cut:] if ln.strip() else "" for ln in block).strip("\n") + "\n"
+
+
+# The fuzz-smoke job.
+job_start = next((i for i, ln in enumerate(lines) if re.match(r"^  fuzz-smoke:\s*$", ln)), None)
+if job_start is None:
+    print(f"FAIL: no fuzz-smoke job in {ci_path}")
     sys.exit(1)
-key_script: str = key_steps[0]["run"]
-cache_with = cache_steps[0]["with"]
-primary_expr: str = str(cache_with["key"]).strip()
-restore_keys: list[str] = [line.strip() for line in str(cache_with.get("restore-keys", "")).splitlines() if line.strip()]
+job_lines_idx: list[int] = []
+for i in range(job_start + 1, len(lines)):
+    if lines[i].strip() and indent(lines[i]) <= 2:
+        break
+    job_lines_idx.append(i)
+
+key_script: str | None = None
+primary_expr: str | None = None
+restore_keys: list[str] | None = None
+for i in job_lines_idx:
+    if lines[i].strip() == "id: apt-key":
+        for k in range(i + 1, len(lines)):
+            s = lines[k].strip()
+            if s.startswith("- ") or (s and indent(lines[k]) <= 6):
+                break
+            if s.startswith("run:"):
+                rest = s[len("run:"):].strip()
+                key_script = dedent(block_after(k, indent(lines[k]))) if rest in ("|", "|-", ">", "") else rest + "\n"
+                break
+    if lines[i].strip().startswith("path:") and "fuzz-smoke-apt-archives" in lines[i]:
+        restore_keys = []
+        step_indent = indent(lines[i])
+        for k in range(i + 1, len(lines)):
+            s = lines[k].strip()
+            if s.startswith("- ") and indent(lines[k]) < step_indent:
+                break
+            if s.startswith("key:"):
+                primary_expr = s[len("key:"):].strip()
+            if s.startswith("restore-keys:"):
+                rest = s[len("restore-keys:"):].strip()
+                if rest and rest not in ("|", "|-"):
+                    restore_keys = [rest]
+                else:
+                    restore_keys = [ln.strip() for ln in block_after(k, indent(lines[k])) if ln.strip()]
+                break
+
+if key_script is None or primary_expr is None or restore_keys is None:
+    print(f"FAIL: could not extract apt-key run ({key_script is not None}), cache key "
+          f"({primary_expr is not None}) or restore-keys ({restore_keys is not None}) from {ci_path}")
+    sys.exit(1)
 
 # The key main saved and job 45759 restored (ImageOS=ubuntu20, ImageVersion unset).
 saved_key = "fuzz-smoke-apt-v1-linux-ubuntu20-"
@@ -53,15 +108,18 @@ def build_key(runner_os: str) -> str:
         out.write_text("")
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "RUNNER_OS": runner_os,
                "ImageOS": "ubuntu20", "GITHUB_OUTPUT": str(out)}
-        subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", key_script],
+        subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", key_script or ""],
                        env=env, check=True, cwd=d)
-        lines = [ln for ln in out.read_text().splitlines() if ln.startswith("key=")]
-    if len(lines) != 1:
-        raise RuntimeError(f"key step wrote {len(lines)} key= lines for RUNNER_OS={runner_os}")
-    return lines[0][len("key="):]
+        written = [ln for ln in out.read_text().splitlines() if ln.startswith("key=")]
+    if len(written) != 1:
+        raise RuntimeError(f"key step wrote {len(written)} key= lines for RUNNER_OS={runner_os}")
+    return written[0][len("key="):]
 
 
 print(f"ci.yml: {ci_path}")
+print("apt-key run:")
+for ln in key_script.splitlines():
+    print(f"  | {ln}")
 print(f"cache key expression: {primary_expr}")
 print(f"restore-keys: {restore_keys}")
 if primary_expr != "${{ steps.apt-key.outputs.key }}":
