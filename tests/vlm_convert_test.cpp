@@ -937,6 +937,16 @@ vlmv1::PageRaw raw_of(uint32_t page_no, const std::string& text, const std::stri
   return raw;
 }
 
+// A page the peer refused for its size: no text, the typed code, and the
+// words grpc-vlm-convert sends with it.
+vlmv1::PageRaw too_large_raw_of(uint32_t page_no) {
+  vlmv1::PageRaw raw = raw_of(page_no, "",
+                              "page PNG of 40000000 bytes is above the 33554432 byte cap "
+                              "(GRPC_VLM_MAX_PAGE_BYTES); send a smaller raster");
+  raw.set_error_code(vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE);
+  return raw;
+}
+
 // A multi-page TIFF of `count` small pages.
 std::shared_ptr<const std::string> pages_tiff(int count) {
   std::vector<cv::Mat> pages;
@@ -1080,6 +1090,63 @@ void verify_raw_page_text_is_kept_and_typed() {
               convert.document.generation_traces(0).source().collector() == "vlm-convert",
           "the model's raw output for the unmapped page reaches the Document: " +
               std::to_string(convert.document.generation_traces_size()) + " traces");
+}
+
+// A page over the peer's byte cap comes back as a PageRaw with
+// PAGE_ERROR_CODE_PAGE_TOO_LARGE while the stream goes on (grpc-vlm-convert
+// #55). It fails alone: the pages around it merge, its outcome carries the
+// peer's code, and its warning says by code that the render was refused, not
+// that a model call failed. Under abort_on_error it is the leg's failure.
+void verify_an_oversized_page_fails_alone_and_typed() {
+  const ScriptedVlmConvertService::Script script{
+      .documents = {1, 3}, .raws = {too_large_raw_of(2)}, .trailer = trailer_of(3, 2, 1)};
+  const ScriptedConvert convert = convert_against(script, 3);
+  const grparse::VlmConvertReport& report = convert.report;
+  require(report.success && report.code == grpc::StatusCode::OK && report.pages_sent == 3 &&
+              report.pages_ok == 2 && report.pages_failed == 1,
+          "the oversized page fails beside two that convert: " + report.error);
+  require(report.pages.size() == 3 && report.pages[0].status == grparse::VlmPageStatus::kOk &&
+              report.pages[0].error_code == vlmv1::PAGE_ERROR_CODE_UNSPECIFIED &&
+              report.pages[1].status == grparse::VlmPageStatus::kFailed &&
+              report.pages[1].error_code == vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE &&
+              report.pages[1].raw_text.empty() &&
+              report.pages[1].error.contains("above the 33554432 byte cap") &&
+              report.pages[2].status == grparse::VlmPageStatus::kOk,
+          "page 2's outcome carries the peer's typed code: " +
+              vlmv1::PageErrorCode_Name(report.pages[1].error_code));
+  require(report.warnings.size() == 1 &&
+              report.warnings[0].code == docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE &&
+              report.warnings[0].page_no == 2 &&
+              report.warnings[0].message ==
+                  "vlm convert: page 2 is over the peer's page size cap and was not read: "
+                  "page PNG of 40000000 bytes is above the 33554432 byte cap "
+                  "(GRPC_VLM_MAX_PAGE_BYTES); send a smaller raster",
+          "the oversized page is one typed warning on its page, not a failed model call: " +
+              (report.warnings.empty() ? std::string("no warning")
+                                       : docv1::WarningCode_Name(report.warnings[0].code) + " " +
+                                             report.warnings[0].message));
+  require(convert.document.texts_size() == 2 &&
+              convert.document.texts(0).text().base().text() == "page-1" &&
+              convert.document.texts(1).text().base().text() == "page-3" &&
+              convert.document.generation_traces_size() == 0,
+          "the pages around it merge in order and the refused page leaves no trace: " +
+              std::to_string(convert.document.texts_size()) + " texts");
+
+  // Only PAGE_TOO_LARGE reads as a refused render: another typed failure
+  // with no model output stays a failed model call.
+  vlmv1::PageRaw timed_out = raw_of(2, "", "endpoint timed out");
+  timed_out.set_error_code(vlmv1::PAGE_ERROR_CODE_TIMEOUT);
+  const ScriptedConvert other = convert_against(
+      {.documents = {1, 3}, .raws = {timed_out}, .trailer = trailer_of(3, 2, 1)}, 3);
+  require(other.report.success && other.report.warnings.size() == 1 &&
+              other.report.warnings[0].code == docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED &&
+              other.report.pages[1].error_code == vlmv1::PAGE_ERROR_CODE_TIMEOUT,
+          "a timed-out page keeps its own code and stays a failed model call");
+
+  const ScriptedConvert aborted = convert_against(script, 3, /*abort_on_error=*/true);
+  require(!aborted.report.success && aborted.report.code == grpc::StatusCode::INTERNAL &&
+              aborted.report.error.contains("page 2 is over the peer's page size cap"),
+          "under abort_on_error the oversized page fails the leg: " + aborted.report.error);
 }
 
 // Each sent page is answered once. A second answer would merge the page
@@ -1560,6 +1627,7 @@ int main() {
       verify_sent_pages_without_an_answer_are_reported_by_page,
       verify_trailer_counts_are_reconciled_with_what_arrived,
       verify_raw_page_text_is_kept_and_typed,
+      verify_an_oversized_page_fails_alone_and_typed,
       verify_an_answer_for_no_sent_page_is_refused,
       verify_cancel_reaches_a_stalled_render,
       verify_cancel_reaches_a_hung_open,

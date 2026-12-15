@@ -958,7 +958,15 @@ ran out and how many sent pages were answered; no partial document is
 returned. grpc-vlm-convert may work on several pages at once and answer them
 as they finish; the page documents still merge in page order, so the body,
 every export, the generation traces of unmapped pages and the page warnings
-read by page whatever order the answers came in. A request
+read by page whatever order the answers came in. A page the peer answers
+as failed fails alone, as a typed warning on that page in
+`Document.warnings`, while the other pages still merge:
+`WARNING_CODE_PAGE_RENDER_UNREADABLE` for a page whose PNG is over the
+peer's byte cap (`PAGE_ERROR_CODE_PAGE_TOO_LARGE`, the peer's
+`GRPC_VLM_MAX_PAGE_BYTES`; the model never saw it),
+`WARNING_CODE_PAGE_MODEL_CALL_FAILED` for a failed model call and
+`WARNING_CODE_PAGE_OUTPUT_UNMAPPED` for an answer that could not be mapped.
+Under `abort_on_error` any of them is the leg's failure. A request
 whose selection resolves to the LightOnOCR model (`VLM_MODEL_TYPE_LIGHTONOCR`)
 goes to grpc-lighton-ocr when `GRPARSE_LIGHTON_TARGET` names it
 (`GRPARSE_LIGHTON_TIMEOUT_MS`, default `300000`, caps the leg;

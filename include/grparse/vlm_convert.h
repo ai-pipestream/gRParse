@@ -121,8 +121,9 @@ enum class VlmBodyEngine {
 enum class VlmPageStatus {
   // A PageDocument arrived for it and merged.
   kOk,
-  // The peer answered PageRaw: the model call failed, or its output could
-  // not be mapped into items.
+  // The peer answered PageRaw: the page was refused before the model saw it
+  // (over the peer's size cap), the model call failed, or its output could
+  // not be mapped into items. VlmPageOutcome.error_code says which.
   kFailed,
   // The stream ended with no answer for it.
   kUnanswered,
@@ -139,6 +140,11 @@ struct VlmPageOutcome {
   // byte for byte. The same text is kept on the Document as the page's
   // generation_traces entry, which is how it reaches the caller.
   std::string raw_text;
+  // PageRaw.error_code, the peer's typed reason for the failure: the value
+  // to branch on, where error is the same in words. UNSPECIFIED unless the
+  // peer answered PageRaw (a page document this side refused has none).
+  ai::pipestream::vlm::v1::PageErrorCode error_code =
+      ai::pipestream::vlm::v1::PAGE_ERROR_CODE_UNSPECIFIED;
 };
 
 struct VlmConvertReport {
@@ -203,6 +209,10 @@ std::chrono::milliseconds vlm_leg_budget(const VlmConvertOptions& options, int p
 // Rasterize `bytes` and run ConvertPages through `channel`. Merges every
 // PageDocument into `document` under claimant "vlm-convert", and keeps a
 // PageRaw's model output as a Document.generation_traces entry for its page.
+// A PageRaw fails its page only, as a warning on that page: a page over the
+// peer's size cap (PAGE_ERROR_CODE_PAGE_TOO_LARGE) is PAGE_RENDER_UNREADABLE,
+// a failed model call PAGE_MODEL_CALL_FAILED, an answer that could not be
+// mapped PAGE_OUTPUT_UNMAPPED.
 // Never throws; dial / peer failures set report.success false and
 // report.error. The stream counts as finished only with its ConvertComplete
 // trailer: an OK stream without one, an answer for a page that was not sent
