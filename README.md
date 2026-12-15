@@ -961,8 +961,8 @@ every export, the generation traces of unmapped pages and the page warnings
 read by page whatever order the answers came in. A page the peer answers
 as failed fails alone, as a typed warning on that page in
 `Document.warnings`, while the other pages still merge:
-`WARNING_CODE_PAGE_RENDER_UNREADABLE` for a page whose PNG is over the
-peer's byte cap (`PAGE_ERROR_CODE_PAGE_TOO_LARGE`, the peer's
+`WARNING_CODE_PAGE_TOO_LARGE` for a page whose PNG is over the peer's
+byte cap (`PAGE_ERROR_CODE_PAGE_TOO_LARGE`, the peer's
 `GRPC_VLM_MAX_PAGE_BYTES`; the model never saw it),
 `WARNING_CODE_PAGE_MODEL_CALL_FAILED` for a failed model call and
 `WARNING_CODE_PAGE_OUTPUT_UNMAPPED` for an answer that could not be mapped.

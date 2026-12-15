@@ -127,14 +127,14 @@ docv1::WarningCode warning_code_for(vlmv1::PageWarningCode code) {
 }
 
 // What a page the peer answered with PageRaw is reported as. A page the peer
-// refused for its size was never sent to the model: its render, not a model
-// call, is what failed, and the caller is told so by code. Every other
-// PageRaw is told apart by what it carries: the model's output that could
-// not be mapped, or no output at all.
+// refused for its size was never sent to the model: no model call failed,
+// and the caller is told so by a code of its own. Every other PageRaw is
+// told apart by what it carries: the model's output that could not be
+// mapped, or no output at all.
 docv1::WarningCode warning_code_for(const vlmv1::PageRaw& raw) {
   switch (raw.error_code()) {
     case vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE:
-      return docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE;
+      return docv1::WARNING_CODE_PAGE_TOO_LARGE;
     default:
       return raw.text().empty() ? docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED
                                 : docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED;
@@ -676,9 +676,9 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
                                     : " raw");
           if (!raw->error().empty()) detail += ": " + raw->error();
           else if (!raw->text().empty()) detail += " (unmapped text)";
-          // The peer's typed reason picks the code: an oversized page is a
-          // render the model never saw, any other failure is a model call
-          // that failed or an answer that could not be mapped.
+          // The peer's typed reason picks the code: an oversized page is
+          // one the model never saw, any other failure is a model call that
+          // failed or an answer that could not be mapped.
           answers.warnings.push_back(
               Warning(warning_code_for(*raw), std::move(detail)).on_page(page_no));
           if (raw->text().empty()) {

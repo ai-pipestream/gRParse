@@ -8477,8 +8477,8 @@ class OversizedPageVlmConvertService final
 
 // A page grpc-vlm-convert refuses for its size does not fail the parse: the
 // request answers OK with the page that converted, and the refused page is
-// on Document.warnings with its page, the collector's name and a code that
-// says its render was refused, where a failed model call has another.
+// on Document.warnings with its page, the collector's name and the code that
+// means only this (PAGE_TOO_LARGE), where a failed model call has another.
 void verify_vlm_pipeline_oversized_page_fails_alone_typed() {
   OversizedPageVlmConvertService vlm;
   grpc::ServerBuilder vlm_builder;
@@ -8538,7 +8538,10 @@ void verify_vlm_pipeline_oversized_page_fails_alone_typed() {
   for (const auto& warning : document.warnings()) {
     require(warning.code() != docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED,
             "no model was called for the refused page: " + warning.message());
-    if (warning.code() == docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE) refused = &warning;
+    require(warning.code() != docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE,
+            "the refused page has its own code, not the in-process models': " +
+                warning.message());
+    if (warning.code() == docv1::WARNING_CODE_PAGE_TOO_LARGE) refused = &warning;
   }
   require(refused != nullptr && refused->source().collector() == "vlm-convert" &&
               refused->has_page_no() && refused->page_no() == 2 &&
