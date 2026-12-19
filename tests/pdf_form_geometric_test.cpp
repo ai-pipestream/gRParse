@@ -384,6 +384,56 @@ void verify_an_abstaining_page_keeps_its_values() {
                 "every value is kept, without a key, and the printed text stays in the body");
 }
 
+// A page full of words with a field after each, 100 to a line.
+FormPage crowded(int fields, int words) {
+  FormPage page;
+  const auto at = [](int index, double right) {
+    const double x = 10.0 + (index % 100) * 20.0 + right;
+    const double y = 10.0 + (index / 100) * 12.0;
+    return TopLeft{x, y, x + 8.0, y + 10.0};
+  };
+  for (int i = 0; i < words; ++i) page.text("word" + std::to_string(i), at(i, 0.0));
+  for (int i = 0; i < fields; ++i) {
+    page.field(pdfv1::FORM_FIELD_KIND_TEXT, "f" + std::to_string(i), at(i, 10.0),
+               "v" + std::to_string(i));
+  }
+  return page;
+}
+
+// Every field of the page as it came, in order, none with a key.
+void require_unkeyed(const FormPage& page, int texts) {
+  require_equal(static_cast<size_t>(page.document.field_items_size()), page.widgets.fields.size(),
+                "a field item per widget");
+  for (int i = 0; i < page.document.field_items_size(); ++i) {
+    const docv1::FieldItem& field = page.document.field_items(i);
+    const std::string name = std::to_string(i);
+    require_equal(field.field_name(), "f" + name, "field " + name + " keeps its name");
+    require_equal(field.value(), "v" + name, "field " + name + " keeps its value");
+  }
+  int printed = 0;
+  for (const docv1::BaseTextItem& text : page.document.texts()) {
+    require(grparse::text_base_of(text) == nullptr ||
+                grparse::text_base_of(text)->label() != docv1::DOC_ITEM_LABEL_FIELD_KEY,
+            "no field has a key");
+    if (!text.has_field_value()) ++printed;
+  }
+  require_equal(printed, texts, "the printed text stays");
+}
+
+// 300 fields side by side under 300 words are within the limits on the
+// page's size, and made half a million candidates over minutes before the
+// limit on their number was asked.
+void verify_the_search_for_candidates_is_bounded() {
+  FormPage page = crowded(300, 300);
+  const std::vector<grparse::Warning> warnings = fold(&page);
+  require_equal(warnings.size(), size_t{1}, "the abstention is reported once");
+  require_equal(warnings[0].message,
+                "form field keying, page 1: the keying abstained (skipped: 300 values x 300 key "
+                "texts exceed the search limit); values outside tables are kept without keys",
+                "the search gives up and says so");
+  require_unkeyed(page, 300);
+}
+
 void verify_a_rastered_page_is_keyed_in_its_own_units() {
   // 144 DPI: two document units per point.
   FormPage page(2.0);
@@ -486,6 +536,7 @@ int main() {
        verify_a_page_without_text_cells_is_keyed_from_its_blocks,
        verify_missing_rules_are_reported_for_a_page_with_tables,
        verify_an_abstaining_page_keeps_its_values,
+       verify_the_search_for_candidates_is_bounded,
        verify_a_rastered_page_is_keyed_in_its_own_units,
        verify_each_page_is_keyed_by_its_own_text,
        verify_the_fold_is_deterministic});
