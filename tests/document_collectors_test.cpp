@@ -2502,6 +2502,13 @@ class FakeWarcService final : public warcv1::WarcService::Service {
       return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                           "fake fastwarc expects http parsing and archive bytes");
     }
+    // The fold leaves Content-Encoding bodies stored. Content decoding on
+    // the request would hide that path, so the fake refuses it.
+    if (config.decode_http_payload() == warcv1::AUTO_DECODE_CONTENT_ENCODING ||
+        config.decode_http_payload() == warcv1::AUTO_DECODE_ALL) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          "fake fastwarc expects content encodings left stored");
+    }
     if (mode_ == Mode::kTransportError) {
       return grpc::Status(grpc::StatusCode::INTERNAL, "socket went away");
     }
