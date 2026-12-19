@@ -62,6 +62,11 @@ enum class Label {
   kPageFooter,
   kTitle,
   kFootnote,
+  kText,
+  kListItem,
+  kCaption,
+  kCode,
+  kFormula,
 };
 
 // One PDF widget annotation with the raw AcroForm state the keying reads.
@@ -75,6 +80,11 @@ struct Widget {
   bool button = false;
   // The inherited /Ff mask.
   uint32_t flags = 0;
+  // The lettered words printed inside the widget's box, where the caller
+  // looked for them: a pattern set in the box itself, such as the MM, DD
+  // and YYYY of a date's three boxes. Read by AssignOptions::printed_across
+  // alone.
+  std::vector<Box> printed;
 };
 
 // One text cell (a text line) of a layout region.
@@ -91,6 +101,9 @@ struct Region {
   Label label = Label::kOther;
   Box box;
   std::vector<TextCell> cells;
+  // The region this one is a child of (a block inside a form region or a
+  // table); nullopt for a region of the page itself. Read by plan() only.
+  std::optional<int> parent;
 };
 
 // One detected cell of a table region.
@@ -123,6 +136,8 @@ struct Value {
   bool checkbox = false;
   std::string text;
   std::string field_name;
+  // Widget::printed.
+  std::vector<Box> printed;
 };
 
 // Printed text considered as a field key or hint.

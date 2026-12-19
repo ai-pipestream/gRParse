@@ -34,6 +34,27 @@ struct PdfPageWidgets {
   int page_number = 0;
   ai::protomolt::parse::pdf::v1::PageInfo page_info;
   std::vector<ai::protomolt::parse::pdf::v1::FormField> fields;
+
+  // The rest is read only for PdfFormKeying::kGeometric, which chooses each
+  // key from the text printed around the widgets: the page's text cells and
+  // painted paths in the same frame as the widgets' rects, and whether the
+  // backend sent each family for this page. `content_gap` says why not when
+  // either is false.
+  std::vector<ai::protomolt::parse::pdf::v1::TextCell> text_cells;
+  std::vector<ai::protomolt::parse::pdf::v1::VectorShape> shapes;
+  bool text_cells_read = false;
+  bool shapes_read = false;
+  std::string content_gap;
+};
+
+// How the folded fields get their keys.
+enum class PdfFormKeying {
+  // From the widget itself: its tooltip, else its field name
+  // (fold_pdf_form_widgets).
+  kWidget,
+  // From the text printed on the page around the widgets
+  // (pdf_form_geometric.h).
+  kGeometric,
 };
 
 // Folds the widgets into `document`: a FieldRegionItem per page that has
@@ -136,15 +157,23 @@ struct PdfFormWidgetAnswer {
 // caller already has (the CV leg's), used in place of hashing them again.
 // `cancelled` ends the backend call with the inbound call that asked for
 // it; the answer is then an unread form, for a caller that is gone.
+// For PdfFormKeying::kGeometric the backend that sent the widgets is asked
+// once more, for the text cells and painted paths of the pages that have
+// widgets (PdfPageWidgets::text_cells, shapes); a failure of that second
+// call leaves the widgets in the answer and the reason on each page.
 // Never throws.
 PdfFormWidgetAnswer fetch_pdf_form_widgets_from_backend(
     const std::string& bytes, std::chrono::system_clock::time_point deadline,
-    const std::string& precomputed_sha256 = {}, CollectorCancelled cancelled = {});
+    const std::string& precomputed_sha256 = {}, CollectorCancelled cancelled = {},
+    PdfFormKeying keying = PdfFormKeying::kWidget);
 
-// The fetch above, then the fold when a backend answered.
+// The fetch above, then the fold when a backend answered: fold_pdf_form_
+// widgets, or for PdfFormKeying::kGeometric fold_pdf_form_widgets_geometric
+// (pdf_form_geometric.h), whose warnings follow the fetch's.
 std::vector<Warning> fold_pdf_form_widgets_from_backend(
     const std::string& bytes, std::chrono::system_clock::time_point deadline,
     ai::pipestream::document::v1::Document* document,
-    const std::string& precomputed_sha256 = {});
+    const std::string& precomputed_sha256 = {},
+    PdfFormKeying keying = PdfFormKeying::kWidget);
 
 }  // namespace grparse

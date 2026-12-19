@@ -45,7 +45,7 @@ std::string scipy_message(HighsModelStatus status, const std::string& detail) {
 
 }  // namespace
 
-MilpResult solve_program(const Program& program, double time_limit_seconds) {
+MilpResult solve_program(const Program& program, double time_limit_seconds, bool probing) {
   const HighsInt columns = static_cast<HighsInt>(program.costs.size());
   const HighsInt rows = static_cast<HighsInt>(program.rows.size());
 
@@ -88,6 +88,8 @@ MilpResult solve_program(const Program& program, double time_limit_seconds) {
   // machine's cores each, and these programs are small; the answers are the
   // same with one thread, four, or the default (checked on every fixture).
   highs.setOptionValue("threads", 1);
+  // Probing is the one presolve rule that fixes columns to see what follows.
+  if (!probing) highs.setOptionValue("presolve_rule_off", 1 << kPresolveRuleProbing);
 
   MilpResult result;
   if (highs.passModel(std::move(lp)) == HighsStatus::kError) {

@@ -1,12 +1,13 @@
 """Run docling's geometric form field keying on page inputs and record the result.
 
-The page inputs are plain JSON (see README.md): widgets, flat layout regions
-with their text cells, detected table cells and printed rules, every box in
-top-left page coordinates. ``expected_for`` passes one page to
+The page inputs are plain JSON (see README.md): widgets, layout regions with
+their text cells (flat, a child naming its parent), detected table cells and
+printed rules, every box in top-left page coordinates. ``expected_for`` passes one page to
 ``docling.models.stages.form_field.keying.assign`` and returns everything
 the C++ port is compared with: the values, key texts, candidates with their
-features, the selection, the table slots, and the integer program docling
-handed to scipy (costs, rows, bounds).
+features, the selection, the table slots, the integer program docling
+handed to scipy (costs, rows, bounds), and what the form field stage plans to
+do with the page (plan_reference.py).
 
 Needs docling-slim, docling-core, scipy and numpy; no model files.
 """
@@ -24,6 +25,7 @@ from docling.models.stages.form_field.keying import inputs as keying_inputs
 from docling.models.stages.form_field.keying import regions as flat_regions
 from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel, TableCell
 from docling_core.types.doc.page import BoundingRectangle, PdfWidget, TextCell
+from plan_reference import plan_for
 
 
 def _box(coords: list[float]) -> BoundingBox:
@@ -52,8 +54,8 @@ def docling_page(page: dict[str, Any]):
         )
         for i, w in enumerate(page["widgets"])
     ]
-    clusters = [
-        Cluster(
+    by_id = {
+        r["id"]: Cluster(
             id=r["id"],
             label=DocItemLabel(r["label"]),
             bbox=_box(r["box"]),
@@ -69,7 +71,15 @@ def docling_page(page: dict[str, Any]):
             ],
         )
         for r in page["regions"]
-    ]
+    }
+    # The layout's own shape: the page's clusters, each holding its children.
+    clusters = []
+    for r in page["regions"]:
+        parent = r.get("parent")
+        if parent is None:
+            clusters.append(by_id[r["id"]])
+        else:
+            by_id[parent].children.append(by_id[r["id"]])
     table_cells = {
         t["id"]: [
             TableCell(
@@ -176,4 +186,5 @@ def expected_for(page: dict[str, Any]) -> dict[str, Any]:
         ],
         "painted": sorted([list(pair) for pair in assignment.painted_cells]),
         "model": model,
+        "plan": plan_for(assignment, docling_page(page)[1]),
     }

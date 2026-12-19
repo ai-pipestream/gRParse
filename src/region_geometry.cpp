@@ -11,6 +11,16 @@
 
 namespace grparse {
 
+namespace {
+
+// A form and a key-value area are drawn around the blocks they hold (the
+// labels, check boxes and paragraphs of a form), not instead of them.
+bool wraps_blocks(const LayoutRegion& region) {
+  return region.label == "form" || region.label == "key_value_region";
+}
+
+}  // namespace
+
 const LayoutRegion* region_for_line(const OcrPage& page, const OcrLine& line) {
   if (page.regions.empty() || line.polygon.empty()) return nullptr;
   const cv::Point center = bounding_box(line).center();
@@ -18,9 +28,14 @@ const LayoutRegion* region_for_line(const OcrPage& page, const OcrLine& line) {
   for (const auto& region : page.regions) {
     const bool contains = center.x >= region.left && center.x <= region.right &&
                           center.y >= region.top && center.y <= region.bottom;
-    if (contains && (best == nullptr || region.confidence > best->confidence)) {
-      best = &region;
-    }
+    if (!contains) continue;
+    // A block takes the line from the area around it whatever the two
+    // score; between two blocks, or two areas, the higher score does.
+    const bool better =
+        best == nullptr ||
+        (wraps_blocks(*best) != wraps_blocks(region) ? wraps_blocks(*best)
+                                                     : region.confidence > best->confidence);
+    if (better) best = &region;
   }
   if (best == nullptr || best->label != "picture") return best;
   // Inside a picture, a panel's own caption takes its line, and otherwise

@@ -2,11 +2,13 @@
 
     python build_fixture.py synthetic 0 120 synthetic.json.gz
     python build_fixture.py soup 0 120 soup.json.gz
-    python build_fixture.py crowded 0 8 crowded.json.gz
+    python build_fixture.py crowded 0 6 crowded.json.gz
+    python build_fixture.py nested 0 60 nested.json.gz
     python build_fixture.py pages real-pages-inputs.json real.json.gz
 
-The first three generate pages for a range of seeds (form-like pages, boxes
-thrown on a grid, pages past docling's size limits); the last takes page
+The first four generate pages for a range of seeds (form-like pages, boxes
+thrown on a grid, pages past docling's size limits, form-like pages with
+nested regions); the last takes page
 inputs dumped from real documents (dump_docling_pages.py). A name ending in
 .gz is written gzip-compressed, which is how the fixtures are committed.
 """
@@ -18,14 +20,14 @@ import json
 import sys
 from importlib.metadata import version
 
-from make_stress import crowded_page, soup_page
+from make_stress import crowded_page, nested_page, soup_page
 from make_synthetic import synthetic_page
 from reference import expected_for, solve_seconds
 
 
 def main() -> None:
     mode = sys.argv[1]
-    makers = {"synthetic": synthetic_page, "soup": soup_page, "crowded": crowded_page}
+    makers = {"synthetic": synthetic_page, "soup": soup_page, "crowded": crowded_page, "nested": nested_page}
     if mode in makers:
         first, last, out = int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
         pages = [makers[mode](seed) for seed in range(first, last)]

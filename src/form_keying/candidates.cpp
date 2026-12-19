@@ -10,6 +10,44 @@
 namespace grparse::form_keying {
 namespace {
 
+// log1p of the distance, in line heights, at which the distance cost stops
+// growing.
+constexpr double kDistanceCap = 2.0;
+// CandidateRules::passing_lines: how far left of a field, in line heights,
+// a text over it may start and still be the label of the field's cell.
+constexpr double kPassingStart = 3.0;
+// CandidateRules::nearer_keys: the cost of each unit past the cap. Small
+// enough to settle nothing but a tie.
+constexpr double kNearer = 0.001;
+// CandidateRules::option_entries: how far after the end of a check box
+// label, in line heights, the blank for that option's entry may start.
+constexpr double kEntryReach = 2.0;
+// CandidateRules::label_blanks: how far after the end of a label, in line
+// heights, the blank the label runs into may start.
+constexpr double kBlankReach = 2.0;
+// What a page header, a page footer or a footnote pays as a key.
+constexpr double kFurniture = 3.0;
+
+// The box a blank set in parts starts with: the leftmost of the text
+// fields that stand side by side with `value` on its line, each no farther
+// from the next than they are tall.
+Box first_part(const Value& value, const std::vector<Value>& values) {
+  Box first = value.box;
+  for (bool moved = true; moved;) {
+    moved = false;
+    for (const Value& other : values) {
+      if (other.checkbox || !(other.box.r <= first.l + 1e-6)) continue;
+      const double height = std::min(other.box.height(), first.height());
+      if (y_overlap(other.box, first) >= 0.8 * std::max(other.box.height(), first.height()) &&
+          first.l - other.box.r <= height && other.box.l < first.l) {
+        first = other.box;
+        moved = true;
+      }
+    }
+  }
+  return first;
+}
+
 // Cost of one candidate key for one value: cell, then alignment, then
 // distance. A key in the value's own printed cell (inside, or touching it
 // above or below) is preferred over an aligned key along the same line,
@@ -17,10 +55,42 @@ namespace {
 // costs a little more than one above, and text after the value on its line
 // only keys it when adjacent. Proximity only breaks ties.
 Features slot_features(const KeyText& key_text, const Value& value, Side side, double alignment,
-                       const std::vector<Value>& values, double h) {
+                       const std::vector<Value>& values, double h, const CandidateRules& rules) {
   const double gap_h = gap(key_text.box, value.box) / h;
+  const bool column = side == Side::kUp || side == Side::kDown;
+  // A line that starts well left of the field passes over it.
+  const bool passes =
+      rules.passing_lines && key_text.box.l < value.box.l - kPassingStart * h;
+  // The blank a check box label runs into is in that label's cell.
+  const bool entry = rules.option_entries && !value.checkbox && side == Side::kLeft &&
+                     (key_text.label == Label::kCheckboxSelected ||
+                      key_text.label == Label::kCheckboxUnselected) &&
+                     gap_h <= kEntryReach;
+  // The blank a whole label runs into at its end is in that label's cell,
+  // every box of it when it is set in parts. A field beside an earlier
+  // line of a text set in several lines does not follow that text.
+  const bool blank = rules.label_blanks && !value.checkbox && side == Side::kLeft &&
+                     !key_text.fragment && alignment >= 0.5 &&
+                     value.box.b >= key_text.box.b - 0.5 * h &&
+                     gap(key_text.box, first_part(value, values)) / h <= kBlankReach;
+  // A text in the field's printed cell, however far over or under it. In a
+  // cell open on a side a line may still pass over the field.
+  bool ruled = false;
+  if (column && rules.printed_cells != nullptr) {
+    const auto around = rules.printed_cells->around(key_text.box, value.box);
+    ruled = around.has_value() && (around->closed || !passes) &&
+            one_line_of_fields(around->box, value.box, values);
+  }
+  // The label of another check box is not in this field's cell, however
+  // near it is printed.
+  bool anothers = false;
+  if (rules.option_labels && column) {
+    const int labelled = box_before(key_text.box, values, h);
+    anothers = labelled >= 0 && &values[static_cast<size_t>(labelled)] != &value;
+  }
   double cell = 0.0;
-  if (side == Side::kInside || ((side == Side::kUp || side == Side::kDown) && gap_h <= 0.5)) {
+  if (side == Side::kInside || entry || blank || ruled ||
+      (column && gap_h <= 0.5 && !passes && !anothers)) {
     cell = 0.0;
   } else {
     cell = (side == Side::kLeft || side == Side::kRight) ? 1.0 : 1.5;
@@ -30,8 +100,21 @@ Features slot_features(const KeyText& key_text, const Value& value, Side side, d
   Features features;
   features.set("cell", cell + after);
   features.set("misaligned", std::max(0.0, 1.0 - alignment / 0.5));
-  features.set("distance", 0.25 * std::min(std::log1p(gap_h), 2.0));
-  features.set("role", role_cost(key_text, values, h));
+  const double far = std::max(0.0, std::log1p(gap_h) - kDistanceCap);
+  features.set("distance", 0.25 * std::min(std::log1p(gap_h), kDistanceCap) +
+                               (rules.nearer_keys ? kNearer * far : 0.0));
+  double role = role_cost(key_text, values, h);
+  // A text set over a field in the field's own cell, or tied to a field on
+  // its line by a leader of dots, is no page furniture, whatever the
+  // layout took it for: it does not pay furniture's cost.
+  const bool over = rules.furniture_labels && side == Side::kUp && cell == 0.0;
+  const bool led = rules.leaders != nullptr && side == Side::kLeft && alignment >= 0.5 &&
+                   rules.leaders->ties(key_text.box, value.box);
+  if ((over || led) &&
+      (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter)) {
+    role -= kFurniture;
+  }
+  features.set("role", role);
   features.set("fragment", 0.5 * (key_text.fragment ? 1 : 0));
   return features;
 }
@@ -55,6 +138,8 @@ class Blockers {
       }
     }
   }
+
+  size_t size() const { return atoms_.size(); }
 
   bool blocked(const KeyText& key_text, const std::optional<Box>& lane) const {
     if (!lane.has_value()) return false;
@@ -97,6 +182,13 @@ bool foreign(int i, const std::optional<Box>& lane, Side side, const std::vector
 
 }  // namespace
 
+bool printed_in(const Box& key_text, const Value& value) {
+  return std::ranges::any_of(value.printed, [&](const Box& word) {
+    return word.area() > 0 && x_overlap(word, key_text) >= 0.5 * word.width() &&
+           y_overlap(word, key_text) >= 0.5 * word.height();
+  });
+}
+
 bool siblings(const Value& a, const Value& b, Side side) {
   if (side == Side::kInside || a.checkbox != b.checkbox) return false;
   const Box& x = a.box;
@@ -111,7 +203,7 @@ bool siblings(const Value& a, const Value& b, Side side) {
 
 double role_cost(const KeyText& key_text, const std::vector<Value>& values, double h) {
   double role = 3.0 * (lettered(key_text.text) ? 0 : 1);
-  role += 3.0 * (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter ||
+  role += kFurniture * (key_text.label == Label::kPageHeader || key_text.label == Label::kPageFooter ||
                          key_text.label == Label::kFootnote
                      ? 1
                      : 0);
@@ -134,6 +226,8 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
   double distance = 0.0;
   double misalignment = 0.0;
   double obstacles = 0.0;
+  std::vector<bool> own(values.size(), false);
+  for (const int i : members) own[static_cast<size_t>(i)] = true;
   for (const int i : members) {
     const Box& a = key_text.box;
     const Box& b = values[i].box;
@@ -144,7 +238,7 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
     const auto [start, end] = anchors(a, b);
     int crossed = 0;
     for (size_t j = 0; j < values.size(); ++j) {
-      if (std::ranges::find(members, static_cast<int>(j)) != members.end()) continue;
+      if (own[j]) continue;
       if (obstructs(start, end, values[j].box, h * 0.05)) ++crossed;
     }
     obstacles += 4 * crossed;
@@ -159,13 +253,17 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
   return features;
 }
 
-std::vector<Candidate> candidates_for(const std::vector<Value>& values,
-                                      const std::vector<KeyText>& key_texts, double h) {
+std::optional<std::vector<Candidate>> candidates_for(const std::vector<Value>& values,
+                                                     const std::vector<KeyText>& key_texts,
+                                                     double h, const CandidateRules& rules,
+                                                     size_t max_steps) {
+  SearchSteps steps(max_steps);
   std::vector<Candidate> candidates;
   const Blockers blockers(key_texts);
   for (size_t li = 0; li < key_texts.size(); ++li) {
     const KeyText& key_text = key_texts[li];
     const bool has_letters = lettered(key_text.text);
+    if (!steps.take(values.size())) return std::nullopt;
     std::vector<int> eligible;
     for (size_t i = 0; i < values.size(); ++i) {
       if (values[i].scope.eligible() && values[i].scope == key_text.scope) {
@@ -173,8 +271,25 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       }
     }
     for (const int i : eligible) {
-      const auto facing = side_of(key_text.box, values[i].box);
+      auto facing = side_of(key_text.box, values[i].box);
+      if (rules.printed_across && printed_in(key_text.box, values[i])) {
+        facing = std::pair{Side::kInside, 1.0};
+      }
+      if (!facing.has_value() && rules.printed_cells != nullptr) {
+        // The head of a divided cell names every field of the tier under
+        // it, also one it does not stand over.
+        if (!steps.take(rules.printed_cells->reach(key_text.box, values[i].box) + values.size())) {
+          return std::nullopt;
+        }
+        const auto around = rules.printed_cells->around(key_text.box, values[i].box);
+        if (around.has_value() && around->closed && around->divided &&
+            one_line_of_fields(around->box, values[i].box, values)) {
+          facing = std::pair{key_text.box.b <= values[i].box.t ? Side::kUp : Side::kDown, 1.0};
+        }
+      }
       if (!facing.has_value() || !has_letters) continue;
+      // The texts and fields in the corridor, then the fields around the text.
+      if (!steps.take(blockers.size() + 2 * values.size())) return std::nullopt;
       const auto lane = corridor(key_text.box, values[i].box, facing->first);
       if (blockers.blocked(key_text, lane) || foreign(i, lane, facing->first, values)) continue;
       Candidate candidate;
@@ -182,14 +297,18 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       candidate.key = static_cast<int>(li);
       candidate.kind = values[i].checkbox ? Kind::kOptionKey : Kind::kFieldKey;
       candidate.features =
-          slot_features(key_text, values[i], facing->first, facing->second, values, h);
+          slot_features(key_text, values[i], facing->first, facing->second, values, h, rules);
       candidate.side = facing->first;
       candidates.push_back(std::move(candidate));
     }
-    add_multi_value_candidates(values, key_texts, h, static_cast<int>(li), eligible,
-                               &candidates);
+    if (!add_multi_value_candidates(values, key_texts, h, static_cast<int>(li), eligible, &steps,
+                                    &candidates)) {
+      return std::nullopt;
+    }
   }
-  add_choice_groups(values, key_texts, h, &candidates);
+  if (!add_choice_groups(values, key_texts, h, rules.option_labels, &steps, &candidates)) {
+    return std::nullopt;
+  }
 
   // Within a key, the whole text is the key, not one of its lines: a line
   // seen from the same side as its whole stacked key pays extra.

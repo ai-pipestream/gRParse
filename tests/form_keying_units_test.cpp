@@ -12,6 +12,7 @@
 #include "../src/form_keying/atom_set.h"
 #include "../src/form_keying/geometry.h"
 #include "../src/form_keying/milp.h"
+#include "../src/form_keying/reading_slots.h"
 #include "../src/form_keying/rules.h"
 #include "../src/form_keying/text.h"
 #include "support/check.h"
@@ -174,11 +175,38 @@ void solver_reports_like_scipy() {
           "one of two is cheaper than paying for both");
 }
 
+// Expected values recorded from the reference; 20,000 random pages agree too.
+void fields_interleave_with_text_by_geometry() {
+  const fk::Box before{0, 0, 10, 10};
+  require_equal(fk::reading_order(before, {20, 4, 30, 14}), -1, "one line reads left to right");
+  require_equal(fk::reading_order({20, 4, 30, 14}, before), 1, "and the other way round");
+  require_equal(fk::reading_order(before, {5, 20, 30, 30}), -1, "one column reads downwards");
+  require_equal(fk::reading_order(before, {20, 20, 30, 30}), 0,
+                "boxes that share no line and no column set no order");
+
+  const auto slots = [](std::vector<fk::Box> texts, std::vector<fk::Box> fields) {
+    return shown(fk::text_slots(texts, fields));
+  };
+  const fk::Box heading{72, 60, 200, 80};
+  require_equal(slots({heading, {72, 200, 300, 212}}, {{160, 97, 400, 115}, {160, 127, 400, 145}}),
+                "0 2 ", "two fields between a heading and a note");
+  require_equal(slots({{72, 100, 110, 112}}, {{160, 97, 400, 115}}), "0 ",
+                "a label reads before the field to its right");
+  require_equal(slots({{72, 100, 110, 112}}, {{300, 400, 400, 415}}), "1 ",
+                "a text geometry cannot place goes after the field");
+  require_equal(slots({heading, {72, 100, 300, 112}, {72, 160, 300, 172}},
+                      {{72, 30, 200, 45}, {72, 130, 200, 145}, {320, 300, 400, 315}}),
+                "1 1 3 ", "a field in another column stays with the fields before it");
+  require_equal(slots({}, {heading}), "", "no text, no slot");
+  require_equal(slots({heading}, {}), "0 ", "no field, nothing precedes");
+}
+
 }  // namespace
 
 int main() {
   return grparse_test::run_test_main(
       "form-keying-units-test", "CPython set order, sum, str and the solver call hold",
       {atom_sets_iterate_like_cpython, sums_like_cpython, text_follows_python_str,
-       rules_merge_and_close_cells, solver_reports_like_scipy});
+       rules_merge_and_close_cells, solver_reports_like_scipy,
+       fields_interleave_with_text_by_geometry});
 }
