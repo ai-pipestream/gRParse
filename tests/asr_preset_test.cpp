@@ -311,8 +311,12 @@ void verify_fields_and_wire() {
   require_equal(raw->number(), 90, "asr_preset_raw is field 90");
   require(raw->type() == google::protobuf::FieldDescriptor::TYPE_STRING && raw->has_presence(),
           "asr_preset_raw is an optional string");
-  require_equal(options->field(options->field_count() - 1)->number(), 90,
-                "90 is the highest ConvertDocumentOptions field");
+  const auto* ocr = options->FindFieldByName("unlimited_ocr_options");
+  require(ocr != nullptr && ocr->number() == 91 && ocr->has_presence() &&
+              ocr->message_type() == parsev1::UnlimitedOcrOptions::descriptor(),
+          "unlimited_ocr_options follows the ASR fields at 91");
+  require_equal(options->field(options->field_count() - 1)->number(), 91,
+                "91 is the highest ConvertDocumentOptions field");
 
   parsev1::ConvertDocumentOptions unset;
   require(!unset.has_asr_preset() && !unset.has_asr_preset_raw(), "both start unset");
