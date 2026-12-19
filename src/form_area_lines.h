@@ -28,6 +28,7 @@
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "form_keying_lines.h"
+#include "form_page_items.h"
 #include "pdf_form_items.h"
 
 namespace grparse::pdf_form {
@@ -49,14 +50,14 @@ void append_line(const PrintedLine& line, const ai::pipestream::document::v1::Te
                  ai::pipestream::document::v1::TextItemBase* base);
 
 // Takes apart the FORM, KEY_VALUE_REGION and DOCUMENT_INDEX text items of
-// `page`. An item with text on another page too, with children, or inside
+// the page. An item with text on another page too, with children, or inside
 // a field is left as it is. Lines join another block only by their place
 // among `words`: a line the page has no words for (all of them when `words`
 // is empty) becomes a block of its own. An item whose every line joined
 // another block is left without text: its reference is added to `emptied`
 // for the caller's remove_text_items().
-void split_form_areas(ai::pipestream::document::v1::Document* document, int page,
-                      const PageSpace& space, const PageWords& words,
+void split_form_areas(ai::pipestream::document::v1::Document* document,
+                      const PageItems& items, const PageSpace& space, const PageWords& words,
                       std::set<std::string>* emptied);
 
 }  // namespace grparse::pdf_form

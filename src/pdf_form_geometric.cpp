@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <exception>
+#include <map>
+#include <optional>
 #include <set>
 
 #include "document_tree_edit.h"
@@ -15,6 +17,8 @@
 #include "form_keying_page.h"
 #include "form_leader_ends.h"
 #include "form_line_ends.h"
+#include "form_page_body.h"
+#include "form_page_items.h"
 #include "grparse/document_repair.h"
 
 namespace grparse {
@@ -48,36 +52,43 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
     return a->page_number < b->page_number;
   });
 
-  // Measured before any page is read (form_keying_limits.h).
-  const pdf_form::DocumentSize size = pdf_form::measure(*document, ordered);
-  const auto unread = [&warnings](int page, const std::string& why) {
-    warnings.push_back(page_warning(
-        page, "the keying abstained (skipped: " + why + "); values are kept without keys"));
+  std::set<int> numbers;
+  for (const PdfPageWidgets* page : ordered) numbers.insert(page->page_number);
+  std::map<int, pdf_form::PageItems> items_of = pdf_form::items_by_page(*document, numbers);
+  pdf_form::PageBody body(document, numbers);
+
+  const auto place = [&body](const std::optional<std::string>& region) {
+    if (region.has_value()) body.add_last_region(*region);
   };
-  if (const auto why = pdf_form::past_document_limit(ordered, size)) {
-    for (const PdfPageWidgets* page : ordered) unread(page->page_number, *why);
-    pdf_form::fold_unread_pages(ordered, engine, document);
-    return warnings;
-  }
 
   std::set<std::string> removed;
+  int before = 0;
   for (const PdfPageWidgets* page : ordered) {
-    if (const auto why = pdf_form::past_page_limit(*page, size)) {
-      unread(page->page_number, *why);
-      pdf_form::fold_unread_pages({page}, engine, document);
+    pdf_form::PageItems& items = items_of.at(page->page_number);
+    if (page->page_number != before) items.begin(*document);
+    before = page->page_number;
+    body.open(page->page_number);
+    if (const auto why = pdf_form::past_page_limit(*page, items.pieces())) {
+      warnings.push_back(page_warning(
+          page->page_number,
+          "the keying abstained (skipped: " + *why + "); values are kept without keys"));
+      const pdf_form::KeyingPage read = pdf_form::read_keying_widgets(*document, items, *page);
+      const fk::Assignment assignment = fk::abstained(read.widgets, "skipped");
+      const fk::Plan plan = fk::plan(assignment, read.regions);
+      place(pdf_form::fold_keyed_page({*page, read, assignment, plan, engine, document}, &removed));
       continue;
     }
     const pdf_form::PageSpace space =
-        pdf_form::page_space(*document, page->page_number, page->page_info);
+        pdf_form::page_space(*document, items, page->page_info);
     const pdf_form::PageWords words(page->text_cells, space);
-    pdf_form::split_form_areas(document, page->page_number, space, words, &removed);
+    pdf_form::split_form_areas(document, items, space, words, &removed);
     const std::vector<fk::Box> fields = pdf_form::field_boxes(*page, space);
-    pdf_form::cut_leader_ends(document, page->page_number, space, words, fields);
-    pdf_form::join_line_ends(document, page->page_number, space, words, fields, &removed);
-    pdf_form::join_braced_lines(document, page->page_number, space, words, &removed);
-    pdf_form::join_cell_heads(document, page->page_number, space, words, fields,
+    pdf_form::cut_leader_ends(document, items, space, words, fields);
+    pdf_form::join_line_ends(document, items, space, words, fields, &removed);
+    pdf_form::join_braced_lines(document, items, space, words, &removed);
+    pdf_form::join_cell_heads(document, items, space, words, fields,
                               pdf_form::printed_rule_boxes(*page, space), &removed);
-    const pdf_form::KeyingPage read = pdf_form::read_keying_page(*document, *page);
+    const pdf_form::KeyingPage read = pdf_form::read_keying_page(*document, items, *page);
     if (!page->text_cells_read) {
       warnings.push_back(page_warning(
           page->page_number,
@@ -135,8 +146,9 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
       assignment = fk::assign(read.widgets, {}, {}, {});
     }
     const fk::Plan plan = fk::plan(assignment, read.regions);
-    pdf_form::fold_keyed_page({*page, read, assignment, plan, engine, document}, &removed);
+    place(pdf_form::fold_keyed_page({*page, read, assignment, plan, engine, document}, &removed));
   }
+  body.restore();
   remove_text_items(document, removed);
   // A list whose every item became a key has nothing left to list.
   if (!removed.empty()) remove_empty_groups(document);

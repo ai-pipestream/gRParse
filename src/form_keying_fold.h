@@ -4,6 +4,7 @@
 // Document: a field item per key with the values it names, placed where the
 // plan says, and the printed text that became a key taken out of the body.
 
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -41,12 +42,11 @@ struct PageFold {
 // widget's value again, leave the document: their references append to
 // `removed` for one remove_text_items call after the last page, so the
 // references this fold writes stay valid until then.
-void fold_keyed_page(const PageFold& fold, std::set<std::string>* removed);
-
-// For a page the fold did not read (no regions, no key): one field region
-// with a field for every widget, as fold_keyed_page makes them, left for
-// the caller to place in the body. Returns the region's ref.
-std::string add_unread_region(const PageFold& fold);
+// Returns the region of the fields after the page's last block, when there
+// are any. On a page without a block left it is not in the body yet: it
+// belongs after the page (PageBody::add_last_region).
+[[nodiscard]] std::optional<std::string> fold_keyed_page(const PageFold& fold,
+                                                         std::set<std::string>* removed);
 
 // The steps, shared between the sources of the fold.
 

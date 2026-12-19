@@ -17,6 +17,8 @@ target_sources(grparse_core PRIVATE
   src/form_keying_tables.cpp
   src/form_leader_ends.cpp
   src/form_line_ends.cpp
+  src/form_page_body.cpp
+  src/form_page_items.cpp
   src/pdf_form_geometric.cpp
   src/pdf_form_items.cpp
   src/pdf_form_page_content.cpp)

@@ -7,13 +7,13 @@
 // carries, and the value item a widget shows.
 
 #include <array>
-#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_types.pb.h"
+#include "form_page_items.h"
 #include "grparse/pdf_page_frame.h"
 
 namespace grparse::pdf_form {
@@ -37,16 +37,10 @@ struct PageSpace {
 // the page is sized, bottom-left for points.
 PageSpace page_space(const ai::pipestream::document::v1::Document& document, int page_number,
                      const ai::protomolt::parse::pdf::v1::PageInfo& info);
-
-// The origin of the boxes already on each page, in one pass over the
-// document: what page_space finds by searching the document for the page.
-using PageOrigins = std::map<int, ai::pipestream::document::v1::CoordOrigin>;
-PageOrigins page_origins(const ai::pipestream::document::v1::Document& document);
-
-// page_space with the origins already found.
-PageSpace page_space(const ai::pipestream::document::v1::Document& document, int page_number,
-                     const ai::protomolt::parse::pdf::v1::PageInfo& info,
-                     const PageOrigins& origins);
+// The same for the page of `items`, looking at those items alone.
+PageSpace page_space(const ai::pipestream::document::v1::Document& document,
+                     const PageItems& items,
+                     const ai::protomolt::parse::pdf::v1::PageInfo& info);
 
 // A box on the rendered page ({left, top, right, bottom}, top-left points,
 // what PdfPageFrame::place returns) in the document's page space.

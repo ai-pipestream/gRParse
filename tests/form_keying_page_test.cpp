@@ -56,7 +56,8 @@ void verify_a_blocks_cells_are_its_printed_lines() {
   page.cell("   ", {72, 115, 110, 127});
   page.text("Scanned", {72, 400, 200, 412}, docv1::DOC_ITEM_LABEL_TEXT, false);
 
-  const KeyingPage read = read_keying_page(page.document, page.widgets);
+  const KeyingPage read = read_keying_page(
+      page.document, {page.document, page.widgets.page_number}, page.widgets);
 
   require_equal(read.regions.size(), size_t{3}, "one region per text item");
   require(read.regions[0].label == fk::Label::kSectionHeader, "the heading keeps its label");
@@ -85,7 +86,8 @@ void verify_lines_are_measured_on_the_text_layer() {
   // A form area the page layout left whole reads as a paragraph.
   page.base(block)->set_label(docv1::DOC_ITEM_LABEL_FORM);
 
-  const KeyingPage read = read_keying_page(page.document, page.widgets);
+  const KeyingPage read = read_keying_page(
+      page.document, {page.document, page.widgets.page_number}, page.widgets);
 
   require_equal(read.regions.size(), size_t{1}, "one region");
   require(read.regions[0].label == fk::Label::kText, "a form area's text is a paragraph");
@@ -106,7 +108,8 @@ void verify_blocks_the_fold_leaves_whole_are_marked() {
   page.base("#/texts/2")->mutable_prov(0)->set_page_no(2);
   page.text("Old key", {72, 200, 200, 212}, docv1::DOC_ITEM_LABEL_FIELD_KEY);
 
-  const KeyingPage read = read_keying_page(page.document, page.widgets);
+  const KeyingPage read = read_keying_page(
+      page.document, {page.document, page.widgets.page_number}, page.widgets);
 
   require_equal(read.regions.size(), size_t{2},
                 "an item on another page and a field's own text are not regions");
@@ -140,7 +143,8 @@ void verify_tables_bring_their_cells_and_the_page_its_rules() {
   page.place(picture->mutable_bbox(), {400, 300, 500, 400});
   page.field(pdfv1::FORM_FIELD_KIND_CHECK_BOX, "paid", {300, 136, 312, 148}, "Yes").set_flags(2);
 
-  const KeyingPage read = read_keying_page(page.document, page.widgets);
+  const KeyingPage read = read_keying_page(
+      page.document, {page.document, page.widgets.page_number}, page.widgets);
 
   require_equal(read.regions.size(), size_t{3}, "the caption, the table, the picture");
   require(read.regions[0].label == fk::Label::kCaption, "text items come first");
@@ -186,13 +190,15 @@ struct ThreeLines {
   }
 
   std::set<std::string> fold(const fk::Plan& plan) {
-    const KeyingPage read = read_keying_page(page.document, page.widgets);
+    const KeyingPage read = read_keying_page(
+        page.document, {page.document, page.widgets.page_number}, page.widgets);
     const fk::Assignment assignment;
     const std::string engine = "grpc-pdfium";
     std::set<std::string> removed;
-    grparse::pdf_form::fold_keyed_page({page.widgets, read, assignment, plan, engine,
-                                        &page.document},
-                                       &removed);
+    require(!grparse::pdf_form::fold_keyed_page(
+                 {page.widgets, read, assignment, plan, engine, &page.document}, &removed)
+                 .has_value(),
+            "there are no fields to place");
     return removed;
   }
 

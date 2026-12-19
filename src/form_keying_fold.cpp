@@ -23,6 +23,8 @@ namespace docv1 = ai::pipestream::document::v1;
 namespace fk = form_keying;
 
 constexpr std::string_view kTexts = "#/texts/";
+// Groups in groups past this depth place no field.
+constexpr int kMaxGroupDepth = 32;
 
 docv1::BaseTextItem* text_item(docv1::Document* document, const std::string& ref) {
   if (!ref.starts_with(kTexts)) return nullptr;
@@ -149,43 +151,34 @@ struct Siblings {
   std::vector<fk::Box> boxes;
 };
 
-class BlockBoxes {
- public:
-  explicit BlockBoxes(const PageFold& fold) : fold_(fold) {
-    for (size_t id = 0; id < fold.read.refs.size(); ++id) {
-      boxes_.emplace(fold.read.refs[id], fold.read.regions[id].box);
+// The boxes of the items on this page, and of the groups they are in: a
+// group's is the box around its members' here.
+std::map<std::string, fk::Box> block_boxes(const PageFold& fold) {
+  std::map<std::string, fk::Box> boxes;
+  for (size_t id = 0; id < fold.read.refs.size(); ++id) {
+    const fk::Box& box = fold.read.regions[id].box;
+    boxes.emplace(fold.read.refs[id], box);
+    const docv1::RefItem* parent = parent_of(fold.document, fold.read.refs[id]);
+    for (int depth = 0; depth < kMaxGroupDepth && parent != nullptr &&
+                        parent->ref().starts_with("#/groups/");
+         ++depth) {
+      const auto [group, first] = boxes.emplace(parent->ref(), box);
+      if (!first) group->second = fk::enclosing(std::array{group->second, box});
+      parent = parent_of(fold.document, parent->ref());
     }
   }
-
-  // The box of an item on this page, a group's being the box around its
-  // members'; nullopt for an item with nothing on this page.
-  std::optional<fk::Box> of(const std::string& ref, int depth = 0) const {
-    if (const auto found = boxes_.find(ref); found != boxes_.end()) return found->second;
-    if (!ref.starts_with("#/groups/") || depth > 32) return std::nullopt;
-    const auto* children = children_of(fold_.document, ref);
-    if (children == nullptr) return std::nullopt;
-    std::vector<fk::Box> boxes;
-    for (const docv1::RefItem& child : *children) {
-      if (const auto box = of(child.ref(), depth + 1)) boxes.push_back(*box);
-    }
-    if (boxes.empty()) return std::nullopt;
-    return fk::enclosing(boxes);
-  }
-
- private:
-  const PageFold& fold_;
-  std::map<std::string, fk::Box> boxes_;
-};
+  return boxes;
+}
 
 Siblings page_siblings(const PageFold& fold, const std::set<std::string>& leaving) {
   Siblings siblings;
-  const BlockBoxes boxes(fold);
+  const std::map<std::string, fk::Box> boxes = block_boxes(fold);
   const auto& children = fold.document->body().children();
   for (int index = 0; index < children.size(); ++index) {
     if (leaving.contains(children.Get(index).ref())) continue;
-    if (const auto box = boxes.of(children.Get(index).ref())) {
+    if (const auto box = boxes.find(children.Get(index).ref()); box != boxes.end()) {
       siblings.positions.push_back(index);
-      siblings.boxes.push_back(*box);
+      siblings.boxes.push_back(box->second);
     }
   }
   return siblings;
@@ -222,39 +215,14 @@ std::string add_run(const PageFold& fold, std::span<const Waiting> run) {
   return region_ref;
 }
 
-// The fields of the plan's `loose` units, then the widgets the keying left
-// out, in that order.
-std::vector<Waiting> waiting_fields(const PageFold& fold, const std::vector<int>& loose) {
-  const fk::Plan& plan = fold.plan;
-  std::vector<Waiting> waiting;
-  for (const int unit : loose) {
-    Waiting field;
-    field.unit = unit;
-    field.box = unit_box(fold, plan.units[static_cast<size_t>(unit)]);
-    for (const int value : plan.units[static_cast<size_t>(unit)].values) {
-      field.values.push_back(fold.assignment.values[static_cast<size_t>(value)].box);
-    }
-    waiting.push_back(std::move(field));
-  }
-  std::set<int> keyed;
-  for (const fk::Value& value : fold.assignment.values) keyed.insert(value.widget);
-  for (size_t widget = 0; widget < fold.page.fields.size(); ++widget) {
-    if (keyed.contains(static_cast<int>(widget))) continue;
-    Waiting field;
-    field.widget = widget;
-    field.box = fold.read.widgets[widget].box;
-    field.values.push_back(field.box);
-    waiting.push_back(std::move(field));
-  }
-  return waiting;
-}
-
 // The fields no block carries, each run in a region of its own, placed
 // among the page's blocks by geometry: the blocks keep the body's order and
-// the fields the order of their widgets.
-void fold_loose(const PageFold& fold, const std::vector<Waiting>& waiting,
-                const Siblings& siblings) {
-  if (waiting.empty()) return;
+// the fields the order of their widgets. Returns the region after the last
+// block, if any; without a block it holds them all and is not placed.
+std::optional<std::string> fold_loose(const PageFold& fold, const std::vector<Waiting>& waiting,
+                                      const Siblings& siblings) {
+  if (waiting.empty()) return std::nullopt;
+  if (siblings.positions.empty()) return add_run(fold, waiting);
   docv1::Document* document = fold.document;
   std::vector<fk::Box> boxes;
   for (const Waiting& field : waiting) boxes.push_back(field.box);
@@ -269,19 +237,10 @@ void fold_loose(const PageFold& fold, const std::vector<Waiting>& waiting,
       placed = slot;
     }
   }
-  if (placed < waiting.size()) {
-    // After the page's last block; on a page without one, after the last
-    // child of this page or an earlier one.
-    size_t position = 0;
-    if (!siblings.positions.empty()) {
-      position = static_cast<size_t>(siblings.positions.back()) + 1;
-    } else {
-      const std::vector<int> running = running_pages(*document);
-      for (size_t index = 0; index < running.size(); ++index) {
-        if (running[index] <= fold.page.page_number) position = index + 1;
-      }
-    }
-    runs.push_back({position, placed, waiting.size()});
+  const bool after_last = placed < waiting.size();
+  if (after_last) {
+    runs.push_back(
+        {static_cast<size_t>(siblings.positions.back()) + 1, placed, waiting.size()});
   }
   std::vector<std::pair<size_t, std::string>> inserts;
   for (const auto& [position, first, last] : runs) {
@@ -299,17 +258,13 @@ void fold_loose(const PageFold& fold, const std::vector<Waiting>& waiting,
     if (index < existing.size()) *children.Add() = existing.Get(index);
   }
   *document->mutable_body()->mutable_children() = std::move(children);
+  if (!after_last) return std::nullopt;
+  return inserts.back().second;
 }
 
 }  // namespace
 
-std::string add_unread_region(const PageFold& fold) {
-  std::vector<int> loose(fold.plan.loose_items.begin(), fold.plan.loose_items.end());
-  std::ranges::sort(loose);
-  return add_run(fold, waiting_fields(fold, loose));
-}
-
-void fold_keyed_page(const PageFold& fold, std::set<std::string>* removed) {
+std::optional<std::string> fold_keyed_page(const PageFold& fold, std::set<std::string>* removed) {
   const fk::Plan& plan = fold.plan;
   // The blocks that leave: all their text became keys, or they only show a
   // widget's value again.
@@ -345,7 +300,27 @@ void fold_keyed_page(const PageFold& fold, std::set<std::string>* removed) {
 
   fold_table_cells(fold);
 
-  fold_loose(fold, waiting_fields(fold, loose), siblings);
+  std::vector<Waiting> waiting;
+  for (const int unit : loose) {
+    Waiting field;
+    field.unit = unit;
+    field.box = unit_box(fold, plan.units[static_cast<size_t>(unit)]);
+    for (const int value : plan.units[static_cast<size_t>(unit)].values) {
+      field.values.push_back(fold.assignment.values[static_cast<size_t>(value)].box);
+    }
+    waiting.push_back(std::move(field));
+  }
+  std::set<int> keyed;
+  for (const fk::Value& value : fold.assignment.values) keyed.insert(value.widget);
+  for (size_t widget = 0; widget < fold.page.fields.size(); ++widget) {
+    if (keyed.contains(static_cast<int>(widget))) continue;
+    Waiting field;
+    field.widget = widget;
+    field.box = fold.read.widgets[widget].box;
+    field.values.push_back(field.box);
+    waiting.push_back(std::move(field));
+  }
+  std::optional<std::string> last_region = fold_loose(fold, waiting, siblings);
 
   for (const auto& [region, used] : plan.trimmed) {
     if (!fold.read.kept_whole.contains(region) && !plan.hosts.contains(region)) {
@@ -354,6 +329,7 @@ void fold_keyed_page(const PageFold& fold, std::set<std::string>* removed) {
   }
   plain_checkbox_words(fold, leaving);
   removed->insert(leaving.begin(), leaving.end());
+  return last_region;
 }
 
 }  // namespace grparse::pdf_form

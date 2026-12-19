@@ -70,9 +70,10 @@ void put_before(const PrintedLine& head, const docv1::TextItemBase& from,
 
 }  // namespace
 
-void join_cell_heads(docv1::Document* document, int page, const PageSpace& space,
+void join_cell_heads(docv1::Document* document, const PageItems& items, const PageSpace& space,
                      const PageWords& words, std::span<const fk::Box> fields,
                      std::span<const fk::Box> rule_boxes, std::set<std::string>* emptied) {
+  const int page = items.page();
   const std::vector<fk::Rule> rules = fk::separate_rules(rule_boxes);
   if (rules.empty()) return;
   fk::Box frame;
@@ -87,7 +88,7 @@ void join_cell_heads(docv1::Document* document, int page, const PageSpace& space
   }
 
   std::vector<Block> blocks;
-  for (int index = 0; index < document->texts_size(); ++index) {
+  for (const int index : items.texts(*document)) {
     if (!is_block(document->texts(index), page)) continue;
     const docv1::TextItemBase& base = *text_base_of(document->texts(index));
     Block block{index,

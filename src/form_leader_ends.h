@@ -15,6 +15,7 @@
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "form_keying/types.h"
 #include "form_keying_lines.h"
+#include "form_page_items.h"
 #include "pdf_form_items.h"
 
 namespace grparse::pdf_form {
@@ -23,7 +24,7 @@ namespace grparse::pdf_form {
 // of that line. The dots of a leader are set about two line heights apart.
 inline constexpr double kLeaderReach = 3.0;
 
-// Cuts each plain paragraph and check box label of `page` after a printed
+// Cuts each plain paragraph and check box label of the page after a printed
 // line that ends in a dot leader (two dots or more) where one of `fields`,
 // boxes on the rendered page, stands on that line after the last dot, no
 // further than kLeaderReach line heights, and the block has lines under
@@ -32,8 +33,8 @@ inline constexpr double kLeaderReach = 3.0;
 // parent, which is cut the same way. Formatting runs go to the part they
 // are in. Items with a list marker, headings, and items inside a field
 // are left whole.
-void cut_leader_ends(ai::pipestream::document::v1::Document* document, int page,
-                     const PageSpace& space, const PageWords& words,
+void cut_leader_ends(ai::pipestream::document::v1::Document* document,
+                     const PageItems& items, const PageSpace& space, const PageWords& words,
                      std::span<const form_keying::Box> fields);
 
 }  // namespace grparse::pdf_form

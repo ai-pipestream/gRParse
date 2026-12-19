@@ -36,7 +36,7 @@ std::set<std::string> join(FormPage* page, bool words = true) {
       page->document, page->widgets.page_number, page->widgets.page_info);
   std::set<std::string> emptied;
   grparse::pdf_form::join_line_ends(
-      &page->document, page->widgets.page_number, space,
+      &page->document, {page->document, page->widgets.page_number}, space,
       words ? PageWords(page->widgets.text_cells, space) : PageWords(),
       grparse::pdf_form::field_boxes(page->widgets, space), &emptied);
   return emptied;

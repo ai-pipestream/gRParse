@@ -116,13 +116,13 @@ void append(const Tail& tail, const docv1::TextItemBase& from, docv1::TextItemBa
 
 }  // namespace
 
-void join_line_ends(docv1::Document* document, int page, const PageSpace& space,
+void join_line_ends(docv1::Document* document, const PageItems& items, const PageSpace& space,
                     const PageWords& words, std::span<const fk::Box> fields,
                     std::set<std::string>* emptied) {
+  const int page = items.page();
   std::map<int, std::vector<End>> ends;
   std::vector<Tail> tails;
-  const int count = document->texts_size();
-  for (int index = 0; index < count; ++index) {
+  for (const int index : items.texts(*document)) {
     if (!is_block(document->texts(index), page)) continue;
     const docv1::TextItemBase& base = *text_base_of(document->texts(index));
     if (base.text().empty()) continue;

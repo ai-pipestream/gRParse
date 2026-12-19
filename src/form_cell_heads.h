@@ -18,6 +18,7 @@
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "form_keying/types.h"
 #include "form_keying_lines.h"
+#include "form_page_items.h"
 #include "pdf_form_items.h"
 
 namespace grparse::pdf_form {
@@ -29,7 +30,7 @@ inline constexpr double kCellEdge = 2.0;
 // start, in heights of the head's line.
 inline constexpr double kHeadReach = 2.0;
 
-// Joins each one-line paragraph of `page` that stands alone in a printed
+// Joins each one-line paragraph of the page that stands alone in a printed
 // cell (form_keying::printed_cell over `rules`, thin boxes on the rendered
 // page) to the block in the cell right under it, as that block's first
 // line, when
@@ -43,8 +44,8 @@ inline constexpr double kHeadReach = 2.0;
 // joined paragraph is left without text and its reference is added to
 // `emptied` for the caller's remove_text_items(). Nothing joins on a page
 // without rules.
-void join_cell_heads(ai::pipestream::document::v1::Document* document, int page,
-                     const PageSpace& space, const PageWords& words,
+void join_cell_heads(ai::pipestream::document::v1::Document* document,
+                     const PageItems& items, const PageSpace& space, const PageWords& words,
                      std::span<const form_keying::Box> fields,
                      std::span<const form_keying::Box> rules, std::set<std::string>* emptied);
 

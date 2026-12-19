@@ -124,7 +124,8 @@ void verify_the_page_reader_hands_over_blocks_that_hold_their_checkbox() {
   page.field(pdfv1::FORM_FIELD_KIND_CHECK_BOX, "new_phone", {156, 98, 164, 106});
   page.field(pdfv1::FORM_FIELD_KIND_CHECK_BOX, "new_fax", {232, 98, 240, 106});
 
-  const auto read = grparse::pdf_form::read_keying_page(page.document, page.widgets);
+  const auto read = grparse::pdf_form::read_keying_page(
+      page.document, {page.document, page.widgets.page_number}, page.widgets);
   require_equal(read.regions.size(), size_t{2}, "two blocks are read");
   require_equal(shown(read.regions[0].box), "100 98 164 107",
                 "the checkbox item's block holds its checkbox");

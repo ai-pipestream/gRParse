@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ai/pipestream/document/v1/document.pb.h"
 
@@ -26,6 +27,15 @@ ai::pipestream::document::v1::RefItem* parent_of(
 bool replace_child(
     google::protobuf::RepeatedPtrField<ai::pipestream::document::v1::RefItem>* list,
     std::string_view from, std::string_view to);
+
+// Puts `refs` into a child list right after the entry that names `after`;
+// false when there is no such entry.
+bool insert_after(google::protobuf::RepeatedPtrField<ai::pipestream::document::v1::RefItem>* list,
+                  std::string_view after, const std::vector<std::string>& refs);
+
+// The outermost of the groups `ref` is in, one in the other; `ref` itself
+// when it is in none.
+std::string outermost_group(ai::pipestream::document::v1::Document* document, std::string ref);
 
 // Takes the text items `refs` name ("#/texts/N") out of the document. Each
 // one's own children take its place under its parent; every other list that

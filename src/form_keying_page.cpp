@@ -66,8 +66,9 @@ fk::Widget widget_of(const pdfv1::FormField& field, const PageSpace& space) {
 }
 
 // The text items, tables and pictures of the page as regions.
-void read_regions(const docv1::Document& document, int page, const PageWords& words,
-                  KeyingPage* read) {
+void read_regions(const docv1::Document& document, const PageItems& items,
+                  const PageWords& words, KeyingPage* read) {
+  const int page = items.page();
   std::map<std::string, int> region_of;
   std::vector<std::string> parents;
   int cells = 0;
@@ -95,7 +96,7 @@ void read_regions(const docv1::Document& document, int page, const PageWords& wo
     }
     if (!boxes.empty()) region.box = fk::enclosing(boxes);
   };
-  for (int index = 0; index < document.texts_size(); ++index) {
+  for (const int index : items.texts(document)) {
     const docv1::BaseTextItem& item = document.texts(index);
     const std::string ref = "#/texts/" + std::to_string(index);
     if (item.item_case() == docv1::BaseTextItem::kCode) {
@@ -111,7 +112,7 @@ void read_regions(const docv1::Document& document, int page, const PageWords& wo
         base->prov(), [page](const auto& entry) { return entry.page_no() != page; });
     add_text(ref, continued ? fk::Label::kOther : label_of(base->label()), *base, continued);
   }
-  for (int index = 0; index < document.tables_size(); ++index) {
+  for (const int index : items.tables()) {
     const docv1::TableItem& table = document.tables(index);
     fk::Box box;
     if (!box_on_page(table.prov(), page, read->space, &box)) continue;
@@ -145,7 +146,7 @@ void read_regions(const docv1::Document& document, int page, const PageWords& wo
       read->table_cell_positions.emplace(id, std::move(positions));
     }
   }
-  for (int index = 0; index < document.pictures_size(); ++index) {
+  for (const int index : items.pictures()) {
     const docv1::PictureItem& picture = document.pictures(index);
     fk::Box box;
     if (box_on_page(picture.prov(), page, read->space, &box)) {
@@ -258,8 +259,9 @@ std::vector<fk::Box> printed_rule_boxes(const PdfPageWidgets& page, const PageSp
   return rules;
 }
 
-KeyingPage read_keying_widgets(const PageSpace& space, const PdfPageWidgets& page) {
-  KeyingPage read(space);
+KeyingPage read_keying_widgets(const docv1::Document& document, const PageItems& items,
+                               const PdfPageWidgets& page) {
+  KeyingPage read(page_space(document, items, page.page_info));
   read.widgets.reserve(page.fields.size());
   for (const pdfv1::FormField& field : page.fields) {
     read.widgets.push_back(widget_of(field, read.space));
@@ -267,8 +269,9 @@ KeyingPage read_keying_widgets(const PageSpace& space, const PdfPageWidgets& pag
   return read;
 }
 
-KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidgets& page) {
-  KeyingPage read(page_space(document, page.page_number, page.page_info));
+KeyingPage read_keying_page(const docv1::Document& document, const PageItems& items,
+                            const PdfPageWidgets& page) {
+  KeyingPage read(page_space(document, items, page.page_info));
   read.widgets.reserve(page.fields.size());
   const PageWords words(page.text_cells, read.space);
   for (const pdfv1::FormField& field : page.fields) {
@@ -276,7 +279,7 @@ KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidget
     // A pattern set in a text box (the MM of a date).
     if (!widget.button) widget.printed = words.lettered_inside(widget.box, widget.text);
   }
-  read_regions(document, page.page_number, words, &read);
+  read_regions(document, items, words, &read);
   read.checkbox_blocks = take_in_checkboxes(read.widgets, &read.regions);
   read.rules = printed_rule_boxes(page, read.space);
   return read;

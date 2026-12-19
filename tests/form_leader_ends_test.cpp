@@ -34,7 +34,8 @@ constexpr auto kOption = docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED;
 void cut(FormPage* page) {
   const grparse::pdf_form::PageSpace space = grparse::pdf_form::page_space(
       page->document, page->widgets.page_number, page->widgets.page_info);
-  grparse::pdf_form::cut_leader_ends(&page->document, page->widgets.page_number, space,
+  grparse::pdf_form::cut_leader_ends(&page->document,
+                                       {page->document, page->widgets.page_number}, space,
                                      PageWords(page->widgets.text_cells, space),
                                      grparse::pdf_form::field_boxes(page->widgets, space));
 }

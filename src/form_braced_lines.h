@@ -19,6 +19,7 @@
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "form_keying_lines.h"
+#include "form_page_items.h"
 #include "pdf_form_items.h"
 
 namespace grparse::pdf_form {
@@ -27,7 +28,7 @@ namespace grparse::pdf_form {
 // as the words of its line.
 inline constexpr double kBraceLines = 2.0;
 
-// For each plain paragraph of `page` with a piece "{" at least kBraceLines
+// For each plain paragraph of the page with a piece "{" at least kBraceLines
 // times as tall as the middle one of the other pieces of its line: the
 // paragraphs and list items whose every line has its middle between the
 // brace's top and bottom, starts right of the brace and ends left of the
@@ -36,8 +37,8 @@ inline constexpr double kBraceLines = 2.0;
 // items inside a field join nothing. A joined item is left without text
 // and its reference is added to `emptied` for the caller's
 // remove_text_items().
-void join_braced_lines(ai::pipestream::document::v1::Document* document, int page,
-                       const PageSpace& space, const PageWords& words,
+void join_braced_lines(ai::pipestream::document::v1::Document* document,
+                       const PageItems& items, const PageSpace& space, const PageWords& words,
                        std::set<std::string>* emptied);
 
 }  // namespace grparse::pdf_form

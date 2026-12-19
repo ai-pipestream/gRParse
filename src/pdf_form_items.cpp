@@ -62,97 +62,54 @@ bool button_selected(const pdfv1::FormField& field) {
   return !value.empty() && value != "Off";
 }
 
-// The origin the boxes already on `page` state, when any does.
-std::optional<docv1::CoordOrigin> page_origin(const docv1::Document& document, int page) {
-  auto first = [page](const auto& prov) -> std::optional<docv1::CoordOrigin> {
-    for (const auto& entry : prov) {
-      if (entry.page_no() == page && entry.has_bbox() && entry.bbox().has_coord_origin() &&
-          entry.bbox().coord_origin() != docv1::COORD_ORIGIN_UNSPECIFIED) {
-        return entry.bbox().coord_origin();
-      }
+// The origin the first box on `page` states, when one does.
+std::optional<docv1::CoordOrigin> first_origin(
+    const google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>& prov, int page) {
+  for (const auto& entry : prov) {
+    if (entry.page_no() == page && entry.has_bbox() && entry.bbox().has_coord_origin() &&
+        entry.bbox().coord_origin() != docv1::COORD_ORIGIN_UNSPECIFIED) {
+      return entry.bbox().coord_origin();
     }
-    return std::nullopt;
-  };
-  for (const auto& item : document.texts()) {
-    std::optional<docv1::CoordOrigin> found;
-    if (item.item_case() == docv1::BaseTextItem::kCode) {
-      found = first(item.code().prov());
-    } else if (const auto* base = text_base_of(item); base != nullptr) {
-      found = first(base->prov());
-    }
-    if (found.has_value()) return found;
-  }
-  for (const auto& table : document.tables()) {
-    if (auto found = first(table.prov())) return found;
-  }
-  for (const auto& picture : document.pictures()) {
-    if (auto found = first(picture.prov())) return found;
   }
   return std::nullopt;
 }
 
-// The page's space by its size, before the origin of the boxes on it.
-PageSpace sized_space(const docv1::Document& document, int page_number,
-                      const pdfv1::PageInfo& info);
-
-// The origin the boxes on the page state, top-left or bottom-left as
-// page_space settles it.
-PageSpace with_origin(PageSpace space, std::optional<docv1::CoordOrigin> origin) {
-  if (origin.has_value()) space.origin = *origin;
-  // A top-left box needs the page height to flip; without one the points
-  // stay bottom-left, which needs none.
-  if (space.frame.display_height() <= 0) space.origin = docv1::COORD_ORIGIN_BOTTOMLEFT;
-  return space;
+std::optional<docv1::CoordOrigin> first_origin(const docv1::BaseTextItem& item, int page) {
+  if (item.item_case() == docv1::BaseTextItem::kCode) return first_origin(item.code().prov(), page);
+  const docv1::TextItemBase* base = text_base_of(item);
+  return base == nullptr ? std::nullopt : first_origin(base->prov(), page);
 }
 
-}  // namespace
-
-PageOrigins page_origins(const docv1::Document& document) {
-  // page_origin's order: every text before any table, every table before
-  // any picture, the first box in that order on the page.
-  PageOrigins texts;
-  PageOrigins tables;
-  PageOrigins pictures;
-  auto note = [](const auto& prov, PageOrigins* into) {
-    for (const auto& entry : prov) {
-      if (entry.has_bbox() && entry.bbox().has_coord_origin() &&
-          entry.bbox().coord_origin() != docv1::COORD_ORIGIN_UNSPECIFIED) {
-        into->try_emplace(entry.page_no(), entry.bbox().coord_origin());
-      }
-    }
-  };
+// The origin the boxes already on `page` state, when any does.
+std::optional<docv1::CoordOrigin> page_origin(const docv1::Document& document, int page) {
   for (const auto& item : document.texts()) {
-    if (item.item_case() == docv1::BaseTextItem::kCode) {
-      note(item.code().prov(), &texts);
-    } else if (const auto* base = text_base_of(item); base != nullptr) {
-      note(base->prov(), &texts);
-    }
+    if (auto found = first_origin(item, page)) return found;
   }
-  for (const auto& table : document.tables()) note(table.prov(), &tables);
-  for (const auto& picture : document.pictures()) note(picture.prov(), &pictures);
-  texts.merge(tables);
-  texts.merge(pictures);
-  return texts;
+  for (const auto& table : document.tables()) {
+    if (auto found = first_origin(table.prov(), page)) return found;
+  }
+  for (const auto& picture : document.pictures()) {
+    if (auto found = first_origin(picture.prov(), page)) return found;
+  }
+  return std::nullopt;
 }
 
-PageSpace page_space(const docv1::Document& document, int page_number,
-                     const pdfv1::PageInfo& info, const PageOrigins& origins) {
-  const auto found = origins.find(page_number);
-  return with_origin(sized_space(document, page_number, info),
-                     found == origins.end() ? std::nullopt
-                                            : std::optional<docv1::CoordOrigin>(found->second));
+std::optional<docv1::CoordOrigin> page_origin(const docv1::Document& document,
+                                              const PageItems& items) {
+  for (const int index : items.texts(document)) {
+    if (auto found = first_origin(document.texts(index), items.page())) return found;
+  }
+  for (const int index : items.tables()) {
+    if (auto found = first_origin(document.tables(index).prov(), items.page())) return found;
+  }
+  for (const int index : items.pictures()) {
+    if (auto found = first_origin(document.pictures(index).prov(), items.page())) return found;
+  }
+  return std::nullopt;
 }
 
-PageSpace page_space(const docv1::Document& document, int page_number,
-                     const pdfv1::PageInfo& info) {
-  return with_origin(sized_space(document, page_number, info),
-                     page_origin(document, page_number));
-}
-
-namespace {
-
-PageSpace sized_space(const docv1::Document& document, int page_number,
-                      const pdfv1::PageInfo& info) {
+PageSpace space_of(const docv1::Document& document, int page_number, const pdfv1::PageInfo& info,
+                   std::optional<docv1::CoordOrigin> origin) {
   PageSpace space(info);
   const double width_pts = space.frame.display_width();
   const double height_pts = space.frame.display_height();
@@ -166,10 +123,24 @@ PageSpace sized_space(const docv1::Document& document, int page_number,
     space.scale_y = found->second.size().height() / height_pts;
     space.origin = docv1::COORD_ORIGIN_TOPLEFT;
   }
+  if (origin.has_value()) space.origin = *origin;
+  // A top-left box needs the page height to flip; without one the points
+  // stay bottom-left, which needs none.
+  if (height_pts <= 0) space.origin = docv1::COORD_ORIGIN_BOTTOMLEFT;
   return space;
 }
 
 }  // namespace
+
+PageSpace page_space(const docv1::Document& document, int page_number,
+                     const pdfv1::PageInfo& info) {
+  return space_of(document, page_number, info, page_origin(document, page_number));
+}
+
+PageSpace page_space(const docv1::Document& document, const PageItems& items,
+                     const pdfv1::PageInfo& info) {
+  return space_of(document, items.page(), info, page_origin(document, items));
+}
 
 docv1::BoundingBox page_box(const std::array<double, 4>& placed, const PageSpace& space) {
   docv1::BoundingBox box;

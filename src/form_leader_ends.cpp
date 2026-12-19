@@ -98,11 +98,14 @@ void part_runs(const docv1::TextItemBase& whole, docv1::TextItemBase* head,
 
 }  // namespace
 
-void cut_leader_ends(docv1::Document* document, int page, const PageSpace& space,
+void cut_leader_ends(docv1::Document* document, const PageItems& items, const PageSpace& space,
                      const PageWords& words, std::span<const fk::Box> fields) {
+  const int page = items.page();
   // Items added here come after the ones that were there and are looked at
   // in their turn.
-  for (int index = 0; index < document->texts_size(); ++index) {
+  std::vector<int> texts = items.texts(*document);
+  for (size_t at_text = 0; at_text < texts.size(); ++at_text) {
+    const int index = texts[at_text];
     if (!plain(document->texts(index), page)) continue;
     const docv1::TextItemBase whole = document->texts(index).text().base();
     const std::vector<PrintedLine> lines =
@@ -115,6 +118,7 @@ void cut_leader_ends(docv1::Document* document, int page, const PageSpace& space
       (static_cast<int>(at) <= cut ? head : rest).push_back(&lines[at]);
     }
     const std::string ref = "#/texts/" + std::to_string(document->texts_size());
+    texts.push_back(document->texts_size());
     docv1::TextItemBase* base = document->add_texts()->mutable_text()->mutable_base();
     *base = whole;
     base->set_self_ref(ref);
@@ -124,14 +128,7 @@ void cut_leader_ends(docv1::Document* document, int page, const PageSpace& space
     docv1::TextItemBase* kept = document->mutable_texts(index)->mutable_text()->mutable_base();
     keep_lines(head, whole, kept);
     part_runs(whole, kept, base);
-    auto* siblings = children_of(document, whole.parent().ref());
-    if (siblings == nullptr) continue;
-    google::protobuf::RepeatedPtrField<docv1::RefItem> children;
-    for (const docv1::RefItem& child : *siblings) {
-      *children.Add() = child;
-      if (child.ref() == whole.self_ref()) children.Add()->set_ref(ref);
-    }
-    siblings->Swap(&children);
+    insert_after(children_of(document, whole.parent().ref()), whole.self_ref(), {ref});
   }
 }
 

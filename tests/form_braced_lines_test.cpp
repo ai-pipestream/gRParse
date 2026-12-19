@@ -34,7 +34,8 @@ std::set<std::string> join(FormPage* page) {
   const grparse::pdf_form::PageSpace space = grparse::pdf_form::page_space(
       page->document, page->widgets.page_number, page->widgets.page_info);
   std::set<std::string> emptied;
-  grparse::pdf_form::join_braced_lines(&page->document, page->widgets.page_number, space,
+  grparse::pdf_form::join_braced_lines(&page->document,
+                                       {page->document, page->widgets.page_number}, space,
                                        PageWords(page->widgets.text_cells, space), &emptied);
   grparse::remove_text_items(&page->document, emptied);
   return emptied;

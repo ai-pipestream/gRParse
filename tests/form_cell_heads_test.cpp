@@ -39,7 +39,7 @@ std::set<std::string> join(FormPage* page) {
       page->document, page->widgets.page_number, page->widgets.page_info);
   std::set<std::string> emptied;
   grparse::pdf_form::join_cell_heads(
-      &page->document, page->widgets.page_number, space,
+      &page->document, {page->document, page->widgets.page_number}, space,
       PageWords(page->widgets.text_cells, space),
       grparse::pdf_form::field_boxes(page->widgets, space),
       grparse::pdf_form::printed_rule_boxes(page->widgets, space), &emptied);

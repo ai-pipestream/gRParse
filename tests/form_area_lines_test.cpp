@@ -30,7 +30,7 @@ std::set<std::string> split(FormPage* page, bool words = true) {
       page->document, page->widgets.page_number, page->widgets.page_info);
   std::set<std::string> emptied;
   grparse::pdf_form::split_form_areas(
-      &page->document, page->widgets.page_number, space,
+      &page->document, {page->document, page->widgets.page_number}, space,
       words ? PageWords(page->widgets.text_cells, space) : PageWords(), &emptied);
   return emptied;
 }

@@ -76,10 +76,11 @@ bool joins(const docv1::BaseTextItem& item, int page) {
 
 }  // namespace
 
-void join_braced_lines(docv1::Document* document, int page, const PageSpace& space,
+void join_braced_lines(docv1::Document* document, const PageItems& items, const PageSpace& space,
                        const PageWords& words, std::set<std::string>* emptied) {
+  const int page = items.page();
   std::vector<Block> blocks;
-  for (int index = 0; index < document->texts_size(); ++index) {
+  for (const int index : items.texts(*document)) {
     if (!joins(document->texts(index), page)) continue;
     const docv1::TextItemBase& base = *text_base_of(document->texts(index));
     Block block{index, printed_lines(base.prov(), base.orig(), base.text(), page, space, words)};

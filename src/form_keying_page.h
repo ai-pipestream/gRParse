@@ -13,6 +13,7 @@
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "form_keying/types.h"
 #include "form_keying_lines.h"
+#include "form_page_items.h"
 #include "grparse/pdf_form_widgets.h"
 #include "pdf_form_items.h"
 
@@ -43,7 +44,7 @@ struct KeyingPage {
   std::map<int, std::vector<int>> table_cell_positions;
 };
 
-// Reads page `page.page_number` of `document`.
+// Reads page `page.page_number` of `document`; `items` are that page's.
 //
 // A text widget lists the lettered words of `page.text_cells` that are
 // printed inside its box, its own value aside
@@ -59,11 +60,12 @@ struct KeyingPage {
 // reads as a paragraph. `rules` are the page's printed rules
 // (printed_rule_boxes).
 KeyingPage read_keying_page(const ai::pipestream::document::v1::Document& document,
-                            const PdfPageWidgets& page);
+                            const PageItems& items, const PdfPageWidgets& page);
 
 // The page's widgets alone, for a page the keying does not read: no
 // regions, no rules, and no words printed inside a widget.
-KeyingPage read_keying_widgets(const PageSpace& space, const PdfPageWidgets& page);
+KeyingPage read_keying_widgets(const ai::pipestream::document::v1::Document& document,
+                               const PageItems& items, const PdfPageWidgets& page);
 
 // What `page.shapes` draws that can be a printed rule, on the rendered
 // page: every stroked horizontal or vertical path segment, and every

@@ -19,11 +19,12 @@
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "form_keying/types.h"
 #include "form_keying_lines.h"
+#include "form_page_items.h"
 #include "pdf_form_items.h"
 
 namespace grparse::pdf_form {
 
-// Joins each one-line paragraph or list item of `page` to the block whose
+// Joins each one-line paragraph or list item of the page to the block whose
 // last line stops before it on the same line of `words`, nearest first.
 // `fields` are the boxes of the page's fields on the rendered page. Two
 // parts are not joined when
@@ -35,8 +36,8 @@ namespace grparse::pdf_form {
 // A joined item is left without text and its reference is added to
 // `emptied` for the caller's remove_text_items(). Nothing joins without the
 // page's words.
-void join_line_ends(ai::pipestream::document::v1::Document* document, int page,
-                    const PageSpace& space, const PageWords& words,
+void join_line_ends(ai::pipestream::document::v1::Document* document,
+                    const PageItems& items, const PageSpace& space, const PageWords& words,
                     std::span<const form_keying::Box> fields, std::set<std::string>* emptied);
 
 }  // namespace grparse::pdf_form

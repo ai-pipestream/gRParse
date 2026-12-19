@@ -160,14 +160,15 @@ bool wraps(const PrintedLine& line, const PrintedLine& next,
 
 }  // namespace
 
-void split_form_areas(docv1::Document* document, int page, const PageSpace& space,
+void split_form_areas(docv1::Document* document, const PageItems& items, const PageSpace& space,
                       const PageWords& words, std::set<std::string>* emptied) {
+  const int page = items.page();
   // Where each block's last line stops and its first line starts, by line
   // of the page's words.
   std::map<int, Reach> stops;
   std::map<int, Reach> starts;
-  const int count = document->texts_size();
-  for (int index = 0; index < count; ++index) {
+  const std::vector<int> texts = items.texts(*document);
+  for (const int index : texts) {
     if (!is_block(document->texts(index), page)) continue;
     const docv1::TextItemBase& base = *text_base_of(document->texts(index));
     const std::vector<PrintedLine> lines =
@@ -189,7 +190,7 @@ void split_form_areas(docv1::Document* document, int page, const PageSpace& spac
     }
   }
 
-  for (int index = 0; index < count; ++index) {
+  for (const int index : texts) {
     if (!is_area(document->texts(index), page)) continue;
     const docv1::TextItemBase whole = document->texts(index).text().base();
     std::vector<PrintedLine> lines =
@@ -247,15 +248,7 @@ void split_form_areas(docv1::Document* document, int page, const PageSpace& spac
       become_line(*own[line], whole, base);
       added.push_back(std::move(ref));
     }
-    if (auto* siblings = children_of(document, whole.parent().ref()); siblings != nullptr) {
-      google::protobuf::RepeatedPtrField<docv1::RefItem> children;
-      for (const docv1::RefItem& child : *siblings) {
-        *children.Add() = child;
-        if (child.ref() != first) continue;
-        for (const std::string& ref : added) children.Add()->set_ref(ref);
-      }
-      siblings->Swap(&children);
-    }
+    if (!added.empty()) insert_after(children_of(document, whole.parent().ref()), first, added);
   }
 }
 

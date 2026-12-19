@@ -136,6 +136,31 @@ bool replace_child(RefList* list, std::string_view from, std::string_view to) {
   return false;
 }
 
+bool insert_after(RefList* list, std::string_view after, const std::vector<std::string>& refs) {
+  if (list == nullptr) return false;
+  const int size = list->size();
+  int at = 0;
+  while (at < size && list->Get(at).ref() != after) ++at;
+  if (at == size) return false;
+  const int added = static_cast<int>(refs.size());
+  for (const std::string& ref : refs) list->Add()->set_ref(ref);
+  // The entries after it move up, last one first.
+  for (int from = size - 1; from > at; --from) list->SwapElements(from, from + added);
+  // That left the new entries turned by the number that moved.
+  for (int i = 0; i < added; ++i) list->Mutable(at + 1 + i)->set_ref(refs[static_cast<size_t>(i)]);
+  return true;
+}
+
+std::string outermost_group(docv1::Document* document, std::string ref) {
+  // A chain longer than there are groups goes round in a circle.
+  for (int step = 0; step <= document->groups_size(); ++step) {
+    const docv1::RefItem* parent = parent_of(document, ref);
+    if (parent == nullptr || !parent->ref().starts_with("#/groups/")) return ref;
+    ref = parent->ref();
+  }
+  return ref;
+}
+
 void remove_text_items(docv1::Document* document, const std::set<std::string>& refs) {
   std::set<std::string> gone;
   for (const std::string& ref : refs) {

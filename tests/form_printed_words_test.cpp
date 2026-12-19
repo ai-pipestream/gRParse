@@ -52,7 +52,8 @@ void verify_a_text_box_lists_the_lettered_words_printed_in_it() {
   page.cell("Lovelace", {95, 103, 135, 111});
 
   const grparse::pdf_form::KeyingPage read =
-      grparse::pdf_form::read_keying_page(page.document, page.widgets);
+      grparse::pdf_form::read_keying_page(
+      page.document, {page.document, page.widgets.page_number}, page.widgets);
 
   require_equal(read.widgets.size(), size_t{5}, "one widget per field");
   require(read.widgets[0].printed.empty(), "a check box lists none");
