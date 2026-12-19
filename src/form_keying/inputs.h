@@ -24,16 +24,20 @@ bool is_skipped(const Widget& widget);
 // not in the table.
 inline constexpr double kTableEdge = 1.0;
 
-// The detected table, and its cell, that a box belongs to. `regions` is
-// the flat list of layout regions. A box is in a table it overlaps, both
-// ways, by more than `edge` points or with its whole width or height; 0
-// is any overlap at all, the reference's rule.
-Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells& table_cells,
-               double edge = 0.0);
+// The detected table, and its cell, that a box belongs to. `tables` are
+// the table and document index regions of the page (table_regions), found
+// once: a page has few tables and many cells. A box is in a table it
+// overlaps, both ways, by more than `edge` points or with its whole width
+// or height; 0 is any overlap at all, the reference's rule.
+Scope scope_in(const Box& box, std::span<const Region* const> tables,
+               const TableCells& table_cells, double edge = 0.0);
+
+// The table and document index regions of `regions`, for scope_in.
+std::vector<const Region*> table_regions(std::span<const Region> regions);
 
 // Values, key texts, median text height, atom sources and painted cells.
 // `breaks` are printed rules no joined key reaches across (join_stacks);
-// `edge` is scope_of's, for the widgets.
+// `edge` is scope_in's, for the widgets.
 Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regions,
                    const TableCells& table_cells, std::span<const Rule> breaks = {},
                    double edge = 0.0);

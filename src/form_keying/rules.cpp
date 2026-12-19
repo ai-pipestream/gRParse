@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <tuple>
 
 namespace grparse::form_keying {
@@ -32,6 +33,44 @@ struct Nearest {
   }
 };
 
+// Values by position, each node holding the largest below it: the
+// rightmost position in a range whose value passes a test that larger
+// values pass too, in steps of the tree's height.
+class RightmostReach {
+ public:
+  explicit RightmostReach(size_t count) {
+    while (size_ < count) size_ *= 2;
+    largest_.assign(2 * size_, -INFINITY);
+  }
+
+  void set(size_t position, double value) {
+    size_t node = position + size_;
+    largest_[node] = value;
+    for (node /= 2; node > 0; node /= 2) {
+      largest_[node] = std::max(largest_[2 * node], largest_[2 * node + 1]);
+    }
+  }
+
+  template <typename Passes>
+  std::optional<size_t> rightmost(size_t first, size_t end, Passes passes) const {
+    return find(1, 0, size_, first, end, passes);
+  }
+
+ private:
+  template <typename Passes>
+  std::optional<size_t> find(size_t node, size_t low, size_t high, size_t first, size_t end,
+                             Passes& passes) const {
+    if (high <= first || end <= low || !passes(largest_[node])) return std::nullopt;
+    if (high - low == 1) return low;
+    const size_t middle = (low + high) / 2;
+    if (const auto right = find(2 * node + 1, middle, high, first, end, passes)) return right;
+    return find(2 * node, low, middle, first, end, passes);
+  }
+
+  size_t size_ = 1;
+  std::vector<double> largest_;
+};
+
 }  // namespace
 
 std::vector<Rule> rules_of(std::span<const Box> boxes) {
@@ -45,22 +84,27 @@ std::vector<Rule> rules_of(std::span<const Box> boxes) {
   }
   std::sort(pieces.begin(), pieces.end());
   std::vector<Rule> merged;
+  merged.reserve(pieces.size());
+  // The largest end among the rules of each node, for finding the latest
+  // rule a piece reaches without a scan of every rule on its line.
+  RightmostReach ends(pieces.size());
   for (const auto& [horizontal, at, start, end] : pieces) {
-    Rule* last = nullptr;
     // In the order of their lines, so none before the first that is farther
-    // off than kMerge is this piece's.
-    for (auto rule = merged.rbegin(); rule != merged.rend(); ++rule) {
-      if (rule->horizontal != horizontal || at - rule->at > kMerge) break;
-      if (start <= rule->end + kThin) {
-        last = &*rule;
-        break;
-      }
-    }
-    if (last == nullptr) {
+    // off than kMerge is this piece's; of those, the latest it reaches.
+    const auto first = std::ranges::partition_point(merged, [&](const Rule& rule) {
+      return rule.horizontal != horizontal || at - rule.at > kMerge;
+    });
+    const std::optional<size_t> last =
+        ends.rightmost(static_cast<size_t>(first - merged.begin()), merged.size(),
+                       [&](double reach) { return start <= reach + kThin; });
+    if (!last.has_value()) {
       merged.push_back({horizontal, at, start, end});
+      ends.set(merged.size() - 1, end);
     } else {
-      last->start = std::min(last->start, start);
-      last->end = std::max(last->end, end);
+      Rule& rule = merged[*last];
+      rule.start = std::min(rule.start, start);
+      rule.end = std::max(rule.end, end);
+      ends.set(*last, rule.end);
     }
   }
   return merged;

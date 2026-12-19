@@ -111,11 +111,12 @@ namespace grparse {
 // so values in tables were placed by the detected cells alone; or the
 // keying abstained (a page past its size limits, a search for candidates
 // past its step limit, the solver out of time: `time_limit_seconds` per
-// page), so values outside tables are kept without keys. A page with more
-// than 1,000 widgets, 12,000 words, 2,000,000 widget and word pairs or
-// 16,000 painted segments is not read at all, and all its values are kept
-// without keys (src/form_keying_limits.h). The number of pages has no such
-// limit: the cost is what the pages hold. Deterministic apart from the
+// page), so values outside tables are kept without keys. A page past the
+// deployment's page limits (by default 10,000 widgets, 100,000 words,
+// 100,000,000 widget and word pairs or 2,000,000 painted segments, each a
+// GRPARSE_FORM_KEYING_MAX_PAGE_* setting, src/form_keying_limits.h) is not
+// read at all, and all its values are kept without keys. The number of
+// pages has no such limit: the cost is what the pages hold. Deterministic apart from the
 // solver's time limit.
 std::vector<Warning> fold_pdf_form_widgets_geometric(
     const std::vector<PdfPageWidgets>& pages, const std::string& engine,

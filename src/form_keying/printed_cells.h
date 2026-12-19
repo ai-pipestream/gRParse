@@ -37,12 +37,35 @@ class PrintedCells {
   // cell's own division.
   std::optional<PrintedCell> around(const Box& key_text, const Box& value) const;
 
-  // How many rules around() may have to look at.
-  size_t size() const { return across_.size() + upright_.size(); }
+  // How many rules around(key_text, value) may have to look at.
+  size_t reach(const Box& key_text, const Box& value) const;
+
+  // Rules in order of `at`, found by a point along them: the indices of
+  // the rules whose span may hold the point, ascending, so that a scan in
+  // order of `at` looks only at rules that can pass the point. A rule must
+  // hold a value's middle to run over half its width, and an upright rule
+  // the text's middle to pass both.
+  class Lanes {
+   public:
+    Lanes() = default;
+    explicit Lanes(std::span<const Rule> rules);
+    std::span<const int> at(double point) const;
+
+   private:
+    size_t lane_of(double point, size_t count) const;
+
+    double first_ = 0.0;
+    double last_ = 0.0;
+    double width_ = 1.0;
+    std::vector<std::vector<int>> lanes_;
+    std::vector<int> all_;
+  };
 
  private:
   std::vector<Rule> across_;
   std::vector<Rule> upright_;
+  Lanes across_lanes_;
+  Lanes upright_lanes_;
 };
 
 // Whether two cells are one: each edge within kSameLine of the other's, as

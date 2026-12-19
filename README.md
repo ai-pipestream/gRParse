@@ -569,7 +569,13 @@ queue memory with `GRPARSE_PAGE_WORKERS`, `GRPARSE_RENDER_WORKERS`,
 and `GRPARSE_MAX_ACTIVE_DOCUMENTS`. `GRPARSE_MAX_IMAGE_PIXELS` (default
 200000000) caps one PNG, JPEG, or TIFF page's pixel count, checked against
 the image header before decode; a multi-page TIFF reads as one page per
-image. `GRPARSE_INTRA_OP_THREADS` caps how many threads
+image. `GRPARSE_FORM_KEYING_MAX_PAGE_WIDGETS` (default 10000),
+`GRPARSE_FORM_KEYING_MAX_PAGE_WORDS` (100000),
+`GRPARSE_FORM_KEYING_MAX_PAGE_PAIRS` (widgets x words, 100000000) and
+`GRPARSE_FORM_KEYING_MAX_PAGE_SEGMENTS` (painted path segments, 2000000)
+bound the PDF pages the `GEOMETRIC` form field keying reads: a page past one
+keeps its fields without keys and says so in a warning
+(`src/form_keying_limits.h`). `GRPARSE_INTRA_OP_THREADS` caps how many threads
 one pooled ONNX Runtime session uses inside a single operator; it defaults to
 cores divided by `GRPARSE_PAGE_WORKERS`, because ONNX Runtime's own default is
 every core per session and a pool of those is oversubscribed by exactly the

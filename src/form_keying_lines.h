@@ -31,6 +31,7 @@
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_types.pb.h"
+#include "form_box_grid.h"
 #include "form_keying/types.h"
 #include "pdf_form_items.h"
 
@@ -102,6 +103,15 @@ class PageWords {
 
  private:
   std::map<std::string, std::vector<Word>, std::less<>> by_text_;
+  // The lettered words, and where they lie: lettered_inside looks only at
+  // the words near the box, so a page's fields cost what lies near them.
+  struct Lettered {
+    std::string text;
+    form_keying::Box box;
+    int order = 0;
+  };
+  std::vector<Lettered> lettered_;
+  BoxGrid lettered_grid_;
 };
 
 // The lines of an item on `page`, in the order their first pieces come.

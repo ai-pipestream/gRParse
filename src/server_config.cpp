@@ -18,6 +18,7 @@
 #include "grparse/ocr_rect_render.h"
 #include "grparse/remote_page_source.h"
 #include "grparse/vlm_convert.h"
+#include "form_keying_limits.h"
 #include "grparse_inference_model.h"
 #include "grparse_session_ep.h"
 #include "model_placement.h"
@@ -435,6 +436,7 @@ PageScheduler::Options read_scheduler_options(const WorkerConfig& workers, bool 
   options.orientation.enabled = configure_ocr_rotation();
   // Read per input; read here too so a malformed value fails startup.
   max_image_pixels();
+  pdf_form::page_limits();
   remote_pdf_backend_target();
   return options;
 }

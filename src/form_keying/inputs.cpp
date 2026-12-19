@@ -114,14 +114,24 @@ bool is_skipped(const Widget& widget) {
   return widget.button && (widget.flags & kPushButtonFlag) != 0;
 }
 
-Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells& table_cells,
-               double edge) {
+std::vector<const Region*> table_regions(std::span<const Region> regions) {
+  std::vector<const Region*> tables;
+  for (const Region& region : regions) {
+    if (region.label == Label::kTable || region.label == Label::kDocumentIndex) {
+      tables.push_back(&region);
+    }
+  }
+  return tables;
+}
+
+Scope scope_in(const Box& box, std::span<const Region* const> all_tables,
+               const TableCells& table_cells, double edge) {
   // min over (area, id) of the table regions the box touches.
   const Region* table = nullptr;
   std::vector<const Region*> tables;
-  for (const Region& region : regions) {
-    if ((region.label != Label::kTable && region.label != Label::kDocumentIndex) ||
-        !(reaches(x_overlap(region.box, box), box.width(), edge) &&
+  for (const Region* candidate : all_tables) {
+    const Region& region = *candidate;
+    if (!(reaches(x_overlap(region.box, box), box.width(), edge) &&
           reaches(y_overlap(region.box, box), box.height(), edge))) {
       continue;
     }
@@ -157,11 +167,14 @@ Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells
 Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regions,
                    const TableCells& table_cells, std::span<const Rule> breaks, double edge) {
   Inputs read;
+  // A page has few tables and many cells: every scope is looked up among
+  // the tables alone.
+  const std::vector<const Region*> tables = table_regions(regions);
   for (size_t i = 0; i < widgets.size(); ++i) {
     const Widget& native = widgets[i];
     if (is_skipped(native)) continue;
     read.values.push_back({static_cast<int>(i), native.box,
-                           scope_of(native.box, regions, table_cells, edge), native.button,
+                           scope_in(native.box, tables, table_cells, edge), native.button,
                            native.text, native.field_name, native.printed});
   }
 
@@ -182,7 +195,7 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
       // Cleanup also reads cells excluded by candidate area or table scope.
       if (painted.contain(cell.box, text)) read.painted_cells.insert(ref);
       if (cell.box.area() <= 0 || read.painted_cells.contains(ref)) continue;
-      const Scope scope = scope_of(cell.box, regions, table_cells);
+      const Scope scope = scope_in(cell.box, tables, table_cells);
       if (!scope.eligible()) continue;
       const int atom = atoms
                            .try_emplace({cell.index,
@@ -214,7 +227,7 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
           text += cell.text;
         }
         const Box box = enclosing(boxes);
-        if (scope_of(box, regions, table_cells) != scope) continue;
+        if (scope_in(box, tables, table_cells) != scope) continue;
         key_texts.assign({std::move(text), box, AtomSet::of(ids), scope, region.label,
                           bundle.size() < cells.size(), false});
       }

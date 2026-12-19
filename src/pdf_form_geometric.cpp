@@ -61,6 +61,7 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
     if (region.has_value()) body.add_last_region(*region);
   };
 
+  const pdf_form::PageLimits limits = pdf_form::page_limits();
   std::set<std::string> removed;
   int before = 0;
   for (const PdfPageWidgets* page : ordered) {
@@ -68,7 +69,7 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
     if (page->page_number != before) items.begin(*document);
     before = page->page_number;
     body.open(page->page_number);
-    if (const auto why = pdf_form::past_page_limit(*page, items.pieces())) {
+    if (const auto why = pdf_form::past_page_limit(*page, items.pieces(), limits)) {
       warnings.push_back(page_warning(
           page->page_number,
           "the keying abstained (skipped: " + *why + "); values are kept without keys"));

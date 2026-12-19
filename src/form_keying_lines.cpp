@@ -194,6 +194,15 @@ PageWords::PageWords(const std::vector<pdfv1::TextCell>& cells, const PageSpace&
     before_box = box;
     before_chars = chars;
   }
+  std::vector<fk::Box> boxes;
+  for (const auto& [text, words] : by_text_) {
+    if (!fk::lettered(text)) continue;
+    for (const Word& word : words) {
+      lettered_.push_back({text, word.box, word.order});
+      boxes.push_back(word.box);
+    }
+  }
+  lettered_grid_ = BoxGrid(boxes);
 }
 
 const PageWords::Word* PageWords::find(std::string_view text, const fk::Box& box) const {
@@ -215,12 +224,11 @@ const PageWords::Word* PageWords::find(std::string_view text, const fk::Box& box
 std::vector<fk::Box> PageWords::lettered_inside(const fk::Box& box,
                                                 std::string_view value) const {
   std::vector<std::pair<int, fk::Box>> found;
-  for (const auto& [text, words] : by_text_) {
-    if (!fk::lettered(text) || value.find(text) != std::string_view::npos) continue;
-    for (const Word& word : words) {
-      if (fk::intersection_area(word.box, box) >= 0.5 * word.box.area()) {
-        found.emplace_back(word.order, word.box);
-      }
+  for (const int i : lettered_grid_.near(box)) {
+    const Lettered& word = lettered_[static_cast<size_t>(i)];
+    if (value.find(word.text) != std::string_view::npos) continue;
+    if (fk::intersection_area(word.box, box) >= 0.5 * word.box.area()) {
+      found.emplace_back(word.order, word.box);
     }
   }
   std::ranges::sort(found, {}, &std::pair<int, fk::Box>::first);

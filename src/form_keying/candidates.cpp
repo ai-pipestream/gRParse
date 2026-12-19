@@ -278,7 +278,9 @@ std::optional<std::vector<Candidate>> candidates_for(const std::vector<Value>& v
       if (!facing.has_value() && rules.printed_cells != nullptr) {
         // The head of a divided cell names every field of the tier under
         // it, also one it does not stand over.
-        if (!steps.take(rules.printed_cells->size() + values.size())) return std::nullopt;
+        if (!steps.take(rules.printed_cells->reach(key_text.box, values[i].box) + values.size())) {
+          return std::nullopt;
+        }
         const auto around = rules.printed_cells->around(key_text.box, values[i].box);
         if (around.has_value() && around->closed && around->divided &&
             one_line_of_fields(around->box, values[i].box, values)) {
