@@ -270,6 +270,21 @@ void verify_column_box_inside_a_figure_is_dropped() {
           "the column box goes; the figure and its four panels stay");
 }
 
+// A court caption block detected twice with the same box (court 4206084):
+// as a table and as a picture. The table stays and the picture goes; a
+// picture that only touches a table, or holds a small one, stays.
+void verify_picture_twin_of_a_table_is_dropped() {
+  std::vector<grparse::LayoutRegion> twins = {make_region("picture", 0.9F, 198, 343, 1334, 803),
+                                              make_region("table", 0.7F, 198, 343, 1334, 803)};
+  grparse::resolve_region_overlaps(twins, {make_line(200, 380, 740, 420)}, 1700, 2200);
+  require(twins.size() == 1 && twins[0].label == "table", "the table twin stays, the picture goes");
+
+  std::vector<grparse::LayoutRegion> holder = {make_region("picture", 0.9F, 100, 100, 1500, 1500),
+                                               make_region("table", 0.8F, 400, 400, 800, 800)};
+  grparse::resolve_region_overlaps(holder, {}, 1700, 2200);
+  require(holder.size() == 2, "a picture holding a small table is not its twin");
+}
+
 }  // namespace
 
 int main() {
@@ -284,5 +299,6 @@ int main() {
       verify_picture_around_pictures_is_dropped,
       verify_figure_keeps_its_panels,
       verify_column_box_inside_a_figure_is_dropped,
+      verify_picture_twin_of_a_table_is_dropped,
   });
 }
