@@ -338,28 +338,68 @@ message TextCell {
   optional uint32 font_id = 7;
   // Font size in points.
   optional double font_size = 8;
+  // Fields 9 to 13 are set only for upright text: in a horizontal writing
+  // mode, its baseline level along the x axis of page space, its letters
+  // standing up from it along +y, not turned over, mirrored or slanted by a
+  // matrix (an italic font is upright). Which way the text reads does not
+  // matter: level right-to-left text is upright. A character is one glyph the
+  // page draws, a combining mark drawn on its own included. First and last
+  // are the first and the last of those glyphs in the cell, in the order the
+  // cell draws them. They are not the first and the last code point of
+  // `text` when one glyph yields several code points or several glyphs yield
+  // one: a ligature the page draws as one glyph is one character even when
+  // `text` spells it as two letters, and a precomposed letter drawn as one
+  // glyph is one character even when `text` has a base and a combining mark.
+  // A cell that draws no glyph has no first or last character; its line
+  // stays unset and it ends the line before it. A character's origin is
+  // where its glyph is placed, at the left end of its baseline; its
+  // advance is the width the font gives the glyph, as drawn, a length without
+  // character or word spacing or TJ adjustments, and ends that far along +x
+  // from the origin.
+  //
   // The printed line the cell is on. Numbers count from 0 per page, across
   // all of the page's PageChunk messages, and rise by one at each new line
   // in text_cells order; cells with one number are consecutive there. A
-  // cell continues the line of the cell before it when the vertical reach
-  // of their fonts (descent to ascent) overlaps at the two facing
-  // characters and the gap from the end of the one to the start of the
-  // other is at most four, and at least minus one, advances of the wider of
-  // those two characters. Cells of one line need not share a baseline (a
-  // superscript continues its line). Unset for text that is not set
-  // upright along the page's x axis, which also ends the line before it,
-  // and when the backend does not form lines.
+  // cell continues the line of the cell before it exactly when both of
+  // these hold for the last character of that cell and the first of this
+  // one, whatever their fonts, sizes or directions; else it starts a line:
+  // - The vertical reaches of the two characters overlap; reaches that only
+  //   touch do not. A reach is a range of y in page space: from the
+  //   character's own baseline plus its font's descent to that baseline plus
+  //   its font's ascent, as fields 11 and 12 describe them, widened to the
+  //   bounds of its glyph's outline on the page where they go further.
+  // - The gap along +x from where the last character's advance ends to the
+  //   origin of the first is at most four and at least minus one times the
+  //   larger of their two advances. It is measured from origins and
+  //   advances, not from bbox, and along +x whichever way the text reads.
+  // Cells of one line need not share a baseline (a superscript continues
+  // its line). Unset for text that is not upright, which also ends the line
+  // before it, and when the backend does not form lines.
   optional uint32 line = 9;
-  // The y of the cell's baseline in page space: where its first character
-  // sits. Unset for text that is not set upright along the page's x axis,
-  // and when the backend does not report it.
+  // The y of the cell's baseline in page space: that of the origin of its
+  // first character. Unset for text that is not upright, and when the
+  // backend does not report it.
   optional double baseline = 10;
-  // The cell's font at the cell's size, as distances in page space along
-  // the y axis from baseline, in points as drawn (after the text matrix,
-  // so not ems times font_size): how far the font reaches above the
-  // baseline, how far it reaches below it (zero or negative), and how far
-  // its flat capitals rise above it. Set only with baseline; each is unset
-  // when the backend cannot read it.
+  // How far the font of the cell's first character reaches above the
+  // baseline (ascent) and below it (descent, zero or negative), and how far
+  // its flat capitals, such as H, rise above it (cap_height). Distances in
+  // page space along the y axis, in points as drawn: after the text matrix
+  // and every transformation around it, so not ems times font_size.
+  // ascent and descent are the /Ascent and /Descent of the font descriptor,
+  // not the bounds of the cell's glyphs; a missing /Descent beside an
+  // /Ascent is zero. A missing /Ascent beside a /Descent is not filled from
+  // that /Descent and is not taken from the library fallback: the ascent is
+  // then not above zero, and none of the three is set. A /Descent written
+  // as a positive depth is that depth below the baseline. For a font
+  // without a descriptor, or with one that has neither or zero for both,
+  // they are those the backend's PDF library takes from the font's bounding
+  // box or from the program it draws the font with, and only there may
+  // backends differ. cap_height is measured from the outline of a flat
+  // capital the font draws, not from a round capital's overshoot and not
+  // taken from /CapHeight. None of the three is set when the ascent is then
+  // not above zero, and each is unset when the backend cannot read it. They
+  // are the same for every cell that starts in one font at one size, and set
+  // only with baseline.
   optional double ascent = 11;
   optional double descent = 12;
   optional double cap_height = 13;
