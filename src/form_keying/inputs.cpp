@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <tuple>
+#include <unordered_map>
 
 #include "form_keying/geometry.h"
 #include "form_keying/text.h"
@@ -16,14 +17,23 @@ bool never_keys(Label label) {
          label == Label::kDocumentIndex || label == Label::kPicture;
 }
 
-// Whether the text is a filled value its widget paints into the page: it
-// sits inside the widget's box and equals the widget's value.
-bool paints_value(const Box& box, std::string_view text, const std::vector<Value>& values) {
-  const std::string bare = without_whitespace(text);
-  return std::ranges::any_of(values, [&](const Value& v) {
-    return contains(v.box, box) && bare == without_whitespace(v.text);
-  });
-}
+// The filled values the page's widgets paint into it, by their text.
+class PaintedValues {
+ public:
+  explicit PaintedValues(const std::vector<Value>& values) {
+    for (const Value& v : values) boxes_[without_whitespace(v.text)].push_back(v.box);
+  }
+  // Whether the text is such a value: it sits inside the widget's box and
+  // equals the widget's value.
+  bool contain(const Box& box, std::string_view text) const {
+    const auto found = boxes_.find(without_whitespace(text));
+    return found != boxes_.end() &&
+           std::ranges::any_of(found->second, [&](const Box& v) { return contains(v, box); });
+  }
+
+ private:
+  std::unordered_map<std::string, std::vector<Box>> boxes_;
+};
 
 // The key texts by (atoms, scope), in first-insertion
 // order; a later insert under the same key replaces the value in place.
@@ -155,6 +165,8 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
                            native.text, native.field_name, native.printed});
   }
 
+  const PaintedValues painted(read.values);
+
   // Atom identity is source-backed and shared by all overlapping span choices.
   std::map<std::tuple<int, std::array<double, 4>, std::string>, int> atoms;
   KeyTextIndex key_texts;
@@ -168,7 +180,7 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
       if (text.empty()) continue;
       const CellRef ref{region.id, cell.index};
       // Cleanup also reads cells excluded by candidate area or table scope.
-      if (paints_value(cell.box, text, read.values)) read.painted_cells.insert(ref);
+      if (painted.contain(cell.box, text)) read.painted_cells.insert(ref);
       if (cell.box.area() <= 0 || read.painted_cells.contains(ref)) continue;
       const Scope scope = scope_of(cell.box, regions, table_cells);
       if (!scope.eligible()) continue;

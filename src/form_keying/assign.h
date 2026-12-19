@@ -15,6 +15,10 @@ namespace grparse::form_keying {
 // free-form values unkeyed, as a solver timeout does.
 inline constexpr size_t kMaxKeyValuePairs = 1'000'000;
 inline constexpr size_t kMaxActiveCandidates = 1000;
+// Box comparisons the search for candidates may take (SearchSteps): about a
+// second of them, and eighteen times what the largest of the recorded real
+// forms takes.
+inline constexpr size_t kMaxSearchSteps = 500'000'000;
 // Seconds the solver may spend on one page. A page that needs longer keeps
 // its table keys only, so on a page near the limit the answer depends on how
 // fast and how busy the machine is; that is the reference's behaviour too.

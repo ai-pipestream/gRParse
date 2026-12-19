@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <optional>
 
 #include "form_keying/candidates.h"
 #include "form_keying/column_heads.h"
@@ -143,18 +144,25 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   // points at the ones still in play, in proposal order.
   const PrintedCells cells(rules);
   const Leaders leaders(key_texts, read.h);
-  std::vector<Candidate> pool = candidates_for(values, key_texts, read.h,
-                                               {.printed_across = options.printed_across,
-                                                .passing_lines = options.passing_lines,
-                                                .nearer_keys = options.nearer_keys,
-                                                .option_entries = options.option_entries,
-                                                .printed_cells =
-                                                    options.printed_cells ? &cells : nullptr,
-                                                .furniture_labels = options.furniture_labels,
-                                                .label_blanks = options.label_blanks,
-                                                .leaders =
-                                                    options.leader_labels ? &leaders : nullptr,
-                                                .option_labels = options.option_labels});
+  std::optional<std::vector<Candidate>> searched = candidates_for(
+      values, key_texts, read.h,
+      {.printed_across = options.printed_across,
+       .passing_lines = options.passing_lines,
+       .nearer_keys = options.nearer_keys,
+       .option_entries = options.option_entries,
+       .printed_cells = options.printed_cells ? &cells : nullptr,
+       .furniture_labels = options.furniture_labels,
+       .label_blanks = options.label_blanks,
+       .leaders = options.leader_labels ? &leaders : nullptr,
+       .option_labels = options.option_labels},
+      kMaxSearchSteps);
+  if (!searched.has_value()) {
+    std::string status = std::format("skipped: {} values x {} key texts exceed the search limit",
+                                     values.size(), key_texts.size());
+    abstain(keyed_in_tables(), std::move(status), &assignment);
+    return assignment;
+  }
+  std::vector<Candidate> pool = *std::move(searched);
   const size_t found = pool.size();
   std::vector<int> proposed_index;
   for (size_t i = 0; i < found; ++i) {

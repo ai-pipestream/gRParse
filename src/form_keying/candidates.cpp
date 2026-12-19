@@ -139,6 +139,8 @@ class Blockers {
     }
   }
 
+  size_t size() const { return atoms_.size(); }
+
   bool blocked(const KeyText& key_text, const std::optional<Box>& lane) const {
     if (!lane.has_value()) return false;
     for (size_t i = 0; i < atoms_.size(); ++i) {
@@ -224,6 +226,8 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
   double distance = 0.0;
   double misalignment = 0.0;
   double obstacles = 0.0;
+  std::vector<bool> own(values.size(), false);
+  for (const int i : members) own[static_cast<size_t>(i)] = true;
   for (const int i : members) {
     const Box& a = key_text.box;
     const Box& b = values[i].box;
@@ -234,7 +238,7 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
     const auto [start, end] = anchors(a, b);
     int crossed = 0;
     for (size_t j = 0; j < values.size(); ++j) {
-      if (std::ranges::find(members, static_cast<int>(j)) != members.end()) continue;
+      if (own[j]) continue;
       if (obstructs(start, end, values[j].box, h * 0.05)) ++crossed;
     }
     obstacles += 4 * crossed;
@@ -249,14 +253,17 @@ Features local_features(const KeyText& key_text, const std::vector<int>& members
   return features;
 }
 
-std::vector<Candidate> candidates_for(const std::vector<Value>& values,
-                                      const std::vector<KeyText>& key_texts, double h,
-                                      const CandidateRules& rules) {
+std::optional<std::vector<Candidate>> candidates_for(const std::vector<Value>& values,
+                                                     const std::vector<KeyText>& key_texts,
+                                                     double h, const CandidateRules& rules,
+                                                     size_t max_steps) {
+  SearchSteps steps(max_steps);
   std::vector<Candidate> candidates;
   const Blockers blockers(key_texts);
   for (size_t li = 0; li < key_texts.size(); ++li) {
     const KeyText& key_text = key_texts[li];
     const bool has_letters = lettered(key_text.text);
+    if (!steps.take(values.size())) return std::nullopt;
     std::vector<int> eligible;
     for (size_t i = 0; i < values.size(); ++i) {
       if (values[i].scope.eligible() && values[i].scope == key_text.scope) {
@@ -271,6 +278,7 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       if (!facing.has_value() && rules.printed_cells != nullptr) {
         // The head of a divided cell names every field of the tier under
         // it, also one it does not stand over.
+        if (!steps.take(rules.printed_cells->size() + values.size())) return std::nullopt;
         const auto around = rules.printed_cells->around(key_text.box, values[i].box);
         if (around.has_value() && around->closed && around->divided &&
             one_line_of_fields(around->box, values[i].box, values)) {
@@ -278,6 +286,8 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
         }
       }
       if (!facing.has_value() || !has_letters) continue;
+      // The texts and fields in the corridor, then the fields around the text.
+      if (!steps.take(blockers.size() + 2 * values.size())) return std::nullopt;
       const auto lane = corridor(key_text.box, values[i].box, facing->first);
       if (blockers.blocked(key_text, lane) || foreign(i, lane, facing->first, values)) continue;
       Candidate candidate;
@@ -289,10 +299,14 @@ std::vector<Candidate> candidates_for(const std::vector<Value>& values,
       candidate.side = facing->first;
       candidates.push_back(std::move(candidate));
     }
-    add_multi_value_candidates(values, key_texts, h, static_cast<int>(li), eligible,
-                               &candidates);
+    if (!add_multi_value_candidates(values, key_texts, h, static_cast<int>(li), eligible, &steps,
+                                    &candidates)) {
+      return std::nullopt;
+    }
   }
-  add_choice_groups(values, key_texts, h, rules.option_labels, &candidates);
+  if (!add_choice_groups(values, key_texts, h, rules.option_labels, &steps, &candidates)) {
+    return std::nullopt;
+  }
 
   // Within a key, the whole text is the key, not one of its lines: a line
   // seen from the same side as its whole stacked key pays extra.

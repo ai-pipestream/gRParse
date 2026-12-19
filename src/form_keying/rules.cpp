@@ -47,9 +47,11 @@ std::vector<Rule> rules_of(std::span<const Box> boxes) {
   std::vector<Rule> merged;
   for (const auto& [horizontal, at, start, end] : pieces) {
     Rule* last = nullptr;
+    // In the order of their lines, so none before the first that is farther
+    // off than kMerge is this piece's.
     for (auto rule = merged.rbegin(); rule != merged.rend(); ++rule) {
-      if (rule->horizontal == horizontal && std::fabs(rule->at - at) <= kMerge &&
-          start <= rule->end + kThin) {
+      if (rule->horizontal != horizontal || at - rule->at > kMerge) break;
+      if (start <= rule->end + kThin) {
         last = &*rule;
         break;
       }

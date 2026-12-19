@@ -2,6 +2,8 @@
 
 // Candidate key-value associations and their costs .
 
+#include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "form_keying/leaders.h"
@@ -9,6 +11,30 @@
 #include "form_keying/types.h"
 
 namespace grparse::form_keying {
+
+// The search for a page's candidates compares boxes with boxes, and what it
+// compares grows much faster than the page does where many fields stand side
+// by side: 300 of them under 300 words made half a million candidates. It
+// counts the comparisons and gives up past a limit, the same on every
+// machine.
+class SearchSteps {
+ public:
+  explicit SearchSteps(size_t limit) : left_(limit) {}
+  // Takes `count` steps; false once the limit is passed, and from then on.
+  bool take(size_t count) {
+    if (count > left_) {
+      passed_ = true;
+      left_ = 0;
+    } else {
+      left_ -= count;
+    }
+    return !passed_;
+  }
+
+ private:
+  size_t left_;
+  bool passed_ = false;
+};
 
 // Same kind and size, aligned along the line a shared key runs along.
 bool siblings(const Value& a, const Value& b, Side side);
@@ -58,16 +84,19 @@ struct CandidateRules {
 };
 
 // Every candidate of the page: single keys, inline clauses, composite
-// fields and choice groups, in a fixed order.
-std::vector<Candidate> candidates_for(const std::vector<Value>& values,
-                                      const std::vector<KeyText>& key_texts, double h,
-                                      const CandidateRules& rules = {});
+// fields and choice groups, in a fixed order; nullopt when finding them
+// takes more than `max_steps` (SearchSteps).
+std::optional<std::vector<Candidate>> candidates_for(const std::vector<Value>& values,
+                                                     const std::vector<KeyText>& key_texts,
+                                                     double h, const CandidateRules& rules,
+                                                     size_t max_steps);
 
 // Appends the candidates that key several values at once with `key_text`
-// (index `li`): an inline clause and the composite fields under it.
-void add_multi_value_candidates(const std::vector<Value>& values,
+// (index `li`): an inline clause and the composite fields under it. False
+// when `steps` ran out.
+bool add_multi_value_candidates(const std::vector<Value>& values,
                                 const std::vector<KeyText>& key_texts, double h, int li,
-                                const std::vector<int>& eligible,
+                                const std::vector<int>& eligible, SearchSteps* steps,
                                 std::vector<Candidate>* candidates);
 
 // The check box that a text at `text` is the label of: the one on whose
@@ -77,8 +106,9 @@ int box_before(const Box& text, const std::vector<Value>& values, double h);
 
 // Appends the shared prompts of checkbox runs and same-named checkboxes.
 // With `option_labels` the label of a check box (box_before) is no prompt
-// of a group that box is not in.
-void add_choice_groups(const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
-                       double h, bool option_labels, std::vector<Candidate>* candidates);
+// of a group that box is not in. False when `steps` ran out.
+bool add_choice_groups(const std::vector<Value>& values, const std::vector<KeyText>& key_texts,
+                       double h, bool option_labels, SearchSteps* steps,
+                       std::vector<Candidate>* candidates);
 
 }  // namespace grparse::form_keying

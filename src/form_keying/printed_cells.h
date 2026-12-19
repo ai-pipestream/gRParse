@@ -37,6 +37,9 @@ class PrintedCells {
   // cell's own division.
   std::optional<PrintedCell> around(const Box& key_text, const Box& value) const;
 
+  // How many rules around() may have to look at.
+  size_t size() const { return across_.size() + upright_.size(); }
+
  private:
   std::vector<Rule> across_;
   std::vector<Rule> upright_;
