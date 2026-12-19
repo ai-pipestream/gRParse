@@ -249,3 +249,46 @@ def test_regression_gates_return_nonzero_on_breach() -> None:
         )
         assert main(["--baseline", str(all_ok_path), "--candidate", str(cand_path), "--max-error-rate-delta", "0.05"]) == 1
         assert main(["--baseline", str(base_path), "--candidate", str(clean_path), "--max-error-rate-delta", "0.0"]) == 0
+
+
+def _early_exits() -> list[dict[str, Any]]:
+    """Two parses that finished and three that did not, all of them faster."""
+    finished, partial, refused = _sample_baseline()[0], _sample_baseline()[1], _sample_baseline()[2]
+    late = {**finished, "relpath": "late.pdf", "elapsed_ms": 1.0,
+            "checks": {"parse_succeeds": "pass", "no_timeouts": "fail"}, "failed_checks": ["no_timeouts"]}
+    partial = {**partial, "status": "partial_success", "elapsed_ms": 2.0,
+               "checks": {"parse_succeeds": "fail"}, "failed_checks": ["parse_succeeds"]}
+    shape = {**finished, "relpath": "shape.pdf", "elapsed_ms": 40.0, "failed_checks": ["integrity"]}
+    return [finished, shape, late, partial, refused]
+
+
+def test_timeouts_count_as_failed_and_failed_documents_are_not_timed() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        journal = _write_journal(root / "results.jsonl", _early_exits())
+        assert main([str(journal), "--out-json", str(root / "a.json"), "--out-md", str(root / "a.md")]) == 0
+        overall = json.loads((root / "a.json").read_text(encoding="utf-8"))["summary"]["overall"]
+        assert overall["timed_out_count"] == 1
+        assert overall["error_count"] == 2  # the late SUCCESS and the RPC error
+        assert overall["status_success_count"] == 2
+        latency = overall["latency_ms"]
+        # 20 and 40 ms: a failed shape check leaves the time a real one.
+        assert (latency["documents"], latency["not_timed"], latency["mean"], latency["max"]) == (2, 3, 30.0, 40.0)
+        text = (root / "a.md").read_text(encoding="utf-8")
+        assert "over 2 documents, 3 failed, partial or timed-out left out" in text
+        assert "a time limit ran out (success)" in text
+
+
+def test_a_run_that_starts_timing_out_is_a_new_failure_not_a_speedup() -> None:
+    baseline = _sample_baseline()[:1]
+    candidate = [{**baseline[0], "elapsed_ms": 1.0, "failed_checks": ["no_timeouts"]}]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        report = root / "drift.json"
+        code = main(["--baseline", str(_write_journal(root / "a" / "results.jsonl", baseline)),
+                     "--candidate", str(_write_journal(root / "b" / "results.jsonl", candidate)),
+                     "--out-json", str(report), "--fail-on-new-failures", "--max-p95-regression-pct", "20"])
+        assert code == 1
+        data = json.loads(report.read_text(encoding="utf-8"))
+        assert [f["relpath"] for f in data["new_failures"]] == ["a.pdf"]
+        assert len(data["gate_failures"]) == 3  # the status, the check and the missing p95

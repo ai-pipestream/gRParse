@@ -126,6 +126,33 @@ def parse_succeeds(ctx: ObjectContext) -> list[Failure]:
     return []
 
 
+# The words the services use when a time limit ended some work: gRParse's
+# "... ran out", gRPC's "Deadline Exceeded", enrich's "timed out" and
+# SKIP_REASON_VLM_TIMEOUT. Wide on purpose: a false match costs a look at the
+# message, a missed one lets a run that gave up early read as a fast run.
+TIME_LIMIT_WORDS = re.compile(r"deadline|time[d]?[ _-]?out|out of time|time limit|limit (?:\([^)]*\) )?ran out", re.I)
+
+
+def time_limit_messages(result: ConvertResult) -> list[str]:
+    """Every error and warning of one parse that says a time limit cut work short."""
+    said = [result.rpc_error or ""]
+    for error in result.errors:
+        message = f"{error.get('module', '')}: {error.get('message', '')}"
+        said.append(f"TIMEOUT {message}" if error.get("category") == "FAILURE_CATEGORY_TIMEOUT" else message)
+    said += [warning.get("message", "") for warning in (result.document or {}).get("warnings", []) or []]
+    return [message for message in said if message.startswith("TIMEOUT ") or TIME_LIMIT_WORDS.search(message)]
+
+
+@check("no_timeouts", "no error and no warning of any run says a time limit or a deadline cut the work short, "
+                      "whatever status the parse ended with",
+       applies=lambda ctx: True)
+def no_timeouts(ctx: ObjectContext) -> list[Failure]:
+    messages = [message for run in ctx.runs for message in time_limit_messages(run)]
+    if not messages:
+        return []
+    return [_fail("no_timeouts", normalize_cause(messages[0]), messages=_cap(messages), count=len(messages))]
+
+
 @check("expected_collector", "the collector the router hands the file type to answered with items (both epub "
                              "and markup for a book; calamine beside libreoffice for a workbook when the stack runs "
                              "it and the workbook is not an encrypted package; when pages came back with no items "

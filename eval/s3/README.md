@@ -112,6 +112,7 @@ workbook's sheets, a CSV's grid).
 | check | applies to | rule |
 |---|---|---|
 | `parse_succeeds` | every object | the unary parse returns a Document with `CONVERSION_STATUS_SUCCESS` and no RPC error |
+| `no_timeouts` | every object | no error and no warning of any run says a time limit or a deadline cut the work short, whatever status the parse ended with; the failure's evidence keeps the messages |
 | `expected_collector` | file types the router sends to a fixed collector | the collector `route_collector` picks answered with items: `pdf` or the CV path for a PDF, the CV path for an image, `libreoffice` for word, sheet and deck types, `markup` for html, markdown, text and JSON, `epub` and `markup` both for a book, `xml`, `email`, `fastwarc`, `asr`, `ebcdic`; a workbook (`xls xlsx xlsm xlsb ods`, never CSV) also needs the `calamine` leg unless it is an encrypted package (gRParse never fans one out) or `EVAL_CALAMINE_LEG=0` says the stack runs without the calamine profile. A blank raster or scan (pages, no items) counts the collectors that claimed the Document |
 | `integrity` | every Document | `docling_integrity_errors` is empty: references resolve, parents list their children, page-plane provenance names a 1-based page, comment/span/change/anchor targets exist |
 | `placement` | every Document | every arena item is reachable from exactly one of `#/body` or `#/furniture` (through children, captions and footnotes), is listed once, and every captions/footnotes/references entry resolves |
