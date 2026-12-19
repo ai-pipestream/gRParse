@@ -1121,7 +1121,12 @@ message PictureDescriptionApi {
   map<string, string> headers = 2;
   // Optional model parameters (open scalar map; serve parity)
   map<string, ScalarValue> params = 3;
-  // Timeout in seconds
+  // Timeout in seconds of one model call, not of the whole document. It
+  // replaces the server's GRPARSE_ENRICH_ITEM_TIMEOUT_MS for every enrichment
+  // call of the request (formulas, code and charts too), rounded up to whole
+  // seconds, and grpc-enrich's ENRICH_VLM_TIMEOUT_SECONDS caps it. A call
+  // that runs out of it fails the request with DEADLINE_EXCEEDED; it is not
+  // a warning on a successful response.
   optional double timeout = 4;
   // Max concurrent requests
   optional int32 concurrency = 5;
