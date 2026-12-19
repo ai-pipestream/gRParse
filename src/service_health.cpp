@@ -25,7 +25,7 @@ constexpr parsev1::Collector kDialedCollectors[] = {
     parsev1::COLLECTOR_LIBREOFFICE, parsev1::COLLECTOR_CALAMINE, parsev1::COLLECTOR_ASR,
     parsev1::COLLECTOR_EMAIL,       parsev1::COLLECTOR_XML,      parsev1::COLLECTOR_EBCDIC,
     parsev1::COLLECTOR_EPUB,        parsev1::COLLECTOR_MARKUP,   parsev1::COLLECTOR_LOL_HTML,
-    parsev1::COLLECTOR_FASTWARC,    parsev1::COLLECTOR_PDF,
+    parsev1::COLLECTOR_FASTWARC,    parsev1::COLLECTOR_PDF,      parsev1::COLLECTOR_UNLIMITED_OCR,
 };
 
 void add_engine(parsev1::HealthResponse* response, const char* name, EngineState state) {

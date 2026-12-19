@@ -527,6 +527,7 @@ file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/office/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/asr/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/email/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1")
+file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/unlimitedocr/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/ebcdic/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/epub/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/markup/v1")
@@ -556,6 +557,8 @@ configure_file(collectors/xml.proto
   "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1/xml.proto" COPYONLY)
 configure_file(collectors/xml_service.proto
   "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1/xml_service.proto" COPYONLY)
+configure_file(collectors/unlimited_ocr.proto
+  "${STAGED_PROTO_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.proto" COPYONLY)
 configure_file(collectors/ebcdic.proto
   "${STAGED_PROTO_DIR}/ai/pipestream/ebcdic/v1/ebcdic.proto" COPYONLY)
 configure_file(collectors/ebcdic_service.proto
@@ -610,6 +613,7 @@ set(COLLECTOR_PROTOS
   "${STAGED_PROTO_DIR}/ai/pipestream/email/v1/email_service.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1/xml.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1/xml_service.proto"
+  "${STAGED_PROTO_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/ebcdic/v1/ebcdic.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/ebcdic/v1/ebcdic_service.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/epub/v1/types.proto"
@@ -645,6 +649,10 @@ set(COLLECTOR_GENERATED
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.pb.h"
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.grpc.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.grpc.pb.h"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.pb.h"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.grpc.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.grpc.pb.h"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.pb.h"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.grpc.pb.cc"
@@ -746,6 +754,7 @@ add_custom_command(
   DEPENDS document.proto parse_types.proto parse.proto parse_stream.proto office_service.proto
           collectors/asr_service.proto collectors/email_service.proto
           collectors/xml.proto collectors/xml_service.proto
+          collectors/unlimited_ocr.proto
           collectors/ebcdic.proto collectors/ebcdic_service.proto
           collectors/epub_types.proto collectors/epub_service.proto
           collectors/markup.proto collectors/markup_service.proto
@@ -790,6 +799,8 @@ add_library(grparse_proto STATIC
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml.grpc.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.grpc.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.grpc.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.grpc.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic_service.pb.cc"
@@ -908,6 +919,7 @@ add_library(grparse_core STATIC
   src/collectors/calamine_collector.cpp
   src/collectors/collector_support.cpp
   src/collectors/ebcdic_collector.cpp
+  src/collectors/unlimited_ocr_collector.cpp
   src/collectors/email_collector.cpp
   src/collectors/epub_collector.cpp
   src/collectors/fastwarc_collector.cpp
@@ -1063,6 +1075,7 @@ if(BUILD_TESTING)
     engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test
+    unlimited-ocr-test
     document-merge-test
     document-render-test
     document-repair-test

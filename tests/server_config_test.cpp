@@ -120,6 +120,14 @@ void verify_remote_fetch_concurrency_setting() {
   ::unsetenv("GRPARSE_REMOTE_FETCH_CONCURRENCY");
 }
 
+void verify_unlimited_ocr_target() {
+  ::unsetenv("GRPARSE_UNLIMITED_OCR_TARGET");
+  require(grparse::read_collector_targets().unlimited_ocr.empty(), "Unlimited OCR defaults off");
+  ::setenv("GRPARSE_UNLIMITED_OCR_TARGET", "ocr:50073", 1);
+  require(grparse::read_collector_targets().unlimited_ocr == "ocr:50073", "Unlimited OCR target");
+  ::unsetenv("GRPARSE_UNLIMITED_OCR_TARGET");
+}
+
 // GRPARSE_COLLECTOR_CHANNELS (issue #250) defaults to a pool of two per
 // collector, takes a count up to 64, refuses anything else naming the
 // variable, and the startup report says what the pools are.
@@ -603,6 +611,7 @@ int main() {
       verify_retired_poi_target_is_reported,
       verify_remote_fetch_concurrency_setting,
       verify_collector_channels_setting,
+      verify_unlimited_ocr_target,
       verify_collector_keepalive_settings,
       verify_chart_extraction_default,
       verify_vlm_convert_timeout_settings,

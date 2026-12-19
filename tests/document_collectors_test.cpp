@@ -330,7 +330,8 @@ void verify_asr_request_model_needs_no_deployment_model() {
   grparse::CollectorRules rules;
   rules.asr_options.emplace().set_model_type(parsev1::ASR_MODEL_TYPE_WHISPER_TINY);
   const auto outcome = grparse::run_remote_collector(parsev1::COLLECTOR_ASR, endpoints,
-      "id", "clip.wav", "audio/wav", "abc", rules, grparse::kNoCollectorDeadline);
+      "id", "clip.wav", "audio/wav", std::make_shared<const std::string>("abc"), rules,
+      grparse::kNoCollectorDeadline);
   require(outcome.success, "request preset must work without GRPARSE_ASR_MODEL: " + outcome.error);
   require(service.last_options.model().empty(), "no deployment model fabricated");
 }
@@ -769,7 +770,8 @@ void verify_silent_collector_fails_on_keepalive() {
   const auto started = std::chrono::steady_clock::now();
   const auto deadline = std::chrono::system_clock::now() + std::chrono::seconds{12};
   const auto outcome = grparse::run_remote_collector(parsev1::COLLECTOR_XML, endpoints, "id",
-                                                     "a.xml", "application/xml", "<a/>", {},
+                                                     "a.xml", "application/xml",
+                                                     std::make_shared<const std::string>("<a/>"), {},
                                                      deadline);
   const auto elapsed = std::chrono::steady_clock::now() - started;
   freezer.join();

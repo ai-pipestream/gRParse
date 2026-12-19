@@ -37,14 +37,18 @@ except for calamine's cells, which replace the cells of the sheet tables
 libreoffice placed (`adopt_calamine_cells`, `src/workbook_cells.cpp`),
 while a fan-out leg whose primary failed keeps its full reading as the only
 body. Word processing and presentation uploads have libreoffice alone, so a
-libreoffice failure on them fails the parse with that leg's status. Two
-collectors are never routed to — EBCDIC, because raw records carry no
-trustworthy format signal and a parse needs a caller-supplied layout, and
-lol-html, because it does targeted CSS-selector extraction rather than
-whole-document conversion. Both are reached by explicit selection.
+libreoffice failure on them fails the parse with that leg's status. Three
+collectors require explicit selection. EBCDIC needs a caller-supplied
+layout. lol-html extracts targeted CSS selectors. Unlimited OCR reads
+whole documents on a separately configured model service.
 
-Joining is stream-native on both sides. gRParse streams the source bytes
-into each selected collector as the request arrives, and each collector
+Unlimited OCR receives rendered pages once the upload is complete. The
+coordinator sends one PNG at a time while reading the decode stream. It
+checks the ordered page records and their step counts against the trailer
+before merging the folded Document and its generation traces.
+
+For byte-stream collectors, gRParse streams the source bytes
+to the service as the request arrives, and each collector
 streams typed events back as it parses — records, chapters, rows, envelope
 parts. Two fold shapes exist. Most collectors can project their own event
 stream into a `Document` server-side (their `emit_document` option), so

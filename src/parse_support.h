@@ -77,6 +77,8 @@ CollectorOutcome run_local_collector(ai::pipestream::parse::v1::Collector id,
 // layout and lol_html is empty when the request gave none; that collector's
 // leg then fails before dialing.
 struct CollectorRules {
+  ai::pipestream::parse::v1::UnlimitedOcrOptions unlimited_ocr;
+  double render_scale = 0.0;
   ai::pipestream::ebcdic::v1::ParseOptions ebcdic;
   std::optional<lolhtml::v1::ExtractOptions> lol_html;
   // Typed ASR options forwarded to grpc-asr when the ASR collector runs.
@@ -102,7 +104,8 @@ CollectorOutcome run_remote_collector(
     ai::pipestream::parse::v1::Collector id,
     const std::shared_ptr<CollectorEndpoints>& endpoints,
     const std::string& document_id, const std::string& filename,
-    const std::string& content_type, const std::string& bytes, const CollectorRules& rules,
+    const std::string& content_type, const std::shared_ptr<const std::string>& input,
+    const CollectorRules& rules,
     CollectorDeadline inbound_deadline, CollectorCancelled cancelled = {});
 
 // Validation both surfaces share: the unary options message and the

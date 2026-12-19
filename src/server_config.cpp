@@ -486,6 +486,7 @@ CollectorTargets read_collector_targets() {
       .email = collector_env("GRPARSE_EMAIL_TARGET"),
       .xml = collector_env("GRPARSE_XML_TARGET"),
       .ebcdic = collector_env("GRPARSE_EBCDIC_TARGET"),
+      .unlimited_ocr = collector_env("GRPARSE_UNLIMITED_OCR_TARGET"),
       .epub = collector_env("GRPARSE_EPUB_TARGET"),
       .markup = collector_env("GRPARSE_MARKUP_TARGET"),
       .lol_html = collector_env("GRPARSE_LOL_HTML_TARGET"),
@@ -543,6 +544,7 @@ void report_collector_targets(const CollectorTargets& targets, bool layout_activ
   report_collector("email", targets.email);
   report_collector("xml", targets.xml);
   report_collector("ebcdic", targets.ebcdic);
+  report_collector("unlimited-ocr", targets.unlimited_ocr);
   report_collector("epub", targets.epub);
   report_collector("markup", targets.markup);
   report_collector("lol-html", targets.lol_html);
