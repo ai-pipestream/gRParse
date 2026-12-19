@@ -64,7 +64,9 @@ class PagePreviewSession {
   // said once per session, however many slices follow, since it is about
   // the document and not about any page of it. A request that is over
   // (`stop` answered true) reports nothing for the pages it left: its
-  // status says what happened to it.
+  // status says what happened to it. Pages left because `deadline` passed
+  // are reported, once and as out of time: document_timeout ends the work,
+  // not the request.
   [[nodiscard]] std::vector<Warning> attach(
       ai::pipestream::document::v1::Document* document,
       std::optional<std::pair<int, int>> page_range = std::nullopt);
@@ -72,6 +74,7 @@ class PagePreviewSession {
  private:
   bool ensure_open();
   bool stopped() const;
+  bool deadline_passed() const;
 
   std::shared_ptr<const std::string> bytes_;
   std::function<bool()> stop_;
@@ -86,6 +89,8 @@ class PagePreviewSession {
   // Why the document did not open, until attach() has said so; unset when
   // it opened, when the request ended first, and once it has been reported.
   std::optional<std::string> open_failure_;
+  // The open failed because a backend call ran out of time.
+  bool open_timed_out_ = false;
 };
 
 // Attaches a PNG preview of every page to Document.pages for a PDF a

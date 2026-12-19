@@ -200,7 +200,8 @@ class GrparseClient:
         body = response.response
         document = MessageToDict(body.document.doc, preserving_proto_field_name=True)
         errors = [{"module": e.module_name, "component": self._parse_types_pb2.ComponentType.Name(e.component_type),
-                   "message": e.error_message} for e in body.errors]
+                   "message": e.error_message,
+                   "category": self._parse_types_pb2.FailureCategory.Name(e.category)} for e in body.errors]
         status = self._parse_types_pb2.ConversionStatus.Name(body.status)
         exports = {EXPORT_FIELDS[name]: getattr(body.document.exports, EXPORT_FIELDS[name]) or ""
                    for name in formats if name in EXPORT_FIELDS}

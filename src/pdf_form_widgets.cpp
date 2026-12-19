@@ -217,6 +217,14 @@ PdfWidgetFetch fetch_pdf_form_widgets_with_sha256(
       if (skipped) return fetch;
       if (!status.ok()) {
         fetch.error = target + ": " + status.error_message();
+        if (status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED) {
+          fetch.timed_out = true;
+          fetch.error += " (" +
+                         time_limit_name(deadline, std::min(deadline, budget),
+                                         "the " + std::to_string(kWidgetDeadline.count()) +
+                                             " s form field limit") +
+                         " ran out)";
+        }
         return fetch;
       }
       if (load_status == pdfv1::LOAD_STATUS_BYTES_REQUIRED && !sent_bytes) {
@@ -294,6 +302,7 @@ PdfFormWidgetAnswer fetch_pdf_form_widgets_from_backend(
         handshake ? (precomputed_sha256.empty() ? targets::sha256_hex(bytes) : precomputed_sha256)
                   : std::string();
     std::vector<std::string> failures;
+    bool timed_out = false;
     // The backends that answered and do not read the family, as "target
     // (engine)".
     std::vector<std::string> without_family;
@@ -305,6 +314,7 @@ PdfFormWidgetAnswer fetch_pdf_form_widgets_from_backend(
       PdfWidgetFetch fetch = fetch_pdf_form_widgets_with_sha256(bytes, target, deadline,
                                                                 handshake, sha256, cancelled);
       if (!fetch.ok) {
+        timed_out = timed_out || fetch.timed_out;
         failures.push_back(std::move(fetch.error));
         continue;
       }
@@ -335,8 +345,9 @@ PdfFormWidgetAnswer fetch_pdf_form_widgets_from_backend(
       std::string message = "AcroForm widgets not read:";
       for (const std::string& failure : failures) message += " " + failure + ";";
       message.pop_back();
-      answer.warnings.emplace_back(docv1::WARNING_CODE_FORM_FIELDS_UNREADABLE,
-                                   std::move(message));
+      Warning unread(docv1::WARNING_CODE_FORM_FIELDS_UNREADABLE, std::move(message));
+      if (timed_out) unread = std::move(unread).out_of_time();
+      answer.warnings.push_back(std::move(unread));
       return answer;
     }
     std::string message =

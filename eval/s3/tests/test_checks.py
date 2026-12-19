@@ -498,3 +498,33 @@ def test_expected_collector() -> None:
     doc["pages"] = {}
     assert "expected_collector" in failing(doc, "s.png")[0]
     assert failing(word_document(), "a.bin")[1]["expected_collector"] == "n/a"
+
+
+def test_a_timeout_fails_the_object_whatever_its_status() -> None:
+    late = "document enrich: enrich service DEADLINE_EXCEEDED: Deadline Exceeded"
+    for message in (late, "chapter 'a' was not parsed: the collector's 300 s limit ran out",
+                    "document enrich: #/texts/3 skipped (VLM request timed out)"):
+        document = word_document()
+        document["warnings"] = [{"message": "a font was substituted"}, {"message": message}]
+        verdicts, failures = run_checks(context(document, "a.docx"))
+        assert verdicts["parse_succeeds"] == "pass" and verdicts["no_timeouts"] == "fail", message
+        found = [f for f in failures if f.check == "no_timeouts"]
+        assert len(found) == 1 and found[0].evidence["messages"] == [message]
+
+    quiet = word_document()
+    quiet["warnings"] = [{"message": "a font was substituted"}]
+    assert run_checks(context(quiet, "a.docx"))[0]["no_timeouts"] == "pass"
+
+
+def test_a_typed_timeout_error_and_a_client_deadline_fail_the_object() -> None:
+    typed = context(word_document(), "a.docx")
+    typed.first.errors.append({"module": "collector:email", "message": "gave up", "category": "FAILURE_CATEGORY_TIMEOUT"})
+    assert run_checks(typed)[0]["no_timeouts"] == "fail"
+
+    other = context(word_document(), "a.docx")
+    other.first.errors.append({"module": "collector:email", "message": "refused", "category": "FAILURE_CATEGORY_POLICY"})
+    assert run_checks(other)[0]["no_timeouts"] == "pass"
+
+    dead = context(None, "a.docx")
+    dead.first.rpc_error = "DEADLINE_EXCEEDED: Deadline Exceeded"
+    assert run_checks(dead)[0]["no_timeouts"] == "fail"

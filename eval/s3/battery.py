@@ -10,6 +10,10 @@ from .checks import ObjectContext, run_checks
 from .formats import collectors_of, parser_type
 from .owners import owner_of
 
+# The checks that say the parse itself failed. The others judge the shape of a
+# Document that was parsed to the end, so its time is a real one.
+PARSE_CHECKS = frozenset({"parse_succeeds", "no_timeouts"})
+
 
 @dataclass
 class ObjectResult:
@@ -29,6 +33,11 @@ class ObjectResult:
     @property
     def failed(self) -> bool:
         return any(verdict == "fail" for verdict in self.checks.values())
+
+    @property
+    def parse_failed(self) -> bool:
+        """The parse did not finish its work, so its latency is not one to report."""
+        return any(self.checks.get(name) == "fail" for name in PARSE_CHECKS)
 
 
 def counts_of(document: dict[str, Any]) -> dict[str, int]:

@@ -2439,13 +2439,15 @@ grpc::Status all_failed_status(const CoordinatorResult& result) {
 // The chart derender leg runs on the finished document, after the merge and
 // the repair pass, so it sees every raster chart the CV path classified and
 // none of the office charts (those carry their typed table already).
-// Advisory and bounded: it edits picture annotations only, never the text or
-// the arenas, and its failures are warnings.
-void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& collectors,
+// Bounded: its failures are warnings, except running out of time, which is
+// the returned status (DEADLINE_EXCEEDED) and fails the request.
+grpc::Status derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& collectors,
                                    const ParseCall& call,
                                    CollectorDeadline inbound_deadline,
                                    const ParseInputs& inputs, CoordinatorResult* result) {
-  if (collectors == nullptr || !collectors->has_derender() || call.cancelled()) return;
+  if (collectors == nullptr || !collectors->has_derender() || call.cancelled()) {
+    return grpc::Status::OK;
+  }
   ChartDerenderOptions enrich = collectors->derender();
   // The request decides when it says; unset takes the server's default
   // (GRPARSE_CHART_EXTRACTION, on unless the deployment turned it off).
@@ -2469,12 +2471,14 @@ void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& co
     enrich.concurrency = *inputs.enrich_concurrency;
   }
   if (inputs.enrich_timeout.has_value()) {
-    enrich.timeout = *inputs.enrich_timeout;
+    // Docling's timeout is one API call's, so it is the item limit here.
+    enrich.item_timeout = *inputs.enrich_timeout;
+    enrich.item_timeout_setting = "picture_description_api.timeout";
   }
   enrich.picture_description_allow = inputs.picture_description_allow;
   enrich.picture_description_deny = inputs.picture_description_deny;
   enrich.picture_description_min_confidence = inputs.picture_description_min_confidence;
-  if (!enrich.any_job()) return;
+  if (!enrich.any_job()) return grpc::Status::OK;
   CodeFormulaCrops item_crops = enrich_item_crops(
       enrich, inputs.bytes, result->document,
       [call, inbound_deadline] {
@@ -2492,6 +2496,7 @@ void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& co
   for (const Warning& warning : derendered.warnings) {
     result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
   }
+  return enrich_leg_status(derendered);
 }
 
 // The AcroForm step's warnings join the parse under the CV collector, the
@@ -2513,8 +2518,10 @@ void add_form_widget_warnings(std::vector<Warning> warnings, CoordinatorResult* 
 
 // Collector warnings are not failures; they stay on the document, each
 // under the collector that raised it, so nothing the collectors reported is
-// dropped.
+// dropped. The exception is work a time limit cut short, which is an error
+// beside its warning.
 void stamp_collector_warnings(CoordinatorResult* result) {
+  report_time_limits(result);
   for (const auto& [collector, warning] : result->warnings) {
     stamp_warning(warning, collector_name(collector), result->document.add_warnings());
   }
@@ -2777,8 +2784,11 @@ grpc::Status parse_source(const ParseCall& call,
         return grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled");
       }
       if (repair.has_value()) run_repair_pass(&result.document, *repair);
-      derender_charts_if_configured(collectors, call, inputs.inbound_deadline, inputs,
-                                    &result);
+      if (grpc::Status enriched = derender_charts_if_configured(
+              collectors, call, inputs.inbound_deadline, inputs, &result);
+          !enriched.ok()) {
+        return enriched;
+      }
       // The VLM body gets AcroForm widgets only when the request asks:
       // unset keeps this path's output as it was.
       if (pdf && form_fields_requested && !call.cancelled()) {
@@ -2859,7 +2869,11 @@ grpc::Status parse_source(const ParseCall& call,
     const bool repaired_text =
         repair.has_value() &&
         run_repair_pass(&result.document, *repair).changed_text_or_arenas();
-    derender_charts_if_configured(collectors, call, inputs.inbound_deadline, inputs, &result);
+    if (grpc::Status enriched = derender_charts_if_configured(
+            collectors, call, inputs.inbound_deadline, inputs, &result);
+        !enriched.ok()) {
+      return enriched;
+    }
     // AcroForm widgets join the finished body as field items, whichever
     // path produced it; the backend that owns the PDF layer supplies them
     // (pdf_form_widgets.h). The offset table below is derived after this

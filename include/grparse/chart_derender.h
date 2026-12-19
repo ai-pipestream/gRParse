@@ -40,16 +40,28 @@ struct PictureDescriptionCall {
 // live model and are never sent.
 //
 // The leg is opt-in (GRPARSE_ENRICH_TARGET unset means it does not exist),
-// bounded (the sooner of the inbound call's deadline and `timeout`), and
-// advisory: a failure, a skip or a timeout leaves the document exactly as it
-// was and counts as chart_derender_skipped; the parse never fails for it.
+// bounded twice: `item_timeout` for each VLM call, and `timeout` for the
+// whole leg, or the inbound call's deadline when that is sooner. Running
+// out of time is an error, never a warning: the report carries it as
+// `timeout_error` and the caller fails the request DEADLINE_EXCEEDED, because
+// a document whose enrichment was cut short is not the one that was asked
+// for. Every other failure or skip (an unreachable peer, an endpoint that
+// answered badly) leaves the item exactly as it was, counts as
+// chart_derender_skipped and is a warning.
 struct ChartDerenderOptions {
   // grpc-enrich's dial target; empty disables the leg.
   std::string target;
-  // The ceiling on the whole leg (GRPARSE_ENRICH_TIMEOUT_MS). Forwarded to
-  // the enrich service as its per-VLM-call timeout too, rounded up to whole
-  // seconds, so the peer gives up when this side does.
-  std::chrono::milliseconds timeout{5000};
+  // The ceiling on the whole leg of one document (GRPARSE_ENRICH_TIMEOUT_MS).
+  std::chrono::milliseconds timeout{3600000};
+  // The limit on one VLM call (GRPARSE_ENRICH_ITEM_TIMEOUT_MS), so a document
+  // of many items is not failed for being long and a model that stopped
+  // answering does not hold the leg to its ceiling. Forwarded to the enrich
+  // service, which enforces it, rounded up to whole seconds; its own
+  // ENRICH_VLM_TIMEOUT_SECONDS caps it.
+  std::chrono::milliseconds item_timeout{120000};
+  // What set `item_timeout`, so the error names the setting that ran out: the
+  // environment variable, or the request's own option.
+  std::string item_timeout_setting = "GRPARSE_ENRICH_ITEM_TIMEOUT_MS";
   // Optional per-request VLM endpoint override (GRPARSE_ENRICH_VLM_ENDPOINT
   // or Convert picture_description_api.url); empty leaves the enrich service
   // on its configured default.
@@ -172,6 +184,13 @@ bool fold_formula_annotation(const ai::pipestream::enrich::v1::ItemAnnotation& a
                              ai::pipestream::document::v1::Document* document);
 
 struct ChartDerenderReport {
+  // Why the leg ran out of time, naming the limit that ended it; empty when
+  // it did not. Set when the call hit its deadline and when the peer skipped
+  // an item because its VLM call timed out (SKIP_REASON_VLM_TIMEOUT); the
+  // first such item ends the leg, since the request has failed by then. What
+  // was answered before is in the document, so a caller must not hand the
+  // document on as enriched.
+  std::string timeout_error;
   int candidates = 0;
   // Charts that received at least one chart output (table, summary, code).
   int derendered = 0;
@@ -211,6 +230,10 @@ struct ChartDerenderReport {
   // peer's own skip reasons and a failed call stay words.
   std::vector<Warning> warnings;
 };
+
+// The status a leg that ended as `report` gives its request:
+// DEADLINE_EXCEEDED with timeout_error when it ran out of time, else OK.
+grpc::Status enrich_leg_status(const ChartDerenderReport& report);
 
 // Runs the enrich leg over `document` through `channel`: selects, dials,
 // folds, counts. Blocks for at most min(inbound_deadline, now + options.timeout).

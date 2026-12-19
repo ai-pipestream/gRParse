@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <format>
 #include <map>
 #include <optional>
 #include <set>
@@ -95,6 +96,7 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
           page->page_number,
           "the page's words were not read" + because(page->content_gap) +
               "; printed lines were formed from the document's own word boxes"));
+      warnings.back().ran_out_of_time = page->content_timed_out;
     }
     if (!page->shapes_read) {
       warnings.push_back(page_warning(
@@ -134,9 +136,16 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
                                .line_end_boxes = true,
                                .compact_program = true});
       if (assignment.status != "optimal") {
+        // HiGHS's words for its time_limit option, the only clock here.
+        const bool timed_out = assignment.status.starts_with("Time limit reached");
         warnings.push_back(page_warning(
-            page->page_number, "the keying abstained (" + assignment.status +
-                                   "); values outside tables are kept without keys"));
+            page->page_number,
+            "the keying abstained (" + assignment.status +
+                (timed_out ? std::format("; its {} s limit for one page ran out",
+                                         time_limit_seconds)
+                           : "") +
+                "); values outside tables are kept without keys"));
+        warnings.back().ran_out_of_time = timed_out;
       }
     } catch (const std::exception& error) {
       // No keys for this page, and its values all the same: without regions

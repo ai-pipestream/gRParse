@@ -150,7 +150,11 @@ services:
       # picture descriptions use the same endpoint and are not affected.
       GRPARSE_CHART_EXTRACTION: "${GRPARSE_CHART_EXTRACTION:-off}"
       GRPARSE_ENRICH_TARGET: "enrich:50056"
-      GRPARSE_ENRICH_TIMEOUT_MS: "${GRPARSE_ENRICH_TIMEOUT_MS:-5000}"
+      # One model call, and the whole enrich leg of one document. Running out
+      # of either fails the request DEADLINE_EXCEEDED naming the setting.
+      # enrich caps a call at its own ENRICH_VLM_TIMEOUT_SECONDS (300).
+      GRPARSE_ENRICH_ITEM_TIMEOUT_MS: "${GRPARSE_ENRICH_ITEM_TIMEOUT_MS:-120000}"
+      GRPARSE_ENRICH_TIMEOUT_MS: "${GRPARSE_ENRICH_TIMEOUT_MS:-3600000}"
       GRPARSE_ENRICH_VLM_ENDPOINT: "${GRPARSE_ENRICH_VLM_ENDPOINT:-http://vlm-server:8080}"
       # Chart extraction policy. North Micro Vision is a general VLM without
       # the Granite Vision <chart2csv> tokens, so the stack's default preset

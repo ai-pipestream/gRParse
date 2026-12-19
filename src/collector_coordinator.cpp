@@ -91,6 +91,14 @@ pipestream::parse::v1::FailureCategory failure_category_for(grpc::StatusCode cod
   }
 }
 
+void report_time_limits(CoordinatorResult* result) {
+  for (const auto& [collector, warning] : result->warnings) {
+    if (!warning.ran_out_of_time) continue;
+    result->failures.push_back(
+        {collector, warning.message, grpc::StatusCode::DEADLINE_EXCEEDED});
+  }
+}
+
 CoordinatorResult run_collectors(std::vector<PlannedCollector> collectors,
                                  pipestream::document::v1::Document base) {
   CoordinatorResult result;
