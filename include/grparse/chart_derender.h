@@ -1,7 +1,9 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -13,6 +15,7 @@
 #include "ai/pipestream/enrich/v1/enrich_service.pb.h"
 #include "grparse/chart_extraction_policy.h"
 #include "grparse/collector_coordinator.h"
+#include "grparse/enrich_failures.h"
 #include "grparse/warning.h"
 
 namespace grparse {
@@ -45,9 +48,11 @@ struct PictureDescriptionCall {
 // out of time is an error, never a warning: the report carries it as
 // `timeout_error` and the caller fails the request DEADLINE_EXCEEDED, because
 // a document whose enrichment was cut short is not the one that was asked
-// for. Every other failure or skip (an unreachable peer, an endpoint that
-// answered badly) leaves the item exactly as it was, counts as
-// chart_derender_skipped and is a warning.
+// for. Every other failure or skip leaves the item exactly as it was, counts
+// as chart_derender_skipped and is a warning. Where it means that work asked
+// for was not done (an unreachable peer, a model server that failed) it is
+// also one of the report's `failures`, which make the conversion
+// PARTIAL_SUCCESS; enrich_failures.h says which skips those are.
 struct ChartDerenderOptions {
   // grpc-enrich's dial target; empty disables the leg.
   std::string target;
@@ -191,6 +196,9 @@ struct ChartDerenderReport {
   // was answered before is in the document, so a caller must not hand the
   // document on as enriched.
   std::string timeout_error;
+  // Work that was asked for and not done, one entry per cause with how many
+  // items it cost. The caller reports each as a failure of the conversion.
+  std::vector<EnrichFailure> failures;
   int candidates = 0;
   // Charts that received at least one chart output (table, summary, code).
   int derendered = 0;
@@ -234,6 +242,15 @@ struct ChartDerenderReport {
 // The status a leg that ended as `report` gives its request:
 // DEADLINE_EXCEEDED with timeout_error when it ran out of time, else OK.
 grpc::Status enrich_leg_status(const ChartDerenderReport& report);
+
+// The items of `document` the enabled jobs of `options` would enrich, by
+// self_ref, each with how many events the peer owes it: what is lost when
+// the leg cannot run. Empty means there was nothing to do.
+std::map<std::string, int> enrichable_items(
+    const ai::pipestream::document::v1::Document& document, const ChartDerenderOptions& options);
+
+// The failure of a leg that did not run over `items` items, and why.
+EnrichFailure enrich_not_run(grpc::StatusCode code, size_t items, const std::string& why);
 
 // Runs the enrich leg over `document` through `channel`: selects, dials,
 // folds, counts. Blocks for at most min(inbound_deadline, now + options.timeout).

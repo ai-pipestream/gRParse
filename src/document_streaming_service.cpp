@@ -149,6 +149,8 @@ struct PreparedOutcome {
   std::vector<Warning> warnings;
   // DEADLINE_EXCEEDED when that leg ran out of time, which fails the stream.
   grpc::Status enrich_status;
+  // Enrichment that was asked for and not done: the stream's parse is partial.
+  std::vector<EnrichFailure> enrich_failures;
 };
 
 class DocumentStreamReactor final
@@ -884,6 +886,7 @@ class DocumentStreamReactor final
                           &outcome->document, prep.deadline, leg_cancelled(weak_gate));
       prepared.enriched = true;
       prepared.enrich_status = enrich_leg_status(report);
+      prepared.enrich_failures = std::move(report.failures);
       prepared.warnings = std::move(report.warnings);
     }
     return prepared;
@@ -955,6 +958,8 @@ class DocumentStreamReactor final
     std::vector<Warning> enrichment_warnings;
     // DEADLINE_EXCEEDED when the enrichment leg ran out of time.
     grpc::Status enrich_status;
+    // Enrichment work that was not done.
+    std::vector<EnrichFailure> enrich_failures;
     // The PDF backend's answer for the AcroForm widgets; absent when the
     // leg was not asked for them.
     std::optional<PdfFormWidgetAnswer> form_widgets;
@@ -1034,6 +1039,7 @@ class DocumentStreamReactor final
     const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
     const std::chrono::system_clock::time_point deadline = context_->deadline();
     std::string refused;
+    grpc::StatusCode refused_code = grpc::StatusCode::RESOURCE_EXHAUSTED;
     try {
       const bool queued =
           executor_.submit([weak_gate, bytes, fold, endpoints = endpoints_, deadline] {
@@ -1046,10 +1052,11 @@ class DocumentStreamReactor final
                     derender_charts(endpoints->enrich_channel(), endpoints->derender(),
                                     &fold->after, deadline, leg_cancelled(weak_gate));
                 answer.enrich_status = enrich_leg_status(report);
+                answer.enrich_failures = std::move(report.failures);
                 answer.enrichment_warnings = std::move(report.warnings);
               } catch (const std::exception& error) {
-                answer.enrichment_warnings.emplace_back(
-                    std::string("document enrich: not run: ") + error.what());
+                say_enrichment_not_run(fold->after, endpoints->derender(),
+                                       grpc::StatusCode::INTERNAL, error.what(), &answer);
               }
               answer.fold = std::move(*fold);
             }
@@ -1077,18 +1084,31 @@ class DocumentStreamReactor final
       refused = "the stream worker queue is full (GRPARSE_STREAM_QUEUE)";
     } catch (const std::exception& error) {
       refused = error.what();
+      refused_code = grpc::StatusCode::INTERNAL;
     }
-    keep_cv_post_locked(unrun_cv_post(bytes != nullptr, fold, refused));
+    keep_cv_post_locked(unrun_cv_post(bytes != nullptr, fold, refused_code, refused));
+  }
+
+  // An enrichment leg that never ran is a warning, and a failure when the
+  // pages held something for it to do.
+  static void say_enrichment_not_run(const pipestream::document::v1::Document& document,
+                                     const ChartDerenderOptions& options, grpc::StatusCode code,
+                                     const std::string& why, CvPostAnswer* answer) {
+    answer->enrichment_warnings.emplace_back("document enrich: not run: " + why);
+    if (const auto items = enrichable_items(document, options); !items.empty()) {
+      answer->enrich_failures.push_back(
+          enrich_not_run(code, items.size(), "the leg was not run: " + why));
+    }
   }
 
   // The answer of a post leg that could not run: each step it was asked for
   // is stated as failed, and the prepared fold comes back as it went.
-  static CvPostAnswer unrun_cv_post(bool widgets, const std::shared_ptr<PreparedFold>& fold,
-                                    const std::string& why) {
+  CvPostAnswer unrun_cv_post(bool widgets, const std::shared_ptr<PreparedFold>& fold,
+                             grpc::StatusCode code, const std::string& why) const {
     CvPostAnswer answer;
     if (fold != nullptr) {
+      say_enrichment_not_run(fold->after, endpoints_->derender(), code, why, &answer);
       answer.fold = std::move(*fold);
-      answer.enrichment_warnings.emplace_back("document enrich: not run: " + why);
     }
     if (widgets) {
       answer.form_widgets.emplace();
@@ -1102,6 +1122,7 @@ class DocumentStreamReactor final
   void keep_cv_post_locked(CvPostAnswer answer) {
     prepared_fold_ = std::move(answer.fold);
     fold_enrichment_warnings_ = std::move(answer.enrichment_warnings);
+    report_enrich_failures_locked(answer.enrich_failures);
     form_widgets_ = std::move(answer.form_widgets);
   }
 
@@ -1704,6 +1725,7 @@ class DocumentStreamReactor final
       // widgets.
       if (prepared.enriched) {
         take_enrichment_warnings_locked(std::move(prepared.warnings));
+        report_enrich_failures_locked(prepared.enrich_failures);
       } else if (enrichment_configured()) {
         enrichment_left_out_ = true;
       }
@@ -1818,6 +1840,16 @@ class DocumentStreamReactor final
     if (!warning.ran_out_of_time) return;
     report_collector_failure(collector, grpc::StatusCode::DEADLINE_EXCEEDED, warning.message,
                              collector_failures_.Add());
+  }
+
+  // Enrichment that was asked for and not done is a failure of the CV
+  // collector, as on the unary surface: the pages are delivered and the
+  // stream's parse is partial.
+  void report_enrich_failures_locked(const std::vector<EnrichFailure>& failures) {
+    for (const EnrichFailure& failure : failures) {
+      report_collector_failure(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, failure.code,
+                               failure.error, collector_failures_.Add());
+    }
   }
 
   // One collector part finished. When the last one lands, either every part

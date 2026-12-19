@@ -1237,11 +1237,21 @@ through `EnrichService.EnrichDocument` with `do_chart_extraction`. Each
 `ChartTable` that comes back is folded onto that picture as a
 `tabular_chart` annotation and `meta.tabular_chart` (`created_by` = the
 model) with a `GenerationSource` naming the model and endpoint; no items are
-added, office charts (already bound from their live model) are never sent,
-and a skip, an empty table or an unreachable peer is a warning on the
-document, never a failure. A timeout is a failure: the leg's, the request's,
-or a VLM call grpc-enrich gave up on (`SKIP_REASON_VLM_TIMEOUT`); the first
-such call ends the leg instead of waiting for the rest. `grparse_data_changes_total` gains
+added, and office charts (already bound from their live model) are never
+sent. Every skip is a warning on the document, and enrichment that was asked
+for and not done is an error too: the rest of the document is delivered as
+`PARTIAL_SUCCESS` (on the stream, a `collector_failures` entry of the CV
+collector) with how many items it cost and why. That is a model server that
+failed (`SKIP_REASON_VLM_ERROR`: unreachable, a non-200 answer), a refused
+endpoint, a reply cut at the model's token limit, a fault in grpc-enrich, a
+reason this build does not know, an enrich service that cannot be reached or
+leaves items unanswered, and a request that asks for enrichment by name where
+`GRPARSE_ENRICH_TARGET` is unset. It is only a warning when nothing was
+lost: the item has no image, is below the caller's area threshold, or the
+model answered with nothing usable (no text, no table). A timeout fails the
+request: the leg's, the request's, or a VLM call grpc-enrich gave up on
+(`SKIP_REASON_VLM_TIMEOUT`); the first such call ends the leg instead of
+waiting for the rest. `grparse_data_changes_total` gains
 `charts_derendered` and `chart_derender_skipped`. The contract is vendored
 as `collectors/enrich_service.proto`; `eval/chart_derender/compare.py`
 measures the derender per VLM endpoint against the chart fixtures' truth.

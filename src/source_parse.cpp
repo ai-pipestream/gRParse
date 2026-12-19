@@ -2439,16 +2439,24 @@ grpc::Status all_failed_status(const CoordinatorResult& result) {
 // The chart derender leg runs on the finished document, after the merge and
 // the repair pass, so it sees every raster chart the CV path classified and
 // none of the office charts (those carry their typed table already).
-// Bounded: its failures are warnings, except running out of time, which is
-// the returned status (DEADLINE_EXCEEDED) and fails the request.
+// Bounded: running out of time is the returned status (DEADLINE_EXCEEDED) and
+// fails the request. Any other way to lose work that was asked for is a
+// failure of the result beside its warnings, so the conversion is partial;
+// that includes a request that asks for enrichment by name where no enrich
+// service is configured.
 grpc::Status derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& collectors,
                                    const ParseCall& call,
                                    CollectorDeadline inbound_deadline,
                                    const ParseInputs& inputs, CoordinatorResult* result) {
-  if (collectors == nullptr || !collectors->has_derender() || call.cancelled()) {
-    return grpc::Status::OK;
+  if (call.cancelled()) return grpc::Status::OK;
+  const bool configured = collectors != nullptr && collectors->has_derender();
+  ChartDerenderOptions enrich;
+  if (configured) {
+    enrich = collectors->derender();
+  } else {
+    // The deployment's default asks for nothing of a service it has not got.
+    enrich.do_chart_extraction = false;
   }
-  ChartDerenderOptions enrich = collectors->derender();
   // The request decides when it says; unset takes the server's default
   // (GRPARSE_CHART_EXTRACTION, on unless the deployment turned it off).
   if (inputs.do_chart_extraction.has_value()) {
@@ -2479,6 +2487,20 @@ grpc::Status derender_charts_if_configured(const std::shared_ptr<CollectorEndpoi
   enrich.picture_description_deny = inputs.picture_description_deny;
   enrich.picture_description_min_confidence = inputs.picture_description_min_confidence;
   if (!enrich.any_job()) return grpc::Status::OK;
+  const auto keep = [result](const ChartDerenderReport& report) {
+    for (const Warning& warning : report.warnings) {
+      result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
+    }
+    for (const EnrichFailure& failure : report.failures) {
+      result->failures.push_back(
+          {pipestream::parse::v1::COLLECTOR_GRPARSE_CV, failure.error, failure.code});
+    }
+    return enrich_leg_status(report);
+  };
+  if (!configured) {
+    if (enrichable_items(result->document, enrich).empty()) return grpc::Status::OK;
+    return keep(derender_charts(nullptr, enrich, &result->document, inbound_deadline));
+  }
   CodeFormulaCrops item_crops = enrich_item_crops(
       enrich, inputs.bytes, result->document,
       [call, inbound_deadline] {
@@ -2490,13 +2512,9 @@ grpc::Status derender_charts_if_configured(const std::shared_ptr<CollectorEndpoi
   for (Warning& missing : item_crops.warnings) {
     result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, std::move(missing));
   }
-  const ChartDerenderReport derendered =
-      derender_charts(collectors->enrich_channel(), enrich, &result->document, inbound_deadline,
-                      [call] { return call.cancelled(); }, std::move(item_crops.crops));
-  for (const Warning& warning : derendered.warnings) {
-    result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
-  }
-  return enrich_leg_status(derendered);
+  return keep(derender_charts(collectors->enrich_channel(), enrich, &result->document,
+                              inbound_deadline, [call] { return call.cancelled(); },
+                              std::move(item_crops.crops)));
 }
 
 // The AcroForm step's warnings join the parse under the CV collector, the
