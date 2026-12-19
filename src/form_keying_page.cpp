@@ -258,6 +258,15 @@ std::vector<fk::Box> printed_rule_boxes(const PdfPageWidgets& page, const PageSp
   return rules;
 }
 
+KeyingPage read_keying_widgets(const docv1::Document& document, const PdfPageWidgets& page) {
+  KeyingPage read(page_space(document, page.page_number, page.page_info));
+  read.widgets.reserve(page.fields.size());
+  for (const pdfv1::FormField& field : page.fields) {
+    read.widgets.push_back(widget_of(field, read.space));
+  }
+  return read;
+}
+
 KeyingPage read_keying_page(const docv1::Document& document, const PdfPageWidgets& page) {
   KeyingPage read(page_space(document, page.page_number, page.page_info));
   read.widgets.reserve(page.fields.size());

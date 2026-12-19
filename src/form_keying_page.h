@@ -61,6 +61,11 @@ struct KeyingPage {
 KeyingPage read_keying_page(const ai::pipestream::document::v1::Document& document,
                             const PdfPageWidgets& page);
 
+// The page's widgets alone, for a page the keying does not read: no
+// regions, no rules, and no words printed inside a widget.
+KeyingPage read_keying_widgets(const ai::pipestream::document::v1::Document& document,
+                               const PdfPageWidgets& page);
+
 // What `page.shapes` draws that can be a printed rule, on the rendered
 // page: every stroked horizontal or vertical path segment, and every
 // painted path at most form_keying::kThin thick.

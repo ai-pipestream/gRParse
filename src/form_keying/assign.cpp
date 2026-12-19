@@ -248,4 +248,13 @@ Assignment assign(std::span<const Widget> widgets, std::span<const Region> regio
   return assignment;
 }
 
+Assignment abstained(std::span<const Widget> widgets, std::string status) {
+  Inputs read = read_inputs(widgets, {}, {}, {}, 0.0);
+  Assignment assignment;
+  assignment.values = std::move(read.values);
+  assignment.h = read.h;
+  assignment.status = std::move(status);
+  return assignment;
+}
+
 }  // namespace grparse::form_keying

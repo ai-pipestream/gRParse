@@ -4,6 +4,7 @@
 // (FORM_FIELD_KEYING_GEOMETRIC).
 
 #include <span>
+#include <string>
 #include <vector>
 
 #include "form_keying/types.h"
@@ -234,5 +235,11 @@ struct AssignOptions {
 Assignment assign(std::span<const Widget> widgets, std::span<const Region> regions,
                   const TableCells& table_cells, std::span<const Box> rules,
                   const AssignOptions& options = {});
+
+// The assignment of a page the caller did not read: its widgets' values
+// with no key, no candidate and `status` as the reason. Linear in the
+// widgets, where assign() over them, regions or not, compares every value
+// with every other.
+Assignment abstained(std::span<const Widget> widgets, std::string status);
 
 }  // namespace grparse::form_keying
