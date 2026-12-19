@@ -33,7 +33,7 @@ endif()
 
 set(GRPARSE_TIER_LOOPBACK
   streaming-service-test unlimited-ocr-test document-collectors-test vlm-convert-test
-  chart-derender-test remote-pdf-source-test pdf-source-test
+  chart-derender-test enrich-failures-test remote-pdf-source-test pdf-source-test
   remote-sources-test storage-connectors-test consensus-page-source-test
   prometheus-metrics-test page-scheduler-test page-previews-test time-limits-test
   ort-session-ep-test service-health-test repository-target-test

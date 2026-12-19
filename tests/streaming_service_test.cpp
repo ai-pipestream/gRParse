@@ -5280,6 +5280,34 @@ class FormulaPdfInspector final : public pdfv1::PdfParseService::Service {
   }
 };
 
+// The status and errors of a conversion, for a failed check's message.
+std::string said_errors(const pipestream::parse::v1::ConvertDocumentResponse& converted) {
+  std::string text = pipestream::parse::v1::ConversionStatus_Name(converted.status());
+  for (const auto& error : converted.errors()) text += "; " + error.ShortDebugString();
+  return text;
+}
+
+// A request that asks for formula enrichment where no enrich service is
+// configured gets its document, as a partial conversion that says what was
+// not done; a request that does not ask gets a plain success.
+void verify_enrichment_without_a_service_is_partial() {
+  FormulaPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun asked = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                          {}, false, /*formula_enrichment=*/true);
+  require(asked.status.ok(), "the document is delivered: " + asked.status.error_message());
+  const auto& converted = asked.response.response();
+  require(converted.status() == pipestream::parse::v1::CONVERSION_STATUS_PARTIAL_SUCCESS &&
+              converted.errors_size() == 1 &&
+              converted.errors(0).error_message().contains("GRPARSE_ENRICH_TARGET"),
+          "the enrichment that could not run is an error naming the setting: " +
+              said_errors(converted));
+  const UnaryPdfRun plain = run_unary_pdf(inspector_server.target());
+  require(plain.status.ok() && plain.response.response().status() ==
+                                   pipestream::parse::v1::CONVERSION_STATUS_SUCCESS,
+          "nothing asked for, nothing lost");
+}
+
 // Formula enrichment reads each formula from a crop of the rendered page.
 // When the PDF cannot be opened for that render the formula still goes to
 // the enrich service, with its text alone, so the parse must say that the
@@ -7851,6 +7879,14 @@ void verify_streamed_enrichment_failure_is_stated() {
     }
   }
   require(!expected.empty(), "the unary Document says the enrichment leg failed");
+  const auto& converted = unary.response.response();
+  require(converted.status() == pipestream::parse::v1::CONVERSION_STATUS_PARTIAL_SUCCESS &&
+              converted.errors_size() == 1 &&
+              converted.errors(0).error_message().contains("3 item(s) not enriched as asked") &&
+              converted.errors(0).category() ==
+                  pipestream::parse::v1::FAILURE_CATEGORY_BACKEND_FAILURE,
+          "enrichment that did not happen is a partial conversion with its error: " +
+              said_errors(converted));
 
   const StreamPdfRun stream =
       run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
@@ -7871,6 +7907,11 @@ void verify_streamed_enrichment_failure_is_stated() {
           "the complete event states the failed enrichment leg as the unary Document does, "
           "got " + std::to_string(said.size()) + " statements for " +
               std::to_string(expected.size()));
+  require(complete.collector_failures_size() == 1 &&
+              complete.collector_failures(0).collector() ==
+                  pipestream::parse::v1::COLLECTOR_GRPARSE_CV &&
+              converted.errors(0).error_message().contains(complete.collector_failures(0).error()),
+          "the stream reports the same failure, so its parse is partial too");
   require(derendered_chart(rebuild_streamed_pdf(stream, "failed enrichment")).empty(),
           "a failed leg leaves the chart without a table");
   require(omitted_steps(complete).empty(), "a leg that ran and failed is not named as left out");
@@ -9444,6 +9485,7 @@ int main() {
         verify_unary_cancellation_finishes_without_wedging();
         verify_pdf_fast_path_skips_the_cv_pipeline();
         verify_unary_parse_says_when_enrichment_crops_are_missing();
+        verify_enrichment_without_a_service_is_partial();
         verify_pdf_formula_enrichment_leaves_a_fold_without_formulas();
         verify_stream_holds_a_collectors_data_uri_image_as_bytes();
         verify_pdf_searchable_scan_takes_the_cv_path();
