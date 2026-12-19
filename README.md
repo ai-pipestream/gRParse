@@ -863,6 +863,7 @@ unconfigured otherwise:
 | `COLLECTOR_ASR` | `GRPARSE_ASR_TARGET` (+ optional `GRPARSE_ASR_MODEL` fallback) | audio and video; a request-level ASR model or preset takes precedence over the deployment fallback. Unsupported selectors return an explicit error from grpc-asr. `AsrPipelineOptions.audio_events`, `speaker_embeddings`, `language_id`, `audio_embeddings` and `audio_captions` (grpc-asr's own option messages, forwarded as they are) each ask for one of the audio models grpc-asr runs beside the transcript; what the model heard arrives on grpc-asr's typed stream and gRParse folds it onto the Document as `media.sound_events`, `media.speaker_embeddings`, `media.spoken_languages`, `media.audio_embeddings` and `media.audio_captions` (`src/collectors/asr_audio_fold.cpp`), one entry per model with its summary and every window. A model the server has not loaded fails the leg with grpc-asr's message, and a trailer whose window count is not the number of windows that arrived is a `WARNING_CODE_COLLECTOR_COUNT_MISMATCH` |
 | `COLLECTOR_EMAIL` | `GRPARSE_EMAIL_TARGET` (+ `GRPARSE_MARKUP_TARGET` for HTML bodies) | `.eml`, `.msg`, `message/rfc822`. The email fold maps `text/plain` bodies only; for a message with no plain body gRParse dials the markup collector with each HTML body part and folds its items into the message body ahead of the attachment list. Without a markup target such a message has no body text and a warning names the variable. Attachments are listed by name; their content is not parsed |
 | `COLLECTOR_XML` | `GRPARSE_XML_TARGET` | `.xml`, `.nxml`, `.xbrl`, `application/xml`, `text/xml` (never the `+xml` suffix family), plus the archive forms `.dclx` and `.tar.gz` (METS/GBS) |
+| `COLLECTOR_UNLIMITED_OCR` | `GRPARSE_UNLIMITED_OCR_TARGET` | explicit selection only for whole PDFs and raster images. Requires grpc-unlimited-ocr (default port 50073) and, for PDFs, the usual PDF backend |
 | `COLLECTOR_EBCDIC` | `GRPARSE_EBCDIC_TARGET` | never routed; explicit selection with `ConvertDocumentOptions.ebcdic_layout` (the collector's typed `ai.pipestream.ebcdic.v1.EbcdicLayout`) only. The retired JSON spelling (tag 45, once `ebcdic_layout_json`) is reserved; a request that still sends it is `INVALID_ARGUMENT` naming `ebcdic_layout` |
 | `COLLECTOR_EPUB` | `GRPARSE_EPUB_TARGET` (+ `GRPARSE_MARKUP_TARGET` for the chapters) | `.epub`. The epub collector returns the book's skeleton by contract (metadata, outline, one empty chapter group per spine item, pictures by `epub:<href>` reference); gRParse keeps the chapter XHTML and image bytes its stream carries, dials the markup collector once per XHTML chapter, plugs each chapter's items under its group in spine order, and inlines the images as `data:` URIs (manifest media type wins; above 16 MiB an image keeps its reference). Without a markup target the skeleton is the result and a warning names the variable |
 | `COLLECTOR_MARKUP` | `GRPARSE_MARKUP_TARGET` | text markup: `.md`, `.html`/`.htm`/`.xhtml`, `.adoc`, `.tex`, `.vtt`, `.boxnote`, and `.json` (Docling JSON re-ingest); the dial carries a format hint from the filename, and the collector sniffs when none resolves |
@@ -875,6 +876,29 @@ A request selects collectors explicitly (`ConvertDocumentOptions.collectors`,
 or `DocumentChunk.collectors` on the streaming RPC); an empty selection
 routes by format as above, with PDF and raster inputs staying on the CV
 path. No code path converts office bytes to PDF in order to parse them.
+
+To run Unlimited OCR, set `GRPARSE_UNLIMITED_OCR_TARGET` to the gRPC
+address of a running service and include `COLLECTOR_UNLIMITED_OCR` in
+`collectors`. On either `ConvertDocumentOptions` or `DocumentChunk`, the
+optional `unlimited_ocr_options` message selects `view_mode` (BASE or
+TILED), `page_window`, `max_tokens_per_page` and `abort_on_error`.
+Unset mode means BASE and zero limits use the service defaults. Setting
+options alone leaves routing unchanged. This leg needs the whole document,
+so an explicit `page_range` returns `UNIMPLEMENTED`. Combining it with the
+model-free NATIVE pipeline or the separate VLM pipeline returns
+`INVALID_ARGUMENT` before any collector runs. The stream labels its page
+text as OCR. Unary offsets use the collector tags on each item, so text
+from other legs keeps its own attribution.
+
+gRParse renders one full page at a time in memory, sends PNGs in page
+order and merges the service's folded Document. Each page contributes one
+`generation_traces` record, including every EOS step and any empty decode
+on a failed page. Each page failure adds a warning under `unlimited-ocr`.
+An incomplete or inconsistent decode fails the leg with `DATA_LOSS` on an
+otherwise successful stream. A gRPC error keeps the peer's status. The
+demo shell knows the `unlimited-ocr` peer through `GetServiceInfo` (UI
+path `/ui/unlimited-ocr`). The stack does not start that service.
+
 `GRPARSE_POI_TARGET` is no longer read; a deployment that still sets it gets
 a one-line startup warning saying grPOIc is not used.
 
@@ -958,7 +982,15 @@ ran out and how many sent pages were answered; no partial document is
 returned. grpc-vlm-convert may work on several pages at once and answer them
 as they finish; the page documents still merge in page order, so the body,
 every export, the generation traces of unmapped pages and the page warnings
-read by page whatever order the answers came in. A request
+read by page whatever order the answers came in. A page the peer answers
+as failed fails alone, as a typed warning on that page in
+`Document.warnings`, while the other pages still merge:
+`WARNING_CODE_PAGE_TOO_LARGE` for a page whose PNG is over the peer's
+byte cap (`PAGE_ERROR_CODE_PAGE_TOO_LARGE`, the peer's
+`GRPC_VLM_MAX_PAGE_BYTES`; the model never saw it),
+`WARNING_CODE_PAGE_MODEL_CALL_FAILED` for a failed model call and
+`WARNING_CODE_PAGE_OUTPUT_UNMAPPED` for an answer that could not be mapped.
+Under `abort_on_error` any of them is the leg's failure. A request
 whose selection resolves to the LightOnOCR model (`VLM_MODEL_TYPE_LIGHTONOCR`)
 goes to grpc-lighton-ocr when `GRPARSE_LIGHTON_TARGET` names it
 (`GRPARSE_LIGHTON_TIMEOUT_MS`, default `300000`, caps the leg;

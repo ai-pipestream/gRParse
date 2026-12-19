@@ -126,6 +126,21 @@ docv1::WarningCode warning_code_for(vlmv1::PageWarningCode code) {
   }
 }
 
+// What a page the peer answered with PageRaw is reported as. A page the peer
+// refused for its size was never sent to the model: no model call failed,
+// and the caller is told so by a code of its own. Every other PageRaw is
+// told apart by what it carries: the model's output that could not be
+// mapped, or no output at all.
+docv1::WarningCode warning_code_for(const vlmv1::PageRaw& raw) {
+  switch (raw.error_code()) {
+    case vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE:
+      return docv1::WARNING_CODE_PAGE_TOO_LARGE;
+    default:
+      return raw.text().empty() ? docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED
+                                : docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED;
+  }
+}
+
 docv1::CollectorSource vlm_claimant() {
   docv1::CollectorSource source;
   source.set_collector("vlm-convert");
@@ -141,6 +156,8 @@ docv1::VlmStopReason vlm_stop_reason(std::string_view finish_reason) {
     return docv1::VLM_STOP_REASON_END_OF_SEQUENCE;
   }
   if (finish_reason == "content_filter") return docv1::VLM_STOP_REASON_CONTENT_FILTERED;
+  // vLLM's repetition detection (docling #5621); a partial conversion.
+  if (finish_reason == "repetition") return docv1::VLM_STOP_REASON_REPETITION;
   if (finish_reason == "inference_error") return docv1::VLM_STOP_REASON_INFERENCE_ERROR;
   return docv1::VLM_STOP_REASON_UNSPECIFIED;
 }
@@ -607,7 +624,8 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
             answers.outcomes[page_no] = {.page_no = page_no,
                                          .status = VlmPageStatus::kFailed,
                                          .error = "invalid TableCell: " + *invalid,
-                                         .raw_text = {}};
+                                         .raw_text = {},
+                                         .error_code = vlmv1::PAGE_ERROR_CODE_UNSPECIFIED};
             page_order.settle(page_no, std::nullopt, add_to_document);
             if (options.abort_on_error && !answers.abort_error.has_value()) {
               answers.abort_error = answers.warnings.back().message;
@@ -627,7 +645,8 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
             answers.outcomes[page_no] = {.page_no = page_no,
                                          .status = VlmPageStatus::kFailed,
                                          .error = "invalid track: " + *invalid,
-                                         .raw_text = {}};
+                                         .raw_text = {},
+                                         .error_code = vlmv1::PAGE_ERROR_CODE_UNSPECIFIED};
             page_order.settle(page_no, std::nullopt, add_to_document);
             if (options.abort_on_error && !answers.abort_error.has_value()) {
               answers.abort_error = answers.warnings.back().message;
@@ -640,30 +659,36 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
           type_generation_stop_reasons(&fragment);
           page_order.settle(page_no, PageYield(std::move(fragment)), add_to_document);
           ++answers.pages_ok;
-          answers.outcomes[page_no] = {
-              .page_no = page_no, .status = VlmPageStatus::kOk, .error = {}, .raw_text = {}};
+          answers.outcomes[page_no] = {.page_no = page_no,
+                                       .status = VlmPageStatus::kOk,
+                                       .error = {},
+                                       .raw_text = {},
+                                       .error_code = vlmv1::PAGE_ERROR_CODE_UNSPECIFIED};
         } else if (event.has_page_raw()) {
           vlmv1::PageRaw* raw = event.mutable_page_raw();
           if (!claim_page(raw->page_no())) return;
           const int page_no = static_cast<int>(raw->page_no());
           ++answers.pages_failed;
-          std::string detail = "vlm convert: page " + std::to_string(page_no) + " raw";
+          const vlmv1::PageErrorCode error_code = raw->error_code();
+          std::string detail = "vlm convert: page " + std::to_string(page_no) +
+                               (error_code == vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE
+                                    ? " is over the peer's page size cap and was not read"
+                                    : " raw");
           if (!raw->error().empty()) detail += ": " + raw->error();
           else if (!raw->text().empty()) detail += " (unmapped text)";
+          // The peer's typed reason picks the code: an oversized page is
+          // one the model never saw, any other failure is a model call that
+          // failed or an answer that could not be mapped.
+          answers.warnings.push_back(
+              Warning(warning_code_for(*raw), std::move(detail)).on_page(page_no));
           if (raw->text().empty()) {
-            // A failed model call: there is no model output for the page,
-            // and the peer's own words are all there is to pass on.
-            answers.warnings.push_back(
-                Warning(docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED, std::move(detail))
-                    .on_page(page_no));
+            // There is no model output for the page, and the peer's own
+            // words are all there is to pass on.
             page_order.settle(page_no, std::nullopt, add_to_document);
           } else {
             // The model answered and the peer could not map it. Its output
             // is still the model's reading of the page, so it is kept
             // whole as the page's generation trace instead of dropped.
-            answers.warnings.push_back(
-                Warning(docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED, std::move(detail))
-                    .on_page(page_no));
             docv1::GenerationTrace trace;
             trace.set_page_no(page_no);
             trace.set_text(raw->text());
@@ -673,7 +698,8 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
           answers.outcomes[page_no] = {.page_no = page_no,
                                        .status = VlmPageStatus::kFailed,
                                        .error = std::move(*raw->mutable_error()),
-                                       .raw_text = std::move(*raw->mutable_text())};
+                                       .raw_text = std::move(*raw->mutable_text()),
+                                       .error_code = error_code};
           if (options.abort_on_error && !answers.abort_error.has_value()) {
             answers.abort_error = answers.warnings.back().message;
             reader_aborted.store(true);
@@ -813,7 +839,8 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
       report.pages.push_back({.page_no = page_no,
                               .status = VlmPageStatus::kUnanswered,
                               .error = {},
-                              .raw_text = {}});
+                              .raw_text = {},
+                              .error_code = vlmv1::PAGE_ERROR_CODE_UNSPECIFIED});
     }
   }
   const auto fail = [&report](grpc::StatusCode code, std::string error) {

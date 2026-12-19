@@ -33,8 +33,8 @@ bool left_something_out(const ai::pipestream::parse::v1::RenderOmissions& omissi
 // alone. A renderer that lays tables out as grids bounds what they may cost
 // (grparse/document_render.h); whatever it left out for that goes on
 // `exports` too, one ExportOmissions entry per format, so a cut export is
-// never returned as a complete one. TEXT, JSON, YAML and VTT build no grid
-// and have nothing to report.
+// never returned as a complete one. TEXT, JSON and YAML build no grid and
+// have nothing to report; VTT reports the untimed cues it left out.
 void render_exports(const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
                     const ai::pipestream::document::v1::Document& document,
                     ai::pipestream::parse::v1::DocumentExports* exports);

@@ -12,19 +12,6 @@ namespace grparse {
 
 struct CollectorChannelOptions;
 
-// The wire a PDF backend source speaks to its backend. kCurrent is the
-// ParseStream session: one chunked upload, then every page's text and
-// raster asked for on the same stream. kLegacyFallback means the backend
-// answered ParseStream UNIMPLEMENTED (it predates the RPC) and the source
-// uses Probe/Parse/Render; kLegacyByConfig means
-// GRPARSE_PDF_BACKEND_STREAM=off chose those calls.
-enum class PdfBackendProtocol { kCurrent, kLegacyFallback, kLegacyByConfig };
-
-// The wire a source from open_remote_pdf_document speaks, settled by its
-// opening call (kCurrent before it on a source that will try ParseStream);
-// nullopt for any other source.
-std::optional<PdfBackendProtocol> pdf_backend_protocol(const PageSource& source);
-
 // The PDF backend target from GRPARSE_PDF_BACKEND: a gRPC target
 // ("host:port"), or a comma list of them, for a PdfBackendService
 // (ai.protomolt.parse.pdf.v1) such as grpc-pdfium. Unset or empty means no
@@ -54,16 +41,14 @@ void set_pdf_backend_channel_options(const CollectorChannelOptions& options);
 // text (ParsePages) and raster (RenderPages, at render_dpi) is asked for on
 // that stream. Opening happens before this returns (SourceOpening::kNow) or
 // on the source's first use (kOnFirstUse); typed load failures raise
-// InvalidDocument. A backend that answers ParseStream UNIMPLEMENTED gets the
-// unary calls instead, recorded in pdf_backend_protocol(): loading verified
-// through Probe, text pages as per-page Parse streams, rasters through
-// Render. On that path the document is content-addressed: the client hashes the bytes once and
-// addresses them by sha256 on every call, uploading the bytes exactly once
-// per backend when a cache miss verdict (LOAD_STATUS_BYTES_REQUIRED) asks
-// for them. GRPARSE_PDF_BACKEND_HANDSHAKE=off restores the old behavior of
-// sending the bytes with every call. `precomputed_sha256`, when non-empty,
-// supplies the hex SHA-256 digest of `*bytes` so multi-backend callers hash
-// the document once instead of once per leg.
+// InvalidDocument. A backend that answers ParseStream UNIMPLEMENTED (one
+// built before the RPC) is refused: the document fails with
+// PdfBackendUnavailable naming the backend, there is no per-page Probe,
+// Parse and Render fallback. The open carries the document's sha256 so the
+// backend verifies what it received; GRPARSE_PDF_BACKEND_HANDSHAKE=off
+// leaves it out. `precomputed_sha256`, when non-empty, supplies the hex
+// SHA-256 digest of `*bytes` so multi-backend callers hash the document
+// once instead of once per leg.
 std::shared_ptr<PageSource> open_remote_pdf_document(
     std::shared_ptr<const std::string> bytes, const std::string& target,
     double render_dpi, SourceOpening opening = SourceOpening::kNow,

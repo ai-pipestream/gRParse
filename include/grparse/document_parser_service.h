@@ -89,6 +89,7 @@ struct CollectorTargets {
   std::string email;
   std::string xml;
   std::string ebcdic;
+  std::string unlimited_ocr;
   std::string epub;
   std::string markup;
   std::string lol_html;
@@ -375,6 +376,12 @@ class DocumentParserService final
       grpc::CallbackServerContext* context,
       const ai::pipestream::parse::v1::GetChunkResultRequest* request,
       ai::pipestream::parse::v1::GetChunkResultResponse* response) override;
+  // Extraction (docling #4218, docling-serve #695) is typed on the wire but
+  // has no collector here yet: UNIMPLEMENTED, whatever the request holds.
+  grpc::ServerUnaryReactor* ExtractSource(
+      grpc::CallbackServerContext* context,
+      const ai::pipestream::parse::v1::ExtractSourceRequest* request,
+      ai::pipestream::parse::v1::ExtractSourceResponse* response) override;
   // This server keeps no per-task converters: acknowledged.
   grpc::ServerUnaryReactor* ClearConverters(
       grpc::CallbackServerContext* context,

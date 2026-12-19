@@ -461,15 +461,10 @@ FakePdfPage dense_page() {
                     "Jackdaws love my big sphinx of quartz"});
 }
 
-// Runs `check` against a backend on the unary Parse call and against one on
-// ParseStream: the trailer closes a page's answer on both wires.
-void on_both_wires(const std::function<void(ScopedPdfBackend&, const std::string&)>& check) {
-  {
-    ScopedPdfBackend unary;
-    check(unary, "unary Parse");
-  }
+// Runs `check` against a backend on ParseStream, the one wire a page source
+// speaks: the trailer closes a page's answer there.
+void on_stream_wire(const std::function<void(ScopedPdfBackend&, const std::string&)>& check) {
   ScopedPdfBackend stream;
-  stream.backend().enable_parse_stream();
   check(stream, "ParseStream");
 }
 
@@ -478,7 +473,7 @@ void on_both_wires(const std::function<void(ScopedPdfBackend&, const std::string
 // page, and the page must not count as a complete text layer: the gate that
 // lets a dense layer skip recognition stays shut.
 void verify_backend_skipped_content_is_a_typed_page_warning() {
-  on_both_wires([](ScopedPdfBackend& pdf_backend, const std::string& wire) {
+  on_stream_wire([](ScopedPdfBackend& pdf_backend, const std::string& wire) {
     FakePdfPage damaged = dense_page();
     damaged.warnings = {{"content stream 7 0 R is damaged; 12 text objects skipped",
                          grparse_test::pdfv1::PDF_FAMILY_TEXT_CELLS}};
@@ -507,7 +502,7 @@ void verify_backend_skipped_content_is_a_typed_page_warning() {
 // warning (grpc-qparse's "page skipped"). The page has no text layer to
 // return, and the warning must outlive that.
 void verify_a_page_the_backend_gave_up_on_keeps_its_warning() {
-  on_both_wires([](ScopedPdfBackend& pdf_backend, const std::string& wire) {
+  on_stream_wire([](ScopedPdfBackend& pdf_backend, const std::string& wire) {
     FakePdfPage failed = dense_page();
     failed.warnings = {{"page skipped: bad xref entry"}};
     failed.no_chunk = true;
@@ -525,7 +520,7 @@ void verify_a_page_the_backend_gave_up_on_keeps_its_warning() {
 // lost on the way. The page stands with what arrived, the loss is a typed
 // warning on the page whose read it was, and the page is no full read.
 void verify_trailer_count_mismatch_is_a_typed_page_warning() {
-  on_both_wires([](ScopedPdfBackend& pdf_backend, const std::string& wire) {
+  on_stream_wire([](ScopedPdfBackend& pdf_backend, const std::string& wire) {
     FakePdfPage short_read = dense_page();
     short_read.lost_cells = 3;
     const auto source = open_pages(pdf_backend, {dense_page(), short_read});

@@ -43,16 +43,15 @@ constexpr double kPdfUserSpaceDpi = 72.0;
 // A hung backend must not hang the document; consensus mode multiplies
 // the exposure, so each RPC carries a deadline sized to its work, or the
 // request's own deadline when that comes sooner.
-constexpr auto kProbeDeadline = std::chrono::seconds(30);
 constexpr auto kParseDeadline = std::chrono::seconds(300);
 constexpr auto kRenderDeadline = std::chrono::seconds(600);
 
-// The content-addressed handshake: calls go out with PdfDocument.sha256 set
-// and data empty (a cache lookup), and only a LOAD_STATUS_BYTES_REQUIRED
-// verdict earns exactly one retry carrying the bytes. GRPARSE_PDF_BACKEND_
-// HANDSHAKE=off pins the pre-handshake behavior of sending the bytes with
-// every call; read per opened document, the way GRPARSE_PDF_BACKEND itself
-// is read.
+// The open of every ParseStream carries the document's sha256, so the
+// backend checks the bytes it assembled (LOAD_STATUS_HASH_MISMATCH) and may
+// cache them under the hash for the form-field read's hash-only Parse.
+// GRPARSE_PDF_BACKEND_HANDSHAKE=off leaves the hash out (and makes that
+// read send the bytes); read per opened document, the way
+// GRPARSE_PDF_BACKEND itself is read.
 bool handshake_enabled() {
   const char* configured = std::getenv("GRPARSE_PDF_BACKEND_HANDSHAKE");
   return configured == nullptr || std::string_view(configured) != "off";
@@ -84,15 +83,6 @@ constexpr size_t kStrongDigitalNonWhitespace = 128;
   }
 }
 
-// ParseStream is the default wire: the document goes up once, in chunks,
-// and every page request rides the same stream. GRPARSE_PDF_BACKEND_STREAM=
-// off pins the unary Probe/Parse/Render calls; read per opened document,
-// like the handshake switch.
-bool stream_enabled() {
-  const char* configured = std::getenv("GRPARSE_PDF_BACKEND_STREAM");
-  return configured == nullptr || std::string_view(configured) != "off";
-}
-
 // Upload frame size: the collector streams' (collectors/collector_support.h),
 // small enough to interleave with the page requests that share the stream's
 // write side.
@@ -101,20 +91,6 @@ constexpr size_t kStreamChunkBytes = 256U * 1024U;
 // How long closing a session waits for the backend's ParseStreamDone after
 // the half-close before cancelling the call.
 constexpr auto kStreamCloseGrace = std::chrono::seconds(5);
-
-// Says once per target that a backend answered ParseStream UNIMPLEMENTED,
-// so an operator sees the fleet still has a backend on the old contract;
-// every source also records it in backend_protocol().
-void report_stream_fallback(const std::string& target) {
-  static std::mutex mutex;
-  static std::set<std::string> reported;
-  const std::lock_guard<std::mutex> lock(mutex);
-  if (!reported.insert(target).second) return;
-  std::println(stderr,
-               "PDF backend {} does not serve ParseStream (UNIMPLEMENTED); using "
-               "Probe/Parse/Render for its documents",
-               target);
-}
 
 // The answer to one ParseStream request.
 struct StreamAnswer {
@@ -290,8 +266,7 @@ class ParseStreamSession {
   std::thread upload_;
 };
 
-// What one page's Parse answer comes to, from the unary stream or a
-// ParseStream request alike.
+// What one page's Parse answer comes to, from its ParseStream request.
 struct ParsedPage {
   std::optional<PdfPageFrame> frame;
   std::optional<pdfv1::LoadStatus> load_status;
@@ -352,16 +327,12 @@ class RemotePdfPageSource final : public PageSource {
         render_dpi_(render_dpi),
         render_scale_(render_dpi / kPdfUserSpaceDpi),
         target_(target),
-        protocol_(stream_enabled() ? PdfBackendProtocol::kCurrent
-                                   : PdfBackendProtocol::kLegacyByConfig),
         stub_(pdfv1::PdfBackendService::NewStub(pdf_backend_channel(target))) {}
 
   ~RemotePdfPageSource() override { release_session(); }
 
   RemotePdfPageSource(const RemotePdfPageSource&) = delete;
   RemotePdfPageSource& operator=(const RemotePdfPageSource&) = delete;
-
-  PdfBackendProtocol backend_protocol() const { return protocol_.load(); }
 
   int page_count() const override {
     open();
@@ -380,50 +351,20 @@ class RemotePdfPageSource final : public PageSource {
 
   std::optional<OcrPage> extract_digital_page(int page_number) const override {
     check_page(page_number);
-    if (on_stream()) {
-      pdfv1::ParseStreamRequest request;
-      auto* parse = request.mutable_parse();
-      add_page_families(parse->mutable_families());
-      parse->mutable_pages()->set_begin(static_cast<uint32_t>(page_number - 1));
-      parse->mutable_pages()->set_end(static_cast<uint32_t>(page_number));
-      const StreamAnswer answer =
-          stream_call(std::move(request), kParseDeadline, "PDF backend parse failed");
-      ParsedPage parsed;
-      for (const auto& message : answer.messages) {
-        if (message.has_parse()) parsed.absorb(message.parse(), page_number);
-      }
-      check_parse_load(parsed);
-      keep_warnings(page_number, parsed.tally);
-      return digital_page(std::move(parsed), page_number);
+    pdfv1::ParseStreamRequest request;
+    auto* parse = request.mutable_parse();
+    add_page_families(parse->mutable_families());
+    parse->mutable_pages()->set_begin(static_cast<uint32_t>(page_number - 1));
+    parse->mutable_pages()->set_end(static_cast<uint32_t>(page_number));
+    const StreamAnswer answer =
+        stream_call(std::move(request), kParseDeadline, "PDF backend parse failed");
+    ParsedPage parsed;
+    for (const auto& message : answer.messages) {
+      if (message.has_parse()) parsed.absorb(message.parse(), page_number);
     }
-    bool sent_bytes = !handshake_;
-    for (;;) {
-      Call call(*this, kParseDeadline);
-      pdfv1::ParseRequest request;
-      fill_document(request.mutable_document(), sent_bytes);
-      add_page_families(request.mutable_families());
-      auto* range = request.mutable_pages();
-      range->set_begin(static_cast<uint32_t>(page_number - 1));
-      range->set_end(static_cast<uint32_t>(page_number));
-      auto reader = stub_->Parse(call.context(), request);
-
-      pdfv1::ParseResponse message;
-      ParsedPage parsed;
-      while (reader->Read(&message)) parsed.absorb(message, page_number);
-      const grpc::Status status = reader->Finish();
-      if (!status.ok()) {
-        throw_backend_failure("PDF backend parse failed", status);
-      }
-      if (parsed.load_status == pdfv1::LOAD_STATUS_BYTES_REQUIRED &&
-          !sent_bytes) {
-        // Cache miss on a hash-only request: upload the bytes, once.
-        sent_bytes = true;
-        continue;
-      }
-      check_parse_load(parsed);
-      keep_warnings(page_number, parsed.tally);
-      return digital_page(std::move(parsed), page_number);
-    }
+    check_parse_load(parsed);
+    keep_warnings(page_number, parsed.tally);
+    return digital_page(std::move(parsed), page_number);
   }
 
   std::vector<Warning> page_warnings(int page_number) const override {
@@ -448,14 +389,13 @@ class RemotePdfPageSource final : public PageSource {
     families->Add(pdfv1::PDF_FAMILY_VECTOR_SHAPES);
   }
 
-  // A BYTES_REQUIRED that survived its one retry (or that a stream, which
-  // always carries the bytes, should never see) and a HASH_MISMATCH are
-  // hard errors.
+  // A BYTES_REQUIRED (which a stream, always carrying the bytes, should
+  // never see) and a HASH_MISMATCH are hard errors.
   static void check_parse_load(const ParsedPage& parsed) {
     if (parsed.load_status == pdfv1::LOAD_STATUS_BYTES_REQUIRED ||
         parsed.load_status == pdfv1::LOAD_STATUS_HASH_MISMATCH) {
-      // Bytes were already on the wire, or the bytes did not hash to the
-      // value the client computed itself: a hard error, not a retry.
+      // The bytes were already on the wire, or they did not hash to the
+      // value the client computed itself.
       throw InvalidDocument(
           "PDF backend could not load the document: " +
           pdfv1::LoadStatus_Name(*parsed.load_status) +
@@ -601,128 +541,43 @@ class RemotePdfPageSource final : public PageSource {
 
   cv::Mat render_page(int page_number) const override {
     check_page(page_number);
-    if (on_stream()) {
-      pdfv1::ParseStreamRequest request;
-      auto* render = request.mutable_render();
-      render->set_dpi(render_dpi_);
-      render->set_pixel_format(pdfv1::PIXEL_FORMAT_BGR8);
-      render->mutable_pages()->set_begin(static_cast<uint32_t>(page_number - 1));
-      render->mutable_pages()->set_end(static_cast<uint32_t>(page_number));
-      StreamAnswer answer =
-          stream_call(std::move(request), kRenderDeadline, "PDF backend render failed");
-      cv::Mat rendered;
-      google::protobuf::RepeatedPtrField<pdfv1::ParseWarning> said;
-      for (auto& message : answer.messages) {
-        if (!message.has_render()) continue;
-        auto& frame = *message.mutable_render();
-        if (frame.has_head() && frame.head().load_status() != pdfv1::LOAD_STATUS_OK) {
-          throw InvalidDocument(
-              "PDF backend could not load the document: " +
-              pdfv1::LoadStatus_Name(frame.head().load_status()) +
-              (frame.head().load_detail().empty() ? "" : " (" + frame.head().load_detail() + ")"));
-        }
-        if (!frame.has_raster()) continue;
-        cv::Mat page = page_raster(frame.mutable_raster(), page_number);
-        if (page.empty()) continue;
-        rendered = std::move(page);
-        // The raster kept is the one whose warnings are kept.
-        said = frame.warnings();
-      }
-      if (rendered.empty()) {
-        throw InvalidDocument("PDF page could not be rendered by the backend");
-      }
-      keep_render_warnings(page_number, said);
-      return rendered;
-    }
-    bool sent_bytes = !handshake_;
-    for (;;) {
-      Call call(*this, kRenderDeadline);
-      pdfv1::RenderRequest request;
-      fill_document(request.mutable_document(), sent_bytes);
-      request.set_dpi(render_dpi_);
-      request.set_pixel_format(pdfv1::PIXEL_FORMAT_BGR8);
-      auto* range = request.mutable_pages();
-      range->set_begin(static_cast<uint32_t>(page_number - 1));
-      range->set_end(static_cast<uint32_t>(page_number));
-      auto reader = stub_->Render(call.context(), request);
-
-      pdfv1::RenderResponse message;
-      cv::Mat rendered;
-      google::protobuf::RepeatedPtrField<pdfv1::ParseWarning> said;
-      std::optional<pdfv1::LoadStatus> head_load_status;
-      std::string head_load_detail;
-      while (reader->Read(&message)) {
-        // A load verdict arrives as the one-message head of the stream;
-        // on success a server sends rasters only.
-        if (message.has_head()) {
-          head_load_status = message.head().load_status();
-          head_load_detail = message.head().load_detail();
-          continue;
-        }
-        cv::Mat page = page_raster(message.mutable_raster(), page_number);
-        if (page.empty()) continue;
-        rendered = std::move(page);
-        // The raster kept is the one whose warnings are kept.
-        said = message.warnings();
-      }
-      const grpc::Status status = reader->Finish();
-      if (!status.ok()) {
-        throw_backend_failure("PDF backend render failed", status);
-      }
-      if (head_load_status == pdfv1::LOAD_STATUS_BYTES_REQUIRED &&
-          !sent_bytes) {
-        // Cache miss on a hash-only request: upload the bytes, once.
-        sent_bytes = true;
-        continue;
-      }
-      if (head_load_status.has_value() &&
-          *head_load_status != pdfv1::LOAD_STATUS_OK) {
-        // A typed load failure (a second BYTES_REQUIRED, a HASH_MISMATCH,
-        // or any engine verdict) fails the page the way every other Render
-        // failure does.
+    pdfv1::ParseStreamRequest request;
+    auto* render = request.mutable_render();
+    render->set_dpi(render_dpi_);
+    render->set_pixel_format(pdfv1::PIXEL_FORMAT_BGR8);
+    render->mutable_pages()->set_begin(static_cast<uint32_t>(page_number - 1));
+    render->mutable_pages()->set_end(static_cast<uint32_t>(page_number));
+    StreamAnswer answer =
+        stream_call(std::move(request), kRenderDeadline, "PDF backend render failed");
+    cv::Mat rendered;
+    google::protobuf::RepeatedPtrField<pdfv1::ParseWarning> said;
+    for (auto& message : answer.messages) {
+      if (!message.has_render()) continue;
+      auto& frame = *message.mutable_render();
+      if (frame.has_head() && frame.head().load_status() != pdfv1::LOAD_STATUS_OK) {
         throw InvalidDocument(
             "PDF backend could not load the document: " +
-            pdfv1::LoadStatus_Name(*head_load_status) +
-            (head_load_detail.empty() ? "" : " (" + head_load_detail + ")"));
+            pdfv1::LoadStatus_Name(frame.head().load_status()) +
+            (frame.head().load_detail().empty() ? "" : " (" + frame.head().load_detail() + ")"));
       }
-      if (rendered.empty()) {
-        throw InvalidDocument("PDF page could not be rendered by the backend");
-      }
-      keep_render_warnings(page_number, said);
-      return rendered;
+      if (!frame.has_raster()) continue;
+      cv::Mat page = page_raster(frame.mutable_raster(), page_number);
+      if (page.empty()) continue;
+      rendered = std::move(page);
+      // The raster kept is the one whose warnings are kept.
+      said = frame.warnings();
     }
+    if (rendered.empty()) {
+      throw InvalidDocument("PDF page could not be rendered by the backend");
+    }
+    keep_render_warnings(page_number, said);
+    return rendered;
   }
 
  private:
-  // One backend call's context, registered with the source so cancel()
-  // reaches it in flight. Its deadline is the sooner of the call's own
-  // budget and the request's; after cancel() no new call goes out.
-  class Call {
-   public:
-    Call(const RemotePdfPageSource& source, std::chrono::seconds budget) : source_(source) {
-      const std::lock_guard<std::mutex> lock(source_.calls_mutex_);
-      if (source_.cancelled_) {
-        throw PdfBackendUnavailable("PDF backend call cancelled", PdfBackendFailure::kCancelled);
-      }
-      context_.set_deadline(std::min(source_.deadline_, std::chrono::system_clock::now() + budget));
-      source_.calls_.insert(&context_);
-    }
-    Call(const Call&) = delete;
-    Call& operator=(const Call&) = delete;
-    ~Call() {
-      const std::lock_guard<std::mutex> lock(source_.calls_mutex_);
-      source_.calls_.erase(&context_);
-    }
-    grpc::ClientContext* context() { return &context_; }
-
-   private:
-    const RemotePdfPageSource& source_;
-    grpc::ClientContext context_;
-  };
-
-  // The opening Probe, made once on first use rather than in the
+  // The opening call, made once on first use rather than in the
   // constructor, so a caller can tie the source to its request
-  // (set_deadline(), cancel()) before any backend call: the Probe then
+  // (set_deadline(), cancel()) before any backend call: the open then
   // honors the request's deadline and cancellation like every later call.
   // A failed open is remembered and every later use fails the same way.
   void open() const {
@@ -740,8 +595,9 @@ class RemotePdfPageSource final : public PageSource {
   void probe() const {
     pdfv1::ProbeResponse response = open_with(nullptr);
     // A document that will not open without a password tries the request's
-    // candidates in order; the first that opens it is sent on every later
-    // call, since the backend loads the document afresh each time.
+    // candidates in order; the first that opens it is kept for a session
+    // opened again later (current_session()), which loads the document
+    // afresh.
     if (password_status(response.capabilities().load_status()) && !candidates_.empty()) {
       for (const std::string& candidate : candidates_.candidates) {
         response = open_with(&candidate);
@@ -767,10 +623,10 @@ class RemotePdfPageSource final : public PageSource {
                             pdfv1::LoadStatus_Name(pdfv1::LOAD_STATUS_PASSWORD_REQUIRED) + why);
     }
     if (caps.load_status() != pdfv1::LOAD_STATUS_OK) {
-      // A BYTES_REQUIRED here means the backend kept asking for bytes after
-      // receiving them; a HASH_MISMATCH means the bytes did not hash to the
-      // value the client computed itself. Both are hard errors, as is every
-      // other non-OK verdict.
+      // A BYTES_REQUIRED here means the backend asked for bytes the open
+      // carried; a HASH_MISMATCH means the bytes did not hash to the value
+      // the client computed itself. Both are hard errors, as is every other
+      // non-OK verdict.
       throw InvalidDocument(
           "PDF backend could not load the document: " +
           pdfv1::LoadStatus_Name(caps.load_status()) +
@@ -783,38 +639,30 @@ class RemotePdfPageSource final : public PageSource {
 
   // The opening call, with `password` when one is given: a ParseStream
   // whose open answers with the header alone, which uploads the document
-  // and keeps the stream for every later page call; or, when the backend
-  // predates ParseStream (UNIMPLEMENTED) or GRPARSE_PDF_BACKEND_STREAM=off,
-  // the Probe of the unary calls. A fallback is recorded in
-  // backend_protocol() and reported once per target, never silent.
+  // and keeps the stream for every later page call. Its header is returned
+  // in the shape of a Probe answer for probe().
   pdfv1::ProbeResponse open_with(const std::string* password) const {
-    if (protocol_.load() == PdfBackendProtocol::kCurrent) {
-      std::shared_ptr<ParseStreamSession> session;
-      if (const std::optional<pdfv1::ParseHeader> header = start_session(password, &session)) {
-        pdfv1::ProbeResponse response;
-        *response.mutable_capabilities() = header->capabilities();
-        auto* caps = response.mutable_capabilities();
-        if (caps->load_status() == pdfv1::LOAD_STATUS_OK && caps->page_count() == 0) {
-          caps->set_page_count(static_cast<uint32_t>(header->pages_size()));
-        }
-        if (session != nullptr) {
-          const std::lock_guard<std::mutex> lock(session_mutex_);
-          retire(std::move(session_));
-          session_ = std::move(session);
-        }
-        return response;
-      }
-      protocol_.store(PdfBackendProtocol::kLegacyFallback);
-      report_stream_fallback(target_);
+    std::shared_ptr<ParseStreamSession> session;
+    const pdfv1::ParseHeader header = start_session(password, &session);
+    pdfv1::ProbeResponse response;
+    *response.mutable_capabilities() = header.capabilities();
+    auto* caps = response.mutable_capabilities();
+    if (caps->load_status() == pdfv1::LOAD_STATUS_OK && caps->page_count() == 0) {
+      caps->set_page_count(static_cast<uint32_t>(header.pages_size()));
     }
-    return probe_with(password);
+    if (session != nullptr) {
+      const std::lock_guard<std::mutex> lock(session_mutex_);
+      retire(std::move(session_));
+      session_ = std::move(session);
+    }
+    return response;
   }
 
-  // Opens a ParseStream session and waits for the open's header. Returns
-  // nullopt when the backend does not serve ParseStream. On a header that
-  // loaded the document, *out holds the live session, registered for
-  // cancel(); otherwise the session is closed.
-  std::optional<pdfv1::ParseHeader> start_session(
+  // Opens a ParseStream session and waits for the open's header. A backend
+  // that does not serve ParseStream (UNIMPLEMENTED) is refused: there is no
+  // per-page fallback. On a header that loaded the document, *out holds the
+  // live session, registered for cancel(); otherwise the session is closed.
+  pdfv1::ParseHeader start_session(
       const std::string* password, std::shared_ptr<ParseStreamSession>* out) const {
     pdfv1::ParseStreamOpen open;
     open.set_header_only(true);
@@ -846,7 +694,13 @@ class RemotePdfPageSource final : public PageSource {
     }
     if (!answer.done.has_value()) {
       retire(std::move(session));
-      if (answer.stream_status.error_code() == grpc::StatusCode::UNIMPLEMENTED) return std::nullopt;
+      if (answer.stream_status.error_code() == grpc::StatusCode::UNIMPLEMENTED) {
+        throw PdfBackendUnavailable(
+            "PDF backend " + target_ +
+                " does not serve ParseStream (UNIMPLEMENTED): it was built before the RPC; "
+                "deploy a grpc-pdfium, grpc-qparse or grpc-poppler image from current main",
+            PdfBackendFailure::kUnavailable);
+      }
       throw_backend_failure("PDF backend unreachable", answer.stream_status);
     }
     std::optional<pdfv1::ParseHeader> header;
@@ -866,7 +720,7 @@ class RemotePdfPageSource final : public PageSource {
     } else {
       retire(std::move(session));
     }
-    return header;
+    return *std::move(header);
   }
 
   // Unregisters a session from cancel() and lets it close.
@@ -888,10 +742,6 @@ class RemotePdfPageSource final : public PageSource {
     retire(std::move(session));
   }
 
-  // Whether page calls go over the ParseStream session; true once open()
-  // opened one.
-  bool on_stream() const { return protocol_.load() == PdfBackendProtocol::kCurrent; }
-
   // The live session, opened afresh (one more upload) when the last one
   // ended, so one lost stream does not fail the rest of the document.
   std::shared_ptr<ParseStreamSession> current_session() const {
@@ -899,15 +749,11 @@ class RemotePdfPageSource final : public PageSource {
     if (session_ != nullptr && !session_->ended()) return session_;
     retire(std::move(session_));
     std::shared_ptr<ParseStreamSession> session;
-    const std::optional<pdfv1::ParseHeader> header =
+    const pdfv1::ParseHeader header =
         start_session(password_.has_value() ? &*password_ : nullptr, &session);
-    if (!header.has_value()) {
-      throw PdfBackendUnavailable("PDF backend stopped serving ParseStream",
-                                  PdfBackendFailure::kUnavailable);
-    }
     if (session == nullptr) {
       throw InvalidDocument("PDF backend could not load the document: " +
-                            pdfv1::LoadStatus_Name(header->capabilities().load_status()));
+                            pdfv1::LoadStatus_Name(header.capabilities().load_status()));
     }
     session_ = session;
     return session;
@@ -970,47 +816,11 @@ class RemotePdfPageSource final : public PageSource {
            status == pdfv1::LOAD_STATUS_PASSWORD_INCORRECT;
   }
 
-  // One Probe, opening with `password` when one is given. A hash-only Probe
-  // is a cache lookup; a miss earns exactly one retry with the bytes
-  // attached so the backend can cache them under the hash.
-  pdfv1::ProbeResponse probe_with(const std::string* password) const {
-    pdfv1::ProbeResponse response;
-    bool sent_bytes = !handshake_;
-    for (;;) {
-      Call call(*this, kProbeDeadline);
-      pdfv1::ProbeRequest request;
-      fill_document(request.mutable_document(), sent_bytes);
-      if (password != nullptr) request.mutable_document()->set_password(*password);
-      response.Clear();
-      const grpc::Status status = stub_->Probe(call.context(), request, &response);
-      if (!status.ok()) {
-        throw_backend_failure("PDF backend unreachable", status);
-      }
-      if (response.capabilities().load_status() ==
-              pdfv1::LOAD_STATUS_BYTES_REQUIRED &&
-          !sent_bytes) {
-        sent_bytes = true;
-        continue;
-      }
-      break;
-    }
-    return response;
-  }
-
   void check_page(int page_number) const {
     open();
     if (page_number < 1 || page_number > pages_) {
       throw InvalidDocument("PDF page number is out of range");
     }
-  }
-
-  // Fills the request's document slot. With the handshake on, `sent_bytes`
-  // false addresses the document by hash only (a cache lookup); true
-  // attaches the bytes once so the backend can cache them under the hash.
-  void fill_document(pdfv1::PdfDocument* document, bool sent_bytes) const {
-    if (handshake_) document->set_sha256(sha256_);
-    if (!handshake_ || sent_bytes) document->set_data(*bytes_);
-    if (password_.has_value()) document->set_password(*password_);
   }
 
   int scaled(double user_space_units) const {
@@ -1132,8 +942,6 @@ class RemotePdfPageSource final : public PageSource {
   const double render_dpi_;
   const double render_scale_;
   const std::string target_;
-  // kCurrent until the opening call finds a backend without ParseStream.
-  mutable std::atomic<PdfBackendProtocol> protocol_;
   std::unique_ptr<pdfv1::PdfBackendService::Stub> stub_;
   // The ParseStream session page calls share; replaced when it ends.
   mutable std::mutex session_mutex_;
@@ -1164,12 +972,6 @@ class RemotePdfPageSource final : public PageSource {
 };
 
 }  // namespace
-
-std::optional<PdfBackendProtocol> pdf_backend_protocol(const PageSource& source) {
-  const auto* remote = dynamic_cast<const RemotePdfPageSource*>(&source);
-  if (remote == nullptr) return std::nullopt;
-  return remote->backend_protocol();
-}
 
 std::optional<std::string> remote_pdf_backend_target() {
   const char* value = std::getenv("GRPARSE_PDF_BACKEND");

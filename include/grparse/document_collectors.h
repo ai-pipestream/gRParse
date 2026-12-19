@@ -82,6 +82,13 @@ CollectorOutcome collect_xml_document(const std::shared_ptr<grpc::Channel>& chan
                                           kNoCollectorDeadline,
                                       CollectorCancelled cancelled = {});
 
+// grpc-unlimited-ocr takes rendered pages, then returns tokens and the folded document.
+CollectorOutcome collect_unlimited_ocr_document(
+    const std::shared_ptr<grpc::Channel>& channel,
+    const ai::pipestream::parse::v1::UnlimitedOcrOptions& options,
+    const std::shared_ptr<const std::string>& bytes, bool pdf, double render_scale,
+    CollectorDeadline inbound_deadline, CollectorCancelled cancelled);
+
 // grpc-ebcdic. `options` carries the request's layout in the collector's
 // own typed form (or the deprecated JSON form, forwarded verbatim); this
 // client asks for the Document event on top. Options with no layout are a

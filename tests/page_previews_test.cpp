@@ -197,19 +197,19 @@ void verify_stop_cancels_a_render_in_flight() {
 }
 
 
-// The opening Probe is tied to the request too: a backend that hangs while
+// The open is tied to the request too: a backend that hangs while
 // loading the document is cancelled once `stop` answers true.
 void verify_stop_cancels_a_hung_open() {
   grparse_test::ScopedPdfBackend pdf_backend;
   pdf_backend.backend().add_document(kTwoPagePdf, {grparse_test::text_page({"Hello"})});
-  pdf_backend.backend().block_probe(kTwoPagePdf);
+  pdf_backend.backend().block_open(kTwoPagePdf);
   docv1::Document document;
   const auto started = std::chrono::steady_clock::now();
   const std::vector<grparse::Warning> warnings = grparse::attach_page_previews(
       std::make_shared<const std::string>(kTwoPagePdf), &document, std::nullopt,
       [started] { return std::chrono::steady_clock::now() - started > std::chrono::milliseconds(300); });
   require(std::chrono::steady_clock::now() - started < std::chrono::seconds(5),
-          "the hung Probe is cancelled, not waited out");
+          "the hung open is cancelled, not waited out");
   require(document.pages_size() == 0, "a document that never opened keeps no previews");
   require(warnings.empty(), "an open the request's end cut short is not a failed preview");
 }
@@ -223,7 +223,7 @@ void verify_session_probes_once_across_streamed_pages() {
       {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
        grparse_test::text_page({"Three"})});
   grparse::PagePreviewSession session(std::make_shared<const std::string>(kTwoPagePdf));
-  require(pdf_backend.backend().probe_calls() == 0,
+  require(pdf_backend.backend().opens() == 0,
           "the session is lazy until the first page slice arrives");
   for (int page_no = 1; page_no <= 3; ++page_no) {
     docv1::Document slice;
@@ -232,8 +232,8 @@ void verify_session_probes_once_across_streamed_pages() {
     require(warnings.empty() && slice.pages_size() == 1 && slice.pages().at(page_no).has_image(),
             "each streamed page slice receives its preview");
   }
-  require(pdf_backend.backend().probe_calls() == 2,
-          "one content-addressed open handshake (miss + upload) serves all three pages");
+  require(pdf_backend.backend().opens() == 1 && pdf_backend.backend().uploads() == 1,
+          "one open, and one upload, serves all three pages");
   require(pdf_backend.backend().render_calls() == 3,
           "each page renders once");
 }

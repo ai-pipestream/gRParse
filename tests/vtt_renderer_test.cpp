@@ -7,12 +7,18 @@
 
 #include <string>
 
+#include <grpcpp/grpcpp.h>
+
 #include "ai/pipestream/document/v1/document.pb.h"
+#include "ai/pipestream/parse/v1/parse_types.pb.h"
 #include "grparse/document_render.h"
+#include "../src/conversion_outputs.h"
+#include "../src/parse_support.h"
 #include "support/check.h"
 #include "support/document_builder.h"
 
 namespace docv1 = ai::pipestream::document::v1;
+namespace parsev1 = ai::pipestream::parse::v1;
 
 using grparse::render_vtt;
 using grparse_test::add_collector_source;
@@ -20,6 +26,7 @@ using grparse_test::add_group;
 using grparse_test::add_paragraph;
 using grparse_test::add_text;
 using grparse_test::base_document;
+using grparse_test::require;
 using grparse_test::require_equal;
 
 namespace {
@@ -38,6 +45,48 @@ void add_cue(docv1::Document* document, const std::string& parent, const std::st
   track->set_end_time(end);
   if (!voice.empty()) track->set_voice(voice);
   if (!identifier.empty()) track->set_identifier(identifier);
+}
+
+// A track cue without timing (schema 1.13): a TrackSource with neither time.
+std::string add_untimed_cue(docv1::Document* document, const std::string& parent,
+                            const std::string& text, const std::string& voice = "") {
+  const std::string ref = add_paragraph(document, parent, text);
+  auto* track = document->mutable_texts(document->texts_size() - 1)
+                    ->mutable_text()
+                    ->mutable_base()
+                    ->add_source()
+                    ->mutable_track();
+  if (!voice.empty()) track->set_voice(voice);
+  return ref;
+}
+
+// A formatted turn: a cue with empty text whose words are the runs of an
+// inline group under it (docling-core _formatted_turn). runs == 0 leaves
+// the inline group empty.
+std::string add_formatted_turn(docv1::Document* document, bool timed, int runs = 1) {
+  const std::string turn = timed ? (add_cue(document, "#/body", "", 1.0, 2.0),
+                                    document->texts(document->texts_size() - 1).text().base().self_ref())
+                                 : add_untimed_cue(document, "#/body", "", "user");
+  const int turn_index = document->texts_size() - 1;
+  const std::string group_ref = "#/groups/" + std::to_string(document->groups_size());
+  auto* group = document->add_groups();
+  group->set_self_ref(group_ref);
+  group->mutable_parent()->set_ref(turn);
+  group->set_label(docv1::GROUP_LABEL_INLINE);
+  group->set_content_layer(docv1::CONTENT_LAYER_BODY);
+  document->mutable_texts(turn_index)->mutable_text()->mutable_base()->add_children()->set_ref(
+      group_ref);
+  for (int run = 0; run < runs; ++run) {
+    const std::string run_ref = "#/texts/" + std::to_string(document->texts_size());
+    auto* base = document->add_texts()->mutable_text()->mutable_base();
+    base->set_self_ref(run_ref);
+    base->mutable_parent()->set_ref(group_ref);
+    base->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+    base->set_content_layer(docv1::CONTENT_LAYER_BODY);
+    base->set_text("formatted cue");
+    document->mutable_groups(document->groups_size() - 1)->add_children()->set_ref(run_ref);
+  }
+  return turn;
 }
 
 void verify_a_document_with_no_timed_items_is_the_bare_header() {
@@ -239,6 +288,151 @@ void verify_cues_inside_a_group_are_reached() {
                 "the walk descends into groups to find timed items");
 }
 
+
+// docling-core #1127 test_webvtt_export_fails_on_cues_out_of_order: the
+// error names the cue positions and the two start times, never the text,
+// and an untimed cue in between does not count.
+void verify_cues_out_of_order_fail_with_positions_and_times() {
+  docv1::Document document = base_document("meeting.wav");
+  add_cue(&document, "#/body", "Later", 4.0, 5.0);
+  add_untimed_cue(&document, "#/body", "Untimed");
+  add_cue(&document, "#/body", "Earlier", 3.0, 4.0);
+  bool thrown = false;
+  try {
+    render_vtt(document);
+  } catch (const grparse::VttCueOrderError& error) {
+    thrown = true;
+    require_equal(std::string(error.what()),
+                  "Cannot export to WebVTT: cue 2 starts at 00:00:03.000, after cue 1 at "
+                  "00:00:04.000",
+                  "the message is docling-core's, word for word");
+    require(std::string(error.what()).find("Earlier") == std::string::npos &&
+                std::string(error.what()).find("Later") == std::string::npos,
+            "the message quotes no cue text");
+    require(error.position() == 2 && error.start_ms() == 3000 &&
+                error.previous_start_ms() == 4000,
+            "the positions and times are typed on the error");
+  }
+  require(thrown, "a track out of start order is not exported");
+
+  // The service answers it as INVALID_ARGUMENT with the same words.
+  try {
+    render_vtt(document);
+  } catch (...) {
+    const grpc::Status status = grparse::status_from_exception(std::current_exception());
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                status.error_message().starts_with("Cannot export to WebVTT: cue 2"),
+            "the out-of-order error maps to INVALID_ARGUMENT: " + status.error_message());
+  }
+
+  // Merged cues count once: the position is among the cues written.
+  docv1::Document merged = base_document("meeting.wav");
+  add_cue(&merged, "#/body", "a", 5.0, 6.0);
+  add_cue(&merged, "#/body", "b", 5.0, 6.0);
+  add_cue(&merged, "#/body", "c", 7.0, 8.0);
+  add_cue(&merged, "#/body", "d", 6.5, 7.0);
+  try {
+    render_vtt(merged);
+    require(false, "a later cue that starts earlier fails");
+  } catch (const grparse::VttCueOrderError& error) {
+    require_equal(std::string(error.what()),
+                  "Cannot export to WebVTT: cue 3 starts at 00:00:06.500, after cue 2 at "
+                  "00:00:07.000",
+                  "positions count the merged cues as written");
+  }
+}
+
+// test_webvtt_export_keeps_cues_with_the_same_start.
+void verify_cues_with_the_same_start_are_kept_in_order() {
+  docv1::Document document = base_document("meeting.wav");
+  add_cue(&document, "#/body", "One", 4.0, 5.0);
+  add_cue(&document, "#/body", "Two", 4.0, 6.0);
+  const std::string out = render_vtt(document);
+  require(out.find("One") < out.find("Two") && out.find("Two") != std::string::npos,
+          "cues may share a start; WebVTT only forbids an earlier one");
+}
+
+// test_webvtt_export_skips_untimed_cues_with_a_warning.
+void verify_untimed_cues_are_left_out_and_counted() {
+  docv1::Document document = base_document("meeting.wav");
+  add_cue(&document, "#/body", "First", 4.0, 5.0);
+  const std::string untimed = add_untimed_cue(&document, "#/body", "Untimed", "Ann");
+  add_cue(&document, "#/body", "Second", 6.0, 7.0, "Bob");
+  parsev1::RenderOmissions omissions;
+  const std::string out = render_vtt(document, &omissions);
+  require(out.find("Untimed") == std::string::npos, "an untimed cue is not written");
+  require(out.find("First") < out.find("Second"), "the timed cues keep their order");
+  require(omissions.untimed_cues() == 1 && omissions.untimed_cue_refs_size() == 1 &&
+              omissions.untimed_cue_refs(0) == untimed,
+          "the untimed cue is counted and named");
+  require_equal(render_vtt(document), out, "the overload without omissions renders the same");
+}
+
+// test_webvtt_export_reports_untimed_formatted_turns.
+void verify_an_untimed_formatted_turn_is_counted() {
+  docv1::Document document = base_document("meeting.wav");
+  const std::string turn = add_formatted_turn(&document, /*timed=*/false);
+  parsev1::RenderOmissions omissions;
+  const std::string out = render_vtt(document, &omissions);
+  require(out.find("formatted cue") == std::string::npos, "the formatted turn is not written");
+  require(omissions.untimed_cues() == 1 && omissions.untimed_cue_refs(0) == turn,
+          "a turn whose words are inline runs is counted as left out");
+}
+
+// test_webvtt_export_reports_only_cues_that_hold_text.
+void verify_only_cues_that_hold_text_are_counted() {
+  docv1::Document document = base_document("meeting.wav");
+  add_untimed_cue(&document, "#/body", "");
+  add_cue(&document, "#/body", "", 1.0, 2.0);
+  add_formatted_turn(&document, /*timed=*/false, /*runs=*/0);
+  add_formatted_turn(&document, /*timed=*/true);
+  parsev1::RenderOmissions omissions;
+  render_vtt(document, &omissions);
+  require(omissions.untimed_cues() == 0 && omissions.untimed_cue_refs_size() == 0 &&
+              !grparse::left_something_out(omissions),
+          "no cue without text, and no timed cue, is reported");
+}
+
+// test_webvtt_export_counts_the_cues_of_its_own_pass.
+void verify_each_render_counts_its_own_cues() {
+  docv1::Document document = base_document("meeting.wav");
+  add_untimed_cue(&document, "#/body", "untimed");
+  parsev1::RenderOmissions first;
+  parsev1::RenderOmissions second;
+  render_vtt(document, &first);
+  render_vtt(document, &second);
+  require(first.untimed_cues() == 1 && second.untimed_cues() == 1,
+          "a pass does not add to a later one");
+}
+
+// The conversion reports the count on the wire: one ExportOmissions entry
+// for OUTPUT_FORMAT_VTT, typed, and none when nothing was left out.
+void verify_the_export_carries_the_untimed_count() {
+  docv1::Document document = base_document("meeting.wav");
+  add_cue(&document, "#/body", "kept", 1.0, 2.0);
+  const std::string untimed = add_untimed_cue(&document, "#/body", "left out");
+  parsev1::ConvertDocumentOptions options;
+  options.add_to_formats(parsev1::OUTPUT_FORMAT_VTT);
+  parsev1::DocumentExports exports;
+  grparse::render_exports(options, document, &exports);
+  require(exports.vtt().find("kept") != std::string::npos, "the vtt export is written");
+  require(exports.omissions_size() == 1 &&
+              exports.omissions(0).format() == parsev1::OUTPUT_FORMAT_VTT &&
+              exports.omissions(0).omissions().untimed_cues() == 1 &&
+              exports.omissions(0).omissions().untimed_cue_refs(0) == untimed,
+          "the untimed cue rides the VTT ExportOmissions entry");
+  parsev1::DocumentExports wire;
+  require(wire.ParseFromString(exports.SerializeAsString()) &&
+              wire.omissions(0).omissions().untimed_cues() == 1,
+          "the count survives the wire");
+
+  docv1::Document clean = base_document("meeting.wav");
+  add_cue(&clean, "#/body", "kept", 1.0, 2.0);
+  parsev1::DocumentExports clean_exports;
+  grparse::render_exports(options, clean, &clean_exports);
+  require(clean_exports.omissions_size() == 0, "a complete export carries no omissions entry");
+}
+
 }  // namespace
 
 int main() {
@@ -257,5 +451,12 @@ int main() {
       verify_an_untimed_item_between_two_cues_does_not_merge_them,
       verify_attribution_sources_do_not_hide_the_track,
       verify_cues_inside_a_group_are_reached,
+      verify_cues_out_of_order_fail_with_positions_and_times,
+      verify_cues_with_the_same_start_are_kept_in_order,
+      verify_untimed_cues_are_left_out_and_counted,
+      verify_an_untimed_formatted_turn_is_counted,
+      verify_only_cues_that_hold_text_are_counted,
+      verify_each_render_counts_its_own_cues,
+      verify_the_export_carries_the_untimed_count,
   });
 }

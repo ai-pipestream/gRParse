@@ -150,6 +150,7 @@ bool implemented_option(std::string_view name) {
       "to_formats",
       "collectors",
       "ebcdic_layout",
+      "unlimited_ocr_options",
       "lol_html_options",
       "do_ocr",
       "force_ocr",
@@ -982,6 +983,8 @@ grpc::Status validate_heading_options(
 // tags 45 and 46 are retired and refused up front (retired_option_status).
 grpc::Status resolve_collector_rules(const pipestream::parse::v1::ConvertDocumentOptions& options,
                                      const std::string& surface, CollectorRules* rules) {
+  rules->unlimited_ocr = options.unlimited_ocr_options();
+  rules->render_scale = options.render_scale();
   if (options.has_ebcdic_layout()) {
     *rules->ebcdic.mutable_layout() = options.ebcdic_layout();
   }
@@ -1426,6 +1429,13 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
       return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                           surface + " collectors contains invalid value '" + name + "'");
     }
+    if (raw == pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR &&
+        (options.pipeline() == pipestream::parse::v1::PROCESSING_PIPELINE_NATIVE ||
+         options.pipeline() == pipestream::parse::v1::PROCESSING_PIPELINE_VLM)) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          surface + ": COLLECTOR_UNLIMITED_OCR conflicts with pipeline " +
+                              pipestream::parse::v1::ProcessingPipeline_Name(options.pipeline()));
+    }
     if (raw == pipestream::parse::v1::COLLECTOR_VLM) wants_vlm_collector = true;
   }
   if (wants_vlm_collector && options.collectors_size() != 1) {
@@ -1496,6 +1506,11 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
     if (end < start) {
       return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                           surface + " page_range must be a 1-indexed inclusive span");
+    }
+    if (std::ranges::find(options.collectors(), pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR) !=
+        options.collectors().end()) {
+      return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                          surface + " page_range is unsupported by COLLECTOR_UNLIMITED_OCR");
     }
   }
   if (options.has_images_scale() && !(options.images_scale() > 0.0)) {
@@ -2399,7 +2414,7 @@ std::vector<PlannedCollector> build_plan(
         // mid-leg leaves no collector working for nobody.
         return run_remote_collector(id, inputs.endpoints, inputs.document_id,
                                     inputs.filename.string(), inputs.content_type,
-                                    *inputs.bytes, *inputs.collector_rules,
+                                    inputs.bytes, *inputs.collector_rules,
                                     inputs.inbound_deadline,
                                     [call = inputs.call] { return call.cancelled(); });
       };
@@ -2940,6 +2955,7 @@ constexpr std::string_view kIdentitySettings[] = {
     "GRPARSE_POI_TARGET",
     "GRPARSE_REPAIR",
     "GRPARSE_TABLE_STRUCTURE",
+    "GRPARSE_UNLIMITED_OCR_TARGET",
     "GRPARSE_VLM_CONVERT_ENDPOINT",
     "GRPARSE_VLM_CONVERT_TARGET",
     "GRPARSE_XML_TARGET",

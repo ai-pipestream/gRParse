@@ -1,0 +1,8 @@
+2026-12-14 16:24:44 EST
+stage-protos: 48 files staged under /home/krickert/grok-work/grparse-1214/tmp/gate/proto-head
+stage-protos: 48 files staged under /home/krickert/grok-work/grparse-1214/tmp/gate/proto-base
+base origin/main bd21da8b7b5b2cb8e78f4aed8d42364180b4895d head c79b3f0244fd80d5a1a02f52dc53c0979f809260 (+ worktree)
+buf-breaking-gate self-test: 6 checks passed
+buf breaking: 0 findings outside the accepted list (0 accepted)
+GATE-RC=0
+BUF-BUILD-OK

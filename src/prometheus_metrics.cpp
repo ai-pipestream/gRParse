@@ -455,6 +455,8 @@ std::string_view metric_collector_name(ai::pipestream::parse::v1::Collector coll
       return "email";
     case Collector::COLLECTOR_XML:
       return "xml";
+    case Collector::COLLECTOR_UNLIMITED_OCR:
+      return "unlimited-ocr";
     case Collector::COLLECTOR_EBCDIC:
       return "ebcdic";
     case Collector::COLLECTOR_EPUB:

@@ -175,6 +175,7 @@ services:
       # preset: export GRPARSE_LIGHTON_TARGET=lighton-ocr:50074 together with
       # --profile lighton.
       GRPARSE_LIGHTON_TARGET: "${GRPARSE_LIGHTON_TARGET:-}"
+      GRPARSE_UNLIMITED_OCR_TARGET: "${GRPARSE_UNLIMITED_OCR_TARGET:-}"
     # Start order only: the backend is dialed per document, so a PDF that
     # arrives before pdfium's worker pool is up fails UNAVAILABLE and the
     # next one goes through.

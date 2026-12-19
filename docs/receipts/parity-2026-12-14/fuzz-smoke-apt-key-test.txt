@@ -1,0 +1,94 @@
+fuzz-smoke apt cache key test, 2026-12-14 20:15:06 EST, host krick
+
+=== Diagnosis: fuzz-smoke job logs ===
+-- job 45445: Runner 43917178-6fad-47f7-ab24-eace681d7397 (version:v12.12.0)
+2026-12-14T16:23:47Z Cache not found for input keys: fuzz-smoke-apt-v1-Linux-ubuntu20-, fuzz-smoke-apt-v1-Linux-
+2026-12-14T16:28:40Z Cache saved with key: fuzz-smoke-apt-v1-Linux-ubuntu20-
+-- job 45619: Runner 43917178-6fad-47f7-ab24-eace681d7397 (version:v12.12.0)
+2026-12-14T22:16:57Z Cache restored from key: fuzz-smoke-apt-v1-linux-ubuntu20-
+2026-12-14T22:23:34Z Cache hit occurred on the primary key fuzz-smoke-apt-v1-Linux-ubuntu20-, not saving cache.
+-- job 45759: Runner 43917178-6fad-47f7-ab24-eace681d7397 (version:v12.12.0)
+2026-12-14T23:53:32Z Cache restored from key: fuzz-smoke-apt-v1-linux-ubuntu20-
+2026-12-14T23:59:09Z Cache hit occurred on the primary key fuzz-smoke-apt-v1-Linux-ubuntu20-, not saving cache.
+-- job 45813: Runner 683e997f-ea82-4273-ad2b-16e11f8b2f32 (version:v12.13.2)
+2026-12-15T00:51:03Z HEAD is now at 7b619e1 pins: document.proto at the docling #5621 sweep merges; vendored-protos receipt
+2026-12-15T00:51:03Z Cache not found for input keys: fuzz-smoke-apt-v1-Linux-ubuntu20-, fuzz-smoke-apt-v1-Linux-
+2026-12-15T00:56:03Z ⚙️ [runner]: context deadline exceeded
+
+=== OLD ci.yml (7b619e19, before fix) ===
+ci.yml: /tmp/aptkey/ci-old.yml
+cache key expression: ${{ steps.apt-key.outputs.key }}
+restore-keys: ['fuzz-smoke-apt-v1-${{ runner.os }}-']
+RUNNER_OS=Linux: key=fuzz-smoke-apt-v1-Linux-ubuntu20-
+RUNNER_OS=linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+FAIL: key depends on RUNNER_OS casing: 'fuzz-smoke-apt-v1-Linux-ubuntu20-' vs 'fuzz-smoke-apt-v1-linux-ubuntu20-'
+FAIL: RUNNER_OS=Linux builds 'fuzz-smoke-apt-v1-Linux-ubuntu20-', saved cache key is 'fuzz-smoke-apt-v1-linux-ubuntu20-'
+FAIL: restore-keys ['fuzz-smoke-apt-v1-${{ runner.os }}-'] do not list the lowercase prefix 'fuzz-smoke-apt-v1-linux-'
+FAIL: restore-key 'fuzz-smoke-apt-v1-${{ runner.os }}-' is an expression whose casing follows the runner
+RESULT: FAIL (4 problem(s))
+exit=1
+
+=== NEW ci.yml (working tree, fix) ===
+ci.yml: .github/workflows/ci.yml
+cache key expression: ${{ steps.apt-key.outputs.key }}
+restore-keys: ['fuzz-smoke-apt-v1-linux-', 'fuzz-smoke-apt-v1-Linux-']
+RUNNER_OS=Linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+RUNNER_OS=linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+RESULT: PASS
+exit=0
+
+=== main ci.yml after merging #113 (504f8d43 HEAD) key lines unchanged from 7b619e19: ===
+0
+
+=== Diagnosis note ===
+Both runner versions asked for the same key string, fuzz-smoke-apt-v1-Linux-ubuntu20-
+(RUNNER_OS=Linux on both). Runner v12.12.0 lowercases stored keys and matches
+case-insensitively: job 45619/45759 restored fuzz-smoke-apt-v1-linux-ubuntu20- and
+the post step called it a hit on the primary key fuzz-smoke-apt-v1-Linux-ubuntu20-.
+Runner v12.13.2 (job 45813, host cache dir /data/.cache/act) did not find that
+saved entry with the same request. Asking for the lowercase key that is stored
+removes the case dependency either way. Cold install on 45813: 85 of 336
+"Unpacking" lines done when the 5-minute step timeout hit at 00:56:03Z (7:56 PM ET).
+The -v1 suffix is kept: the package list is unchanged and the lowercase key is
+exactly the saved key.
+
+=== PR #114 CI on e6ef53cb (run 17772), 2026-12-14 20:24:53 EST ===
+gRParse failure 12 GPU gate (Intel) / gate (pull_request)=skipped; / ONNX Runtime archive mirror (pull_request)=skipped; / Open an issue when the mirror fails on main (pull_request)=skipped; C++ build and contract tests / models-fetch (pull_request)=success; C++ build and contract tests / demo-shell (pull_request)=success; C++ build and contract tests / changes (pull_request)=success; C++ build and contract tests / proto-contract (pull_request)=success; C++ build and contract tests / cuda-image (pull_request)=success; C++ build and contract tests / eval-tests (pull_request)=failure; C++ build and contract tests / openvino-image (pull_request)=success; C++ build and contract tests / fuzz-smoke (pull_request)=success; C++ build and contract tests / cpu-image (pull_request)=success
+-- eval-tests job 45827 (version:v12.13.2): the first version of the test imported PyYAML, which the eval-tests runner lacks
+2026-12-15T01:19:56.5445824Z ci-changes-test: ok
+2026-12-15T01:19:57.0593195Z ModuleNotFoundError: No module named 'yaml'
+2026-12-15T01:19:57.1327360Z ⚙️ [runner]: exitcode '1': failure
+-- fuzz-smoke job 45825 (Runner 2cfcd497-1ab6-4bbe-af96-588c369738f6 (version:v12.12.0)): passed, but this runner 2cfcd497 has the cache action disabled, so it proves nothing about the cache
+2026-12-15T01:16:52.2014633Z [warning]Cache action is only supported on GHES version >= 3.5. If you are on version >=3.5 Please check with G
+2026-12-15T01:16:52.2015088Z Otherwise please upgrade to GHES version >= 3.5 and If you are also using Github Connect, please unretire the a
+2026-12-15T01:21:36.1944133Z [warning]Cache action is only supported on GHES version >= 3.5. If you are on version >=3.5 Please check with G
+2026-12-15T01:21:36.1944554Z Otherwise please upgrade to GHES version >= 3.5 and If you are also using Github Connect, please unretire the a
+2026-12-15T01:21:36.3351204Z 🏁  Job succeeded
+
+=== Test rewritten to Python stdlib only (reads the two ci.yml blocks as text) ===
+=== OLD ci.yml (7b619e19, before fix) ===
+ci.yml: /tmp/aptkey/ci-old.yml
+apt-key run:
+  | echo "key=fuzz-smoke-apt-v1-${RUNNER_OS}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+cache key expression: ${{ steps.apt-key.outputs.key }}
+restore-keys: ['fuzz-smoke-apt-v1-${{ runner.os }}-']
+RUNNER_OS=Linux: key=fuzz-smoke-apt-v1-Linux-ubuntu20-
+RUNNER_OS=linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+FAIL: key depends on RUNNER_OS casing: 'fuzz-smoke-apt-v1-Linux-ubuntu20-' vs 'fuzz-smoke-apt-v1-linux-ubuntu20-'
+FAIL: RUNNER_OS=Linux builds 'fuzz-smoke-apt-v1-Linux-ubuntu20-', saved cache key is 'fuzz-smoke-apt-v1-linux-ubuntu20-'
+FAIL: restore-keys ['fuzz-smoke-apt-v1-${{ runner.os }}-'] do not list the lowercase prefix 'fuzz-smoke-apt-v1-linux-'
+FAIL: restore-key 'fuzz-smoke-apt-v1-${{ runner.os }}-' is an expression whose casing follows the runner
+RESULT: FAIL (4 problem(s))
+exit=1
+
+=== NEW ci.yml (working tree, fix) ===
+ci.yml: .github/workflows/ci.yml
+apt-key run:
+  | os=$(printf '%s' "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+  | echo "key=fuzz-smoke-apt-v1-${os}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+cache key expression: ${{ steps.apt-key.outputs.key }}
+restore-keys: ['fuzz-smoke-apt-v1-linux-', 'fuzz-smoke-apt-v1-Linux-']
+RUNNER_OS=Linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+RUNNER_OS=linux: key=fuzz-smoke-apt-v1-linux-ubuntu20-
+RESULT: PASS
+exit=0

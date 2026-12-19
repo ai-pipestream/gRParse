@@ -5,13 +5,14 @@
 // server. Rasters come back as blank white pages of the rendered size.
 // Header only, and test-only: nothing under src/ or include/ may include it.
 //
-// ParseStream is off unless a test calls enable_parse_stream(); until then
-// the fake answers it UNIMPLEMENTED, like a backend released before the RPC,
-// so gRParse sources fall back to Probe/Parse/Render against it.
+// The fake serves ParseStream, the wire gRParse's page sources speak; a
+// test that calls disable_parse_stream() gets UNIMPLEMENTED instead, like a
+// backend released before the RPC, which gRParse refuses.
 //
-// The fake speaks the content-addressed handshake the way a real backend
-// does: a hash-only request for bytes it has not seen is a cache miss
-// (LOAD_STATUS_BYTES_REQUIRED), and bytes it does not know are CORRUPT.
+// The unary calls (the form-field read's Parse) speak the content-addressed
+// handshake the way a real backend does: a hash-only request for bytes it
+// has not seen is a cache miss (LOAD_STATUS_BYTES_REQUIRED), and bytes it
+// does not know are CORRUPT.
 //
 // Tests describe geometry in unshifted PDF user space. By default the fake
 // answers in that frame without stating one (a backend released before
@@ -122,20 +123,22 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     return render_calls_;
   }
 
-  int probe_calls() const {
+  // Document opens: ParseStream calls and Probe calls together.
+  int opens() const {
     const std::lock_guard<std::mutex> lock(mutex_);
-    return probe_calls_;
+    return stream_opens_ + probe_calls_;
   }
 
-  // Probes that carried the document's bytes (the handshake's one upload),
-  // and the sha256 each of them carried beside the bytes, in arrival order.
-  int probes_with_bytes() const {
+  // Opens that uploaded the document's bytes (every ParseStream, a Probe
+  // that carried them), and the sha256 each carried beside the bytes (empty
+  // when none), in arrival order.
+  int uploads() const {
     const std::lock_guard<std::mutex> lock(mutex_);
-    return static_cast<int>(probe_upload_hashes_.size());
+    return static_cast<int>(upload_hashes_.size());
   }
-  std::vector<std::string> probe_upload_hashes() const {
+  std::vector<std::string> upload_hashes() const {
     const std::lock_guard<std::mutex> lock(mutex_);
-    return probe_upload_hashes_;
+    return upload_hashes_;
   }
 
   // Holds every Render this long before answering, unless the client
@@ -167,25 +170,26 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     page_space_ = space;
   }
 
-  // A Probe that carries these bytes holds until release_probes() or until
-  // the caller cancels it (or its deadline passes).
-  void block_probe(const std::string& bytes) {
+  // An open whose upload carries these bytes (a ParseStream once its last
+  // chunk arrived, or a Probe) holds until release_opens() or until the
+  // caller cancels it (or its deadline passes).
+  void block_open(const std::string& bytes) {
     const std::lock_guard<std::mutex> lock(mutex_);
     blocked_.insert(bytes);
   }
 
-  void release_probes() {
+  void release_opens() {
     {
       const std::lock_guard<std::mutex> lock(mutex_);
       blocked_.clear();
     }
-    probe_changed_.notify_all();
+    open_changed_.notify_all();
   }
 
-  // Probes currently held by block_probe().
-  int held_probes() const {
+  // Opens currently held by block_open().
+  int held_opens() const {
     const std::lock_guard<std::mutex> lock(mutex_);
-    return held_probes_;
+    return held_opens_;
   }
 
   grpc::Status Probe(grpc::ServerContext* context, const pdfv1::ProbeRequest* request,
@@ -194,15 +198,10 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
       std::unique_lock<std::mutex> lock(mutex_);
       ++probe_calls_;
       if (!request->document().data().empty()) {
-        probe_upload_hashes_.push_back(request->document().sha256());
+        upload_hashes_.push_back(request->document().sha256());
       }
-      if (blocked_.contains(request->document().data())) {
-        ++held_probes_;
-        while (blocked_.contains(request->document().data()) && !context->IsCancelled()) {
-          probe_changed_.wait_for(lock, std::chrono::milliseconds(10));
-        }
-        --held_probes_;
-        if (context->IsCancelled()) return grpc::Status(grpc::StatusCode::CANCELLED, "probe cancelled");
+      if (!hold_open(lock, context, request->document().data())) {
+        return grpc::Status(grpc::StatusCode::CANCELLED, "probe cancelled");
       }
     }
     const auto [status, pages] = load(request->document());
@@ -231,9 +230,8 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
   // uploaded bytes, each closed by a RequestDone, and a ParseStreamDone at
   // the end. Requests are served one at a time on the handler thread, in
   // the order they arrive; those sent mid-upload wait for the last chunk.
-  // Off by default (enable_parse_stream()): the fake then answers
-  // UNIMPLEMENTED like a backend that predates the RPC, which is what the
-  // tests built on Probe counts and blocked probes expect.
+  // disable_parse_stream() makes it answer UNIMPLEMENTED instead, like a
+  // backend that predates the RPC.
   grpc::Status ParseStream(
       grpc::ServerContext* context,
       grpc::ServerReaderWriter<pdfv1::ParseStreamResponse, pdfv1::ParseStreamRequest>* stream)
@@ -262,10 +260,13 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
       if (open.has_password()) out.set_password(open.password());
       return out;
     };
-    const auto request_done = [&](uint32_t id, pdfv1::RequestOutcome outcome) {
+    const auto request_done = [&](uint32_t id, pdfv1::RequestOutcome outcome,
+                                  const std::string& detail = {}) {
       pdfv1::ParseStreamResponse out;
       out.set_request_id(id);
       out.mutable_request_done()->set_outcome(outcome);
+      // The reason rides the RequestDone, as the real backends send it.
+      if (!detail.empty()) out.mutable_request_done()->set_detail(detail);
       stream->Write(out);
     };
     const auto serve = [&](const pdfv1::ParseStreamRequest& request) {
@@ -308,10 +309,12 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
           return stream->Write(out);
         });
       }
-      request_done(id, status.ok() ? pdfv1::REQUEST_OUTCOME_OK
-                                   : status.error_code() == grpc::StatusCode::CANCELLED
-                                         ? pdfv1::REQUEST_OUTCOME_CANCELLED
-                                         : pdfv1::REQUEST_OUTCOME_ENGINE_ERROR);
+      request_done(id,
+                   status.ok() ? pdfv1::REQUEST_OUTCOME_OK
+                   : status.error_code() == grpc::StatusCode::CANCELLED
+                       ? pdfv1::REQUEST_OUTCOME_CANCELLED
+                       : pdfv1::REQUEST_OUTCOME_ENGINE_ERROR,
+                   status.ok() ? std::string() : status.error_message());
     };
     while (stream->Read(&message)) {
       if (message.has_chunk()) {
@@ -322,8 +325,10 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
         if (!message.chunk().last()) continue;
         complete = true;
         {
-          const std::lock_guard<std::mutex> lock(mutex_);
+          std::unique_lock<std::mutex> lock(mutex_);
           stream_bytes_ += bytes.size();
+          upload_hashes_.push_back(open.has_sha256() ? open.sha256() : std::string());
+          if (!hold_open(lock, context, bytes)) return grpc::Status::CANCELLED;
         }
         // The open's own parse: the header alone when header_only.
         pdfv1::ParseRequest parse;
@@ -368,10 +373,10 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     return grpc::Status::OK;
   }
 
-  // Serves ParseStream instead of answering UNIMPLEMENTED.
-  void enable_parse_stream() {
+  // Answers ParseStream UNIMPLEMENTED, like a backend built before the RPC.
+  void disable_parse_stream() {
     const std::lock_guard<std::mutex> lock(mutex_);
-    serve_stream_ = true;
+    serve_stream_ = false;
   }
 
   // ParseStream calls, the document bytes their uploads carried in all, and
@@ -390,6 +395,19 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
   }
 
  private:
+  // Holds an open whose upload is `bytes` while block_open() names them;
+  // false when the caller cancelled it meanwhile. `lock` holds mutex_.
+  bool hold_open(std::unique_lock<std::mutex>& lock, grpc::ServerContext* context,
+                 const std::string& bytes) {
+    if (!blocked_.contains(bytes)) return true;
+    ++held_opens_;
+    while (blocked_.contains(bytes) && !context->IsCancelled()) {
+      open_changed_.wait_for(lock, std::chrono::milliseconds(10));
+    }
+    --held_opens_;
+    return !context->IsCancelled();
+  }
+
   grpc::Status parse_to(const pdfv1::ParseRequest& request_ref,
                         const std::function<bool(const pdfv1::ParseResponse&)>& emit) {
     const pdfv1::ParseRequest* request = &request_ref;
@@ -652,13 +670,13 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
   std::map<std::string, std::string> passwords_by_hash_;
   int render_calls_ = 0;
   int probe_calls_ = 0;
-  std::vector<std::string> probe_upload_hashes_;
+  std::vector<std::string> upload_hashes_;
   std::chrono::milliseconds render_stall_{0};
   pdfv1::PageSpace page_space_ = pdfv1::PAGE_SPACE_UNSPECIFIED;
   std::set<std::string> blocked_;
-  int held_probes_ = 0;
-  std::condition_variable probe_changed_;
-  bool serve_stream_ = false;
+  int held_opens_ = 0;
+  std::condition_variable open_changed_;
+  bool serve_stream_ = true;
   int stream_opens_ = 0;
   size_t stream_bytes_ = 0;
   int stream_parse_requests_ = 0;

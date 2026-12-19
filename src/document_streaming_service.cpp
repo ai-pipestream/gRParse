@@ -446,6 +446,9 @@ class DocumentStreamReactor final
         requested_collectors_.push_back(static_cast<pipestream::parse::v1::Collector>(value));
       }
     }
+    if (!unlimited_ocr_ && incoming_.has_unlimited_ocr_options()) {
+      unlimited_ocr_ = incoming_.unlimited_ocr_options();
+    }
     if (!do_ocr_.has_value() && incoming_.has_do_ocr()) do_ocr_ = incoming_.do_ocr();
     if (!force_ocr_.has_value() && incoming_.has_force_ocr()) {
       force_ocr_ = incoming_.force_ocr();
@@ -1506,13 +1509,15 @@ class DocumentStreamReactor final
       filename = filename_.string();
       content_type = content_type_;
       rules.passwords = passwords_;
+      if (unlimited_ocr_) rules.unlimited_ocr = *unlimited_ocr_;
+      rules.render_scale = render_scale_.value_or(0.0);
     }
     start_leg(id, [endpoints = endpoints_, id, bytes, document_id, filename, content_type,
                    rules = std::move(rules), inbound_deadline = context_->deadline()](
                       const std::weak_ptr<CallbackGate>& weak_gate) {
       const auto started = std::chrono::steady_clock::now();
       CollectorOutcome outcome =
-          run_remote_collector(id, endpoints, document_id, filename, content_type, *bytes,
+          run_remote_collector(id, endpoints, document_id, filename, content_type, bytes,
                                rules, inbound_deadline, leg_cancelled(weak_gate));
       const auto elapsed_ns = static_cast<uint64_t>(
           std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1692,15 +1697,13 @@ class DocumentStreamReactor final
       // consumer that renders pages sees an inspector-routed text PDF
       // exactly as it sees a rasterized one. The whole document follows
       // as the collector-document event for consumers that want it intact.
-      // The pdf collector's text is the document's own text layer; other
-      // collectors' text has no OCR-or-digital story to tell.
       PageEvents pages;
       if (!pages_streamed) {
-        project_page_data_into(outcome.document,
-                               collector == pipestream::parse::v1::COLLECTOR_PDF
-                                   ? pipestream::parse::v1::TEXT_SOURCE_DIGITAL_PDF
-                                   : pipestream::parse::v1::TEXT_SOURCE_UNSPECIFIED,
-                               page_in(&pages));
+        namespace parse = pipestream::parse::v1;
+        auto source = parse::TEXT_SOURCE_UNSPECIFIED;
+        if (collector == parse::COLLECTOR_PDF) source = parse::TEXT_SOURCE_DIGITAL_PDF;
+        if (collector == parse::COLLECTOR_UNLIMITED_OCR) source = parse::TEXT_SOURCE_OCR;
+        project_page_data_into(outcome.document, source, page_in(&pages));
       }
       // What a client folding these pages still lacks to hold the
       // collector's Document: the repair pass's changes for pages that
@@ -1716,14 +1719,16 @@ class DocumentStreamReactor final
           // is settled even when it was kept only for that check.
           fold_settled_ = true;
           if (repair_delta_wanted()) {
-            delta = repair_delta(stream_fold_.document(), outcome.document, renamed, collector);
+            delta = repair_delta(stream_fold_.document(), outcome.document, renamed, collector,
+                                 &stream_fold_.preview_digests());
           }
         }
       } else if (repair_delta_wanted() && !pages.empty()) {
         PageFold fold;
         for (const auto& [_, event] : pages) fold.fold(event->message.page());
         count_folded_pages(pages.size());
-        delta = repair_delta(fold.document(), outcome.document, {}, collector);
+        delta = repair_delta(fold.document(), outcome.document, {}, collector,
+                             &fold.preview_digests());
       }
       const bool paged = pages_streamed || !pages.empty();
       if (!pages.empty()) {
@@ -1953,7 +1958,8 @@ class DocumentStreamReactor final
     try {
       auto delta = repair_delta(before, after, renamed,
                                 fold_has_cv_ ? pipestream::parse::v1::COLLECTOR_GRPARSE_CV
-                                             : pipestream::parse::v1::COLLECTOR_PDF);
+                                             : pipestream::parse::v1::COLLECTOR_PDF,
+                                &stream_fold_.preview_digests());
       if (!delta.has_value()) return grpc::Status::OK;
       auto event = std::make_unique<Event>();
       event->message.set_document_id(document_id_);
@@ -2180,6 +2186,7 @@ class DocumentStreamReactor final
   std::optional<bool> do_ocr_;
   std::optional<bool> force_ocr_;
   std::optional<double> render_scale_;
+  std::optional<pipestream::parse::v1::UnlimitedOcrOptions> unlimited_ocr_;
   google::protobuf::RepeatedPtrField<pipestream::parse::v1::CollectorFailure>
       collector_failures_;
   grpc::Status first_failure_status_ = grpc::Status::OK;
