@@ -147,6 +147,8 @@ struct PreparedOutcome {
   // The enrichment leg ran on the Document; `warnings` is what it said.
   bool enriched = false;
   std::vector<Warning> warnings;
+  // DEADLINE_EXCEEDED when that leg ran out of time, which fails the stream.
+  grpc::Status enrich_status;
 };
 
 class DocumentStreamReactor final
@@ -881,6 +883,7 @@ class DocumentStreamReactor final
           derender_charts(prep.enrich->enrich_channel(), prep.enrich->derender(),
                           &outcome->document, prep.deadline, leg_cancelled(weak_gate));
       prepared.enriched = true;
+      prepared.enrich_status = enrich_leg_status(report);
       prepared.warnings = std::move(report.warnings);
     }
     return prepared;
@@ -950,6 +953,8 @@ class DocumentStreamReactor final
     // when the leg was not asked for it.
     std::optional<PreparedFold> fold;
     std::vector<Warning> enrichment_warnings;
+    // DEADLINE_EXCEEDED when the enrichment leg ran out of time.
+    grpc::Status enrich_status;
     // The PDF backend's answer for the AcroForm widgets; absent when the
     // leg was not asked for them.
     std::optional<PdfFormWidgetAnswer> form_widgets;
@@ -1040,6 +1045,7 @@ class DocumentStreamReactor final
                 ChartDerenderReport report =
                     derender_charts(endpoints->enrich_channel(), endpoints->derender(),
                                     &fold->after, deadline, leg_cancelled(weak_gate));
+                answer.enrich_status = enrich_leg_status(report);
                 answer.enrichment_warnings = std::move(report.warnings);
               } catch (const std::exception& error) {
                 answer.enrichment_warnings.emplace_back(
@@ -1101,6 +1107,13 @@ class DocumentStreamReactor final
 
   void on_cv_post_done(CvPostAnswer answer) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (client_cancelled_ || finish_requested_) return;
+    if (!answer.enrich_status.ok()) {
+      // An enrichment cut short fails the stream as it fails the request:
+      // no complete event passes the pages for the enriched document.
+      request_finish_locked(answer.enrich_status);
+      return;
+    }
     keep_cv_post_locked(std::move(answer));
     part_done_locked();
     pump_locked();
@@ -1675,6 +1688,11 @@ class DocumentStreamReactor final
                         : grpc::Status::OK;
     std::lock_guard<std::mutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) return;
+    if (!prepared.enrich_status.ok()) {
+      // An enrichment cut short fails the stream, as it fails the request.
+      request_finish_locked(prepared.enrich_status);
+      return;
+    }
     if (!structure_status.ok()) {
       // ENFORCE: the first collector Document that breaks a rule fails the
       // stream, the way the unary surfaces fail the request.
@@ -1769,6 +1787,7 @@ class DocumentStreamReactor final
         transfer_observer_->after_transfer();
       }
       for (const Warning& warning : outcome.warnings) {
+        report_time_limit_locked(collector, warning);
         collector_document->add_warnings(warning.message);
         stamp_warning(warning, collector_name(collector),
                       collector_document->add_typed_warnings());
@@ -1789,6 +1808,16 @@ class DocumentStreamReactor final
     report_collector_failure(collector, status.error_code(), status.error_message(),
                              collector_failures_.Add());
     if (first_failure_status_.ok()) first_failure_status_ = std::move(status);
+  }
+
+  // Work a time limit cut short is a failure beside its warning, as the
+  // unary surface reports it (report_time_limits): the part still counts as
+  // delivered, and the stream's parse is partial.
+  void report_time_limit_locked(pipestream::parse::v1::Collector collector,
+                                const Warning& warning) {
+    if (!warning.ran_out_of_time) return;
+    report_collector_failure(collector, grpc::StatusCode::DEADLINE_EXCEEDED, warning.message,
+                             collector_failures_.Add());
   }
 
   // One collector part finished. When the last one lands, either every part
@@ -1824,11 +1853,11 @@ class DocumentStreamReactor final
     origin->set_mimetype(origin_mimetype_.mimetype);
     origin->set_mimetype_evidence(origin_mimetype_.evidence);
     origin->set_binary_hash(document_bytes_hash_);
-    *complete->mutable_collector_failures() = collector_failures_;
     complete->mutable_section_header_levels()->insert(levels.begin(), levels.end());
     if (!repair_delta_wanted()) complete->set_repair_delta_omitted(true);
     complete->mutable_structure_findings()->Swap(&findings);
     for (const Warning& warning : assembly_warnings_) {
+      report_time_limit_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
       complete->add_warnings(warning.message);
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
                     complete->add_typed_warnings());
@@ -1841,6 +1870,7 @@ class DocumentStreamReactor final
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
                     complete->add_typed_warnings());
     }
+    *complete->mutable_collector_failures() = collector_failures_;
     if (inspector_source_meta_.has_value()) {
       *complete->mutable_source_meta() = std::move(*inspector_source_meta_);
     }

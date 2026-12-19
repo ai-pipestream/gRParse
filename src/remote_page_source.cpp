@@ -64,6 +64,13 @@ constexpr size_t kMinDigitalLines = 4;
 constexpr double kMinDigitalVerticalCoverage = 0.12;
 constexpr size_t kStrongDigitalNonWhitespace = 128;
 
+// Names the limit that ends a backend call at `until`.
+std::string limit_text(std::chrono::system_clock::time_point deadline,
+                       std::chrono::system_clock::time_point until, std::chrono::seconds budget) {
+  if (until >= deadline) return "the request's deadline";
+  return "the backend call's " + std::to_string(budget.count()) + " s limit";
+}
+
 // A failed backend call. Outages, deadlines and cancellation keep their
 // gRPC code (PdfBackendUnavailable); anything else is the backend refusing
 // the document, which stays INVALID_ARGUMENT.
@@ -690,7 +697,9 @@ class RemotePdfPageSource final : public PageSource {
     const auto until = std::min(deadline, std::chrono::system_clock::now() + kParseDeadline);
     if (!session->await(0, until, &answer)) {
       retire(std::move(session));
-      throw PdfBackendUnavailable("PDF backend open timed out", PdfBackendFailure::kDeadlineExceeded);
+      throw PdfBackendUnavailable("PDF backend open timed out (" +
+                                      limit_text(deadline, until, kParseDeadline) + " ran out)",
+                                  PdfBackendFailure::kDeadlineExceeded);
     }
     if (!answer.done.has_value()) {
       retire(std::move(session));
@@ -785,12 +794,14 @@ class RemotePdfPageSource final : public PageSource {
   StreamAnswer stream_call(pdfv1::ParseStreamRequest request, std::chrono::seconds budget,
                            const std::string& what) const {
     std::chrono::system_clock::time_point until;
+    std::string limit;
     {
       const std::lock_guard<std::mutex> lock(calls_mutex_);
       if (cancelled_) {
         throw PdfBackendUnavailable("PDF backend call cancelled", PdfBackendFailure::kCancelled);
       }
       until = std::min(deadline_, std::chrono::system_clock::now() + budget);
+      limit = limit_text(deadline_, until, budget);
     }
     const std::shared_ptr<ParseStreamSession> session = current_session();
     const uint32_t id = session->next_id();
@@ -803,7 +814,7 @@ class RemotePdfPageSource final : public PageSource {
     StreamAnswer answer;
     if (!session->await(id, until, &answer)) {
       session->abandon(id);
-      throw PdfBackendUnavailable(what + ": deadline exceeded",
+      throw PdfBackendUnavailable(what + ": deadline exceeded (" + limit + " ran out)",
                                   PdfBackendFailure::kDeadlineExceeded);
     }
     if (!answer.done.has_value()) throw_backend_failure(what, answer.stream_status);

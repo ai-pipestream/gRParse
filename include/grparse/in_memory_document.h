@@ -43,6 +43,12 @@ class PdfBackendUnavailable final : public InvalidDocument {
   PdfBackendFailure reason_;
 };
 
+// Whether `error` is a PDF backend call that ran out of time.
+inline bool backend_timed_out(const std::exception& error) {
+  const auto* unavailable = dynamic_cast<const PdfBackendUnavailable*>(&error);
+  return unavailable != nullptr && unavailable->reason() == PdfBackendFailure::kDeadlineExceeded;
+}
+
 // A PDF arrived and GRPARSE_PDF_BACKEND names no PdfBackendService. gRParse
 // links no PDF engine of its own (the engines run as separate services, so
 // their licenses stay with their containers), so this is a deployment gap,

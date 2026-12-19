@@ -1100,6 +1100,7 @@ if(BUILD_TESTING)
     ocr-image-regions-test
     ocr-rect-render-test
     page-previews-test
+    time-limits-test
     page-projection-test
     stream-delta-test
     page-scheduler-test

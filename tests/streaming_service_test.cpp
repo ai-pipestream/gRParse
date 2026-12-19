@@ -7876,6 +7876,64 @@ void verify_streamed_enrichment_failure_is_stated() {
   require(omitted_steps(complete).empty(), "a leg that ran and failed is not named as left out");
 }
 
+// An enrichment peer whose VLM never answers in time: every picture comes
+// back as a timeout skip on a stream that ends OK, as grpc-enrich sends it.
+class TimedOutEnrichService final : public ai::pipestream::enrich::v1::EnrichService::Service {
+ public:
+  grpc::Status EnrichDocument(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::enrich::v1::EnrichDocumentResponse,
+                               ai::pipestream::enrich::v1::EnrichDocumentRequest>* stream)
+      override {
+    uint32_t skips = 0;
+    ai::pipestream::enrich::v1::EnrichDocumentRequest request;
+    ai::pipestream::enrich::v1::EnrichDocumentResponse event;
+    while (stream->Read(&request)) {
+      if (!request.has_image()) continue;
+      event.Clear();
+      event.mutable_skipped()->set_self_ref(request.image().self_ref());
+      event.mutable_skipped()->set_reason(
+          ai::pipestream::enrich::v1::SKIP_REASON_VLM_TIMEOUT);
+      event.mutable_skipped()->set_detail("the per-call timeout was 300 s");
+      stream->Write(event);
+      ++skips;
+    }
+    event.Clear();
+    event.mutable_complete()->set_skipped(skips);
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+// An enrichment that ran out of time fails the request and the stream
+// alike, on the inspector's fast path and on the CV route: no response and
+// no complete event passes the document off as enriched.
+void verify_enrichment_timeout_fails_request_and_stream() {
+  TimedOutEnrichService enrich;
+  EnrichServer enrich_server(&enrich);
+  for (const bool cv_route : {false, true}) {
+    FakePdfInspector inspector(cv_route ? pdfv1::PDF_TYPE_MIXED : pdfv1::PDF_TYPE_TEXT_BASED,
+                               cv_route ? std::vector<uint32_t>{2} : std::vector<uint32_t>{});
+    if (!cv_route) inspector.set_chart_picture(chart_png());
+    PdfInspectorServer inspector_server(&inspector);
+    const std::string route = cv_route ? "CV route: " : "fast path: ";
+    const UnaryPdfRun unary = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory",
+                                            {}, enrich_server.target(), cv_route);
+    require(unary.status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED &&
+                unary.status.error_message().contains("the per-call timeout was 300 s"),
+            route + "the request fails DEADLINE_EXCEEDED naming the limit: " +
+                unary.status.error_message());
+    const StreamPdfRun stream =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                       std::nullopt, enrich_server.target(), cv_route);
+    require(stream.status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED,
+            route + "the stream fails DEADLINE_EXCEEDED: " + stream.status.error_message());
+    for (const auto& event : stream.events) {
+      require(!event.has_complete(), route + "no complete event follows a timed-out enrichment");
+    }
+  }
+}
+
 // omitted_steps names a step ConvertSource would have run for the same
 // document on the same deployment only when the stream did not run it:
 // nothing when neither a PDF backend nor the enrichment peer is configured,
@@ -9403,6 +9461,7 @@ int main() {
         verify_stream_carries_what_the_unary_claims_hold();
         verify_streamed_fast_path_carries_the_form_fields();
         verify_streamed_fast_path_runs_the_enrichment_leg();
+        verify_enrichment_timeout_fails_request_and_stream();
         verify_streamed_cv_route_runs_the_enrichment_leg();
         verify_streamed_enrichment_failure_is_stated();
         verify_stream_names_the_unary_steps_it_does_not_run();

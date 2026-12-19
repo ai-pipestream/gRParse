@@ -40,8 +40,10 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
   pdfv1::FamilySupport shapes = pdfv1::FAMILY_SUPPORT_SUPPORTED;
   // The backend knows the document only once a call carried its bytes.
   bool cache_required = false;
-  // Set, the content call ends INTERNAL with this message after the header.
+  // Set, the content call ends in content_code with this message after the
+  // header.
   std::string content_failure;
+  grpc::StatusCode content_code = grpc::StatusCode::INTERNAL;
   // Off, the words come without their printed lines and font measures.
   bool measured = true;
   // Set, the words come without the font's capital height only.
@@ -98,7 +100,7 @@ class ContentBackend final : public pdfv1::PdfBackendService::Service {
       writer->Write(page);
       return grpc::Status::OK;
     }
-    if (!content_failure.empty()) return grpc::Status(grpc::StatusCode::INTERNAL, content_failure);
+    if (!content_failure.empty()) return grpc::Status(content_code, content_failure);
     const uint32_t begin = request->has_pages() ? request->pages().begin() : 0;
     const uint32_t end = request->has_pages() ? request->pages().end() : 4;
     uint64_t cells = 0;
@@ -377,10 +379,21 @@ void verify_a_failed_call_leaves_the_widgets_and_the_reason() {
   require_equal(pages[0].content_gap, served.target + ": engine gave up",
                 "the reason names the backend and what it said");
 
+  require(!pages[0].content_timed_out, "a failure is not a timeout");
+
+  // A time limit is told apart from a failure, with the limit that ran out.
+  backend.content_code = grpc::StatusCode::DEADLINE_EXCEEDED;
+  pages = widget_pages();
+  grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "", {}, "fake-forms",
+                                       &pages, nullptr);
+  require(pages[0].content_timed_out && pages[1].content_timed_out &&
+              pages[0].content_gap.ends_with("the service's own limit ran out"),
+          "the gap says which limit ran out: " + pages[0].content_gap);
+
   std::vector<grparse::PdfPageWidgets> none;
   grparse::fetch_pdf_form_page_content(kBytes, served.target, soon(), "", {}, "fake-forms", &none,
                                        nullptr);
-  require_equal(backend.content_requests.size(), size_t{1}, "no widget page, no call");
+  require_equal(backend.content_requests.size(), size_t{2}, "no widget page, no call");
 }
 
 // The document a parse of the fake's PDF would leave: the label on page 2.
@@ -434,11 +447,19 @@ void verify_the_step_keys_by_the_keying_asked_for() {
                 warning.page_no.value_or(0) == 2,
             "an incomplete pass on the widget's page");
     require(warning.message.contains("engine gave up"), "saying why: " + warning.message);
+    require(!warning.ran_out_of_time, "a failure is not flagged as a timeout");
   }
   require(warnings[0].message.contains("words were not read") &&
               warnings[1].message.contains("printed rules were not read"),
           "naming what was not read: " + warnings[0].message + " / " + warnings[1].message);
   require_equal(degraded.field_items_size(), 1, "the widget is folded all the same");
+
+  backend.content_code = grpc::StatusCode::DEADLINE_EXCEEDED;
+  docv1::Document late = parsed();
+  warnings = grparse::fold_pdf_form_widgets_from_backend(kBytes, soon(), &late, {},
+                                                         grparse::PdfFormKeying::kGeometric);
+  require(warnings.size() == 2 && warnings[0].ran_out_of_time && !warnings[1].ran_out_of_time,
+          "a time limit is reported once for the page, however much it cost");
   ::unsetenv("GRPARSE_PDF_BACKEND");
 }
 

@@ -444,8 +444,12 @@ PageScheduler::Options read_scheduler_options(const WorkerConfig& workers, bool 
 CollectorTargets read_collector_targets() {
   ChartDerenderOptions derender;
   derender.target = collector_env("GRPARSE_ENRICH_TARGET");
+  // Each VLM call gets the item limit; the whole leg gets the ceiling. One
+  // limit for both would fail a document for having many formulas.
   derender.timeout = std::chrono::milliseconds(
-      configured_size("GRPARSE_ENRICH_TIMEOUT_MS", 5000, 600000));
+      configured_size("GRPARSE_ENRICH_TIMEOUT_MS", 3600000, 86400000));
+  derender.item_timeout = std::chrono::milliseconds(
+      configured_size("GRPARSE_ENRICH_ITEM_TIMEOUT_MS", 120000, 3600000));
   derender.vlm_endpoint = collector_env("GRPARSE_ENRICH_VLM_ENDPOINT");
   // What a request that does not say gets. on is the behaviour before this
   // setting; a deployment whose VLM cannot read charts sets off, and a
@@ -559,7 +563,10 @@ void report_collector_targets(const CollectorTargets& targets, bool layout_activ
                targets.channel_options.channels, targets.channel_options.keepalive_time.count(),
                targets.channel_options.keepalive_timeout.count());
   if (targets.derender.enabled()) {
-    std::println("gRParse chart derender (enrich): {} ({} ms{})", targets.derender.target,
+    std::println("gRParse chart derender (enrich): {} ({} ms a model call "
+                 "(GRPARSE_ENRICH_ITEM_TIMEOUT_MS), at most {} ms a document "
+                 "(GRPARSE_ENRICH_TIMEOUT_MS){})",
+                 targets.derender.target, targets.derender.item_timeout.count(),
                  targets.derender.timeout.count(),
                  targets.derender.vlm_endpoint.empty()
                      ? std::string()

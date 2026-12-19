@@ -138,7 +138,17 @@ void fetch_pdf_form_page_content(const std::string& bytes, const std::string& ta
         run = ask(stub.get(), bytes, true, sha256, begin, end, budget, cancelled);
       }
       if (!run.status.ok()) {
-        leave_gap(target + ": " + run.status.error_message(), pages);
+        std::string reason = target + ": " + run.status.error_message();
+        const bool timed_out = run.status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED;
+        if (timed_out) {
+          reason += "; " +
+                    time_limit_name(deadline, budget,
+                                    "the " + std::to_string(kContentDeadline.count()) +
+                                        " s form page text limit") +
+                    " ran out";
+        }
+        leave_gap(reason, pages);
+        for (PdfPageWidgets& page : *pages) page.content_timed_out = timed_out;
         return;
       }
       if (run.load_status != pdfv1::LOAD_STATUS_OK) {

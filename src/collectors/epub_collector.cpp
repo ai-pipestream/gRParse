@@ -346,6 +346,7 @@ CollectorOutcome collect_epub_book(const std::shared_ptr<grpc::Channel>& epub,
   // book against a slow markup service run for hours.
   const CollectorDeadline chapters_deadline =
       capped_collector_deadline(inbound_deadline, kDeadline);
+  const auto limit = [&] { return time_limit_name(inbound_deadline, chapters_deadline, kDeadline); };
   ChapterDials dials(markup, chapters_deadline, cancelled, held);
   EpubStream stream = read_epub_stream(epub, bytes, inbound_deadline, cancelled, held,
                                        [&dials](EpubChapter chapter) {
@@ -363,9 +364,13 @@ CollectorOutcome collect_epub_book(const std::shared_ptr<grpc::Channel>& epub,
         (!slot.dialed &&
          ((cancelled && cancelled()) ||
           std::chrono::system_clock::now() >= chapters_deadline))) {
-      outcome.warnings.push_back("chapter '" + chapter.href +
-                                 "' and the ones after it were not parsed: the book's "
-                                 "chapter deadline passed or the call was cancelled");
+      const std::string cut =
+          "chapter '" + chapter.href + "' and the ones after it were not parsed: ";
+      if (cancelled && cancelled()) {
+        outcome.warnings.push_back(cut + "the call was cancelled");
+      } else {
+        outcome.warnings.push_back(Warning(cut + limit() + " ran out").out_of_time());
+      }
       break;
     }
     if (slot.is_image) {
@@ -392,9 +397,14 @@ CollectorOutcome collect_epub_book(const std::shared_ptr<grpc::Channel>& epub,
       outcome.warnings.push_back(std::move(warning));
     }
     if (!slot.parsed.success) {
-      outcome.warnings.push_back("chapter '" + chapter.href +
-                                 "' could not be parsed by the markup collector: " +
-                                 slot.parsed.error + "; its group stays empty");
+      Warning unread("chapter '" + chapter.href +
+                     "' could not be parsed by the markup collector: " + slot.parsed.error +
+                     "; its group stays empty");
+      if (slot.parsed.code == grpc::StatusCode::DEADLINE_EXCEEDED) {
+        unread.message += " (" + limit() + " ran out)";
+        unread = std::move(unread).out_of_time();
+      }
+      outcome.warnings.push_back(std::move(unread));
       continue;
     }
     chapters.push_back(ParsedChapter{chapter.href, std::move(slot.parsed.document)});

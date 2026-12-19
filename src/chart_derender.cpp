@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <format>
+#include <limits>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -210,6 +212,14 @@ std::string skip_reason_text(const enrichv1::ItemSkipped& skipped) {
   }
   if (!skipped.detail().empty()) text += ": " + skipped.detail();
   return text;
+}
+
+// A millisecond length as seconds for an error message: "120 s", "0.25 s".
+std::string seconds_text(std::chrono::milliseconds length) {
+  std::string text = std::format("{:.3f}", static_cast<double>(length.count()) / 1000.0);
+  while (text.back() == '0') text.pop_back();
+  if (text.back() == '.') text.pop_back();
+  return text + " s";
 }
 
 // One GenerationSource per (model, endpoint) on a picture: a chart whose
@@ -455,6 +465,11 @@ std::vector<ChartCandidate> picture_description_candidates(
   return candidates;
 }
 
+grpc::Status enrich_leg_status(const ChartDerenderReport& report) {
+  if (report.timeout_error.empty()) return grpc::Status::OK;
+  return grpc::Status(grpc::StatusCode::DEADLINE_EXCEEDED, report.timeout_error);
+}
+
 ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channel,
                                     const ChartDerenderOptions& options,
                                     docv1::Document* document,
@@ -528,7 +543,9 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
   // The leg ends with the inbound call that asked for it, like every
   // collector leg, instead of running out its own cap.
   const CancelWatch watch(context, std::move(cancelled));
-  context.set_deadline(capped_collector_deadline(inbound_deadline, options.timeout));
+  const CollectorDeadline leg_deadline =
+      capped_collector_deadline(inbound_deadline, options.timeout);
+  context.set_deadline(leg_deadline);
   context.set_wait_for_ready(false);
   auto stream = stub->EnrichDocument(&context);
 
@@ -582,8 +599,10 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
                         static_cast<int>(preset.chart2summary) +
                         static_cast<int>(preset.chart2code);
   }
-  const auto seconds = std::chrono::ceil<std::chrono::seconds>(options.timeout).count();
-  request_options->set_timeout_seconds(static_cast<uint32_t>(std::max<long long>(1, seconds)));
+  const auto item_seconds =
+      std::chrono::ceil<std::chrono::seconds>(options.item_timeout).count();
+  request_options->set_timeout_seconds(static_cast<uint32_t>(std::clamp<long long>(
+      item_seconds, 1, std::numeric_limits<uint32_t>::max())));
   if (!options.vlm_endpoint.empty()) request_options->set_vlm_endpoint(options.vlm_endpoint);
   if (options.concurrency != 0) request_options->set_concurrency(options.concurrency);
   // The document chunk is serialized before the writer starts: the read loop
@@ -808,15 +827,37 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
       count_skip(event.skipped());
       report.warnings.push_back("document enrich: " + event.skipped().self_ref() +
                                 " skipped (" + skip_reason_text(event.skipped()) + ")");
+      if (event.skipped().reason() == enrichv1::SKIP_REASON_VLM_TIMEOUT) {
+        // The request has failed: the rest of a long document is not worth
+        // waiting for, least of all from a model that stopped answering.
+        report.timeout_error =
+            "document enrich: the VLM did not answer " + event.skipped().self_ref() +
+            " within the limit on one call, " + seconds_text(options.item_timeout) + " (" +
+            options.item_timeout_setting + "): " + event.skipped().detail();
+        context.TryCancel();
+        while (stream->Read(&event)) {
+        }
+        break;
+      }
     }
     event.Clear();
   }
+  const bool item_timed_out = !report.timeout_error.empty();
   writer.join();
   const grpc::Status status = stream->Finish();
-  if (!status.ok()) {
+  // After an item timeout the status is this side's own cancel, not news.
+  if (!status.ok() && !item_timed_out) {
     report.warnings.push_back("document enrich: enrich service " +
                               status_code_name(status.error_code()) +
                               (status.error_message().empty() ? "" : ": " + status.error_message()));
+  }
+  if (!item_timed_out && status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED) {
+    report.timeout_error =
+        "document enrich: the whole leg did not finish, " +
+        time_limit_name(inbound_deadline, leg_deadline,
+                        "its " + seconds_text(options.timeout) +
+                            " limit (GRPARSE_ENRICH_TIMEOUT_MS)") +
+        " ran out";
   }
   report.derendered = static_cast<int>(charts_answered.size());
   data_counters().charts_derendered.fetch_add(static_cast<uint64_t>(report.derendered),
