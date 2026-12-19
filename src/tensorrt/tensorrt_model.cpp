@@ -1,5 +1,6 @@
 #include "tensorrt_model.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include <NvInfer.h>
 
 #include "../targets/sha256.h"
+#include "device_leases.h"
 #include "engine_builder.h"
 #include "engine_cache.h"
 #include "shape_profiles.h"
@@ -71,19 +73,9 @@ std::string tensorrt_version() {
                      getInferLibPatchVersion(), getInferLibBuildVersion());
 }
 
-// What one run call works with: a stream, the activation memory its
-// contexts share (only one of them runs at a time), an execution context
-// per optimization profile, and device buffers for the inputs and outputs.
-// Members are destroyed in reverse order, so the contexts go first.
-struct RunSlot {
-  Stream stream;
-  DeviceBuffer scratch;
-  std::vector<DeviceBuffer> inputs;
-  std::vector<DeviceBuffer> outputs;
-  std::vector<std::unique_ptr<nvinfer1::IExecutionContext>> contexts;
-};
-
-// One engine and everything that runs on it.
+// One engine and its execution contexts.  The device memory a run uses
+// belongs to a lease of the device's lease set (device_leases.h), shared by
+// every engine; the engine keeps one context per lease and profile.
 class SharedEngine {
  public:
   explicit SharedEngine(const TensorRtModelSpec& spec);
@@ -102,10 +94,10 @@ class SharedEngine {
  private:
   void load(const TensorRtModelSpec& spec);
   void collect_io();
-  std::unique_ptr<RunSlot> acquire();
-  void release(std::unique_ptr<RunSlot> slot);
-  nvinfer1::IExecutionContext& context_for(RunSlot& slot, size_t profile);
-  std::vector<Tensor> infer(RunSlot& slot, std::span<const TensorView> inputs, size_t profile);
+  void reserve_activation_memory();
+  nvinfer1::IExecutionContext& context_for(LeaseState& lease, size_t index, size_t profile);
+  std::vector<Tensor> infer(LeaseState& lease, size_t index, std::span<const TensorView> inputs,
+                            size_t profile);
 
   std::string what_;
   int device_ = 0;
@@ -119,8 +111,10 @@ class SharedEngine {
   std::vector<IoTensor> outputs_;
   std::vector<std::string> input_names_;
   std::vector<std::string> output_names_;
-  std::mutex mutex_;  // the idle slots, and context creation on the engine
-  std::vector<std::unique_ptr<RunSlot>> idle_;
+  DeviceLeases* leases_ = nullptr;
+  std::mutex mutex_;  // context creation on the engine
+  // [lease][profile]; a lease's row is touched only by the run holding it.
+  std::vector<std::vector<std::unique_ptr<nvinfer1::IExecutionContext>>> contexts_;
 };
 
 SharedEngine::SharedEngine(const TensorRtModelSpec& spec)
@@ -141,6 +135,29 @@ SharedEngine::SharedEngine(const TensorRtModelSpec& spec)
     }
     profiles_.push_back(static_profile(std::move(shapes)));
   }
+  leases_ = &device_leases(device_);
+  contexts_.resize(leases_->size());
+  for (auto& row : contexts_) row.resize(profiles_.size());
+  reserve_activation_memory();
+}
+
+// Grows the primary lease to this engine's widest profile, so a run of any
+// engine can proceed on it however full the device gets later.  A device
+// that cannot hold it fails startup here, after the same wait a run gets,
+// with what was asked for and what was free.
+void SharedEngine::reserve_activation_memory() {
+  int64_t widest = 0;
+  for (size_t profile = 0; profile < profiles_.size(); ++profile) {
+    widest = std::max(widest, engine_->getDeviceMemorySizeForProfileV2(static_cast<int32_t>(profile)));
+  }
+  std::println("gRParse TensorRT: {} needs {:.1f} MiB of activation memory per run", what_,
+               static_cast<double>(widest) / (1024.0 * 1024.0));
+  leases_->run_on_primary(
+      [&](LeaseState& lease, size_t) {
+        (void)lease.scratch.reserve(static_cast<size_t>(widest));
+        return 0;
+      },
+      what_);
 }
 
 SharedEngine::~SharedEngine() {
@@ -148,11 +165,13 @@ SharedEngine::~SharedEngine() {
   // that lost its GPU skips the frees instead of terminating in them.
   try {
     const DeviceGuard device(device_);
-    idle_.clear();
+    contexts_.clear();
     engine_.reset();
     runtime_.reset();
   } catch (const std::exception&) {
-    for (auto& slot : idle_) (void)slot.release();
+    for (auto& row : contexts_) {
+      for (auto& context : row) (void)context.release();
+    }
     (void)engine_.release();
     (void)runtime_.release();
   }
@@ -182,8 +201,17 @@ void SharedEngine::load(const TensorRtModelSpec& spec) {
                      (cache_dir / cache_name).string());
         return;
       }
+      const std::string errors = logger().take_errors();
+      // A full card refuses a good engine too; rebuilding it then would
+      // overwrite the cache with an engine built for whatever memory was
+      // left, or fail the same way minutes later.
+      if (errors.find("OutOfMemory") != std::string::npos) {
+        throw InferenceMemoryExhausted(std::format(
+            "gRParse {}: no device memory to load {} ({}; {})", what_,
+            (cache_dir / cache_name).string(), errors, memory_text(cached->size())));
+      }
       std::println(stderr, "gRParse TensorRT: {} is not a usable engine ({}); building it again",
-                   (cache_dir / cache_name).string(), logger().take_errors());
+                   (cache_dir / cache_name).string(), errors);
     }
   }
   const auto started = std::chrono::steady_clock::now();
@@ -224,86 +252,78 @@ void SharedEngine::collect_io() {
   }
 }
 
-std::unique_ptr<RunSlot> SharedEngine::acquire() {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!idle_.empty()) {
-      std::unique_ptr<RunSlot> slot = std::move(idle_.back());
-      idle_.pop_back();
-      return slot;
-    }
-  }
-  auto slot = std::make_unique<RunSlot>();
-  slot->inputs = std::vector<DeviceBuffer>(inputs_.size());
-  slot->outputs = std::vector<DeviceBuffer>(outputs_.size());
-  slot->contexts.resize(profiles_.size());
-  return slot;
-}
-
-void SharedEngine::release(std::unique_ptr<RunSlot> slot) {
+nvinfer1::IExecutionContext& SharedEngine::context_for(LeaseState& lease, size_t index,
+                                                     size_t profile) {
+  std::unique_ptr<nvinfer1::IExecutionContext>& slot = contexts_[index][profile];
+  if (slot != nullptr) return *slot;
   std::lock_guard<std::mutex> lock(mutex_);
-  idle_.push_back(std::move(slot));
-}
-
-nvinfer1::IExecutionContext& SharedEngine::context_for(RunSlot& slot, size_t profile) {
-  if (slot.contexts[profile] != nullptr) return *slot.contexts[profile];
-  std::lock_guard<std::mutex> lock(mutex_);
-  // The slot lends its contexts their activation memory, so each context
-  // costs only its own state and the slot's memory is the largest profile
-  // it has run, not the sum of them.
+  // The lease lends its contexts their activation memory, so each context
+  // costs only its own state.
   std::unique_ptr<nvinfer1::IExecutionContext> context(engine_->createExecutionContext(
       nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED));
-  if (context == nullptr ||
-      !context->setOptimizationProfileAsync(static_cast<int32_t>(profile), slot.stream.get())) {
-    throw InferenceDeviceError(std::format("TensorRT device failed {}: no execution context ({})",
-                                           what_, logger().take_errors()));
+  if (context == nullptr) {
+    // What a context needs of its own is device memory; a full device is
+    // the one way to be refused, and the lease set waits that out.
+    throw InferenceMemoryExhausted(std::format("TensorRT {}: no execution context ({}; {})", what_,
+                                               logger().take_errors(), memory_text(0)));
   }
-  slot.contexts[profile] = std::move(context);
-  return *slot.contexts[profile];
+  if (!context->setOptimizationProfileAsync(static_cast<int32_t>(profile), lease.stream.get())) {
+    throw InferenceDeviceError(std::format("TensorRT device failed {}: profile {} refused ({})",
+                                           what_, profile, logger().take_errors()));
+  }
+  slot = std::move(context);
+  return *slot;
 }
 
 std::vector<Tensor> SharedEngine::run(std::span<const TensorView> inputs, size_t profile) {
   const DeviceGuard device(device_);
-  std::unique_ptr<RunSlot> slot = acquire();
-  try {
-    std::vector<Tensor> outputs = infer(*slot, inputs, profile);
-    release(std::move(slot));
-    return outputs;
-  } catch (...) {
-    // A slot that failed mid-run is not reused: its stream may still hold
-    // work against buffers the next run would overwrite.
-    cudaStreamSynchronize(slot->stream.get());
-    throw;
-  }
+  return leases_->run(
+      [&](LeaseState& lease, size_t index) {
+        try {
+          return infer(lease, index, inputs, profile);
+        } catch (const InferenceMemoryExhausted&) {
+          // Nothing ran: the lease's buffers are free to reuse once the
+          // uploads already queued have landed.
+          cudaStreamSynchronize(lease.stream.get());
+          throw;
+        } catch (...) {
+          // Any other failure may have left the contexts mid-run; this
+          // lease gets new ones next time.
+          cudaStreamSynchronize(lease.stream.get());
+          for (auto& context : contexts_[index]) context.reset();
+          throw;
+        }
+      },
+      what_);
 }
 
-std::vector<Tensor> SharedEngine::infer(RunSlot& slot, std::span<const TensorView> inputs,
-                                        size_t profile) {
-  nvinfer1::IExecutionContext& context = context_for(slot, profile);
-  const cudaStream_t stream = slot.stream.get();
-  for (size_t index = 0; index < inputs.size(); ++index) {
-    const char* name = inputs_[index].name.c_str();
+std::vector<Tensor> SharedEngine::infer(LeaseState& lease, size_t index,
+                                        std::span<const TensorView> inputs, size_t profile) {
+  nvinfer1::IExecutionContext& context = context_for(lease, index, profile);
+  const cudaStream_t stream = lease.stream.get();
+  for (size_t input = 0; input < inputs.size(); ++input) {
+    const char* name = inputs_[input].name.c_str();
     const size_t bytes =
-        element_count(inputs[index].shape) * tensor_element_size(inputs[index].element);
-    void* device = slot.inputs[index].reserve(bytes);
-    if (!context.setInputShape(name, to_dims(inputs[index].shape)) ||
+        element_count(inputs[input].shape) * tensor_element_size(inputs[input].element);
+    void* device = lease.io_buffer(input).reserve(bytes);
+    if (!context.setInputShape(name, to_dims(inputs[input].shape)) ||
         !context.setTensorAddress(name, device)) {
       throw std::invalid_argument(std::format("gRParse {}: TensorRT refused input {} of shape {} ({})",
-                                              what_, name, shape_text(inputs[index].shape),
+                                              what_, name, shape_text(inputs[input].shape),
                                               logger().take_errors()));
     }
-    check_cuda(cudaMemcpyAsync(device, inputs[index].data, bytes, cudaMemcpyHostToDevice, stream),
+    check_cuda(cudaMemcpyAsync(device, inputs[input].data, bytes, cudaMemcpyHostToDevice, stream),
                "input upload");
   }
   const int64_t scratch = engine_->getDeviceMemorySizeForProfileV2(static_cast<int32_t>(profile));
-  context.setDeviceMemoryV2(slot.scratch.reserve(static_cast<size_t>(scratch)), scratch);
+  context.setDeviceMemoryV2(lease.scratch.reserve(static_cast<size_t>(scratch)), scratch);
 
   std::vector<Tensor> results(outputs_.size());
-  for (size_t index = 0; index < outputs_.size(); ++index) {
-    const char* name = outputs_[index].name.c_str();
+  for (size_t output = 0; output < outputs_.size(); ++output) {
+    const char* name = outputs_[output].name.c_str();
     const nvinfer1::Dims dims = context.getTensorShape(name);
-    Tensor& result = results[index];
-    result.element = outputs_[index].element;
+    Tensor& result = results[output];
+    result.element = outputs_[output].element;
     result.shape.assign(dims.d, dims.d + (dims.nbDims < 0 ? 0 : dims.nbDims));
     for (const int64_t dim : result.shape) {
       if (dim >= 0) continue;
@@ -311,7 +331,8 @@ std::vector<Tensor> SharedEngine::infer(RunSlot& slot, std::span<const TensorVie
           "gRParse {}: output {} has a shape TensorRT only knows after the run", what_, name));
     }
     result.bytes.resize(element_count(result.shape) * tensor_element_size(result.element));
-    if (!context.setTensorAddress(name, slot.outputs[index].reserve(result.bytes.size()))) {
+    DeviceBuffer& buffer = lease.io_buffer(inputs_.size() + output);
+    if (!context.setTensorAddress(name, buffer.reserve(result.bytes.size()))) {
       throw InferenceDeviceError(std::format("TensorRT device failed {}: cannot bind output {}",
                                              what_, name));
     }
@@ -321,9 +342,10 @@ std::vector<Tensor> SharedEngine::infer(RunSlot& slot, std::span<const TensorVie
                                            logger().take_errors()));
   }
   try {
-    for (size_t index = 0; index < results.size(); ++index) {
-      check_cuda(cudaMemcpyAsync(results[index].bytes.data(), slot.outputs[index].data(),
-                                 results[index].bytes.size(), cudaMemcpyDeviceToHost, stream),
+    for (size_t output = 0; output < results.size(); ++output) {
+      check_cuda(cudaMemcpyAsync(results[output].bytes.data(),
+                                 lease.io_buffer(inputs_.size() + output).data(),
+                                 results[output].bytes.size(), cudaMemcpyDeviceToHost, stream),
                  "output download");
     }
     check_cuda(cudaStreamSynchronize(stream), "synchronize");

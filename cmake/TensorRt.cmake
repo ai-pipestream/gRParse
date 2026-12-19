@@ -12,6 +12,7 @@ if(GRPARSE_NATIVE_TENSORRT)
   find_library(GRPARSE_TENSORRT_LIBRARY nvinfer REQUIRED)
   find_library(GRPARSE_TENSORRT_ONNX_LIBRARY nvonnxparser REQUIRED)
   target_sources(grparse_ort_ep PRIVATE
+    src/tensorrt/device_leases.cpp
     src/tensorrt/engine_builder.cpp
     src/tensorrt/tensorrt_model.cpp
     src/tensorrt/trt_common.cpp)

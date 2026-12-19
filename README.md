@@ -1434,6 +1434,21 @@ named volume mounted there is writable on first use (a bind mount needs
 directory like the models directory: an engine file is code the server
 loads.
 
+**Device memory.** Every engine on a card runs on one shared set of
+leases: `GRPARSE_TENSORRT_RUNS` (default `GRPARSE_PAGE_WORKERS`, else 2)
+runs at once, each with one block of activation memory that grows to the
+widest run it has served. Startup reserves the first lease for the widest
+engine (the OCR detector, about 390 MiB) and keeps it, so one run can
+always proceed; a card that cannot hold it fails startup with what was asked
+for and what was free. A run that finds the card full gives its lease back
+and runs on that first lease; a run there that still finds no memory frees
+every idle lease and waits for memory to come back, for up to
+`GRPARSE_TENSORRT_MEMORY_WAIT_SECONDS` (default 300). Only then does the
+request fail, with `RESOURCE_EXHAUSTED` and the bytes it needed. Nothing
+runs on the CPU in its place. On an RTX 4080 SUPER a 100-document scanned
+court set at four concurrent documents peaks at about 1.75 GiB for the
+server (it was 2.7 GiB when every engine kept its own memory per caller).
+
 **Precision.** TensorRT 11 networks are strongly typed: an engine computes
 in the types its ONNX file declares, and the builder has no flag that lowers
 them. Every model file is FP32, so every engine is FP32, with TF32 off
