@@ -36,6 +36,16 @@ inline constexpr size_t kChunkBytes = 256U * 1024U;
 inline constexpr std::chrono::minutes kDeadline{5};
 inline constexpr std::chrono::minutes kAsrDeadline{30};
 
+// Names the limit behind a DEADLINE_EXCEEDED, for an error a person reads:
+// `own_limit` ("the collector's 300 s limit") when the leg's cap was the
+// sooner of the two, "the request's deadline" when the request's was, and
+// "the service's own limit" when neither has passed yet, since then the peer
+// gave up by itself. Call it when the leg ends.
+std::string time_limit_name(CollectorDeadline inbound_deadline, CollectorDeadline leg_deadline,
+                            const std::string& own_limit);
+std::string time_limit_name(CollectorDeadline inbound_deadline, CollectorDeadline leg_deadline,
+                            std::chrono::seconds cap);
+
 // The collector's own status classes survive where they are meaningful to
 // the caller; transport-level failures collapse to UNAVAILABLE.
 grpc::StatusCode map_code(grpc::StatusCode code);

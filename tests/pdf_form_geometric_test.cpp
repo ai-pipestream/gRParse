@@ -372,6 +372,8 @@ void verify_an_abstaining_page_keeps_its_values() {
           "the warning names the page and the solver's reason, got: " + warnings[0].message);
   require(warnings[0].message.ends_with("values outside tables are kept without keys"),
           "and what became of the values, got: " + warnings[0].message);
+  require(warnings[0].ran_out_of_time && warnings[0].message.contains("s limit for one page ran out"),
+          "a time limit is flagged as one and named, got: " + warnings[0].message);
   require_equal(outline(page.document),
                 "text \"Item 0\"\n"
                 "field_region\n"

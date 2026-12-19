@@ -1787,6 +1787,7 @@ class DocumentStreamReactor final
         transfer_observer_->after_transfer();
       }
       for (const Warning& warning : outcome.warnings) {
+        report_time_limit_locked(collector, warning);
         collector_document->add_warnings(warning.message);
         stamp_warning(warning, collector_name(collector),
                       collector_document->add_typed_warnings());
@@ -1807,6 +1808,16 @@ class DocumentStreamReactor final
     report_collector_failure(collector, status.error_code(), status.error_message(),
                              collector_failures_.Add());
     if (first_failure_status_.ok()) first_failure_status_ = std::move(status);
+  }
+
+  // Work a time limit cut short is a failure beside its warning, as the
+  // unary surface reports it (report_time_limits): the part still counts as
+  // delivered, and the stream's parse is partial.
+  void report_time_limit_locked(pipestream::parse::v1::Collector collector,
+                                const Warning& warning) {
+    if (!warning.ran_out_of_time) return;
+    report_collector_failure(collector, grpc::StatusCode::DEADLINE_EXCEEDED, warning.message,
+                             collector_failures_.Add());
   }
 
   // One collector part finished. When the last one lands, either every part
@@ -1842,11 +1853,11 @@ class DocumentStreamReactor final
     origin->set_mimetype(origin_mimetype_.mimetype);
     origin->set_mimetype_evidence(origin_mimetype_.evidence);
     origin->set_binary_hash(document_bytes_hash_);
-    *complete->mutable_collector_failures() = collector_failures_;
     complete->mutable_section_header_levels()->insert(levels.begin(), levels.end());
     if (!repair_delta_wanted()) complete->set_repair_delta_omitted(true);
     complete->mutable_structure_findings()->Swap(&findings);
     for (const Warning& warning : assembly_warnings_) {
+      report_time_limit_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
       complete->add_warnings(warning.message);
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
                     complete->add_typed_warnings());
@@ -1859,6 +1870,7 @@ class DocumentStreamReactor final
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
                     complete->add_typed_warnings());
     }
+    *complete->mutable_collector_failures() = collector_failures_;
     if (inspector_source_meta_.has_value()) {
       *complete->mutable_source_meta() = std::move(*inspector_source_meta_);
     }

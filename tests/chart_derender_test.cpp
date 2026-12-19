@@ -728,7 +728,7 @@ void verify_deadline_bounds_the_leg_and_is_an_error() {
   require(std::chrono::steady_clock::now() - started_again < std::chrono::milliseconds(1200),
           "the inbound deadline wins over the leg's own timeout");
   require(inbound.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED &&
-              inbound.error_message().contains("the request's deadline passed"),
+              inbound.error_message().contains("the request's deadline ran out"),
           "the request's deadline is named, not the setting: " + inbound.error_message());
   require(grparse::ChartDerenderOptions().timeout == std::chrono::hours(1) &&
               grparse::ChartDerenderOptions().item_timeout == std::chrono::seconds(120),

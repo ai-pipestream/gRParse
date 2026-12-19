@@ -835,7 +835,9 @@ produced nothing for it. A source whose outputs fail to render, or whose
 whole. Every `source_result` types how its source ended in `status`, with
 the `ConversionStatus` the unary response uses: `SUCCESS`,
 `PARTIAL_SUCCESS` when a collector failed while another produced the
-Document, or `FAILURE`. A partial conversion lists each failed collector in
+Document, or when a time limit cut part of the work short (a form read, an
+email's HTML bodies, an EPUB's chapters, a workbook's sheets, page images or
+crops: what finished is kept and the error names the limit), or `FAILURE`. A partial conversion lists each failed collector in
 `collector_failures` (its `Collector`, error and `FailureCategory`, the
 classification the unary `ErrorItem` carries). `success` says only that a
 Document was produced, so it is true for a partial conversion too, and

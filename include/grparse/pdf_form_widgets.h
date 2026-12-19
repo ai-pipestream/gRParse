@@ -45,6 +45,8 @@ struct PdfPageWidgets {
   bool text_cells_read = false;
   bool shapes_read = false;
   std::string content_gap;
+  // The gap is a time limit that ran out; `content_gap` names it.
+  bool content_timed_out = false;
 };
 
 // How the folded fields get their keys.
@@ -85,6 +87,8 @@ struct PdfWidgetFetch {
   bool ok = false;
   // The transport or load failure when !ok.
   std::string error;
+  // !ok because a time limit ran out; `error` names it.
+  bool timed_out = false;
   // The backend answered but does not read form fields (or predates the
   // family); `pages` is empty. A document without widgets is not this: it
   // comes back ok with no pages.

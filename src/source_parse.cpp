@@ -2518,8 +2518,10 @@ void add_form_widget_warnings(std::vector<Warning> warnings, CoordinatorResult* 
 
 // Collector warnings are not failures; they stay on the document, each
 // under the collector that raised it, so nothing the collectors reported is
-// dropped.
+// dropped. The exception is work a time limit cut short, which is an error
+// beside its warning.
 void stamp_collector_warnings(CoordinatorResult* result) {
+  report_time_limits(result);
   for (const auto& [collector, warning] : result->warnings) {
     stamp_warning(warning, collector_name(collector), result->document.add_warnings());
   }

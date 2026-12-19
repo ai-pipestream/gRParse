@@ -545,7 +545,6 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
   const CancelWatch watch(context, std::move(cancelled));
   const CollectorDeadline leg_deadline =
       capped_collector_deadline(inbound_deadline, options.timeout);
-  const bool leg_timeout_binds = leg_deadline < inbound_deadline;
   context.set_deadline(leg_deadline);
   context.set_wait_for_ready(false);
   auto stream = stub->EnrichDocument(&context);
@@ -854,10 +853,11 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
   }
   if (!item_timed_out && status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED) {
     report.timeout_error =
-        leg_timeout_binds
-            ? "document enrich: the whole leg ran out of its " + seconds_text(options.timeout) +
-                  " limit (GRPARSE_ENRICH_TIMEOUT_MS)"
-            : "document enrich: the request's deadline passed before the leg finished";
+        "document enrich: the whole leg did not finish, " +
+        time_limit_name(inbound_deadline, leg_deadline,
+                        "its " + seconds_text(options.timeout) +
+                            " limit (GRPARSE_ENRICH_TIMEOUT_MS)") +
+        " ran out";
   }
   report.derendered = static_cast<int>(charts_answered.size());
   data_counters().charts_derendered.fetch_add(static_cast<uint64_t>(report.derendered),
