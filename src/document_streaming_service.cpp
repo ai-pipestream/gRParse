@@ -147,6 +147,8 @@ struct PreparedOutcome {
   // The enrichment leg ran on the Document; `warnings` is what it said.
   bool enriched = false;
   std::vector<Warning> warnings;
+  // DEADLINE_EXCEEDED when that leg ran out of time, which fails the stream.
+  grpc::Status enrich_status;
 };
 
 class DocumentStreamReactor final
@@ -881,6 +883,7 @@ class DocumentStreamReactor final
           derender_charts(prep.enrich->enrich_channel(), prep.enrich->derender(),
                           &outcome->document, prep.deadline, leg_cancelled(weak_gate));
       prepared.enriched = true;
+      prepared.enrich_status = enrich_leg_status(report);
       prepared.warnings = std::move(report.warnings);
     }
     return prepared;
@@ -950,6 +953,8 @@ class DocumentStreamReactor final
     // when the leg was not asked for it.
     std::optional<PreparedFold> fold;
     std::vector<Warning> enrichment_warnings;
+    // DEADLINE_EXCEEDED when the enrichment leg ran out of time.
+    grpc::Status enrich_status;
     // The PDF backend's answer for the AcroForm widgets; absent when the
     // leg was not asked for them.
     std::optional<PdfFormWidgetAnswer> form_widgets;
@@ -1040,6 +1045,7 @@ class DocumentStreamReactor final
                 ChartDerenderReport report =
                     derender_charts(endpoints->enrich_channel(), endpoints->derender(),
                                     &fold->after, deadline, leg_cancelled(weak_gate));
+                answer.enrich_status = enrich_leg_status(report);
                 answer.enrichment_warnings = std::move(report.warnings);
               } catch (const std::exception& error) {
                 answer.enrichment_warnings.emplace_back(
@@ -1101,6 +1107,13 @@ class DocumentStreamReactor final
 
   void on_cv_post_done(CvPostAnswer answer) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (client_cancelled_ || finish_requested_) return;
+    if (!answer.enrich_status.ok()) {
+      // An enrichment cut short fails the stream as it fails the request:
+      // no complete event passes the pages for the enriched document.
+      request_finish_locked(answer.enrich_status);
+      return;
+    }
     keep_cv_post_locked(std::move(answer));
     part_done_locked();
     pump_locked();
@@ -1675,6 +1688,11 @@ class DocumentStreamReactor final
                         : grpc::Status::OK;
     std::lock_guard<std::mutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) return;
+    if (!prepared.enrich_status.ok()) {
+      // An enrichment cut short fails the stream, as it fails the request.
+      request_finish_locked(prepared.enrich_status);
+      return;
+    }
     if (!structure_status.ok()) {
       // ENFORCE: the first collector Document that breaks a rule fails the
       // stream, the way the unary surfaces fail the request.

@@ -1216,8 +1216,14 @@ gRParse has no VLM client of its own. The opt-in chart derender leg hands
 that to grpc-enrich, the fleet's VLM face: set `GRPARSE_ENRICH_TARGET`
 (unset means the leg does not exist; `GRPARSE_CHART_EXTRACTION` = `on`
 (default) or `off` is what a request that does not set `do_chart_extraction`
-gets, and the compose stack sets `off`; `GRPARSE_ENRICH_TIMEOUT_MS`, default
-5000, bounds the whole leg per parse; `GRPARSE_ENRICH_VLM_ENDPOINT`
+gets, and the compose stack sets `off`; `GRPARSE_ENRICH_ITEM_TIMEOUT_MS`,
+default `120000`, up to `3600000`, bounds each model call, and grpc-enrich
+caps it at its own `ENRICH_VLM_TIMEOUT_SECONDS`, default 300, so a longer
+limit needs both; a request's `picture_description_api.timeout` replaces it;
+`GRPARSE_ENRICH_TIMEOUT_MS`, default `3600000`, up to `86400000`, bounds the
+whole leg of one document, and the request's own deadline wins when it is
+sooner; whichever runs out first fails the request `DEADLINE_EXCEEDED` with
+an error naming it; `GRPARSE_ENRICH_VLM_ENDPOINT`
 optionally overrides the enrich service's VLM per request;
 `GRPARSE_ENRICH_FORMULA_PROMPT` = `auto` (default: grpc-enrich picks the
 `<formula>` token for a CodeFormula model and a LaTeX prompt with the text
@@ -1230,8 +1236,10 @@ through `EnrichService.EnrichDocument` with `do_chart_extraction`. Each
 `tabular_chart` annotation and `meta.tabular_chart` (`created_by` = the
 model) with a `GenerationSource` naming the model and endpoint; no items are
 added, office charts (already bound from their live model) are never sent,
-and a skip, an empty table, a timeout or an unreachable peer is a warning
-on the document, never a failure. `grparse_data_changes_total` gains
+and a skip, an empty table or an unreachable peer is a warning on the
+document, never a failure. A timeout is a failure: the leg's, the request's,
+or a VLM call grpc-enrich gave up on (`SKIP_REASON_VLM_TIMEOUT`); the first
+such call ends the leg instead of waiting for the rest. `grparse_data_changes_total` gains
 `charts_derendered` and `chart_derender_skipped`. The contract is vendored
 as `collectors/enrich_service.proto`; `eval/chart_derender/compare.py`
 measures the derender per VLM endpoint against the chart fixtures' truth.
