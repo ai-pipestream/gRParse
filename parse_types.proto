@@ -561,6 +561,8 @@ enum Collector {
   // the only collector listed it selects the VLM convert pipeline. Must not
   // be mixed with other collectors.
   COLLECTOR_VLM = 15;
+  // Whole-page OCR over gRPC. Explicit selection only.
+  COLLECTOR_UNLIMITED_OCR = 16;
 }
 
 // ============================================================================
@@ -2341,6 +2343,22 @@ message ConvertDocumentOptions {
   // with asr_preset. Forwarded to grpc-asr as model_type_raw, which answers
   // UNIMPLEMENTED for a name it has no member for.
   optional string asr_preset_raw = 90;
+  // Overrides for COLLECTOR_UNLIMITED_OCR. Setting these does not select it.
+  optional UnlimitedOcrOptions unlimited_ocr_options = 91;
+}
+
+// The coordinator supplies page_count and requests the folded Document.
+message UnlimitedOcrOptions {
+  enum ViewMode {
+    VIEW_MODE_UNSPECIFIED = 0;
+    VIEW_MODE_BASE = 1;
+    VIEW_MODE_TILED = 2;
+  }
+  ViewMode view_mode = 1;
+  // Zero uses the server default for each limit.
+  uint32 page_window = 2;
+  uint32 max_tokens_per_page = 3;
+  bool abort_on_error = 4;
 }
 
 // How the MediaWiki backend renders <ref> footnotes (Docling

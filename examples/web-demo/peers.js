@@ -59,6 +59,13 @@ const KNOWN_UIS = {
     service: "ai.pipestream.markup.v1.MarkupParseService",
     method: "GetServiceInfo",
   },
+  "unlimited-ocr": {
+    repo: "grpc-unlimited-ocr",
+    proto: "proto/ai/pipestream/unlimitedocr/v1/unlimited_ocr.proto",
+    include: "proto",
+    service: "ai.pipestream.unlimitedocr.v1.UnlimitedOcrService",
+    method: "GetServiceInfo",
+  },
   ebcdic: {
     repo: "grpc-ebcdic",
     proto: "proto/ai/pipestream/ebcdic/v1/ebcdic_service.proto",

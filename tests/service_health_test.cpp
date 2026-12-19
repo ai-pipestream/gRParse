@@ -412,7 +412,7 @@ void verify_health_reads_collector_channels_without_dialing() {
   require_component(untouched, "lighton-ocr", parsev1::COMPONENT_KIND_PEER,
                     parsev1::COMPONENT_STATE_NOT_CONFIGURED);
   for (const char* name : {"libreoffice", "calamine", "asr", "ebcdic", "epub", "lol-html",
-                           "fastwarc", "pdf"}) {
+                           "fastwarc", "pdf", "unlimited-ocr"}) {
     require_component(untouched, name, parsev1::COMPONENT_KIND_COLLECTOR,
                       parsev1::COMPONENT_STATE_NOT_CONFIGURED);
   }

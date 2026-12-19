@@ -89,6 +89,7 @@ struct CollectorTargets {
   std::string email;
   std::string xml;
   std::string ebcdic;
+  std::string unlimited_ocr;
   std::string epub;
   std::string markup;
   std::string lol_html;

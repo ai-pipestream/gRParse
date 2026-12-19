@@ -26,6 +26,7 @@ const char* collector_name(pipestream::parse::v1::Collector collector) {
     case pipestream::parse::v1::COLLECTOR_EMAIL: return "email";
     case pipestream::parse::v1::COLLECTOR_XML: return "xml";
     case pipestream::parse::v1::COLLECTOR_EBCDIC: return "ebcdic";
+    case pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR: return "unlimited-ocr";
     case pipestream::parse::v1::COLLECTOR_EPUB: return "epub";
     case pipestream::parse::v1::COLLECTOR_MARKUP: return "markup";
     case pipestream::parse::v1::COLLECTOR_LOL_HTML: return "lol-html";
@@ -46,6 +47,7 @@ const std::string& CollectorEndpoints::target(
     case pipestream::parse::v1::COLLECTOR_EMAIL: return targets_.email;
     case pipestream::parse::v1::COLLECTOR_XML: return targets_.xml;
     case pipestream::parse::v1::COLLECTOR_EBCDIC: return targets_.ebcdic;
+    case pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR: return targets_.unlimited_ocr;
     case pipestream::parse::v1::COLLECTOR_EPUB: return targets_.epub;
     case pipestream::parse::v1::COLLECTOR_MARKUP: return targets_.markup;
     case pipestream::parse::v1::COLLECTOR_LOL_HTML: return targets_.lol_html;
