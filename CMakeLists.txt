@@ -944,6 +944,7 @@ add_library(grparse_core STATIC
   src/selector_types.cpp
   src/embedding_model_validation.cpp
   src/table_cell_offsets.cpp
+  src/table_grid_shape.cpp
   src/track_validation.cpp
   src/iwork/cell_format.cpp
   src/iwork/iwa_stream.cpp
@@ -1068,6 +1069,7 @@ if(BUILD_TESTING)
     form-field-keying-test
     asr-preset-test
     table-cell-offsets-test
+    table-grid-shape-test
     track-schema-112-test
     track-schema-113-test
     webvtt-parity-test
