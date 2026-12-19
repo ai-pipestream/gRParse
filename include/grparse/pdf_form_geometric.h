@@ -112,9 +112,11 @@ namespace grparse {
 // keying abstained (a page past its size limits, a search for candidates
 // past its step limit, the solver out of time: `time_limit_seconds` per
 // page), so values outside tables are kept without keys. A page with more
-// than 1,000 widgets, 12,000 words or 2,000,000 widget and word pairs is
-// not read at all, and all its values are kept
-// without keys. Deterministic apart from the solver's time limit.
+// than 1,000 widgets, 12,000 words, 2,000,000 widget and word pairs or
+// 16,000 painted segments, and every page of a document whose pages with
+// widgets times its items pass 2,000,000, is not read at all, and all its
+// values are kept without keys (src/form_keying_limits.h). Deterministic
+// apart from the solver's time limit.
 std::vector<Warning> fold_pdf_form_widgets_geometric(
     const std::vector<PdfPageWidgets>& pages, const std::string& engine,
     ai::pipestream::document::v1::Document* document, double time_limit_seconds = 10.0);

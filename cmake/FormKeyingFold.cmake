@@ -11,6 +11,7 @@ target_sources(grparse_core PRIVATE
   src/form_keying_checkbox_blocks.cpp
   src/form_keying_fields.cpp
   src/form_keying_fold.cpp
+  src/form_keying_limits.cpp
   src/form_keying_lines.cpp
   src/form_keying_page.cpp
   src/form_keying_tables.cpp

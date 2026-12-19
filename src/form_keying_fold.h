@@ -43,6 +43,11 @@ struct PageFold {
 // references this fold writes stay valid until then.
 void fold_keyed_page(const PageFold& fold, std::set<std::string>* removed);
 
+// For a page the fold did not read (no regions, no key): one field region
+// with a field for every widget, as fold_keyed_page makes them, left for
+// the caller to place in the body. Returns the region's ref.
+std::string add_unread_region(const PageFold& fold);
+
 // The steps, shared between the sources of the fold.
 
 // The box around a unit's values and its key, on the rendered page.

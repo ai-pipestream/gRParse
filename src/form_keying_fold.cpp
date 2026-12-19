@@ -222,6 +222,33 @@ std::string add_run(const PageFold& fold, std::span<const Waiting> run) {
   return region_ref;
 }
 
+// The fields of the plan's `loose` units, then the widgets the keying left
+// out, in that order.
+std::vector<Waiting> waiting_fields(const PageFold& fold, const std::vector<int>& loose) {
+  const fk::Plan& plan = fold.plan;
+  std::vector<Waiting> waiting;
+  for (const int unit : loose) {
+    Waiting field;
+    field.unit = unit;
+    field.box = unit_box(fold, plan.units[static_cast<size_t>(unit)]);
+    for (const int value : plan.units[static_cast<size_t>(unit)].values) {
+      field.values.push_back(fold.assignment.values[static_cast<size_t>(value)].box);
+    }
+    waiting.push_back(std::move(field));
+  }
+  std::set<int> keyed;
+  for (const fk::Value& value : fold.assignment.values) keyed.insert(value.widget);
+  for (size_t widget = 0; widget < fold.page.fields.size(); ++widget) {
+    if (keyed.contains(static_cast<int>(widget))) continue;
+    Waiting field;
+    field.widget = widget;
+    field.box = fold.read.widgets[widget].box;
+    field.values.push_back(field.box);
+    waiting.push_back(std::move(field));
+  }
+  return waiting;
+}
+
 // The fields no block carries, each run in a region of its own, placed
 // among the page's blocks by geometry: the blocks keep the body's order and
 // the fields the order of their widgets.
@@ -276,6 +303,12 @@ void fold_loose(const PageFold& fold, const std::vector<Waiting>& waiting,
 
 }  // namespace
 
+std::string add_unread_region(const PageFold& fold) {
+  std::vector<int> loose(fold.plan.loose_items.begin(), fold.plan.loose_items.end());
+  std::ranges::sort(loose);
+  return add_run(fold, waiting_fields(fold, loose));
+}
+
 void fold_keyed_page(const PageFold& fold, std::set<std::string>* removed) {
   const fk::Plan& plan = fold.plan;
   // The blocks that leave: all their text became keys, or they only show a
@@ -312,27 +345,7 @@ void fold_keyed_page(const PageFold& fold, std::set<std::string>* removed) {
 
   fold_table_cells(fold);
 
-  std::vector<Waiting> waiting;
-  for (const int unit : loose) {
-    Waiting field;
-    field.unit = unit;
-    field.box = unit_box(fold, plan.units[static_cast<size_t>(unit)]);
-    for (const int value : plan.units[static_cast<size_t>(unit)].values) {
-      field.values.push_back(fold.assignment.values[static_cast<size_t>(value)].box);
-    }
-    waiting.push_back(std::move(field));
-  }
-  std::set<int> keyed;
-  for (const fk::Value& value : fold.assignment.values) keyed.insert(value.widget);
-  for (size_t widget = 0; widget < fold.page.fields.size(); ++widget) {
-    if (keyed.contains(static_cast<int>(widget))) continue;
-    Waiting field;
-    field.widget = widget;
-    field.box = fold.read.widgets[widget].box;
-    field.values.push_back(field.box);
-    waiting.push_back(std::move(field));
-  }
-  fold_loose(fold, waiting, siblings);
+  fold_loose(fold, waiting_fields(fold, loose), siblings);
 
   for (const auto& [region, used] : plan.trimmed) {
     if (!fold.read.kept_whole.contains(region) && !plan.hosts.contains(region)) {

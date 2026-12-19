@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <exception>
-#include <format>
 #include <set>
 
 #include "document_tree_edit.h"
@@ -12,6 +11,7 @@
 #include "form_keying/assign.h"
 #include "form_keying/plan.h"
 #include "form_keying_fold.h"
+#include "form_keying_limits.h"
 #include "form_keying_page.h"
 #include "form_leader_ends.h"
 #include "form_line_ends.h"
@@ -32,26 +32,6 @@ Warning page_warning(int page, std::string message) {
 
 std::string because(const std::string& gap) { return gap.empty() ? "" : " (" + gap + ")"; }
 
-// A page the fold does not read at all. Reading a page pairs its widgets
-// with its words (the words printed inside a widget, the filled values a
-// widget paints), and the keying compares every value with every other;
-// its own limits (kMaxKeyTexts, kMaxKeyValuePairs, kMaxActiveCandidates,
-// the solver's time) apply only after that. Past these bounds, about seven
-// times the largest page of the 13 recorded forms (132 widgets, 1,721
-// words, 160,000 pairs), the page is not read and its widgets keep no key,
-// so a hostile page costs no more than one at the bounds (under a second
-// before the solver, whose time is limited).
-constexpr size_t kMaxPageWidgets = 1'000;
-constexpr size_t kMaxPageWords = 12'000;
-constexpr size_t kMaxPageWidgetWords = 2'000'000;
-
-bool past_page_limit(const PdfPageWidgets& page) {
-  const size_t widgets = page.fields.size();
-  const size_t words = page.text_cells.size();
-  return widgets > kMaxPageWidgets || words > kMaxPageWords ||
-         widgets * words > kMaxPageWidgetWords;
-}
-
 }  // namespace
 
 std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWidgets>& pages,
@@ -68,17 +48,23 @@ std::vector<Warning> fold_pdf_form_widgets_geometric(const std::vector<PdfPageWi
     return a->page_number < b->page_number;
   });
 
+  // Measured before any page is read (form_keying_limits.h).
+  const pdf_form::DocumentSize size = pdf_form::measure(*document, ordered);
+  const auto unread = [&warnings](int page, const std::string& why) {
+    warnings.push_back(page_warning(
+        page, "the keying abstained (skipped: " + why + "); values are kept without keys"));
+  };
+  if (const auto why = pdf_form::past_document_limit(ordered, size)) {
+    for (const PdfPageWidgets* page : ordered) unread(page->page_number, *why);
+    pdf_form::fold_unread_pages(ordered, engine, document);
+    return warnings;
+  }
+
   std::set<std::string> removed;
   for (const PdfPageWidgets* page : ordered) {
-    if (past_page_limit(*page)) {
-      warnings.push_back(page_warning(
-          page->page_number, std::format("the keying abstained (skipped: {} widgets x {} words "
-                                         "exceed the page limit); values are kept without keys",
-                                         page->fields.size(), page->text_cells.size())));
-      const pdf_form::KeyingPage read = pdf_form::read_keying_widgets(*document, *page);
-      const fk::Assignment assignment = fk::abstained(read.widgets, "skipped");
-      const fk::Plan plan = fk::plan(assignment, read.regions);
-      pdf_form::fold_keyed_page({*page, read, assignment, plan, engine, document}, &removed);
+    if (const auto why = pdf_form::past_page_limit(*page, size)) {
+      unread(page->page_number, *why);
+      pdf_form::fold_unread_pages({page}, engine, document);
       continue;
     }
     const pdf_form::PageSpace space =
