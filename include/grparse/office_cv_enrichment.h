@@ -26,7 +26,8 @@ struct OfficeCvReport {
   // Figures the detector found and the document now carries.
   int pictures_added = 0;
   // Detections dropped because a picture already there (the office core's
-  // own, or an earlier detection on the page) covers the same place.
+  // own, or an earlier detection on the page) covers the same place, or
+  // because one of the document's own tables fills most of the box.
   int pictures_deduplicated = 0;
   // Of those, the ones placed in the body at their provenance position
   // (the rest sit at the end of the body in a stable order).

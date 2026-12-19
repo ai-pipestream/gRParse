@@ -6,6 +6,7 @@
 #include <print>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
@@ -348,6 +349,40 @@ void verify_detections_dedupe_against_existing_pictures() {
           "only the lower figure was added");
 }
 
+// napierone docx 0094: the detector boxed a native table (with a margin
+// around it) as a figure. The table fills most of the box, so no picture
+// is added; a detection that only overlaps a table edge is still a figure.
+void verify_detections_over_a_native_table_are_dropped() {
+  docv1::Document document = office_document_with_qr_page(222, 2220);
+  add_paragraph(&document, "before", 1, 0);
+  auto* table = document.add_tables();
+  table->set_self_ref("#/tables/0");
+  table->mutable_parent()->set_ref("#/body");
+  table->set_label(docv1::DOC_ITEM_LABEL_TABLE);
+  // Two cell boxes, 160..1050 twips across and down; the upper detection
+  // (10..111 px, 100..1110 twips) holds them with a margin.
+  for (const auto& [top, bottom] : {std::pair{160, 600}, std::pair{600, 1050}}) {
+    auto* prov = table->add_prov();
+    prov->set_page_no(1);
+    auto* box = prov->mutable_bbox();
+    box->set_l(160);
+    box->set_t(top);
+    box->set_r(1050);
+    box->set_b(bottom);
+    box->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
+  }
+  document.mutable_body()->add_children()->set_ref("#/tables/0");
+
+  AlternatingTwoFigureDetector detector;
+  grparse::OfficeCvEnrichment enrichment;
+  enrichment.detector = &detector;
+  const grparse::OfficeCvReport report = grparse::enrich_office_document(enrichment, &document);
+  require(report.pictures_deduplicated == 1 && report.pictures_added == 1,
+          "the detection over the table is dropped, the lower one is added");
+  require(document.pictures_size() == 1 && document.pictures(0).prov(0).bbox().t() == 1310,
+          "only the lower figure was added");
+}
+
 // A PNG whose header states `width` x `height` pixels and nothing after it:
 // enough for the pixel cap to read, not enough to decode.
 std::string png_header_only(uint32_t width, uint32_t height) {
@@ -474,6 +509,7 @@ int main() {
       verify_figures_anchor_deterministically,
       verify_deck_figures_join_their_slide,
       verify_detections_dedupe_against_existing_pictures,
+      verify_detections_over_a_native_table_are_dropped,
       verify_pages_without_usable_images_are_skipped,
       verify_a_render_in_the_data_field_is_read,
   });
