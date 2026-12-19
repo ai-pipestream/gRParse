@@ -604,18 +604,23 @@ def _percentile(values: list[float], share: float) -> float:
 
 def by_type(results: list[ObjectResult]) -> list[dict[str, Any]]:
     """One row per file type: documents, how many passed every check, the
-    checks that failed, client latency and the collectors that answered."""
+    checks that failed, client latency and the collectors that answered. The
+    latency is over the documents whose parse succeeded; ``not_timed`` counts
+    the failed ones left out of it."""
     rows: dict[str, dict[str, Any]] = {}
     for result in results:
         ext = result.extension or "(none)"
         row = rows.setdefault(ext, {"extension": ext, "family": result.family, "documents": 0, "passed": 0,
-                                    "failed": 0, "skipped": 0, "latencies": [], "failing_checks": {},
+                                    "failed": 0, "skipped": 0, "not_timed": 0, "latencies": [], "failing_checks": {},
                                     "collectors": set()})
         row["documents"] += 1
         if result.skipped:
             row["skipped"] += 1
             continue
-        row["latencies"].append(result.elapsed_ms)
+        if result.parse_failed:
+            row["not_timed"] += 1
+        else:
+            row["latencies"].append(result.elapsed_ms)
         row["collectors"].update(result.collectors)
         failing = [name for name, verdict in result.checks.items() if verdict == "fail"]
         row["failed" if failing else "passed"] += 1
@@ -711,8 +716,11 @@ def render_corpus_markdown(report: dict[str, Any]) -> str:
     lines += [
         "## By file type",
         "",
-        "| ext | docs | pass | fail | skipped | p50 ms | p95 ms | max ms | collectors answered | failing checks |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "Latency is over the documents whose parse succeeded; \"not timed\" counts the failed, partial and "
+        "timed-out ones left out of it.",
+        "",
+        "| ext | docs | pass | fail | skipped | p50 ms | p95 ms | max ms | not timed | collectors answered | failing checks |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for row in report.get("by_type", []):
         failing = ", ".join(f"{name} {count}" for name, count in sorted(row["failing_checks"].items()))
@@ -720,7 +728,7 @@ def render_corpus_markdown(report: dict[str, Any]) -> str:
             f"| {row['extension']} | {row['documents']} | {row['passed']} | {row['failed']} | {row['skipped']} | "
             f"{row['ms_p50'] if row['ms_p50'] is not None else '-'} | "
             f"{row['ms_p95'] if row['ms_p95'] is not None else '-'} | "
-            f"{row['ms_max'] if row['ms_max'] is not None else '-'} | "
+            f"{row['ms_max'] if row['ms_max'] is not None else '-'} | {row['not_timed']} | "
             f"{', '.join(row['collectors']) or '-'} | {failing or '-'} |"
         )
     lines += ["", "## Checks", "", "| check | files | pass | fail |", "|---|---|---|---|"]

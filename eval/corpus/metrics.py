@@ -10,6 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from s3.battery import PARSE_CHECKS
+
 if TYPE_CHECKING:
     from .journal import JournalRecord
 
@@ -78,6 +80,8 @@ class MetricsCollector:
         self._docs_total: dict[tuple[str, str, str], int] = {}
         # (doctype, check) -> count
         self._check_failures: dict[tuple[str, str], int] = {}
+        # doctype -> documents left out of the duration histogram
+        self._not_timed: dict[str, int] = {}
         # doctype -> list of bucket counts corresponding to DURATION_BUCKETS
         self._duration_buckets: dict[str, list[int]] = {}
         self._duration_count: dict[str, int] = {}
@@ -128,7 +132,11 @@ class MetricsCollector:
                 chk_key = (dtype, check_name)
                 self._check_failures[chk_key] = self._check_failures.get(chk_key, 0) + 1
 
-            if norm_status != "skipped":
+            # A failed parse's time is not a latency: one that gave up early
+            # would make the run look fast.
+            if norm_status != "skipped" and (norm_status != "success" or PARSE_CHECKS & set(failed_checks)):
+                self._not_timed[dtype] = self._not_timed.get(dtype, 0) + 1
+            elif norm_status != "skipped":
                 buckets = self._duration_buckets.get(dtype)
                 if buckets is None:
                     buckets = [0] * len(DURATION_BUCKETS)
@@ -157,6 +165,7 @@ class MetricsCollector:
         with self._lock:
             docs_total = sorted(self._docs_total.items())
             check_failures = sorted(self._check_failures.items())
+            not_timed = sorted(self._not_timed.items())
             duration_types = sorted(self._duration_count.keys())
             duration_buckets = {k: list(v) for k, v in self._duration_buckets.items()}
             duration_count = dict(self._duration_count)
@@ -198,7 +207,14 @@ class MetricsCollector:
             )
 
         lines.extend([
-            "# HELP grparse_eval_duration_seconds Document conversion duration in seconds.",
+            "# HELP grparse_eval_not_timed_total Documents whose parse failed, left out of grparse_eval_duration_seconds.",
+            "# TYPE grparse_eval_not_timed_total counter",
+        ])
+        for dtype, count in not_timed:
+            lines.append(f'grparse_eval_not_timed_total{{run_label="{label}",doctype="{_escape_label(dtype)}"}} {count}')
+
+        lines.extend([
+            "# HELP grparse_eval_duration_seconds Conversion duration in seconds of the documents whose parse succeeded.",
             "# TYPE grparse_eval_duration_seconds histogram",
         ])
         for dtype in duration_types:

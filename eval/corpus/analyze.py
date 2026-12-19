@@ -46,6 +46,8 @@ EVAL_DIR = Path(__file__).resolve().parents[1]
 if str(EVAL_DIR) not in sys.path:
     sys.path.insert(0, str(EVAL_DIR))
 
+from s3.battery import PARSE_CHECKS  # noqa: E402
+
 from corpus import provenance  # noqa: E402
 from corpus.journal import JournalRecord  # noqa: E402
 from corpus.metrics import normalize_status  # noqa: E402
@@ -166,7 +168,24 @@ def is_clean(rec: dict[str, Any], ignored: frozenset[str] = frozenset()) -> bool
     return rec["status"] != "skipped" and not (set(rec["failed_checks"]) - ignored)
 
 
+def timed_out(rec: dict[str, Any]) -> bool:
+    """A time limit cut the parse short, whatever status it ended with."""
+    return "no_timeouts" in rec["failed_checks"]
+
+
+def is_failed(rec: dict[str, Any]) -> bool:
+    return rec["status"] in FAILURE_STATUSES or timed_out(rec)
+
+
+def is_timed(rec: dict[str, Any]) -> bool:
+    """Whether the document's latency counts: its parse did all its work. A
+    failed, partial or timed-out parse would make the run look faster."""
+    return rec["status"] == "success" and not PARSE_CHECKS & set(rec["failed_checks"])
+
+
 def _cause(rec: dict[str, Any]) -> str:
+    if timed_out(rec) and not rec["rpc_error"]:
+        return f"a time limit ran out ({rec['raw_status'] or rec['status']})"
     raw = rec["rpc_error"] or rec["raw_status"] or rec["status"]
     return re.sub(r"\d+", "#", raw)[:160] or rec["status"]
 
@@ -177,10 +196,11 @@ def _summarize_slice(records: list[dict[str, Any]]) -> dict[str, Any]:
     evaluated = [r for r in records if r["status"] != "skipped"]
     eval_count = len(evaluated)
 
-    success_count = sum(1 for r in evaluated if r["status"] in SUCCESS_STATUSES)
-    error_count = sum(1 for r in evaluated if r["status"] in FAILURE_STATUSES)
+    success_count = sum(1 for r in evaluated if r["status"] in SUCCESS_STATUSES and not timed_out(r))
+    error_count = sum(1 for r in evaluated if is_failed(r))
+    timed_out_count = sum(1 for r in evaluated if timed_out(r))
     check_fail_docs = sum(1 for r in evaluated if r["failed_checks"])
-    status_success = sum(1 for r in evaluated if r["status"] == "success")
+    status_success = sum(1 for r in evaluated if r["status"] == "success" and not timed_out(r))
     clean = sum(1 for r in evaluated if is_clean(r))
     clean_battery = sum(1 for r in evaluated if is_clean(r, BATTERY_IGNORED_CHECKS))
 
@@ -190,7 +210,7 @@ def _summarize_slice(records: list[dict[str, Any]]) -> dict[str, Any]:
     success_rate = round(success_count / eval_count, 6) if eval_count > 0 else 0.0
     error_rate = round(error_count / eval_count, 6) if eval_count > 0 else 0.0
 
-    latencies = sorted(r["elapsed_ms"] for r in evaluated)
+    latencies = sorted(r["elapsed_ms"] for r in evaluated if is_timed(r))
     mean_ms = round(sum(latencies) / len(latencies), 2) if latencies else 0.0
 
     check_failures: dict[str, int] = {}
@@ -199,7 +219,7 @@ def _summarize_slice(records: list[dict[str, Any]]) -> dict[str, Any]:
     for r in records:
         st = r["status"]
         status_counts[st] = status_counts.get(st, 0) + 1
-        if st != "skipped" and st != "success":
+        if st != "skipped" and (st != "success" or timed_out(r)):
             cause = f"{st}: {_cause(r)}"
             failure_causes[cause] = failure_causes.get(cause, 0) + 1
         for chk in r["failed_checks"]:
@@ -211,6 +231,7 @@ def _summarize_slice(records: list[dict[str, Any]]) -> dict[str, Any]:
         "skipped": skipped,
         "success_count": success_count,
         "error_count": error_count,
+        "timed_out_count": timed_out_count,
         "docs_with_check_failures": check_fail_docs,
         "success_rate": success_rate,
         "error_rate": error_rate,
@@ -227,6 +248,8 @@ def _summarize_slice(records: list[dict[str, Any]]) -> dict[str, Any]:
             "p99": percentile(latencies, 99.0),
             "mean": mean_ms,
             "max": round(latencies[-1], 2) if latencies else 0.0,
+            "documents": len(latencies),
+            "not_timed": eval_count - len(latencies),
         },
         "status_counts": dict(sorted(status_counts.items())),
         "check_failures": dict(sorted(check_failures.items())),
@@ -280,6 +303,10 @@ def _compare_slices(base_slice: dict[str, Any], cand_slice: dict[str, Any]) -> d
         "candidate_clean_battery_rate": cand_slice["clean_battery_rate"],
         "clean_battery_rate_delta": round(cand_slice["clean_battery_rate"] - base_slice["clean_battery_rate"], 6),
         "latency_ms": {
+            "documents_baseline": base_lat["documents"],
+            "documents_candidate": cand_lat["documents"],
+            "not_timed_baseline": base_lat["not_timed"],
+            "not_timed_candidate": cand_lat["not_timed"],
             "p50_baseline": base_lat["p50"],
             "p50_candidate": cand_lat["p50"],
             "p50_delta_ms": round(cand_lat["p50"] - base_lat["p50"], 2),
@@ -342,7 +369,7 @@ def compare_runs(
         b_status = b_rec["status"]
         c_status = c_rec["status"]
 
-        if b_status in SUCCESS_STATUSES and c_status in FAILURE_STATUSES:
+        if not is_failed(b_rec) and b_status in SUCCESS_STATUSES and is_failed(c_rec):
             new_failures.append({
                 "relpath": relpath,
                 "doctype": c_rec["doctype"],
@@ -350,8 +377,9 @@ def compare_runs(
                 "baseline_status": b_status,
                 "candidate_status": c_status,
                 "rpc_error": c_rec.get("rpc_error"),
+                "timed_out": timed_out(c_rec),
             })
-        elif b_status in FAILURE_STATUSES and c_status in SUCCESS_STATUSES:
+        elif is_failed(b_rec) and not is_failed(c_rec) and c_status in SUCCESS_STATUSES:
             fixed_documents.append({
                 "relpath": relpath,
                 "doctype": c_rec["doctype"],
@@ -463,7 +491,9 @@ def compare_runs(
             )
     if max_p95_regression_pct is not None:
         actual_p95_pct = overall_delta["latency_ms"]["p95_regression_pct"]
-        if actual_p95_pct > max_p95_regression_pct:
+        if overall_delta["latency_ms"]["documents_candidate"] == 0:
+            gate_failures.append("no candidate parse succeeded, so there is no p95 latency to compare")
+        elif actual_p95_pct > max_p95_regression_pct:
             gate_failures.append(
                 f"p95 latency regression {actual_p95_pct:+.2f}% exceeds --max-p95-regression-pct {max_p95_regression_pct:.2f}%"
             )
@@ -569,7 +599,9 @@ def render_analysis_markdown(report: dict[str, Any]) -> str:
             f"- Documents: {ov['total']} total, {ov['evaluated']} evaluated, {ov['skipped']} skipped",
             f"- Success rate (SUCCESS or PARTIAL_SUCCESS): {ov['success_rate'] * 100:.2f}% ({ov['success_count']}/{ov['evaluated']})",
             f"- Error rate: {ov['error_rate'] * 100:.2f}% ({ov['error_count']}/{ov['evaluated']})",
-            f"- Latency (ms): p50={lat['p50']:.1f}, p90={lat['p90']:.1f}, p95={lat['p95']:.1f}, p99={lat['p99']:.1f}, max={lat['max']:.1f}",
+            f"- Latency (ms): p50={lat['p50']:.1f}, p90={lat['p90']:.1f}, p95={lat['p95']:.1f}, p99={lat['p99']:.1f}, max={lat['max']:.1f}; "
+            f"over {lat['documents']} documents, {lat['not_timed']} failed, partial or timed-out left out",
+            f"- Timed out (counted as failed): {ov['timed_out_count']}/{ov['evaluated']}",
             f"- Exit code: {report['exit_code']}",
             "",
         ]
@@ -585,30 +617,30 @@ def render_analysis_markdown(report: dict[str, Any]) -> str:
         lines += [
             "## By doctype",
             "",
-            "| doctype | evaluated | success % | error % | p50 ms | p90 ms | p95 ms | p99 ms |",
-            "|---|---|---|---|---|---|---|---|",
+            "| doctype | evaluated | success % | error % | p50 ms | p90 ms | p95 ms | p99 ms | not timed |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
         for dt, st in summary["by_doctype"].items():
             l_dt = st["latency_ms"]
             lines.append(
                 f"| `{_md_escape(dt)}` | {st['evaluated']} | {st['success_rate'] * 100:.1f}% | "
                 f"{st['error_rate'] * 100:.1f}% | {l_dt['p50']:.1f} | {l_dt['p90']:.1f} | "
-                f"{l_dt['p95']:.1f} | {l_dt['p99']:.1f} |"
+                f"{l_dt['p95']:.1f} | {l_dt['p99']:.1f}  {l_dt['not_timed']} |"
             )
 
         lines += [
             "",
             "## By parser type",
             "",
-            "| parser type | evaluated | success % | error % | p50 ms | p90 ms | p95 ms | p99 ms |",
-            "|---|---|---|---|---|---|---|---|",
+            "| parser type | evaluated | success % | error % | p50 ms | p90 ms | p95 ms | p99 ms | not timed |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
         for pt, st in summary["by_parser_type"].items():
             l_pt = st["latency_ms"]
             lines.append(
                 f"| `{_md_escape(pt)}` | {st['evaluated']} | {st['success_rate'] * 100:.1f}% | "
                 f"{st['error_rate'] * 100:.1f}% | {l_pt['p50']:.1f} | {l_pt['p90']:.1f} | "
-                f"{l_pt['p95']:.1f} | {l_pt['p99']:.1f} |"
+                f"{l_pt['p95']:.1f} | {l_pt['p99']:.1f}  {l_pt['not_timed']} |"
             )
         return "\n".join(lines) + "\n"
 
@@ -629,6 +661,8 @@ def render_analysis_markdown(report: dict[str, Any]) -> str:
         f"(delta {ov_delta['success_rate_delta'] * 100:+.2f}%)",
         f"- Error rate: {ov_delta['baseline_error_rate'] * 100:.2f}% -> {ov_delta['candidate_error_rate'] * 100:.2f}% "
         f"(delta {ov_delta['error_rate_delta'] * 100:+.2f}%)",
+        f"- Latency is over {lat_delta['documents_baseline']} -> {lat_delta['documents_candidate']} documents; "
+        f"left out as failed, partial or timed out: {lat_delta['not_timed_baseline']} -> {lat_delta['not_timed_candidate']}",
         f"- Latency p50: {lat_delta['p50_baseline']:.1f} ms -> {lat_delta['p50_candidate']:.1f} ms "
         f"({lat_delta['p50_delta_ms']:+.1f} ms, {lat_delta['p50_regression_pct']:+.1f}%)",
         f"- Latency p90: {lat_delta['p90_baseline']:.1f} ms -> {lat_delta['p90_candidate']:.1f} ms "
@@ -704,7 +738,7 @@ def render_analysis_markdown(report: dict[str, Any]) -> str:
     if not report["new_failures"]:
         lines.append("none")
     for item in report["new_failures"]:
-        err = f" ({item['rpc_error']})" if item.get("rpc_error") else ""
+        err = f" ({item['rpc_error']})" if item.get("rpc_error") else " (timed out)" if item["timed_out"] else ""
         lines.append(
             f"- `{_md_escape(item['relpath'])}` (`{item['doctype']}`, `{item['parser_type']}`): "
             f"{item['baseline_status']} -> {item['candidate_status']}{err}"
