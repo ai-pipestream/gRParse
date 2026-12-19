@@ -59,6 +59,14 @@ class InferenceDeviceError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// Thrown when the device has no memory for a run, including after the
+// backend waited for memory to come back: the request fails with
+// RESOURCE_EXHAUSTED and the message names what was needed and free.
+class InferenceMemoryExhausted : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
 // The shapes one input takes inside one optimization profile: the smallest,
 // the one the builder tunes its kernels for, and the largest.
 struct ShapeRange {

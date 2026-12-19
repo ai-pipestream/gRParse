@@ -417,6 +417,9 @@ grpc::Status status_from_exception(std::exception_ptr failure) {
     return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, error.what());
   } catch (const SchedulerShuttingDown& error) {
     return grpc::Status(grpc::StatusCode::UNAVAILABLE, error.what());
+  } catch (const InferenceMemoryExhausted& error) {
+    // The GPU stayed full for the whole wait (another process holds it).
+    return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, error.what());
   } catch (const InferenceDeviceError& error) {
     // The accelerator failed an inference (a lost CUDA context): retryable
     // once the service is back on its device.

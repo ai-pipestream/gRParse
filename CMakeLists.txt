@@ -469,7 +469,8 @@ target_link_options(grparse_curl INTERFACE "LINKER:--exclude-libs,ALL")
 # The execution-provider hook the patched RapidOcrOnnx nets call into.
 # src/inference_model.cpp is the one typed model interface behind it; the
 # src/tensorrt/ files listed here hold no TensorRT type (profile choice, the
-# engine cache's naming, the OCR profiles) and build in every flavor, and
+# engine cache's naming, the OCR profiles, the run lease policy) and build in
+# every flavor, and
 # cmake/TensorRt.cmake adds the ones that do under GRPARSE_NATIVE_TENSORRT.
 add_library(grparse_ort_ep STATIC src/ort_session_ep.cpp src/ocr_shape_buckets.cpp
   src/model_placement.cpp
@@ -477,6 +478,7 @@ add_library(grparse_ort_ep STATIC src/ort_session_ep.cpp src/ocr_shape_buckets.c
   src/tensorrt/engine_cache.cpp
   src/tensorrt/ocr_profiles.cpp
   src/tensorrt/onnx_dim_names.cpp
+  src/tensorrt/run_leases.cpp
   src/tensorrt/shape_profiles.cpp
   src/targets/sha256.cpp)
 target_include_directories(grparse_ort_ep PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/compat")
@@ -1095,6 +1097,7 @@ if(BUILD_TESTING)
     inference-model-test
     tensorrt-profiles-test
     tensorrt-engine-cache-test
+    tensorrt-run-leases-test
     onnx-dim-names-test
     code-formula-crops-test
     ocr-image-regions-test

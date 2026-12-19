@@ -122,6 +122,12 @@ Env knobs:
 - `GRPARSE_TENSORRT_CACHE_DIR=<dir>` — where built TensorRT engines are kept
   between starts; unset (the default) builds them at every start. Requesting a provider the linked
   ONNX Runtime does not offer fails with the list that is available.
+- `GRPARSE_TENSORRT_RUNS=<1..64>` — TensorRT runs at once per card, sharing
+  one activation arena across every engine (default `GRPARSE_PAGE_WORKERS`,
+  else 2; src/tensorrt/run_leases.h).
+- `GRPARSE_TENSORRT_MEMORY_WAIT_SECONDS=<0..86400>` — how long a TensorRT
+  run waits for device memory held by other processes before the request
+  fails with RESOURCE_EXHAUSTED (default 300).
 - `GRPARSE_OPENVINO_DEVICE=GPU|GPU.<n>|NPU|NPU.<n>|CPU` — one OpenVINO
   device; `AUTO:`/`HETERO:`/`MULTI:`/`BATCH:` lists are refused because they
   let OpenVINO move work to CPU on its own. Placement is strict: a model the

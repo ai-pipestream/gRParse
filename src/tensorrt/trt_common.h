@@ -60,13 +60,21 @@ class DeviceBuffer {
   ~DeviceBuffer();
   DeviceBuffer(const DeviceBuffer&) = delete;
   DeviceBuffer& operator=(const DeviceBuffer&) = delete;
+  // Throws InferenceMemoryExhausted when the device has no memory for it,
+  // std::runtime_error for any other CUDA failure.
   void* reserve(size_t bytes);
+  // Gives the memory back to the device.
+  void release();
   void* data() const { return data_; }
 
  private:
   void* data_ = nullptr;
   size_t size_ = 0;
 };
+
+// "<bytes> MiB, <free> of <total> MiB free" for the current device: what an
+// allocation that failed asked for and what the device had.
+std::string memory_text(size_t bytes);
 
 // A non-blocking CUDA stream, synchronized and destroyed with its owner.
 class Stream {
