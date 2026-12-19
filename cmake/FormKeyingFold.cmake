@@ -52,6 +52,7 @@ if(BUILD_TESTING)
     form-line-ends-test
     form-numbered-boxes-test
     form-option-labels-test
+    form-page-body-test
     form-page-limit-test
     form-printed-breaks-test
     form-printed-cells-test

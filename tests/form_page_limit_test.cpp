@@ -1,8 +1,8 @@
-// A page or a document past the fold's bounds is not read
-// (form_keying_limits.h): the keying abstains before it pairs the page's
-// widgets with its words or looks through the document for each page, and
-// every widget is still folded as a field without a key. And the search for
-// candidates on a page within the bounds gives up past its own limit.
+// A page past the fold's bounds is not read (form_keying_limits.h): the
+// keying abstains before it pairs the page's widgets with its words, and
+// every widget is still folded as a field without a key. The search for
+// candidates on a page within the bounds gives up past its own limit. How
+// many pages a document has is no reason not to read them.
 
 #include <chrono>
 #include <cstddef>
@@ -128,16 +128,20 @@ void verify_a_page_with_too_many_painted_segments_is_not_read() {
   require_equal(page.document.field_items_size(), 1, "the widget is a field");
 }
 
-// `count` pages, each with one label and one field beside it.
-std::vector<grparse::PdfPageWidgets> pages_of(int count, FormPage* page) {
+// `count` pages, each with `lines` labels one below the other and a field
+// beside each.
+std::vector<grparse::PdfPageWidgets> pages_of(int count, int lines, FormPage* page) {
   std::vector<grparse::PdfPageWidgets> pages;
   for (int number = 1; number <= count; ++number) {
+    page->widgets.page_number = number;
     if (number > 1) {
-      page->widgets.page_number = number;
       grparse_test::add_page(&page->document, number, FormPage::kWidth, FormPage::kHeight);
     }
-    page->text("Name", {72, 100, 110, 112});
-    page->field(pdfv1::FORM_FIELD_KIND_TEXT, "f" + std::to_string(number), {160, 97, 400, 115});
+    for (int line = 0; line < lines; ++line) {
+      const double t = 20.0 + 14.0 * line;
+      page->text("Name" + std::to_string(line), {72, t, 120, t + 10});
+      page->field(pdfv1::FORM_FIELD_KIND_TEXT, "f" + std::to_string(line), {140, t, 300, t + 10});
+    }
     pages.push_back(page->widgets);
     page->widgets.fields.clear();
     page->widgets.text_cells.clear();
@@ -145,42 +149,46 @@ std::vector<grparse::PdfPageWidgets> pages_of(int count, FormPage* page) {
   return pages;
 }
 
-void verify_a_document_with_too_many_pages_for_its_size_is_not_read() {
-  // Each page read looks through the whole document: 900 pages of 2,700
-  // items are past the document's bound, though every page is small.
+// What pages that cost only what they hold stay well under; the sanitizers
+// slow them many times over.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr double kPagesSeconds = 60.0;
+#else
+constexpr double kPagesSeconds = 5.0;
+#endif
+
+// However many pages there are, each is read and every field has the key
+// printed beside it, in the time its own page takes.
+void require_every_page_read(int count, int lines) {
   FormPage page;
-  const std::vector<grparse::PdfPageWidgets> pages = pages_of(900, &page);
+  const std::vector<grparse::PdfPageWidgets> pages = pages_of(count, lines, &page);
   const auto start = std::chrono::steady_clock::now();
   const std::vector<grparse::Warning> warnings =
       grparse::fold_pdf_form_widgets_geometric(pages, "grpc-pdfium", &page.document, 10.0);
   const double seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-  require_equal(warnings.size(), size_t{900}, "one warning per page");
-  require_equal(warnings[899].message,
-                std::string("form field keying, page 900: the keying abstained (skipped: 900 "
-                            "pages with widgets x 2700 document items exceed the document "
-                            "limit); values are kept without keys"),
-                "naming the pages and the items");
-  require_equal(page.document.field_items_size(), 900, "every widget is a field");
-  require_equal(count(outline(page.document), "field_key"), size_t{0}, "none has a key");
-  const auto& children = page.document.body().children();
-  require_equal(children.size(), 1800, "a text and a field region per page");
-  require(children.Get(0).ref() == "#/texts/0" && children.Get(1).ref() == "#/field_regions/0" &&
-              children.Get(1798).ref() == "#/texts/899" &&
-              children.Get(1799).ref() == "#/field_regions/899",
-          "each page's region after the page's text");
-  require(seconds < 5.0, "in one pass: " + std::to_string(seconds) + " s");
+  require(warnings.empty(), "every page is read, got: " +
+                                (warnings.empty() ? std::string() : warnings[0].message));
+  require_equal(page.document.field_items_size(), count * lines, "every widget is a field");
+  for (const docv1::FieldItem& field : page.document.field_items()) {
+    require(!field.children().empty() && field.children(0).ref().starts_with("#/texts/"),
+            "the field has a key");
+    const docv1::TextItemBase* key = grparse::text_base_of(
+        page.document.texts(std::stoi(field.children(0).ref().substr(8))));
+    require(key != nullptr && key->label() == docv1::DOC_ITEM_LABEL_FIELD_KEY,
+            "its first child is the key");
+    require_equal(key->text(), "Name" + field.field_name().substr(1), "the label beside it");
+    require_equal(key->prov(0).page_no(), field.prov(0).page_no(), "on its own page");
+  }
+  require(seconds < kPagesSeconds, "the pages take " + std::to_string(seconds) + " s");
 }
 
-void verify_a_document_under_its_bound_is_read() {
-  FormPage page;
-  const std::vector<grparse::PdfPageWidgets> pages = pages_of(800, &page);
-  const std::vector<grparse::Warning> warnings =
-      grparse::fold_pdf_form_widgets_geometric(pages, "grpc-pdfium", &page.document, 10.0);
-  require(warnings.empty(), "800 pages of 2,400 items are read");
-  require_equal(count(outline(page.document), "field_key \"Name\""), size_t{800},
-                "every field keyed by its label");
-}
+// A long packet of ordinary forms.
+void verify_a_long_packet_of_forms_keeps_its_keys() { require_every_page_read(150, 40); }
+
+// Looking through the whole document for each page took 7 s and more for
+// these.
+void verify_many_small_pages_cost_what_they_hold() { require_every_page_read(4000, 1); }
 
 void verify_a_page_at_the_bounds_is_read() {
   // 1,000 widgets and 2,000 words: read, and the keying's own limit on
@@ -250,12 +258,13 @@ void verify_the_search_for_candidates_is_bounded() {
 
 int main() {
   return grparse_test::run_test_main(
-      "form-page-limit-test", "a page or document past the fold's bounds is not read",
+      "form-page-limit-test", "a page past the fold's bounds is not read, whatever the document holds",
       {verify_a_page_with_too_many_widget_word_pairs_is_not_read,
        verify_a_page_with_too_many_words_is_not_read,
        verify_a_page_with_too_many_widgets_is_not_read, verify_words_only_the_document_has_count,
        verify_a_page_with_too_many_painted_segments_is_not_read,
-       verify_a_document_with_too_many_pages_for_its_size_is_not_read,
-       verify_a_document_under_its_bound_is_read, verify_a_page_at_the_bounds_is_read,
+       verify_a_long_packet_of_forms_keeps_its_keys,
+       verify_many_small_pages_cost_what_they_hold,
+       verify_a_page_at_the_bounds_is_read,
        verify_the_search_for_candidates_is_bounded});
 }
