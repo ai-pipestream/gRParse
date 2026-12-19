@@ -841,6 +841,14 @@ add_library(grparse_proto STATIC
   "${GENERATED_DIR}/org/apache/opennlp/grpc/v1/opennlp_annotations.grpc.pb.cc")
 target_include_directories(grparse_proto PUBLIC "${GENERATED_DIR}")
 target_link_libraries(grparse_proto PUBLIC grpc++)
+# Generated messages add PROTOBUF_TSAN_DECLARE_MEMBER only in TUs compiled
+# with ThreadSanitizer. Leaving this library unsanitized while first-party
+# code is instrumented makes every inline accessor see a different Impl_
+# layout, which corrupts string fields under TSan.
+if(GRPARSE_SANITIZE)
+  target_compile_options(grparse_proto PRIVATE
+    -fsanitize=${GRPARSE_SANITIZE} -fno-omit-frame-pointer -g)
+endif()
 
 # STATIC explicitly: a dependency's CMake can flip the ambient
 # BUILD_SHARED_LIBS default, and a shared grparse_core would be invisible to
