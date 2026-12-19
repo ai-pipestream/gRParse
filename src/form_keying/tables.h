@@ -30,6 +30,14 @@ TableFields table_fields(std::span<const Region> regions, const TableCells& tabl
                          std::span<const Box> rule_boxes, const std::vector<Value>& values,
                          std::vector<KeyText>* key_texts);
 
+// The aligned key on side `first` or `second` of the one value in
+// `members`, other than `key`, that a like value along that line sees
+// from the same side too: the cheapest, then the first. Null when there is
+// none or it costs `null_cost` or more.
+const Candidate* line_head(const std::vector<int>& members, int key, Side first, Side second,
+                           const std::vector<const Candidate*>& proposed,
+                           const std::vector<Value>& values, double null_cost);
+
 // Keeps an aligned header across the other axis as a field hint in value
 // grids. A hint is informative only; it never changes the key.
 void add_hints(const std::vector<Candidate*>& chosen,

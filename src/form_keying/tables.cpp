@@ -177,6 +177,34 @@ TableFields table_fields(std::span<const Region> regions, const TableCells& tabl
   return result;
 }
 
+const Candidate* line_head(const std::vector<int>& members, int key, Side first, Side second,
+                           const std::vector<const Candidate*>& proposed,
+                           const std::vector<Value>& values, double null_cost) {
+  const Value& value = values[members.front()];
+  // min over (cost, key) of the aligned keys that a sibling along that
+  // line sees too.
+  const Candidate* best = nullptr;
+  double best_cost = 0.0;
+  for (const Candidate* o : proposed) {
+    if (o->members != members || !(o->side == first || o->side == second) ||
+        o->features.get("misaligned") != 0.0 || o->key == key) {
+      continue;
+    }
+    const double cost = o->cost();
+    if (!(cost < null_cost)) continue;
+    const bool heads_a_line = std::ranges::any_of(proposed, [&](const Candidate* other) {
+      return other->key == o->key && other->side == o->side && other->members != members &&
+             siblings(values[other->members.front()], value, *o->side);
+    });
+    if (!heads_a_line) continue;
+    if (best == nullptr || std::pair(cost, o->key) < std::pair(best_cost, best->key)) {
+      best = o;
+      best_cost = cost;
+    }
+  }
+  return best;
+}
+
 void add_hints(const std::vector<Candidate*>& chosen,
                const std::vector<const Candidate*>& proposed, const std::vector<Value>& values,
                double null_cost) {
@@ -196,30 +224,9 @@ void add_hints(const std::vector<Candidate*>& chosen,
   for (Candidate* c : chosen) {
     if (!c->side.has_value() || !grid.contains(c->members.front())) continue;
     const bool along_row = *c->side == Side::kLeft || *c->side == Side::kRight;
-    const Side first = along_row ? Side::kUp : Side::kLeft;
-    const Side second = along_row ? Side::kDown : Side::kRight;
-    const Value& value = values[c->members.front()];
-    // min over (cost, key) of the aligned keys along the other axis that a
-    // sibling along that line sees too.
-    const Candidate* best = nullptr;
-    double best_cost = 0.0;
-    for (const Candidate* o : proposed) {
-      if (o->members != c->members || !(o->side == first || o->side == second) ||
-          o->features.get("misaligned") != 0.0 || o->key == c->key) {
-        continue;
-      }
-      const double cost = o->cost();
-      if (!(cost < null_cost)) continue;
-      const bool heads_a_line = std::ranges::any_of(proposed, [&](const Candidate* other) {
-        return other->key == o->key && other->side == o->side && other->members != c->members &&
-               siblings(values[other->members.front()], value, *o->side);
-      });
-      if (!heads_a_line) continue;
-      if (best == nullptr || std::pair(cost, o->key) < std::pair(best_cost, best->key)) {
-        best = o;
-        best_cost = cost;
-      }
-    }
+    const Candidate* best =
+        line_head(c->members, c->key, along_row ? Side::kUp : Side::kLeft,
+                  along_row ? Side::kDown : Side::kRight, proposed, values, null_cost);
     if (best != nullptr) c->hint = best->key;
   }
 }

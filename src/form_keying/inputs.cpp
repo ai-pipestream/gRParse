@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <tuple>
+#include <unordered_map>
 
 #include "form_keying/geometry.h"
 #include "form_keying/text.h"
@@ -16,14 +17,23 @@ bool never_keys(Label label) {
          label == Label::kDocumentIndex || label == Label::kPicture;
 }
 
-// Whether the text is a filled value its widget paints into the page: it
-// sits inside the widget's box and equals the widget's value.
-bool paints_value(const Box& box, std::string_view text, const std::vector<Value>& values) {
-  const std::string bare = without_whitespace(text);
-  return std::ranges::any_of(values, [&](const Value& v) {
-    return contains(v.box, box) && bare == without_whitespace(v.text);
-  });
-}
+// The filled values the page's widgets paint into it, by their text.
+class PaintedValues {
+ public:
+  explicit PaintedValues(const std::vector<Value>& values) {
+    for (const Value& v : values) boxes_[without_whitespace(v.text)].push_back(v.box);
+  }
+  // Whether the text is such a value: it sits inside the widget's box and
+  // equals the widget's value.
+  bool contain(const Box& box, std::string_view text) const {
+    const auto found = boxes_.find(without_whitespace(text));
+    return found != boxes_.end() &&
+           std::ranges::any_of(found->second, [&](const Box& v) { return contains(v, box); });
+  }
+
+ private:
+  std::unordered_map<std::string, std::vector<Box>> boxes_;
+};
 
 // The key texts by (atoms, scope), in first-insertion
 // order; a later insert under the same key replaces the value in place.
@@ -90,6 +100,13 @@ bool heading_or_furniture(const std::optional<Label>& label) {
          label == Label::kPageFooter || label == Label::kTitle;
 }
 
+// Whether a box that shares `overlap` of its `extent` with a table along
+// one axis reaches into the table there: by more than `edge`, or with all
+// of itself (a box thinner than the edge that lies inside).
+bool reaches(double overlap, double extent, double edge) {
+  return overlap > edge || (edge > 0 && overlap > 0 && overlap >= extent);
+}
+
 }  // namespace
 
 bool is_skipped(const Widget& widget) {
@@ -97,13 +114,25 @@ bool is_skipped(const Widget& widget) {
   return widget.button && (widget.flags & kPushButtonFlag) != 0;
 }
 
-Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells& table_cells) {
+std::vector<const Region*> table_regions(std::span<const Region> regions) {
+  std::vector<const Region*> tables;
+  for (const Region& region : regions) {
+    if (region.label == Label::kTable || region.label == Label::kDocumentIndex) {
+      tables.push_back(&region);
+    }
+  }
+  return tables;
+}
+
+Scope scope_in(const Box& box, std::span<const Region* const> all_tables,
+               const TableCells& table_cells, double edge) {
   // min over (area, id) of the table regions the box touches.
   const Region* table = nullptr;
   std::vector<const Region*> tables;
-  for (const Region& region : regions) {
-    if ((region.label != Label::kTable && region.label != Label::kDocumentIndex) ||
-        !(intersection_area(region.box, box) > 0)) {
+  for (const Region* candidate : all_tables) {
+    const Region& region = *candidate;
+    if (!(reaches(x_overlap(region.box, box), box.width(), edge) &&
+          reaches(y_overlap(region.box, box), box.height(), edge))) {
       continue;
     }
     tables.push_back(&region);
@@ -136,15 +165,20 @@ Scope scope_of(const Box& box, std::span<const Region> regions, const TableCells
 }
 
 Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regions,
-                   const TableCells& table_cells) {
+                   const TableCells& table_cells, std::span<const Rule> breaks, double edge) {
   Inputs read;
+  // A page has few tables and many cells: every scope is looked up among
+  // the tables alone.
+  const std::vector<const Region*> tables = table_regions(regions);
   for (size_t i = 0; i < widgets.size(); ++i) {
     const Widget& native = widgets[i];
     if (is_skipped(native)) continue;
     read.values.push_back({static_cast<int>(i), native.box,
-                           scope_of(native.box, regions, table_cells), native.button,
-                           native.text, native.field_name});
+                           scope_in(native.box, tables, table_cells, edge), native.button,
+                           native.text, native.field_name, native.printed});
   }
+
+  const PaintedValues painted(read.values);
 
   // Atom identity is source-backed and shared by all overlapping span choices.
   std::map<std::tuple<int, std::array<double, 4>, std::string>, int> atoms;
@@ -159,9 +193,9 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
       if (text.empty()) continue;
       const CellRef ref{region.id, cell.index};
       // Cleanup also reads cells excluded by candidate area or table scope.
-      if (paints_value(cell.box, text, read.values)) read.painted_cells.insert(ref);
+      if (painted.contain(cell.box, text)) read.painted_cells.insert(ref);
       if (cell.box.area() <= 0 || read.painted_cells.contains(ref)) continue;
-      const Scope scope = scope_of(cell.box, regions, table_cells);
+      const Scope scope = scope_in(cell.box, tables, table_cells);
       if (!scope.eligible()) continue;
       const int atom = atoms
                            .try_emplace({cell.index,
@@ -193,7 +227,7 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
           text += cell.text;
         }
         const Box box = enclosing(boxes);
-        if (scope_of(box, regions, table_cells) != scope) continue;
+        if (scope_in(box, tables, table_cells) != scope) continue;
         key_texts.assign({std::move(text), box, AtomSet::of(ids), scope, region.label,
                           bundle.size() < cells.size(), false});
       }
@@ -214,7 +248,7 @@ Inputs read_inputs(std::span<const Widget> widgets, std::span<const Region> regi
     if (!key_text.fragment) whole.push_back(key_text);
   }
   const std::vector<KeyText> blocks = join_lines(whole, read.values, read.h);
-  const std::vector<KeyText> stacked = join_stacks(blocks, read.values, read.h);
+  const std::vector<KeyText> stacked = join_stacks(blocks, read.values, read.h, breaks);
   for (const KeyText& key_text : blocks) key_texts.set_default(key_text);
   for (const KeyText& key_text : stacked) key_texts.set_default(key_text);
   read.key_texts = std::move(key_texts.items());
@@ -295,7 +329,8 @@ std::vector<KeyText> join_lines(const std::vector<KeyText>& blocks,
 }
 
 std::vector<KeyText> join_stacks(const std::vector<KeyText>& blocks,
-                                 const std::vector<Value>& values, double h) {
+                                 const std::vector<Value>& values, double h,
+                                 std::span<const Rule> breaks) {
   std::vector<const KeyText*> joinable;
   for (const KeyText& b : blocks) {
     if (lettered(b.text) && b.box.height() <= 1.5 * h && !heading_or_furniture(b.label) &&
@@ -311,6 +346,16 @@ std::vector<KeyText> join_stacks(const std::vector<KeyText>& blocks,
            x_overlap(upper, lower) >= 0.5 * std::min(upper.width(), lower.width()) &&
            std::min(upper.height(), lower.height()) >=
                0.95 * std::max(upper.height(), lower.height());
+  };
+  // A rule between the middles of the two lines that runs past both ends
+  // of both.
+  const auto parted = [&](const Box& upper, const Box& lower) {
+    return std::ranges::any_of(breaks, [&](const Rule& rule) {
+      return rule.horizontal && rule.at > 0.5 * (upper.t + upper.b) &&
+             rule.at < 0.5 * (lower.t + lower.b) &&
+             rule.start <= std::min(upper.l, lower.l) + kSameLine &&
+             rule.end >= std::max(upper.r, lower.r) - kSameLine;
+    });
   };
   const size_t n = joinable.size();
   // The values on each block's row.
@@ -348,7 +393,7 @@ std::vector<KeyText> join_stacks(const std::vector<KeyText>& blocks,
         if (k != i) alone = false;
       }
     }
-    if (over == 1 && alone &&
+    if (over == 1 && alone && !parted(u, lower) &&
         (std::fabs(lower.l - u.l) <= h || std::fabs(lower.l + lower.r - u.l - u.r) <= 2 * h) &&
         std::ranges::includes(rows[j], rows[i])) {
       below[i] = j;

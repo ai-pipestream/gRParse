@@ -10,9 +10,14 @@
 namespace grparse {
 
 // The layout region a text line belongs to: the highest-confidence region
-// whose box contains the line's box center, or nullptr when none does.  This
-// single rule is shared by reading order, label mapping, and table structure
-// so a line can never bind to different regions in different stages.
+// whose box contains the line's box center, or nullptr when none does. A
+// form or key-value region is drawn around the blocks of a form and wraps
+// them: it takes a line only when no other region contains it, however the
+// regions score, so a form's labels, check boxes and paragraphs stay the
+// blocks the detector found and only the text between them is the form's
+// own. This single rule is shared by reading order, label mapping, and
+// table structure so a line can never bind to different regions in
+// different stages.
 const LayoutRegion* region_for_line(const OcrPage& page, const OcrLine& line);
 
 // Settles a page's raw detections before anything reads them, the subset of
