@@ -281,10 +281,10 @@ gRParse stays **PDF/image only**. Do not embed LibreOffice here.
 Layout is parent: table/picture crops come from layout regions.
 `crop_region` returns clipped zero-copy views of the page raster, so a
 structure or classifier net only ever sees its region, never the full page;
-crops must be consumed (or cloned) inside the inference stage, before the
-raster is released. The geometry word→cell pass needs no pixels at all: it
-runs on the already-extracted line boxes during assembly, on the CPU,
-overlapping the next page's device inference.
+inference clones any crop that assembly still needs (PNG encode, barcode
+decode) and then releases the raster. The geometry word→cell pass needs no
+pixels at all: it runs on the already-extracted line boxes during assembly,
+on the CPU, overlapping the next page's device inference.
 
 ## C++ ownership (this repo)
 

@@ -53,11 +53,12 @@ class PageScheduler final {
     size_t assembly_workers = 2;
     size_t page_window = 4;
     size_t max_active_documents = 32;
-    // PNG-encode figure crops onto their regions in the inference stage.
+    // PNG-encode figure crops onto their regions in the assembly stage,
+    // after inference has cloned the crops and released the page raster.
     // Off by default: image bytes inflate every page event that has figures.
     bool capture_picture_images = false;
     // PNG-encode a downscaled preview of every page raster onto the page in
-    // the inference stage, so clients can paint boxes over the real page.
+    // the assembly stage, so clients can paint boxes over the real page.
     // Forces rasterization of full-digital pages (like layout does).  Off by
     // default: previews add bytes to every page event.
     bool capture_page_images = false;
@@ -65,7 +66,7 @@ class PageScheduler final {
     // (ocr_rect_render.h); the page raster and layout stay at the render DPI.
     // At or below the render DPI the rectangles are read from the page raster.
     double ocr_image_dpi = 0.0;
-    // Decode barcode/QR payloads from figure crops in the inference stage.
+    // Decode barcode/QR payloads from figure crops in the assembly stage.
     BarcodeMode barcode_mode = BarcodeMode::kOff;
     // Orientation recovery for recognized pages (orientation_recovery.h):
     // a page whose first read says the raster was turned is re-read at the
@@ -77,6 +78,10 @@ class PageScheduler final {
     // the request's deadline and cancel reach it; pages of documents that
     // are already open keep being scheduled meanwhile.
     size_t open_workers = 4;
+    // Test seam: invoked in assembly immediately before PNG encode and
+    // barcode decode, after inference has released the page raster.
+    // Production leaves this empty.
+    std::function<void()> before_assembly_encode = {};
   };
 
   // Per-document recognition tuning, resolved by the caller from request
@@ -176,6 +181,17 @@ class PageScheduler final {
   // counts them in this order.
   static constexpr std::array<int, 3> kRotationDegrees = {90, 180, 270};
 
+  // Upper bounds in milliseconds for per-page stage histograms
+  // (layout, tables, figures, encode). The last bucket counts everything
+  // slower than the final bound.
+  static constexpr std::array<uint64_t, 12> kStageDurationBoundsMs = {
+      10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000};
+
+  struct StageHistogram {
+    std::array<uint64_t, kStageDurationBoundsMs.size() + 1> buckets = {};
+    uint64_t sum_ns = 0;
+  };
+
   struct Metrics {
     uint64_t documents_submitted = 0;
     uint64_t documents_rejected = 0;
@@ -218,6 +234,11 @@ class PageScheduler final {
     // sharper render at Options::ocr_image_dpi failed. Each is also a typed
     // warning on its document; this is the same loss, seen across documents.
     uint64_t pages_picture_ocr_at_page_resolution = 0;
+    // Per-page stage durations of completed pages.
+    StageHistogram layout_duration = {};
+    StageHistogram tables_duration = {};
+    StageHistogram figures_duration = {};
+    StageHistogram encode_duration = {};
   };
 
   class Ticket {

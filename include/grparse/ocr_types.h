@@ -95,10 +95,14 @@ struct LayoutRegion {
   int top = 0;
   int right = 0;
   int bottom = 0;
-  // PNG-encoded crop of the region, captured in the inference stage while the
-  // raster is alive.  Filled only for figure regions when picture-image
-  // capture is enabled; empty otherwise.
+  // PNG-encoded crop of the region. Inference clones the crop; assembly
+  // encodes it after the page raster has been released. Filled only for
+  // figure regions when picture-image capture is enabled; empty otherwise.
   std::vector<unsigned char> image_png = {};
+  // Cloned picture pixels held from the end of inference until assembly
+  // encodes the PNG and/or decodes barcodes. Empty otherwise. Not a wire
+  // field: assembly clears it once the CPU tail is done.
+  cv::Mat pending_crop = {};
   // Model-recognized cell grid, filled only for table regions when a table
   // structure engine is active; empty means geometry fallback.
   std::vector<StructuredCell> structured_cells = {};
@@ -197,11 +201,14 @@ struct OcrPage {
   // Which detector produced `regions`, for item source attribution; empty
   // when no layout model ran.
   std::string layout_model = {};
-  // PNG-encoded downscaled preview of the page raster, captured in the
-  // inference stage while the raster is alive.  Filled only when page-image
-  // capture is enabled; empty otherwise.  Its pixel size may differ from
-  // width/height (which can be PDF points); the aspect ratio matches.
+  // PNG-encoded downscaled preview of the page raster. Inference clones the
+  // preview pixels; assembly encodes them after the page raster has been
+  // released. Filled only when page-image capture is enabled; empty
+  // otherwise. Its pixel size may differ from width/height (which can be
+  // PDF points); the aspect ratio matches.
   std::vector<unsigned char> preview_png = {};
+  // Downscaled preview pixels held until assembly encodes preview_png.
+  cv::Mat pending_preview = {};
   // The clockwise turn (0, 90, 180 or 270) the scheduler applied to the
   // raster before the read it kept.  Everything on the page (lines,
   // regions, width and height, the preview) is in the turned, upright

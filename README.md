@@ -95,7 +95,7 @@ The service listens on `localhost:50051` and implements `ai.pipestream.parse.v1.
 
 gRParse links no PDF engine. Every PDF is read through the PDF backend service `GRPARSE_PDF_BACKEND` names (a `PdfBackendService` target such as grpc-pdfium, which the compose stacks start; a comma list of targets runs the consensus vote across them, see [docs/pdf-backend-services.md](docs/pdf-backend-services.md)). The engines run as separate services so their licenses stay with their own containers: the default stack is Apache-2.0 throughout, and the GPL grpc-poppler is an opt-in compose profile. The client probes each document once, then addresses it by content hash for every page's text cells and raster, so render and digital-text extraction for different pages of the same document proceed in parallel. With no backend configured a PDF fails with `FAILED_PRECONDITION` naming `GRPARSE_PDF_BACKEND`, the way an unconfigured collector fails; raster input never needs a backend. Recognition is selective by default: full native-text pages skip raster OCR, while weak/partial digital layers keep their native boxes and still run OCR, and geometry merge drops overlapping OCR duplicates so headers and scan body can coexist. Two `ConvertDocumentOptions` fields override the default per request: `do_ocr = false` disables recognition entirely, so only the embedded text layer is read and a page with no text layer yields no text; `force_ocr = true` recognizes every page at full-page scope and the recognized text replaces the embedded layer. `do_ocr = false` with `force_ocr = true` is contradictory and rejected by name. Pages rasterize at 200 DPI by default; `render_scale` sets a per-request scale in multiples of 72 DPI (accepted range [1.0, 8.0], rejected outside it by name), and all digital-line geometry scales with it so downstream boxes stay consistent. Raster inputs decode with OpenCV from request memory and are already pixels, so they ignore `render_scale`. Nothing is written to disk on the hot path.
 
-The rest of the accepted `ConvertDocumentOptions` mirror the reference converter's (docling-serve) semantics. `pipeline` accepts `STANDARD` (the default routing) and `NATIVE`, which takes the pdf collector's model-free text-layer extraction whatever the inspector classified (a warning names the pages the models would have run for), fails with `FAILED_PRECONDITION` when that extraction fails or when the input is raster, and never runs the CV models; `VLM` and `ASR` are rejected by name. `include_page_images` overrides the server's `GRPARSE_PAGE_IMAGES` default per request, attaching a level-6 PNG of each page raster to its `PageItem` (`false` suppresses the previews a server has on). `md_page_break_placeholder` and `md_compact_tables` steer the Markdown export exactly as the reference serializer's parameters do: a placeholder part between items whose first provenance moves to a later page (before a list or inline group whose first provenanced item opens a page), and tables without column padding with a bare `| - |` rule. `image_export_mode` also steers the two DocLang exports, with docling-core's per-format defaults: `DOCLANG` writes no picture source by default (`PLACEHOLDER`), the picture's existing image uri with `REFERENCED`, and that uri or else a PNG data URI cropped from the page image with `EMBEDDED`; the `DCLX` archive defaults to `REFERENCED`, storing each picture's image (its own data-URI bytes, or a crop of its page image) as `assets/image_<NNNNNN>_<sha256>.<ext>` and pointing the picture at it, stores none with `PLACEHOLDER`, and rejects `EMBEDDED` with `INVALID_ARGUMENT`; page images go under `pages/<page_no>.<ext>` in either mode. The archive is built in memory and packs deterministically (fixed timestamps, members in path order). `doclang_include_namespace` (default true, where docling-core defaults to off) declares the DocLang namespace on the root of both; false writes a bare `<doclang>` root for byte parity with docling. `do_pdf_heading_hierarchy` and `pdf_heading_hierarchy_options` tune the section-header level pass: `enabled` (off, every undecided header is level 1 and no title is elected), `use_numbering` (read `1.1`, `A.`, `IV`, `Appendix B`, and all-caps section words as depth), `use_style` (cluster measured sizes for what numbering did not decide, and elect a title by size), `max_level` (1..6), and `style_size_tolerance` (a heading founds the next depth below `1 - tolerance` of the current depth's founding size; 0.15 is the historical 85% rule). Contradictory switches (`do_pdf_heading_hierarchy` against `pdf_heading_hierarchy_options.enabled`) are rejected by name, as is any populated option the service does not implement.
+The rest of the accepted `ConvertDocumentOptions` mirror the reference converter's (docling-serve) semantics. `pipeline` accepts `STANDARD` (the default routing) and `NATIVE`, which takes the pdf collector's model-free text-layer extraction whatever the inspector classified (a warning names the pages the models would have run for), fails with `FAILED_PRECONDITION` when that extraction fails or when the input is raster, and never runs the CV models; `VLM` and `ASR` are rejected by name. `include_page_images` overrides the server's `GRPARSE_PAGE_IMAGES` default per request, attaching a level-1 PNG of each page raster to its `PageItem` (`false` suppresses the previews a server has on). `md_page_break_placeholder` and `md_compact_tables` steer the Markdown export exactly as the reference serializer's parameters do: a placeholder part between items whose first provenance moves to a later page (before a list or inline group whose first provenanced item opens a page), and tables without column padding with a bare `| - |` rule. `image_export_mode` also steers the two DocLang exports, with docling-core's per-format defaults: `DOCLANG` writes no picture source by default (`PLACEHOLDER`), the picture's existing image uri with `REFERENCED`, and that uri or else a PNG data URI cropped from the page image with `EMBEDDED`; the `DCLX` archive defaults to `REFERENCED`, storing each picture's image (its own data-URI bytes, or a crop of its page image) as `assets/image_<NNNNNN>_<sha256>.<ext>` and pointing the picture at it, stores none with `PLACEHOLDER`, and rejects `EMBEDDED` with `INVALID_ARGUMENT`; page images go under `pages/<page_no>.<ext>` in either mode. The archive is built in memory and packs deterministically (fixed timestamps, members in path order). `doclang_include_namespace` (default true, where docling-core defaults to off) declares the DocLang namespace on the root of both; false writes a bare `<doclang>` root for byte parity with docling. `do_pdf_heading_hierarchy` and `pdf_heading_hierarchy_options` tune the section-header level pass: `enabled` (off, every undecided header is level 1 and no title is elected), `use_numbering` (read `1.1`, `A.`, `IV`, `Appendix B`, and all-caps section words as depth), `use_style` (cluster measured sizes for what numbering did not decide, and elect a title by size), `max_level` (1..6), and `style_size_tolerance` (a heading founds the next depth below `1 - tolerance` of the current depth's founding size; 0.15 is the historical 85% rule). Contradictory switches (`do_pdf_heading_hierarchy` against `pdf_heading_hierarchy_options.enabled`) are rejected by name, as is any populated option the service does not implement.
 
 A CV conversion reports its read quality on `ConvertDocumentResponse.confidence` (and `DocumentComplete.confidence` on the live stream) as the reference's `ConfidenceReport`: per axis, `ocr_score` is the mean recognizer line score over recognized lines, `layout_score` the mean layout-region score, `table_score` the mean table-structure score, and `parse_score` the consensus vote's winner score, each absent when nothing measured it; `mean_score` averages the per-page means and `low_score` the per-page minima, and both are bucketed into `QualityGrade` (`POOR < 0.5 <= FAIR < 0.8 <= GOOD < 0.9 <= EXCELLENT`). Collector failures on `errors[]` and `collector_failures[]` carry a `FailureCategory` derived from the leg's gRPC status (`TIMEOUT` for a deadline, `CAPACITY` for `RESOURCE_EXHAUSTED`, `BACKEND_FAILURE` for a collector that was unavailable or refused the input, `INTERNAL` for the rest; target delivery reports `TARGET_UNAVAILABLE`) beside the message. Each `Chunk` carries its metadata typed, in `typed_metadata` (`map<string, ScalarValue>`): `min_confidence` as a double, `text_source`, and the source document's `binary_hash` (uint64) and `mimetype`; `Chunk.text_source` names the same source as the `ChunkTextSource` enum (`DIGITAL`, `OCR`, `MIXED`). The stringified `Chunk.metadata` map was removed; its number and name are reserved.
 
@@ -745,7 +745,11 @@ structure on (`GRPARSE_TABLE_STRUCTURE=on|off`, same contract as layout:
 `on` is the default and needs `models/slanet_plus.onnx`), SLANet-plus runs on
 each detected table crop and
 supplies the real grid: cell spans, `<thead>` rows as `column_header`, and
-model cell boxes, with text lines bound to cells by box center. A table
+model cell boxes, with text lines bound to cells by box center. A page's
+table crops run as one batched device call when the loaded graph has a free
+batch dimension, capped at `GRPARSE_OCR_BATCH`. On a page with a digital
+text layer, layout starts beside OCR; layerless pages keep layout after
+orientation recovery, which may rotate the raster. A table
 that a PDF draws with rules is read from the rules instead
 (`include/grparse/ruled_table.h`): the page source asks the PDF backend for
 the page's painted paths with its text, and where the straight rules inside
@@ -775,8 +779,8 @@ signature, photograph, engineering_drawing, scatter_plot) and every
 `PictureItem` carries a `classification` annotation with the full sorted
 class distribution, which is what downstream policy hooks (signature routing,
 barcode triggers, icon filtering) key on. The stream never blocks on
-classification: it is one batch=1 device call per picture inside the
-inference stage.
+classification: a page's picture crops run as one batched device call
+inside the inference stage, capped at `GRPARSE_OCR_BATCH`.
 
 Barcode and QR payloads decode without any model: ZXing is compiled in.
 By default (`GRPARSE_BARCODES=auto`) a picture crop is decoded when the
@@ -787,23 +791,24 @@ payload rides on the `PictureItem` as one typed `barcode` annotation
 example `QRCode` or `Code128`), `value`, and `provenance`; the legacy
 `misc` annotation with a `kind: "barcode"` struct is no longer written. The
 canonical JSON export projects the typed arm into `pipestream__barcodes`.
-Decoding is pure CPU inside the inference stage, after the device calls and
-before the raster is released.
+Decoding is pure CPU in the assembly stage, after inference has cloned the
+picture crops and released the page raster.
 
 With `GRPARSE_PICTURE_IMAGES=on` (default off) each picture region's pixels
-are cropped from the page raster in the inference stage, PNG-encoded, and
-attached to its `PictureItem` as `image/png` bytes (`ImageRef.data`) with
-the pixel size. The crop happens after OCR and before the raster is released, so
-device work is never delayed and no raster outlives its page. Leave it off
-for figure-heavy corpora where embedded images would inflate every page
-event; picture bounding boxes are always present either way.
+are cropped from the page raster in the inference stage, then PNG-encoded
+in assembly and attached to its `PictureItem` as `image/png` bytes
+(`ImageRef.data`) with the pixel size. Inference clones the crops and
+releases the raster before encode starts, so no full page outlives its
+device work. Leave it off for figure-heavy corpora where embedded images
+would inflate every page event; picture bounding boxes are always present
+either way.
 
 With `GRPARSE_PAGE_IMAGES=on` (default off) every page event additionally
 carries a downscaled PNG preview of the page raster on its `PageItem`, so
 clients can paint provenance boxes over the real page (the web demo does
-exactly this). The preview encodes in the inference stage under the same
-rule as figure crops — after the device calls, before the raster drops —
-and full-digital pages are rasterized for it even when layout is off. The
+exactly this). Inference clones the downscaled preview and releases the
+raster; assembly encodes the PNG. Full-digital pages are rasterized for it
+even when layout is off. The
 preview's pixel size rides its `ImageRef`; the page size stays in the
 page's own coordinate space (PDF points for digital pages), same aspect
 ratio.
@@ -1341,7 +1346,10 @@ The same counters are available in Prometheus text format: set
 `GRPARSE_METRICS_PORT` (default `0`, off) and scrape
 `http://<host>:<port>/metrics`. Counters and gauges map one to one with the
 stdout line; the latency buckets become a `grparse_page_latency_seconds`
-histogram, and per-stage busy time is exported as
+histogram, per-page layout, table, figure and encode durations export as
+`grparse_page_layout_seconds`, `grparse_page_tables_seconds`,
+`grparse_page_figures_seconds` and `grparse_page_encode_seconds`, and
+per-stage busy time is exported as
 `grparse_stage_busy_seconds_total` next to `grparse_stage_workers`, so
 `rate(grparse_stage_busy_seconds_total[1m]) / grparse_stage_workers` is the
 same busy fraction the stdout line prints. The listener is a minimal
@@ -1480,7 +1488,8 @@ squared (2144 at the default `GRPARSE_OCR_MAX_SIDE` and
 `GRPARSE_OCR_PADDING`), tuned for a letter page; the recognizer one for
 batches of up to `GRPARSE_OCR_BATCH` lines up to 2560 wide and one for
 single lines up to 8192 (a wider crop is resized down to that, a crop under
-16 is padded); the direction net, the layout detector, the figure classifier
+16 is padded); the figure classifier takes batches of 1 through
+`GRPARSE_OCR_BATCH` at 224 x 224; the direction net, the layout detector
 and the two table graphs run one fixed shape each. A profile per surveyed
 input size was measured and not kept: it ran no faster and multiplied the
 build time (`src/tensorrt/ocr_profiles.h`).

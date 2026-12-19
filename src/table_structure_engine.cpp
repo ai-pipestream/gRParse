@@ -3,6 +3,7 @@
 #include <span>
 #include <iterator>
 #include <fstream>
+#include <vector>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -257,26 +258,102 @@ class TableStructureEngine::Impl {
   }
 
   TableStructure recognize(const cv::Mat& crop) {
+    const auto batch = recognize(std::vector<cv::Mat>{crop});
+    return batch.front();
+  }
+
+  std::vector<TableStructure> recognize(const std::vector<cv::Mat>& crops) {
+    std::vector<TableStructure> out;
+    if (crops.empty()) return out;
+    const size_t cap = std::max<size_t>(1, ocr_batch_size());
+    out.reserve(crops.size());
+    for (size_t offset = 0; offset < crops.size(); offset += cap) {
+      const size_t count = std::min(cap, crops.size() - offset);
+      auto chunk = recognize_chunk(crops, offset, count);
+      out.insert(out.end(), std::make_move_iterator(chunk.begin()),
+                 std::make_move_iterator(chunk.end()));
+    }
+    return out;
+  }
+
+  std::vector<TableStructure> recognize_chunk(const std::vector<cv::Mat>& crops, size_t offset,
+                                              size_t count) {
     // The first inference on a fresh session compiles the provider's kernels;
     // serialize it process-wide (see grparse_session_ep.h).
     std::optional<OvCompileGate> compile_gate;
     if (!warmed_) compile_gate.emplace();
-    if (crop.empty() || crop.type() != CV_8UC3) {
-      throw std::invalid_argument("Table structure expects a non-empty BGR crop");
+
+    const size_t plane = static_cast<size_t>(kInputSize) * kInputSize;
+    std::vector<float> tensor(count * 3 * plane, 0.0F);
+    std::vector<int> widths(count);
+    std::vector<int> heights(count);
+    std::vector<float> ratios(count);
+    for (size_t index = 0; index < count; ++index) {
+      const cv::Mat& crop = crops[offset + index];
+      if (crop.empty() || crop.type() != CV_8UC3) {
+        throw std::invalid_argument("Table structure expects a non-empty BGR crop");
+      }
+      widths[index] = crop.cols;
+      heights[index] = crop.rows;
+      preprocess_crop(crop, tensor.data() + index * 3 * plane, &ratios[index]);
     }
+
+    std::vector<TableStructure> out;
+    out.reserve(count);
+    // The split encoder and the Level Zero path are compiled for batch 1
+    // ([1,3,488,488]); the released ONNX graph has a free batch dimension.
+    if (level_zero_ != nullptr || encoder_ != nullptr || count == 1) {
+      for (size_t index = 0; index < count; ++index) {
+        std::vector<float> crop_tensor(tensor.begin() + static_cast<std::ptrdiff_t>(index * 3 * plane),
+                                       tensor.begin() + static_cast<std::ptrdiff_t>((index + 1) * 3 * plane));
+        std::vector<float> box_values;
+        std::vector<float> prob_values;
+        if (level_zero_ != nullptr) {
+          decode_level_zero(crop_tensor, &box_values, &prob_values);
+        } else if (encoder_ != nullptr) {
+          decode_split(crop_tensor, &box_values, &prob_values);
+        } else {
+          run_session(crop_tensor, 1, &box_values, &prob_values);
+        }
+        out.push_back(decode_structure(box_values, prob_values, widths[index], heights[index],
+                                       ratios[index]));
+      }
+    } else {
+      std::vector<float> box_values;
+      std::vector<float> prob_values;
+      run_session(tensor, static_cast<int64_t>(count), &box_values, &prob_values);
+      const auto vocab_size = static_cast<int64_t>(vocab_.size());
+      const int64_t steps =
+          static_cast<int64_t>(prob_values.size()) / (static_cast<int64_t>(count) * vocab_size);
+      for (size_t index = 0; index < count; ++index) {
+        const size_t box_off = index * static_cast<size_t>(steps) * 8;
+        const size_t prob_off = index * static_cast<size_t>(steps) * static_cast<size_t>(vocab_size);
+        std::vector<float> row_boxes(box_values.begin() + static_cast<std::ptrdiff_t>(box_off),
+                                     box_values.begin() + static_cast<std::ptrdiff_t>(box_off + static_cast<size_t>(steps) * 8));
+        std::vector<float> row_probs(
+            prob_values.begin() + static_cast<std::ptrdiff_t>(prob_off),
+            prob_values.begin() + static_cast<std::ptrdiff_t>(prob_off + static_cast<size_t>(steps) * static_cast<size_t>(vocab_size)));
+        out.push_back(decode_structure(row_boxes, row_probs, widths[index], heights[index],
+                                       ratios[index]));
+      }
+    }
+    warmed_ = true;
+    return out;
+  }
+
+  void preprocess_crop(const cv::Mat& crop, float* tensor, float* ratio_out) {
     const int height = crop.rows;
     const int width = crop.cols;
-
     // Preprocess: longest side to 488 (aspect preserved, truncating like the
     // reference), normalize, zero-pad to 488x488 top-left, HWC -> CHW.
     const float ratio =
         static_cast<float>(kInputSize) / static_cast<float>(std::max(height, width));
+    *ratio_out = ratio;
     const int resize_h = std::max(1, static_cast<int>(static_cast<float>(height) * ratio));
     const int resize_w = std::max(1, static_cast<int>(static_cast<float>(width) * ratio));
     cv::Mat resized;
     cv::resize(crop, resized, cv::Size(resize_w, resize_h));
 
-    std::vector<float> tensor(static_cast<size_t>(3) * kInputSize * kInputSize, 0.0F);
     const size_t plane = static_cast<size_t>(kInputSize) * kInputSize;
     for (int row = 0; row < resize_h; ++row) {
       const cv::Vec3b* pixels = resized.ptr<cv::Vec3b>(row);
@@ -289,16 +366,11 @@ class TableStructureEngine::Impl {
         }
       }
     }
+  }
 
-    std::vector<float> box_values;
-    std::vector<float> prob_values;
-    if (level_zero_ != nullptr) {
-      decode_level_zero(tensor, &box_values, &prob_values);
-    } else if (encoder_ != nullptr) {
-      decode_split(tensor, &box_values, &prob_values);
-    } else {
-      run_session(tensor, &box_values, &prob_values);
-    }
+  TableStructure decode_structure(const std::vector<float>& box_values,
+                                  const std::vector<float>& prob_values, int width, int height,
+                                  float ratio) {
     const auto vocab_size = static_cast<int64_t>(vocab_.size());
     const float* boxes = box_values.data();
     const float* probs = prob_values.data();
@@ -359,15 +431,15 @@ class TableStructureEngine::Impl {
     structure.score =
         score_count == 0 ? 0.0F : static_cast<float>(score_total / static_cast<double>(score_count));
     structure.truncated = !reached_eos;
-    warmed_ = true;
     return structure;
   }
 
   // The released model: one ONNX Runtime run, outputs (cell corner boxes
-  // [1, S, 8], token probs [1, S, vocab]), identified by trailing dimension
+  // [N, S, 8], token probs [N, S, vocab]), identified by trailing dimension
   // instead of declaration order.
-  void run_session(std::vector<float>& tensor, std::vector<float>* boxes, std::vector<float>* probs) {
-    const std::array<int64_t, 4> input_shape = {1, 3, kInputSize, kInputSize};
+  void run_session(std::vector<float>& tensor, int64_t batch, std::vector<float>* boxes,
+                   std::vector<float>* probs) {
+    const std::array<int64_t, 4> input_shape = {batch, 3, kInputSize, kInputSize};
     Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     Ort::Value input = Ort::Value::CreateTensor<float>(memory, tensor.data(), tensor.size(),
                                                        input_shape.data(), input_shape.size());
@@ -383,15 +455,15 @@ class TableStructureEngine::Impl {
     if (shape_of(0).back() != 8) std::swap(box_output, prob_output);
     const auto box_shape = shape_of(box_output);
     const auto prob_shape = shape_of(prob_output);
-    if (box_shape.back() != 8 ||
+    if (box_shape.size() < 3 || prob_shape.size() < 3 || box_shape.back() != 8 ||
         prob_shape.back() != static_cast<int64_t>(vocab_.size()) ||
-        box_shape[1] != prob_shape[1]) {
+        box_shape[1] != prob_shape[1] || box_shape[0] != batch || prob_shape[0] != batch) {
       throw std::runtime_error("Table structure model output shape mismatch");
     }
     const float* box_data = outputs[box_output].GetTensorData<float>();
     const float* prob_data = outputs[prob_output].GetTensorData<float>();
-    boxes->assign(box_data, box_data + box_shape[1] * 8);
-    probs->assign(prob_data, prob_data + prob_shape[1] * prob_shape.back());
+    boxes->assign(box_data, box_data + batch * box_shape[1] * 8);
+    probs->assign(prob_data, prob_data + batch * prob_shape[1] * prob_shape.back());
   }
 
   // The image in, every step's logits and boxes out of one GPU run, turned
@@ -500,6 +572,10 @@ TableStructure TableStructureEngine::recognize(const cv::Mat& crop) {
   return impl_->recognize(crop);
 }
 
+std::vector<TableStructure> TableStructureEngine::recognize(const std::vector<cv::Mat>& crops) {
+  return impl_->recognize(crops);
+}
+
 TableStructureEnginePool::TableStructureEnginePool(const std::filesystem::path& model_path,
                                                    size_t worker_count)
     : engines_(worker_count,
@@ -514,6 +590,16 @@ TableStructure TableStructureEnginePool::recognize(const cv::Mat& crop) {
   } catch (...) {
     // Same policy as OCR: a session that throws mid-inference may be wedged;
     // rebuild it on next acquire instead of reusing it.
+    lease.discard();
+    throw;
+  }
+}
+
+std::vector<TableStructure> TableStructureEnginePool::recognize(const std::vector<cv::Mat>& crops) {
+  auto lease = engines_.acquire();
+  try {
+    return lease->recognize(crops);
+  } catch (...) {
     lease.discard();
     throw;
   }
