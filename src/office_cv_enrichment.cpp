@@ -13,6 +13,7 @@
 
 #include <opencv2/imgcodecs.hpp>
 
+#include "grparse/arena_ref.h"
 #include "grparse/barcode_decoder.h"
 #include "grparse/image_ref.h"
 #include "grparse/document_geometry.h"
@@ -145,8 +146,9 @@ std::string append_figure(const LayoutRegion& region, int page_number, double sc
   picture->mutable_parent()->set_ref(parent);
   picture->set_content_layer(docv1::CONTENT_LAYER_BODY);
   picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
-  if (parent.starts_with("#/groups/")) {
-    document->mutable_groups(std::stoi(parent.substr(9)))->add_children()->set_ref(ref);
+  if (const auto index = arena_index(parent, "#/groups/");
+      index.has_value() && *index < document->groups_size()) {
+    document->mutable_groups(*index)->add_children()->set_ref(ref);
   } else {
     document->mutable_body()->add_children()->set_ref(ref);
   }
@@ -221,10 +223,9 @@ OfficeCvReport enrich_office_document(const OfficeCvEnrichment& enrichment,
   // not after the whole slide in the body.
   std::vector<std::string> slide_groups;
   for (const auto& child : document->body().children()) {
-    if (!child.ref().starts_with("#/groups/")) continue;
-    const int index = std::stoi(child.ref().substr(9));
-    if (index < document->groups_size() &&
-        document->groups(index).label() == docv1::GROUP_LABEL_SLIDE) {
+    const auto index = arena_index(child.ref(), "#/groups/");
+    if (index.has_value() && *index < document->groups_size() &&
+        document->groups(*index).label() == docv1::GROUP_LABEL_SLIDE) {
       slide_groups.push_back(child.ref());
     }
   }
