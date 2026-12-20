@@ -144,14 +144,11 @@ int main(int argc, char** argv) {
     }
 
     const grparse::OrtEp ep = selected_provider();
-    const char* openvino_device = std::getenv("GRPARSE_OPENVINO_DEVICE");
     const char* cuda_device = std::getenv("GRPARSE_CUDA_DEVICE");
     grparse::OrtEpSelection selection{
         .ep = ep,
         .cuda_device = cuda_device == nullptr || *cuda_device == '\0' ? 0 : std::stoi(cuda_device),
-        .openvino_device = openvino_device == nullptr || *openvino_device == '\0'
-                               ? "GPU"
-                               : openvino_device,
+        .openvino_device = grparse::parse_openvino_device(std::getenv("GRPARSE_OPENVINO_DEVICE")),
     };
     grparse::set_ort_ep_selection(selection);
     // The pooled sessions divide the machine exactly as the server's do, so a

@@ -4,6 +4,7 @@
 #include "model_placement.h"
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <format>
@@ -13,6 +14,8 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -200,6 +203,45 @@ std::vector<std::pair<std::string, std::string>> cuda_provider_options(int devic
       {"do_copy_in_default_stream", "1"},
       {"use_tf32", use_tf32 ? "1" : "0"},
   };
+}
+
+namespace {
+
+std::optional<int> parse_nonnegative_decimal(std::string_view text) {
+  if (text.empty()) return std::nullopt;
+  for (const char letter : text) {
+    if (letter < '0' || letter > '9') return std::nullopt;
+  }
+  int value = -1;
+  const char* const begin = text.data();
+  const char* const end = begin + text.size();
+  const auto [ptr, ec] = std::from_chars(begin, end, value);
+  if (ec != std::errc{} || ptr != end || value < 0) return std::nullopt;
+  return value;
+}
+
+}  // namespace
+
+std::string parse_openvino_device(const char* configured) {
+  const std::string device = configured == nullptr || *configured == '\0' ? "GPU" : configured;
+  if (device == "CPU") return device;
+  for (const std::string_view family : {"GPU", "NPU"}) {
+    if (!device.starts_with(family)) continue;
+    const std::string_view rest = std::string_view(device).substr(family.size());
+    if (rest.empty()) return device;
+    if (rest.front() == '.' && parse_nonnegative_decimal(rest.substr(1)).has_value()) {
+      return device;
+    }
+  }
+  throw std::invalid_argument(
+      "GRPARSE_OPENVINO_DEVICE must be GPU, GPU.<n>, NPU, NPU.<n> or CPU (got " + device +
+      "); AUTO, HETERO, MULTI and BATCH device lists can move work to CPU on their own");
+}
+
+int openvino_gpu_index(std::string_view device) {
+  if (device == "GPU") return 0;
+  if (!device.starts_with("GPU.")) return -1;
+  return parse_nonnegative_decimal(device.substr(4)).value_or(-1);
 }
 
 std::string_view ort_ep_name(OrtEp ep) {
