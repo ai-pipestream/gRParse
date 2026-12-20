@@ -29,14 +29,21 @@ grparse::LayoutRegion region(const std::string& label, int left, int top, int ri
   return out;
 }
 
+// A line of the text layer centred on (x, y).
+grparse::OcrLine typed(int x, int y) {
+  return {"words", {{x - 20, y - 8}, {x + 20, y - 8}, {x + 20, y + 8}, {x - 20, y + 8}}, std::nullopt};
+}
+
 constexpr int kWidth = 1700;
 constexpr int kHeight = 2200;
 
 void verify_picture_regions_are_read_as_before() {
   const auto rects = grparse::ocr_image_rects({region("picture", 100, 100, 600, 500)}, {}, {}, kWidth, kHeight, 32);
   require(rects.size() == 1 && rects[0] == cv::Rect(100, 100, 500, 400), "a picture region alone is read");
-  const auto none = grparse::ocr_image_rects({region("text", 100, 100, 600, 500)}, {}, {}, kWidth, kHeight, 32);
-  require(none.empty(), "a text region with no image under it is not read");
+  const auto none = grparse::ocr_image_rects({region("text", 100, 100, 600, 500)}, {}, {typed(300, 300)}, kWidth, kHeight, 32);
+  require(none.empty(), "a text region the text layer has words for is not read");
+  const auto outlines = grparse::ocr_image_rects({region("text", 100, 100, 600, 500)}, {}, {}, kWidth, kHeight, 32);
+  require(outlines.size() == 1, "one with no words in the layer is: they are drawn as outlines");
 }
 
 void verify_a_placement_under_any_label_is_read_whole() {
@@ -54,14 +61,14 @@ void verify_a_large_placement_without_a_region_is_read() {
   require(rects.size() == 1, "a placement over 1% of the page is read without a region");
   const auto small = grparse::ocr_image_rects({}, {cv::Rect(10, 10, 60, 60)}, {}, kWidth, kHeight, 32);
   require(small.empty(), "a small placement no region overlaps (an icon, a logo) is skipped");
-  const auto thin = grparse::ocr_image_rects({region("text", 0, 0, 1700, 200)}, {cv::Rect(0, 100, 1700, 10)}, {},
-                                             kWidth, kHeight, 32);
+  const auto thin = grparse::ocr_image_rects({region("text", 0, 0, 1700, 200)}, {cv::Rect(0, 100, 1700, 10)},
+                                             {typed(850, 50)}, kWidth, kHeight, 32);
   require(thin.empty(), "a rule thinner than the minimum side is skipped");
 }
 
 void verify_reads_clip_merge_and_order() {
   const auto off = grparse::ocr_image_rects({region("text", 1600, 2050, 1700, 2200)},
-                                            {cv::Rect(1650, 2100, 400, 400)}, {}, kWidth, kHeight, 32);
+                                            {cv::Rect(1650, 2100, 400, 400)}, {typed(1620, 2080)}, kWidth, kHeight, 32);
   require(off.size() == 1 && off[0] == cv::Rect(1650, 2100, 50, 100), "a placement past the edge is clipped");
   const auto covered = grparse::ocr_image_rects({region("picture", 200, 200, 800, 600)},
                                                 {cv::Rect(210, 210, 600, 400)}, {}, kWidth, kHeight, 32);
@@ -90,16 +97,32 @@ void verify_reads_clip_merge_and_order() {
 // picture gone as the table's twin, the table region is what gets read.
 void verify_a_table_without_text_is_read() {
   std::vector<grparse::LayoutRegion> table = {region("table", 225, 230, 1474, 940)};
-  const auto line = [](int top) {
-    return grparse::OcrLine{"a cell", {{300, top}, {400, top}, {400, top + 20}, {300, top + 20}}, std::nullopt};
-  };
-  const auto drawn = grparse::ocr_image_rects(table, {}, {line(1000)}, kWidth, kHeight, 32);
+  const auto drawn = grparse::ocr_image_rects(table, {}, {typed(350, 1000)}, kWidth, kHeight, 32);
   require(drawn.size() == 1 && drawn[0] == cv::Rect(225, 230, 1249, 710), "no text of the layer is in it");
-  require(grparse::ocr_image_rects(table, {}, {line(300)}, kWidth, kHeight, 32).empty(),
+  require(grparse::ocr_image_rects(table, {}, {typed(350, 300)}, kWidth, kHeight, 32).empty(),
           "a table the text layer fills is not read again");
   table[0].picture_twin = true;
-  require(grparse::ocr_image_rects(table, {}, {line(300)}, kWidth, kHeight, 32).size() == 1,
+  require(grparse::ocr_image_rects(table, {}, {typed(350, 300)}, kWidth, kHeight, 32).size() == 1,
           "a table that was a picture too is read for the words the layer lacks");
+}
+
+// ACM "Beyond One-Shot Expansion" p2: one image holds two figures, each boxed
+// as a picture, and their labels "(A) ..." and "(B) ..." under the boxes. The
+// pictures cover most of the image, so it is not read whole.
+void verify_a_caption_drawn_under_a_picture_is_read() {
+  std::vector<grparse::LayoutRegion> regions = {region("picture", 883, 230, 1548, 432),
+                                                region("caption", 1074, 436, 1359, 468),
+                                                region("picture", 882, 479, 1549, 758)};
+  const std::vector<cv::Rect> image = {cv::Rect(882, 230, 667, 574)};
+  const auto read = grparse::ocr_image_rects(regions, image, {}, kWidth, kHeight, 32);
+  require(read.size() == 3 && read[2] == cv::Rect(1074, 436, 285, 32), "the label is read after the two pictures");
+  require(grparse::ocr_image_rects(regions, image, {typed(1200, 450)}, kWidth, kHeight, 32).size() == 2,
+          "a caption the text layer has is not");
+  regions[1] = region("caption", 1000, 300, 1200, 330);
+  require(grparse::ocr_image_rects(regions, image, {}, kWidth, kHeight, 32).size() == 2,
+          "nor one inside a picture that is read");
+  regions[1] = region("formula", 1074, 436, 1359, 468);
+  require(grparse::ocr_image_rects(regions, image, {}, kWidth, kHeight, 32).size() == 2, "nor a formula");
 }
 
 // A caller that reports on the picture reads (which pictures were read
@@ -117,7 +140,7 @@ void verify_the_picture_read_question_matches_the_reads() {
   for (const auto& each : regions) read.push_back(grparse::read_as_picture(each, kWidth, kHeight, 32));
   require(read == std::vector<bool>{true, false, false, false, false, true},
           "only a picture region of the minimum side, on the raster, is a picture read");
-  require(grparse::ocr_image_rects(regions, {}, {}, kWidth, kHeight, 32).size() == 2,
+  require(grparse::ocr_image_rects(regions, {}, {typed(300, 700)}, kWidth, kHeight, 32).size() == 2,
           "and those are the rectangles read");
 }
 
@@ -130,6 +153,7 @@ int main() {
       verify_a_large_placement_without_a_region_is_read,
       verify_reads_clip_merge_and_order,
       verify_a_table_without_text_is_read,
+      verify_a_caption_drawn_under_a_picture_is_read,
       verify_the_picture_read_question_matches_the_reads,
   });
 }

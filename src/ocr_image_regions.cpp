@@ -1,7 +1,10 @@
 #include "grparse/ocr_image_regions.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 #include "grparse/text_geometry.h"
 
@@ -24,6 +27,18 @@ bool mostly_shared(const cv::Rect& a, const cv::Rect& b) {
   const int64_t shared = (a & b).area();
   const int64_t smaller = std::min<int64_t>(a.area(), b.area());
   return smaller > 0 && 2 * shared > smaller;
+}
+
+// The least height in pixels a printed line is read at.
+constexpr int kMinLineHeight = 12;
+
+// The labels of blocks that are lines of words. A formula is not: its
+// characters can be in the PDF with no text (a math font), and a check box
+// is a mark.
+bool holds_lines_of_text(const std::string& label) {
+  static constexpr std::array<std::string_view, 9> kLabels = {
+      "caption", "code", "footnote", "list_item", "page_footer", "page_header", "section_header", "text", "title"};
+  return std::ranges::find(kLabels, label) != kLabels.end();
 }
 
 bool holds_text(const cv::Rect& rect, const std::vector<OcrLine>& lines) {
@@ -87,13 +102,27 @@ std::vector<cv::Rect> ocr_image_rects(const std::vector<LayoutRegion>& regions,
       }
     }
   }
+  // Words drawn where none of those reads goes: the text layer has nothing in
+  // the detected block. One line is enough, so its height has its own floor.
+  std::vector<cv::Rect> drawn;
+  for (const auto& region : regions) {
+    if (!holds_lines_of_text(region.label)) continue;
+    const cv::Rect rect = clipped(region.left, region.top, region.right, region.bottom, raster_width,
+                                  raster_height);
+    if (rect.width < min_side || rect.height < kMinLineHeight || holds_text(rect, lines)) continue;
+    const auto read_there = [&rect](const cv::Rect& read) { return 2 * (read & rect).area() > rect.area(); };
+    if (std::ranges::any_of(pictures, read_there) || std::ranges::any_of(extra, read_there)) continue;
+    drawn.push_back(rect);
+  }
   const auto top_down = [](const cv::Rect& a, const cv::Rect& b) {
     return a.y != b.y ? a.y < b.y : a.x < b.x;
   };
   std::ranges::sort(pictures, top_down);
   std::ranges::sort(extra, top_down);
+  std::ranges::sort(drawn, top_down);
   // Pictures first: their lines win where a placement read overlaps them.
   pictures.insert(pictures.end(), extra.begin(), extra.end());
+  pictures.insert(pictures.end(), drawn.begin(), drawn.end());
   return pictures;
 }
 
