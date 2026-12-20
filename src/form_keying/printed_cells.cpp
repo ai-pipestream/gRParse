@@ -26,23 +26,35 @@ size_t from(std::span<const int> lane, size_t index) {
 PrintedCells::Lanes::Lanes(std::span<const Rule> rules) {
   all_.resize(rules.size());
   for (size_t i = 0; i < rules.size(); ++i) all_[i] = static_cast<int>(i);
+  const auto holds_finite = [](const Rule& rule) {
+    return !std::isnan(rule.start) && !std::isnan(rule.end) && rule.start <= rule.end &&
+           rule.start < INFINITY && rule.end > -INFINITY;
+  };
+  bool any_rule = false;
+  bool any_finite = false;
   double last = 0.0;
-  bool any = false;
   for (const Rule& rule : rules) {
-    if (!std::isfinite(rule.start) || !std::isfinite(rule.end) || rule.start > rule.end) continue;
-    first_ = any ? std::min(first_, rule.start) : rule.start;
-    last = any ? std::max(last, rule.end) : rule.end;
-    any = true;
+    if (!holds_finite(rule)) continue;
+    any_rule = true;
+    for (const double bound : {rule.start, rule.end}) {
+      if (!std::isfinite(bound)) continue;
+      first_ = any_finite ? std::min(first_, bound) : bound;
+      last = any_finite ? std::max(last, bound) : bound;
+      any_finite = true;
+    }
   }
-  if (!any) return;
+  if (!any_rule) return;
   last_ = last;
-  size_t count = std::clamp<size_t>(
-      static_cast<size_t>(std::sqrt(static_cast<double>(rules.size()))), 1, kMaxLanes);
+  size_t count = std::isfinite(last_ - first_)
+                     ? std::clamp<size_t>(
+                           static_cast<size_t>(std::sqrt(static_cast<double>(rules.size()))), 1,
+                           kMaxLanes)
+                     : size_t{1};
   for (;; count /= 2) {
-    width_ = std::max((last - first_) / static_cast<double>(count), 1e-9);
+    width_ = std::max((last_ - first_) / static_cast<double>(count), 1e-9);
     size_t entries = 0;
     for (const Rule& rule : rules) {
-      if (!std::isfinite(rule.start) || !std::isfinite(rule.end) || rule.start > rule.end) continue;
+      if (!holds_finite(rule)) continue;
       entries += lane_of(rule.end, count) - lane_of(rule.start, count) + 1;
     }
     if (count == 1 || entries <= kEntriesPerRule * rules.size()) break;
@@ -51,23 +63,29 @@ PrintedCells::Lanes::Lanes(std::span<const Rule> rules) {
   for (size_t i = 0; i < rules.size(); ++i) {
     const Rule& rule = rules[i];
     // A rule with no span holds no point; no lane needs it.
-    if (!std::isfinite(rule.start) || !std::isfinite(rule.end) || rule.start > rule.end) continue;
+    if (!holds_finite(rule)) continue;
     for (size_t lane = lane_of(rule.start, count); lane <= lane_of(rule.end, count); ++lane) {
       lanes_[lane].push_back(static_cast<int>(i));
     }
+    if (rule.start < first_) before_.push_back(static_cast<int>(i));
+    if (rule.end > last_) after_.push_back(static_cast<int>(i));
   }
 }
 
 size_t PrintedCells::Lanes::lane_of(double point, size_t count) const {
+  if (count <= 1) return 0;
   const double at = (point - first_) / width_;
   if (!(at > 0.0)) return 0;
-  return std::min(static_cast<size_t>(at), count - 1);
+  if (at >= static_cast<double>(count - 1)) return count - 1;
+  return static_cast<size_t>(at);
 }
 
 std::span<const int> PrintedCells::Lanes::at(double point) const {
   if (!std::isfinite(point)) return all_;
-  // No rule holds a point outside all of them.
-  if (lanes_.empty() || point < first_ || point > last_) return {};
+  if (lanes_.empty()) return {};
+  // Rules with a bound past all finite endpoints can still hold points there.
+  if (point < first_) return before_;
+  if (point > last_) return after_;
   return lanes_[lane_of(point, lanes_.size())];
 }
 

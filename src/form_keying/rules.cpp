@@ -77,9 +77,11 @@ std::vector<Rule> rules_of(std::span<const Box> boxes) {
   std::vector<std::tuple<bool, double, double, double>> pieces;
   for (const Box& box : boxes) {
     if (box.height() <= kThin && box.width() >= kMinLength) {
-      pieces.emplace_back(true, (box.t + box.b) / 2, box.l, box.r);
+      const double at = (box.t + box.b) / 2;
+      if (!std::isnan(at)) pieces.emplace_back(true, at, box.l, box.r);
     } else if (box.width() <= kThin && box.height() >= kMinLength) {
-      pieces.emplace_back(false, (box.l + box.r) / 2, box.t, box.b);
+      const double at = (box.l + box.r) / 2;
+      if (!std::isnan(at)) pieces.emplace_back(false, at, box.t, box.b);
     }
   }
   std::sort(pieces.begin(), pieces.end());
@@ -114,9 +116,11 @@ std::vector<Rule> separate_rules(std::span<const Box> boxes) {
   std::vector<Rule> pieces;
   for (const Box& box : boxes) {
     if (box.height() <= kThin && box.width() >= kMinLength) {
-      pieces.push_back({true, (box.t + box.b) / 2, box.l, box.r});
+      const double at = (box.t + box.b) / 2;
+      if (!std::isnan(at)) pieces.push_back({true, at, box.l, box.r});
     } else if (box.width() <= kThin && box.height() >= kMinLength) {
-      pieces.push_back({false, (box.l + box.r) / 2, box.t, box.b});
+      const double at = (box.l + box.r) / 2;
+      if (!std::isnan(at)) pieces.push_back({false, at, box.t, box.b});
     }
   }
   std::ranges::sort(pieces, [](const Rule& a, const Rule& b) {
