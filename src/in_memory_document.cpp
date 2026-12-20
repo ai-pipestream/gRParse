@@ -176,6 +176,7 @@ class RasterPageSource final : public PageSource {
                             " pages");
     }
     pages_ = static_cast<int>(pages->size());
+    dims_ = std::move(*pages);
 #if !(CV_VERSION_MAJOR > 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7))
     // Without imdecodemulti only the first page decodes; say so up front
     // instead of failing the document on page 2.
@@ -184,6 +185,12 @@ class RasterPageSource final : public PageSource {
   }
 
   int page_count() const override { return pages_; }
+
+  uint64_t page_pixels(int page_number) const override {
+    if (page_number < 1 || page_number > pages_) return 0;
+    const RasterDims& dims = dims_[static_cast<size_t>(page_number - 1)];
+    return dims.width * dims.height;
+  }
 
   cv::Mat render_page(int page_number) const override {
     if (page_number < 1 || page_number > pages_) {
@@ -217,13 +224,17 @@ class RasterPageSource final : public PageSource {
  private:
   std::shared_ptr<const std::string> bytes_;
   int pages_ = 0;
+  std::vector<RasterDims> dims_;
 };
 
 }  // namespace
 
 std::optional<OcrPage> PageSource::extract_digital_page(int) const { return std::nullopt; }
 
-bool encoded_image_within_pixel_cap(const std::string& bytes) {
+namespace {
+
+// The size each page of an encoded image states, read off its header.
+std::optional<std::vector<RasterDims>> encoded_image_dims(const std::string& bytes) {
   std::optional<std::vector<RasterDims>> pages;
   const auto at_least = [&bytes](size_t size) { return bytes.size() >= size; };
   if (is_tiff(bytes)) {
@@ -256,6 +267,21 @@ bool encoded_image_within_pixel_cap(const std::string& bytes) {
       pages.emplace(1, RasterDims{(bits & 0x3FFFU) + 1ULL, ((bits >> 14) & 0x3FFFU) + 1ULL});
     }
   }
+  return pages;
+}
+
+}  // namespace
+
+uint64_t encoded_image_pixels(const std::string& bytes) {
+  uint64_t largest = 0;
+  for (const RasterDims& dims : encoded_image_dims(bytes).value_or(std::vector<RasterDims>{})) {
+    largest = std::max(largest, dims.width * dims.height);
+  }
+  return largest;
+}
+
+bool encoded_image_within_pixel_cap(const std::string& bytes) {
+  const std::optional<std::vector<RasterDims>> pages = encoded_image_dims(bytes);
   if (!pages.has_value()) return false;
   const uint64_t limit = max_image_pixels();
   // std::all_of, not the ranges form: the fuzz build's standard library

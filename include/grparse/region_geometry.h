@@ -36,6 +36,10 @@ const LayoutRegion* region_for_line(const OcrPage& page, const OcrLine& line);
 //    document index that lies more than 80% inside a kept table is part of
 //    that table (the reference nests it under the table), and is dropped so
 //    its lines bind to the table and land in its cells.
+// 4. A picture whose box is a kept table's box again (IoU above 0.8) is the
+//    same object detected twice; the table stays and the picture is
+//    dropped, so the lines land in the table's cells instead of hanging off
+//    a picture with an empty table after it.
 //
 // `lines` are the page's lines in the regions' coordinate space; the page
 // size is the raster the regions were detected on. Region order is kept.

@@ -462,6 +462,17 @@ class ConsensusPdfPageSource final : public PageSource {
     return warnings;
   }
 
+  // The largest any backend states: which one renders is not known yet.
+  uint64_t page_pixels(int page_number) const override {
+    open();
+    uint64_t largest = 0;
+    for (const auto& entry : sources_) {
+      if (page_number > entry.pages || leg_disabled(entry)) continue;
+      largest = std::max(largest, entry.source->page_pixels(page_number));
+    }
+    return largest;
+  }
+
   cv::Mat render_page(int page_number) const override {
     // Raster priority is the configured order, with the same failure
     // isolation as the text path: a dead first target must not fail a page

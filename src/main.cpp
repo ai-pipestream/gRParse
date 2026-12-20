@@ -295,6 +295,17 @@ int main() {
     grparse::set_ort_intra_op_threads(workers.intra_op_threads);
     std::println("gRParse inference threads: {} per pooled session, {} workers, {} cores",
                  workers.intra_op_threads, workers.inference_workers, workers.cores);
+    const grparse::HostMemoryOptions host_memory = grparse::read_host_memory_options();
+    if (host_memory.page_bytes != 0 || host_memory.startup_bytes != 0) {
+      std::println("gRParse host memory: a page starts with {} MiB free (GRPARSE_PAGE_MEMORY_MIB), the model load "
+                   "with {} MiB (GRPARSE_STARTUP_MEMORY_MIB); each waits up to {} s (GRPARSE_MEMORY_WAIT_SECONDS)",
+                   host_memory.page_bytes >> 20, host_memory.startup_bytes >> 20,
+                   std::chrono::duration_cast<std::chrono::seconds>(host_memory.wait).count());
+      std::println("gRParse host memory: a large page asks for {} bytes per pixel of a PDF page "
+                   "(GRPARSE_PDF_PAGE_BYTES_PER_PIXEL), {} of an image (GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL)",
+                   host_memory.pdf_bytes_per_pixel, host_memory.image_bytes_per_pixel);
+    }
+    grparse::await_startup_memory(host_memory);
     const auto engines =
         grparse::build_engine_pool(process.models_dir, workers.inference_workers, workers.gpu_index);
     const auto layout = grparse::build_layout_engine(process.models_dir);
@@ -316,6 +327,8 @@ int main() {
         .detector = layout.get(),
         .classifier = figure_classes.get(),
         .barcode_mode = options.barcode_mode,
+        .page_window = grparse::read_office_page_window(),
+        .host_memory = &scheduler.host_memory_gate(),
     };
     const auto endpoints = std::make_shared<grparse::CollectorEndpoints>(targets, office_cv);
     grparse::report_collector_targets(targets, layout != nullptr, figure_classes != nullptr);
