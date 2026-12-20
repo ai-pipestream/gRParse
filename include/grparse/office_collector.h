@@ -18,7 +18,9 @@ namespace grparse {
 //
 // When an enrichment with a detector is supplied, the mapped document's page
 // renders additionally run through the CV engines (layout, figure classes,
-// barcodes) before the outcome returns; see office_cv_enrichment.h.
+// barcodes) before the outcome returns; see office_cv_enrichment.h. When
+// the host has no memory for that, the outcome is a failure
+// (RESOURCE_EXHAUSTED), never a document without its figures.
 //
 // `inbound_deadline` is the absolute ceiling of the call that asked for the
 // parse: the stream runs until the sooner of that and this leg's own static

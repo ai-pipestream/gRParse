@@ -324,6 +324,8 @@ int main() {
         .detector = layout.get(),
         .classifier = figure_classes.get(),
         .barcode_mode = options.barcode_mode,
+        .page_window = grparse::read_office_page_window(),
+        .host_memory = &scheduler.host_memory_gate(),
     };
     const auto endpoints = std::make_shared<grparse::CollectorEndpoints>(targets, office_cv);
     grparse::report_collector_targets(targets, layout != nullptr, figure_classes != nullptr);

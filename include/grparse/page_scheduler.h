@@ -263,6 +263,10 @@ class PageScheduler final {
   Ticket submit(std::shared_ptr<const std::string> bytes, bool pdf, OcrTuning tuning,
                 Callbacks callbacks);
   Metrics metrics() const;
+
+  // Where pages wait for host memory, for page work that does not run on the
+  // scheduler (the renders of an office document). Lives as long as this.
+  HostMemoryGate& host_memory_gate();
   // Pages a single document may hold undelivered before it needs credits back.
   // Stream reactors must size their own buffers from this, not from a constant.
   size_t page_window() const;

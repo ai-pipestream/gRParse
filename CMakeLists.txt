@@ -1110,6 +1110,7 @@ if(BUILD_TESTING)
     office-fallback-test
     image-bytes-e2e-test
     office-cv-enrichment-test
+    office-page-memory-test
     ocr-shape-buckets-test
     ort-session-ep-test
     inference-model-test
