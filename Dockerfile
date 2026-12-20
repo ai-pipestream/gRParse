@@ -183,7 +183,10 @@ FROM ${GRPARSE_RUNTIME_IMAGE}
 # one, where publish.yml sets the same label. CI passes the commit SHA.
 ARG GRPARSE_REVISION=
 LABEL org.opencontainers.image.revision=${GRPARSE_REVISION}
-ENV GRPARSE_LISTEN_ADDRESS=0.0.0.0:50051 GRPARSE_MODELS_DIR=/models GRPARSE_PAGE_WORKERS=2 GRPARSE_CUDA_DEVICE=0 \
+# MALLOC_ARENA_MAX: glibc gives threads their own heaps, up to eight per core,
+# and each holds on to what one large document needed (README, "Memory").
+ENV MALLOC_ARENA_MAX=2 \
+    GRPARSE_LISTEN_ADDRESS=0.0.0.0:50051 GRPARSE_MODELS_DIR=/models GRPARSE_PAGE_WORKERS=2 GRPARSE_CUDA_DEVICE=0 \
     LD_LIBRARY_PATH=/usr/local/lib
 # The base carries no CA bundle, and libcurl (https S3, HTTP and storage
 # sources and targets) refuses every TLS peer without one; the build stage's
