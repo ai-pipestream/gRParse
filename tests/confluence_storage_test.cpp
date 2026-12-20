@@ -345,8 +345,18 @@ void verify_code_macro_language_mapping() {
       "<ac:plain-text-body><![CDATA[print(1)]]></ac:plain-text-body>"
       "</ac:structured-macro>");
   const auto& code = known.document.texts(0).code();
-  require(code.self_ref() == "#/texts/0" && code.parent().ref() == "#/body",
-          "the code item is a body child");
+  require(known.document.groups_size() == 1 &&
+              known.document.groups(0).name() == "code" &&
+              known.document.groups(0).has_macro() &&
+              known.document.groups(0).macro().macro() == "code",
+          "the code macro is a group that carries its typed context");
+  require(known.document.groups(0).macro().parameters_size() == 1 &&
+              known.document.groups(0).macro().parameters(0).name() == "language" &&
+              known.document.groups(0).macro().parameters(0).value() == "python",
+          "the language parameter is stamped once on the group");
+  require(code.self_ref() == "#/texts/0" &&
+              code.parent().ref() == known.document.groups(0).self_ref(),
+          "the code item hangs under the macro's group");
   require(code.label() == docv1::DOC_ITEM_LABEL_CODE, "code label");
   require(code.text() == "print(1)" && code.orig() == code.text(),
           "the macro body is the code text");
@@ -355,6 +365,8 @@ void verify_code_macro_language_mapping() {
   require(!code.has_code_language_raw(),
           "a mapped language does not also carry a raw string");
   require_stamped(code.source(), "the code item");
+  require_no_custom_fields(code, "the code item");
+  require_no_custom_fields(known.document.groups(0), "the code macro's group");
 
   const auto unknown = parse(
       "<ac:structured-macro ac:name=\"code\">"
@@ -425,6 +437,10 @@ void verify_panel_macro_is_a_group() {
   require(document.groups_size() == 1, "the panel is one group around its body");
   const auto& panel = document.groups(0);
   require(panel.name() == "info", "the group is named after the macro: " + panel.name());
+  require(panel.has_macro() && panel.macro().macro() == "info" &&
+              panel.macro().parameters_size() == 0,
+          "the panel's group carries its typed macro context");
+  require_no_custom_fields(panel, "the panel's group");
   require(panel.label() == docv1::GROUP_LABEL_UNSPECIFIED,
           "a panel invents no label of its own");
   require(panel.parent().ref() == "#/body" &&
@@ -486,8 +502,15 @@ void verify_unknown_macro_body_survives() {
   require(document.texts_size() == 2, "the unknown macro's body is not dropped");
   require(base_of(document.texts(0)).text() == "hidden but present",
           "its text survives");
-  require(document.groups_size() == 1 && document.groups(0).name() == "expand",
+  require(document.groups_size() == 2 && document.groups(0).name() == "expand",
           "the macro is a group that carries its name");
+  require(document.groups(0).has_macro() &&
+              document.groups(0).macro().macro() == "expand" &&
+              document.groups(0).macro().parameters_size() == 1 &&
+              document.groups(0).macro().parameters(0).name() == "title" &&
+              document.groups(0).macro().parameters(0).value() == "More",
+          "the expand macro stamps its title parameter once on the group");
+  require_no_custom_fields(document.groups(0), "the expand macro's group");
   const std::string expand = document.groups(0).self_ref();
   require(base_of(document.texts(0)).parent().ref() == expand,
           "the body's text hangs under the macro's group");
@@ -495,8 +518,15 @@ void verify_unknown_macro_body_survives() {
           "a macro that is not a callout claims no admonition");
   require(document.texts(1).code().code_language() == docv1::CODE_LANGUAGE_LABEL_BASH,
           "a known macro nested inside an unknown one still maps");
-  require(document.texts(1).code().parent().ref() == expand,
-          "and hangs under the enclosing macro's group");
+  require(document.groups(1).name() == "code" &&
+              document.groups(1).parent().ref() == expand &&
+              document.groups(1).has_macro() &&
+              document.groups(1).macro().parameters_size() == 1 &&
+              document.groups(1).macro().parameters(0).name() == "language" &&
+              document.groups(1).macro().parameters(0).value() == "bash",
+          "the nested code macro is its own group with its language parameter");
+  require(document.texts(1).code().parent().ref() == document.groups(1).self_ref(),
+          "and the code item hangs under that group");
   require_no_custom_fields(base_of(document.texts(0)), "text inside a macro");
   require_no_custom_fields(document.texts(1).code(), "code inside a macro");
 
@@ -695,8 +725,8 @@ void verify_real_page_fixture_shape() {
   require(outcome.warnings.empty(),
           "a real page body parses without recovering from anything");
   require(document.texts_size() == 14, "the page's text item count");
-  require(document.groups_size() == 4,
-          "the ordered list, its sublist, the task list and the info panel");
+  require(document.groups_size() == 5,
+          "the ordered list, its sublist, the code macro, the task list and the info panel");
   require(document.tables_size() == 1, "the page's one table");
   require(document.pictures_size() == 0, "the page carries no image");
   require(document.body().children_size() == 11, "the body's top-level children");
@@ -752,6 +782,15 @@ void verify_real_page_fixture_shape() {
   require(code.text() ==
               "def parse(doc):\n    return [block for block in doc if block.text]",
           "the code body is verbatim, indentation included: " + code.text());
+  const auto& code_group = group_at(document, code.parent().ref());
+  require(code_group.name() == "code" && code_group.has_macro() &&
+              code_group.macro().macro() == "code" &&
+              code_group.macro().parameters_size() == 1 &&
+              code_group.macro().parameters(0).name() == "language" &&
+              code_group.macro().parameters(0).value() == "python",
+          "the code macro's parameters live on its group");
+  require_no_custom_fields(code, "the code item");
+  require_no_custom_fields(code_group, "the code macro's group");
 
   require(base_of(document.texts(11)).label() ==
                   docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED &&
@@ -769,7 +808,40 @@ void verify_real_page_fixture_shape() {
   const auto& panel_group = group_at(document, panel.parent().ref());
   require(panel_group.name() == "info" && panel_group.parent().ref() == "#/body",
           "the info panel is a group in the body");
+  require(panel_group.has_macro() && panel_group.macro().macro() == "info",
+          "the info panel's group carries its typed macro context");
   require_no_custom_fields(panel, "the panel's paragraph");
+  require_no_custom_fields(panel_group, "the info panel's group");
+}
+
+// A macro with parameters stamps MacroContext once on the group, and a
+// parameter that names a resource keeps that pointer rather than dropping
+// for having no character data of its own.
+void verify_macro_parameters_are_typed_once() {
+  const auto outcome = parse(
+      "<ac:structured-macro ac:name=\"excerpt-include\">"
+      "<ac:parameter ac:name=\"page\"><ri:page ri:content-title=\"Runbook\" /></ac:parameter>"
+      "<ac:parameter ac:name=\"nopanel\">true</ac:parameter>"
+      "<ac:rich-text-body><p>included</p></ac:rich-text-body>"
+      "</ac:structured-macro>");
+  const auto& document = outcome.document;
+  require(document.groups_size() == 1, "the macro is one group");
+  const auto& group = document.groups(0);
+  require(group.has_macro() && group.macro().macro() == "excerpt-include",
+          "the group carries the macro's typed context");
+  require(group.macro().parameters_size() == 2, "both parameters are kept");
+  require(group.macro().parameters(0).name() == "page" &&
+              group.macro().parameters(0).value() == "confluence-page:Runbook",
+          "a resource parameter keeps its pointer: " +
+              group.macro().parameters(0).value());
+  require(group.macro().parameters(1).name() == "nopanel" &&
+              group.macro().parameters(1).value() == "true",
+          "a text parameter keeps its character data");
+  require_no_custom_fields(group, "the macro's group");
+  require_no_custom_fields(base_of(document.texts(0)), "text inside the macro");
+  for (const auto& item : document.texts()) {
+    require_no_custom_fields(base_of(item), "a folded text item");
+  }
 }
 
 // The confluence-storage fuzzer's finding (its reproducer is
@@ -823,6 +895,7 @@ int main() {
       verify_task_list_checkbox_states,
       verify_panel_macro_is_a_group,
       verify_unknown_macro_body_survives,
+      verify_macro_parameters_are_typed_once,
       verify_attachment_and_url_images,
       verify_page_link_pointer,
       verify_unknown_tags_descend_transparently,
