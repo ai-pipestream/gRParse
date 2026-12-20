@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "grparse/confluence_storage.h"
 #include "grparse/content_sniff.h"
@@ -237,6 +238,74 @@ PageScheduler::OcrTuning ocr_tuning(bool has_do_ocr, bool do_ocr, bool force_ocr
   }
   if (has_render_scale) tuning.render_dpi = render_scale * 72.0;
   return tuning;
+}
+
+PageScheduler::OcrTuning ocr_tuning_from_options(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options) {
+  PageScheduler::OcrTuning tuning =
+      ocr_tuning(options.has_do_ocr(), options.do_ocr(), options.force_ocr(),
+                 options.has_render_scale(), options.render_scale());
+  // validate_options already refused disagreeing / unsupported OCR arms.
+  std::optional<bool> replace_broken;
+  static_cast<void>(resolve_replace_broken_text_layer(options, &replace_broken));
+  if (replace_broken.value_or(false)) tuning.replace_broken_text_layer = true;
+  std::optional<bool> detect_orientation;
+  static_cast<void>(resolve_rapidocr_detect_orientation(options, &detect_orientation));
+  tuning.detect_orientation = detect_orientation;
+  if (options.has_page_range()) {
+    // jobkit #282 / slim safe page clamp: [1, 2147483647], start <= end.
+    constexpr int kMaxSafePage = 2147483647;
+    int start = options.page_range().start();
+    int end = options.page_range().end();
+    if (start < 1) start = 1;
+    if (end > kMaxSafePage) end = kMaxSafePage;
+    if (start > end) end = start;
+    tuning.page_range = std::make_pair(start, end);
+  }
+  if (options.has_include_images()) {
+    tuning.capture_picture_images = options.include_images();
+  }
+  if (options.has_images_scale()) {
+    tuning.images_scale = options.images_scale();
+  }
+  if (options.has_do_table_structure()) {
+    tuning.do_table_structure = options.do_table_structure();
+  }
+  if (options.has_do_picture_classification()) {
+    tuning.do_picture_classification = options.do_picture_classification();
+  }
+  if (options.has_include_page_images()) {
+    tuning.capture_page_images = options.include_page_images();
+  }
+  return tuning;
+}
+
+grpc::Status reject_stream_unsupported_options(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
+    const std::string& surface) {
+  std::vector<std::string> fields;
+  if (options.to_formats_size() > 0) fields.emplace_back("to_formats");
+  if (options.has_chunking_preset()) fields.emplace_back("chunking_preset");
+  if (options.has_chunking_preset_enum()) fields.emplace_back("chunking_preset_enum");
+  using Options = ai::pipestream::parse::v1::ConvertDocumentOptions;
+  switch (options.chunking_options_case()) {
+    case Options::kHierarchicalChunking:
+      fields.emplace_back("hierarchical_chunking");
+      break;
+    case Options::kHybridChunking:
+      fields.emplace_back("hybrid_chunking");
+      break;
+    case Options::CHUNKING_OPTIONS_NOT_SET:
+      break;
+  }
+  if (fields.empty()) return grpc::Status::OK;
+  std::string named = fields.front();
+  for (size_t i = 1; i < fields.size(); ++i) {
+    named += ", ";
+    named += fields[i];
+  }
+  return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                      surface + " does not support option '" + named + "'");
 }
 
 namespace {

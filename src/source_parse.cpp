@@ -979,28 +979,6 @@ grpc::Status validate_heading_options(
   return grpc::Status::OK;
 }
 
-// The per-collector rules in each collector's typed form, forwarded as is.
-// The typed fields are the only form: the JSON spellings that once sat at
-// tags 45 and 46 are retired and refused up front (retired_option_status).
-grpc::Status resolve_collector_rules(const pipestream::parse::v1::ConvertDocumentOptions& options,
-                                     const std::string& surface, CollectorRules* rules) {
-  rules->unlimited_ocr = options.unlimited_ocr_options();
-  rules->render_scale = options.render_scale();
-  if (options.has_ebcdic_layout()) {
-    *rules->ebcdic.mutable_layout() = options.ebcdic_layout();
-  }
-  if (options.has_lol_html_options()) {
-    rules->lol_html = options.lol_html_options();
-  }
-  // asr_options with the asr_preset applied, or the refusal of a preset that
-  // conflicts with them (asr_preset.h).
-  if (const grpc::Status asr_status = resolve_asr_options(options, surface, &rules->asr_options);
-      !asr_status.ok()) {
-    return asr_status;
-  }
-  return grpc::Status::OK;
-}
-
 // Options Docling clients populate that no leg here reads. Their Docling
 // defaults are what this server does anyway, so those pass; any other value
 // asks for behaviour this server would silently not deliver, and is turned
@@ -1101,6 +1079,28 @@ grpc::Status validate_unread_options(const pipestream::parse::v1::ConvertDocumen
 }
 
 }  // namespace
+
+// The per-collector rules in each collector's typed form, forwarded as is.
+// The typed fields are the only form: the JSON spellings that once sat at
+// tags 45 and 46 are retired and refused up front (retired_option_status).
+grpc::Status resolve_collector_rules(const pipestream::parse::v1::ConvertDocumentOptions& options,
+                                     const std::string& surface, CollectorRules* rules) {
+  rules->unlimited_ocr = options.unlimited_ocr_options();
+  rules->render_scale = options.render_scale();
+  if (options.has_ebcdic_layout()) {
+    *rules->ebcdic.mutable_layout() = options.ebcdic_layout();
+  }
+  if (options.has_lol_html_options()) {
+    rules->lol_html = options.lol_html_options();
+  }
+  // asr_options with the asr_preset applied, or the refusal of a preset that
+  // conflicts with them (asr_preset.h).
+  if (const grpc::Status asr_status = resolve_asr_options(options, surface, &rules->asr_options);
+      !asr_status.ok()) {
+    return asr_status;
+  }
+  return grpc::Status::OK;
+}
 
 bool s3_source_verify_ssl(const pipestream::parse::v1::S3Source& source) {
   return !source.has_verify_ssl() || source.verify_ssl();
@@ -2074,39 +2074,7 @@ ParseInputs parse_inputs(const ParseCall& call,
   inputs.document_id = requested_name.string() + "#" +
                        std::to_string(call_sequence.fetch_add(1, std::memory_order_relaxed) + 1);
   inputs.content_type = std::move(content_type);
-  inputs.tuning = ocr_tuning(options.has_do_ocr(), options.do_ocr(), options.force_ocr(),
-                             options.has_render_scale(), options.render_scale());
-  {
-    // validate_options already refused disagreeing / unsupported OCR arms.
-    std::optional<bool> replace_broken;
-    static_cast<void>(resolve_replace_broken_text_layer(options, &replace_broken));
-    if (replace_broken.value_or(false)) inputs.tuning.replace_broken_text_layer = true;
-    std::optional<bool> detect_orientation;
-    static_cast<void>(resolve_rapidocr_detect_orientation(options, &detect_orientation));
-    inputs.tuning.detect_orientation = detect_orientation;
-  }
-  if (options.has_page_range()) {
-    // jobkit #282 / slim safe page clamp: [1, 2147483647], start <= end.
-    constexpr int kMaxSafePage = 2147483647;
-    int start = options.page_range().start();
-    int end = options.page_range().end();
-    if (start < 1) start = 1;
-    if (end > kMaxSafePage) end = kMaxSafePage;
-    if (start > end) end = start;
-    inputs.tuning.page_range = std::make_pair(start, end);
-  }
-  if (options.has_include_images()) {
-    inputs.tuning.capture_picture_images = options.include_images();
-  }
-  if (options.has_images_scale()) {
-    inputs.tuning.images_scale = options.images_scale();
-  }
-  if (options.has_do_table_structure()) {
-    inputs.tuning.do_table_structure = options.do_table_structure();
-  }
-  if (options.has_do_picture_classification()) {
-    inputs.tuning.do_picture_classification = options.do_picture_classification();
-  }
+  inputs.tuning = ocr_tuning_from_options(options);
   if (options.has_do_chart_extraction()) {
     inputs.do_chart_extraction = options.do_chart_extraction();
   }

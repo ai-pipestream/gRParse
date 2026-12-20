@@ -89,6 +89,13 @@ struct CollectorRules {
   DocumentPasswords passwords;
 };
 
+// The per-collector rules ConvertDocumentOptions carries, in each
+// collector's typed form. validate_options already refused rules that do
+// not resolve.
+grpc::Status resolve_collector_rules(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options, const std::string& surface,
+    CollectorRules* rules);
+
 // Dials one Document-emitting remote collector and returns its outcome.
 // Configuration failures are outcomes too, so the parse degrades collector
 // by collector no matter where the failure sits. The office collector keeps
@@ -118,6 +125,22 @@ grpc::Status validate_ocr_tuning(bool has_do_ocr, bool do_ocr, bool force_ocr,
 // their own inputs and never see them.
 PageScheduler::OcrTuning ocr_tuning(bool has_do_ocr, bool do_ocr, bool force_ocr,
                                     bool has_render_scale, double render_scale);
+
+// The same tuning, mapped from a ConvertDocumentOptions message: OCR mode,
+// render DPI, page_range, include_page_images, include_images, images_scale,
+// do_table_structure, do_picture_classification, and the nested OCR arms.
+// Unary parse_inputs and StreamProcessDocument both call this so one
+// options message yields one tuning. Deadline, passwords and sha256 stay
+// with the caller. validate_options must already have accepted `options`.
+PageScheduler::OcrTuning ocr_tuning_from_options(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options);
+
+// StreamProcessDocument has no export, chunking or delivery surface.
+// Non-empty to_formats, a set chunking_preset / chunking_preset_enum, or a
+// set chunking_options arm is INVALID_ARGUMENT naming the field(s).
+grpc::Status reject_stream_unsupported_options(
+    const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
+    const std::string& surface);
 
 // Resolves replace_broken_text_layer from ocr_options.*.base. Unset means unset.
 // Unsupported engine arms are UNIMPLEMENTED.

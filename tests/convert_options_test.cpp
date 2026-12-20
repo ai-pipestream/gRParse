@@ -1518,6 +1518,62 @@ void verify_replace_broken_and_rapidocr_orientation_options() {
   }
 }
 
+bool same_ocr_tuning(const grparse::PageScheduler::OcrTuning& a,
+                     const grparse::PageScheduler::OcrTuning& b) {
+  return a.mode == b.mode && a.render_dpi == b.render_dpi &&
+         a.replace_broken_text_layer == b.replace_broken_text_layer &&
+         a.detect_orientation == b.detect_orientation && a.page_range == b.page_range &&
+         a.capture_page_images == b.capture_page_images &&
+         a.capture_picture_images == b.capture_picture_images && a.images_scale == b.images_scale &&
+         a.do_table_structure == b.do_table_structure &&
+         a.do_picture_classification == b.do_picture_classification;
+}
+
+// Unary parse_inputs and StreamProcessDocument share ocr_tuning_from_options,
+// so the same ConvertDocumentOptions yields the same tuning on both surfaces.
+void verify_unary_and_stream_tuning_match() {
+  parsev1::ConvertDocumentOptions options;
+  options.set_do_ocr(true);
+  options.set_force_ocr(true);
+  options.set_render_scale(2.0);
+  options.mutable_page_range()->set_start(2);
+  options.mutable_page_range()->set_end(3);
+  options.set_include_page_images(true);
+  options.set_include_images(true);
+  options.set_images_scale(1.5);
+  options.set_do_table_structure(false);
+  options.set_do_picture_classification(false);
+  options.set_do_pdf_heading_hierarchy(false);
+  options.add_ocr_lang("en");
+  options.set_ocr_preset("rapidocr");
+  require(grparse::validate_options(options, "ConvertSource").ok(),
+          "the shared options validate on the unary surface");
+  require(grparse::validate_options(options, "StreamProcessDocument").ok(),
+          "the shared options validate on the stream surface");
+  const auto unary = grparse::ocr_tuning_from_options(options);
+  const auto stream = grparse::ocr_tuning_from_options(options);
+  require(same_ocr_tuning(unary, stream),
+          "unary and stream tuning compare equal for the same ConvertDocumentOptions");
+  require(unary.mode == grparse::PageScheduler::OcrTuning::Mode::kForce, "force_ocr maps to kForce");
+  require(unary.render_dpi == 144.0, "render_scale 2.0 maps to 144 DPI");
+  require(unary.page_range.has_value() && unary.page_range->first == 2 && unary.page_range->second == 3,
+          "page_range maps onto the tuning");
+  require(unary.capture_page_images == true, "include_page_images maps onto capture_page_images");
+  require(unary.capture_picture_images == true, "include_images maps onto capture_picture_images");
+  require(unary.images_scale == 1.5, "images_scale maps onto the tuning");
+  require(unary.do_table_structure == false, "do_table_structure maps onto the tuning");
+  require(unary.do_picture_classification == false,
+          "do_picture_classification maps onto the tuning");
+  const auto heading = grparse::heading_options_from(options);
+  require(!heading.enabled, "do_pdf_heading_hierarchy false maps onto HeadingOptions");
+
+  parsev1::ConvertDocumentOptions unsupported;
+  unsupported.add_to_formats(parsev1::OUTPUT_FORMAT_MARKDOWN);
+  const auto rejected =
+      grparse::reject_stream_unsupported_options(unsupported, "StreamProcessDocument");
+  require_invalid(rejected, "to_formats");
+}
+
 
 int main() {
   return grparse_test::run_test_main("convert-options-test", "ok", {
@@ -1548,5 +1604,6 @@ int main() {
       verify_picture_description_headers_stay_on_their_endpoint,
       verify_options_digest_hashes_only_decisive_options,
       verify_settings_digest_follows_settings_and_models,
+      verify_unary_and_stream_tuning_match,
   });
 }
