@@ -1428,7 +1428,7 @@ docker run --rm --gpus all -v /path/to/models:/models:ro -p 50051:50051 \
 with JetPack 7, whose GPU takes ordinary CUDA 13 programs. Start it with
 `--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all` in place of `--gpus all`. The
 GPU shares the memory of the system, so set `GRPARSE_TENSORRT_RUNS=1` on an
-8 GB board. The engines take about 25 minutes to build there on the first
+8 GB board. The engines take 17 minutes or more to build there on the first
 start, so give the cache a volume. CI builds the image on an ARM runner; do
 not build it on the Jetson, which runs out of memory.
 
