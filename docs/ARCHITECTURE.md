@@ -133,6 +133,14 @@ Env knobs:
   (default 0, off; the arm64 CUDA image sets 768 and 1536).
   `GRPARSE_MEMORY_WAIT_SECONDS=<0..86400>` is how long they wait for it
   before failing (default 300; include/grparse/host_memory_gate.h).
+- `GRPARSE_PDF_PAGE_BYTES_PER_PIXEL`, `GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL=<0..4096>`
+  — a page larger than `GRPARSE_PAGE_MEMORY_MIB` covers asks for its pixels
+  times this instead (default 44 and 16; 0 ignores the size). On an Orin Nano
+  a PDF page with text and a picture took up to 36 bytes per pixel, with the
+  PDF service's share, and an image up to 15. A page that needs more than the
+  host has in all fails at once. Raise the PDF figure with
+  `GRPARSE_OCR_IMAGE_DPI`. All of this is off while
+  `GRPARSE_PAGE_MEMORY_MIB` is 0.
 - `GRPARSE_OFFICE_PAGE_WINDOW=<1..64>` — page renders of one office document
   held as pixels at once while figures are looked for on them (default 8).
   Each such window waits for `GRPARSE_PAGE_MEMORY_MIB` as a page does.

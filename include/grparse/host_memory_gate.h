@@ -6,11 +6,14 @@
 // show up as a failed device allocation that a run can wait out: Linux hands
 // the memory out and then kills a process to find it. So the memory has to
 // be there before the work starts. A page is admitted when the host, and the
-// container's own memory limit if it has one, still has page_bytes for it
-// and for each page already under way. Otherwise it waits: for the pages
-// under way as long as they take, and once none is left, for other processes
-// to give memory back, up to `wait`. Then admit() throws
-// HostMemoryExhausted, which reaches the caller as RESOURCE_EXHAUSTED.
+// container's own memory limit if it has one, still has what it needs and
+// what the pages already under way were admitted with. Otherwise it waits:
+// for the pages under way as long as they take, and once none is left, for
+// other processes to give memory back, up to `wait`. Then admit() throws
+// HostMemoryExhausted, which reaches the caller as RESOURCE_EXHAUSTED. A
+// page that needs more than the host has in all fails at once. Pages are
+// admitted in the order they came, so small ones do not keep a large one
+// waiting for ever.
 
 #include <chrono>
 #include <condition_variable>
@@ -18,9 +21,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <list>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -31,10 +36,19 @@ class HostMemoryExhausted final : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// What a page's pixels are made from.
+enum class RasterOrigin { kPdf, kImage };
+
 struct HostMemoryOptions {
-  // What one page may need, the host's free memory being the measure; 0
-  // turns the check off.
+  // What one page may need at the least, the host's free memory being the
+  // measure; 0 turns the check off.
   uint64_t page_bytes = 0;
+  // What a page needs for each pixel of its raster, where that is more than
+  // page_bytes; 0 asks for page_bytes whatever the size. A PDF page takes
+  // more than an image: the PDF service renders it in its own process on the
+  // same host, and a second time at the OCR DPI when it holds pictures.
+  uint64_t pdf_bytes_per_pixel = 0;
+  uint64_t image_bytes_per_pixel = 0;
   // What loading the models needs; 0 turns the startup check off.
   uint64_t startup_bytes = 0;
   std::chrono::milliseconds wait{std::chrono::seconds(300)};
@@ -49,6 +63,11 @@ std::optional<uint64_t> available_host_memory(
     const std::filesystem::path& meminfo = "/proc/meminfo",
     const std::filesystem::path& cgroup = "/sys/fs/cgroup");
 
+// Bytes the host has in all, or the cgroup's memory limit when that is less.
+std::optional<uint64_t> total_host_memory(
+    const std::filesystem::path& meminfo = "/proc/meminfo",
+    const std::filesystem::path& cgroup = "/sys/fs/cgroup");
+
 class HostMemoryGate final {
  public:
   using Probe = std::function<std::optional<uint64_t>()>;
@@ -57,18 +76,21 @@ class HostMemoryGate final {
   class Hold {
    public:
     Hold() = default;
-    explicit Hold(HostMemoryGate* gate) : gate_(gate) {}
-    Hold(Hold&& other) noexcept : gate_(std::exchange(other.gate_, nullptr)) {}
+    Hold(HostMemoryGate* gate, uint64_t bytes) : gate_(gate), bytes_(bytes) {}
+    Hold(Hold&& other) noexcept
+        : gate_(std::exchange(other.gate_, nullptr)), bytes_(other.bytes_) {}
     Hold& operator=(Hold&& other) noexcept {
       std::swap(gate_, other.gate_);
+      std::swap(bytes_, other.bytes_);
       return *this;
     }
     ~Hold() {
-      if (gate_ != nullptr) gate_->release();
+      if (gate_ != nullptr) gate_->release(bytes_);
     }
 
    private:
     HostMemoryGate* gate_ = nullptr;
+    uint64_t bytes_ = 0;
   };
 
   struct Counts {
@@ -76,25 +98,46 @@ class HostMemoryGate final {
     uint64_t exhausted = 0;  // pages that waited out `wait` and failed
   };
 
-  explicit HostMemoryGate(HostMemoryOptions options, Probe probe = [] { return available_host_memory(); });
+  explicit HostMemoryGate(HostMemoryOptions options, Probe available = [] { return available_host_memory(); },
+                          Probe total = [] { return total_host_memory(); });
   HostMemoryGate(const HostMemoryGate&) = delete;
   HostMemoryGate& operator=(const HostMemoryGate&) = delete;
 
-  // Blocks until a page may start. Empty when `cancelled` answers true or
-  // the gate closed while it waited.
-  std::optional<Hold> admit(const std::function<bool()>& cancelled);
+  // Blocks until a page of `pixels` (0 when that is not known) may start.
+  // Empty when `cancelled` answers true or the gate closed while it waited.
+  std::optional<Hold> admit(const std::function<bool()>& cancelled, uint64_t pixels = 0,
+                            RasterOrigin origin = RasterOrigin::kPdf);
   // Ends each wait, for shutdown.
   void close();
   Counts counts() const;
 
  private:
-  void release();
+  using Clock = std::chrono::steady_clock;
 
-  HostMemoryOptions options_;
-  Probe probe_;
+  // What one page asks for, and how an error names it.
+  struct Need {
+    uint64_t bytes = 0;
+    std::string text;
+  };
+
+  Need need_of(uint64_t pixels, RasterOrigin origin) const;
+  // Throws when the page can never run on this host.
+  void refuse_oversized(const Need& need);
+  bool enough_for(uint64_t need, std::optional<uint64_t>* available) const;
+  void release(uint64_t bytes);
+
+  const HostMemoryOptions options_;
+  const Probe available_;
+  const Probe total_;
   mutable std::mutex mutex_;
   std::condition_variable changed_;
   size_t under_way_ = 0;
+  uint64_t under_way_bytes_ = 0;
+  // When the last page under way ended.
+  Clock::time_point idle_since_ = Clock::time_point::min();
+  // The pages waiting, first come first.
+  std::list<uint64_t> line_;
+  uint64_t next_ticket_ = 0;
   bool closed_ = false;
   Counts counts_;
 };

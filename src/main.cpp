@@ -301,6 +301,9 @@ int main() {
                    "with {} MiB (GRPARSE_STARTUP_MEMORY_MIB); each waits up to {} s (GRPARSE_MEMORY_WAIT_SECONDS)",
                    host_memory.page_bytes >> 20, host_memory.startup_bytes >> 20,
                    std::chrono::duration_cast<std::chrono::seconds>(host_memory.wait).count());
+      std::println("gRParse host memory: a large page asks for {} bytes per pixel of a PDF page "
+                   "(GRPARSE_PDF_PAGE_BYTES_PER_PIXEL), {} of an image (GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL)",
+                   host_memory.pdf_bytes_per_pixel, host_memory.image_bytes_per_pixel);
     }
     grparse::await_startup_memory(host_memory);
     const auto engines =

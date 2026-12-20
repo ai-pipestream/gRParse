@@ -121,6 +121,25 @@ void verify_a_window_waits_until_memory_is_back() {
   require_equal(gate.counts().waits, uint64_t{1}, "the wait is counted");
 }
 
+void verify_large_renders_ask_for_their_pixels() {
+  // Four renders of some 60x45 pixels at 20 KiB a pixel need over 200 MiB.
+  OneFigureDetector detector;
+  HostMemoryOptions sized = options(20ms);
+  sized.image_bytes_per_pixel = 20 * 1024;
+  HostMemoryGate gate(sized, [] { return std::optional<uint64_t>(150 * kMib); },
+                      [] { return std::optional<uint64_t>(1000 * kMib); });
+  docv1::Document document = document_with_pages();
+  bool failed = false;
+  try {
+    grparse::enrich_office_document(enrichment(detector, &gate, 4), &document);
+  } catch (const grparse::HostMemoryExhausted&) {
+    failed = true;
+  }
+  require(failed && detector.calls == 0, "four renders at once do not fit");
+  const auto report = grparse::enrich_office_document(enrichment(detector, &gate, 1), &document);
+  require_equal(report.pictures_added, kPages, "one at a time does");
+}
+
 class DeckService final : public officev1::OfficeRenderService::Service {
  public:
   grpc::Status StreamPages(
@@ -227,6 +246,7 @@ int main() {
   return grparse_test::run_test_main("office-page-memory-test", {
       verify_the_window_does_not_change_the_document,
       verify_a_window_waits_until_memory_is_back,
+      verify_large_renders_ask_for_their_pixels,
       verify_a_lasting_shortage_fails_the_document,
       verify_a_gone_call_ends_the_wait,
       verify_a_shutdown_ends_the_wait,

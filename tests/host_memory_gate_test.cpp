@@ -65,6 +65,10 @@ void verify_free_memory_is_the_smaller_of_host_and_container() {
   write(dir / "memory.current", "9000000\n");
   require_equal(read(), uint64_t{0}, "a container past its limit has nothing left");
   require(!grparse::available_host_memory(dir / "absent", dir).has_value(), "an unreadable meminfo says nothing");
+  const auto total = [&] { return grparse::total_host_memory(meminfo, dir).value_or(0); };
+  require_equal(total(), uint64_t{3000000}, "in all: the container's limit when it is less");
+  write(dir / "memory.max", "max\n");
+  require_equal(total(), uint64_t{8000 * 1024}, "in all: the host's own figure without a limit");
   std::filesystem::remove_all(dir);
 }
 
@@ -103,6 +107,83 @@ void verify_a_shortage_that_stays_fails_the_page() {
   const std::string message = exhausted_message([&] { (void)gate.admit(never); });
   require(message.contains("60 MiB free, 100 MiB needed"), "the error names both figures: " + message);
   require_equal(gate.counts().exhausted, uint64_t{1}, "the failure is counted");
+}
+
+HostMemoryOptions sized(std::chrono::milliseconds wait) {
+  HostMemoryOptions result = options(wait);
+  result.pdf_bytes_per_pixel = 10;
+  result.image_bytes_per_pixel = 5;
+  return result;
+}
+
+constexpr uint64_t kHugePixels = 30 * kMib;  // 300 MiB at 10 bytes each
+
+const auto host_of_1000 = [] { return std::optional<uint64_t>(1000 * kMib); };
+
+void verify_a_large_page_asks_for_more() {
+  HostMemoryGate gate(sized(20ms), [] { return std::optional<uint64_t>(250 * kMib); }, host_of_1000);
+  require(gate.admit(never, kMib).has_value(), "a page below page_bytes asks for page_bytes");
+  const std::string message = exhausted_message([&] { (void)gate.admit(never, kHugePixels); });
+  require(message.contains("250 MiB free, 300 MiB needed for 31 megapixels") &&
+              message.contains("GRPARSE_PDF_PAGE_BYTES_PER_PIXEL"),
+          "a large one asks by its pixels and says so: " + message);
+  require(gate.admit(never, kHugePixels, grparse::RasterOrigin::kImage).has_value(),
+          "an image of that size needs less, and has it");
+  HostMemoryGate flat(options(20ms), [] { return std::optional<uint64_t>(250 * kMib); }, host_of_1000);
+  require(flat.admit(never, kHugePixels).has_value(), "0 bytes per pixel ignores the size");
+}
+
+void verify_a_large_page_under_way_counts_in_full() {
+  HostMemoryGate gate(sized(20ms), [] { return std::optional<uint64_t>(390 * kMib); }, host_of_1000);
+  auto large = gate.admit(never, kHugePixels);
+  std::atomic<bool> ran{false};
+  std::jthread small([&] { ran = gate.admit(never).has_value(); });
+  std::this_thread::sleep_for(100ms);
+  require(!ran, "390 MiB is not enough for 300 under way and 100 more");
+  large.reset();
+  small.join();
+  require(ran, "the small page runs when the large one ends");
+}
+
+void verify_a_page_larger_than_the_host_fails_at_once() {
+  HostMemoryGate gate(sized(1h), [] { return std::optional<uint64_t>(900 * kMib); }, host_of_1000);
+  const std::string message = exhausted_message([&] { (void)gate.admit(never, 200 * kMib); });
+  require(message.contains("1000 MiB in all, 2000 MiB needed"), "no wait for what cannot come: " + message);
+  require(!exhausted_message([&] { (void)gate.admit(never, UINT64_MAX / 2); }).empty(),
+          "a size past the arithmetic is as large as they come");
+  require_equal(gate.counts().exhausted, uint64_t{2}, "each is counted");
+}
+
+void verify_small_pages_do_not_overtake_a_large_one() {
+  std::atomic<uint64_t> available{250 * kMib};
+  HostMemoryGate gate(sized(60s), [&] { return std::optional<uint64_t>(available.load()); }, host_of_1000);
+  std::atomic<int> order{0};
+  std::atomic<int> large_at{0};
+  std::atomic<int> small_at{0};
+  std::jthread large([&] {
+    const auto hold = gate.admit(never, kHugePixels);
+    large_at = ++order;
+  });
+  std::this_thread::sleep_for(50ms);
+  std::jthread small([&] {
+    const auto hold = gate.admit(never);
+    small_at = ++order;
+  });
+  std::this_thread::sleep_for(50ms);
+  require_equal(order.load(), 0, "the small page waits behind the large one");
+  available = 350 * kMib;
+  large.join();
+  small.join();
+  require(large_at == 1 && small_at == 2, "they run in the order they came");
+}
+
+void verify_a_page_behind_one_that_fails_still_runs() {
+  HostMemoryGate gate(sized(50ms), [] { return std::optional<uint64_t>(250 * kMib); }, host_of_1000);
+  std::jthread large([&] {
+    require(!exhausted_message([&] { (void)gate.admit(never, kHugePixels); }).empty(), "the large page fails");
+  });
+  std::this_thread::sleep_for(10ms);
+  require(gate.admit(never).has_value(), "the small one had the memory it needs all along");
 }
 
 void verify_cancel_and_close_end_a_wait() {
@@ -183,6 +264,11 @@ int main() {
       verify_a_page_waits_until_memory_is_back,
       verify_pages_under_way_count_against_free_memory,
       verify_a_shortage_that_stays_fails_the_page,
+      verify_a_large_page_asks_for_more,
+      verify_a_large_page_under_way_counts_in_full,
+      verify_a_page_larger_than_the_host_fails_at_once,
+      verify_small_pages_do_not_overtake_a_large_one,
+      verify_a_page_behind_one_that_fails_still_runs,
       verify_cancel_and_close_end_a_wait,
       verify_the_check_can_be_off_or_blind,
       verify_startup_waits_then_fails,

@@ -1438,7 +1438,10 @@ system has 768 MiB free for it and for each page under way
 and needed. A container memory limit counts too. Other images leave both
 settings at 0, off. The page renders of an office document, where gRParse looks
 for pictures, wait the same way, `GRPARSE_OFFICE_PAGE_WINDOW` pages (default 8)
-at a time. `scripts/test/gpu-shared-memory-test.sh` checks this on the board. The engines take 17 minutes or more to build there on the first
+at a time. A large page asks for more, by its size in pixels
+(`GRPARSE_PDF_PAGE_BYTES_PER_PIXEL`, default 44, and
+`GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL`, default 16), and fails at once when it
+needs more than the system has in all. `scripts/test/gpu-shared-memory-test.sh` checks this on the board. The engines take 17 minutes or more to build there on the first
 start, so give the cache a volume. CI builds the image on an ARM runner; do
 not build it on the Jetson, which runs out of memory.
 

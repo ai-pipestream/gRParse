@@ -224,6 +224,8 @@ struct PageScheduler::Ticket::State {
 
   Callbacks callbacks;
   OcrTuning tuning;
+  // What the document's pages are rendered from (set once at submit).
+  RasterOrigin raster_origin = RasterOrigin::kImage;
   // Names the document on page timing lines; counts submissions from 1.
   uint64_t serial = 0;
   std::atomic<bool> cancelled{false};
@@ -373,6 +375,7 @@ class PageScheduler::Impl final {
     }
     auto state = std::make_shared<Ticket::State>(std::move(callbacks));
     state->tuning = tuning;
+    state->raster_origin = pdf ? RasterOrigin::kPdf : RasterOrigin::kImage;
     state->serial = next_serial_.fetch_add(1) + 1;
     state->page_window = options_.page_window;
     state->wake_scheduler = [this](std::shared_ptr<Ticket::State> request) {
@@ -737,7 +740,9 @@ class PageScheduler::Impl final {
       const bool inspector_routed =
           mode == OcrTuning::Mode::kSelective && !ocr_pages.empty();
       try {
-        page->memory = host_memory_.admit([&] { return page->request->cancelled.load(); });
+        page->memory = host_memory_.admit([&] { return page->request->cancelled.load(); },
+                                          page->source->page_pixels(page->page_number),
+                                          page->request->raster_origin);
         if (!page->memory.has_value()) {
           if (!page->request->cancelled.load()) {
             page->request->fail(std::make_exception_ptr(SchedulerShuttingDown("Scheduler is shutting down")));
