@@ -1,13 +1,13 @@
 #include "level_zero_model.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
+#include "grparse_session_ep.h"
 #include "levelzero/device.h"
 #include "levelzero/graph_runtime.h"
 
@@ -139,9 +139,7 @@ DeviceIdentity level_zero_identity(int gpu) {
 }
 
 int level_zero_gpu(const std::string& device) {
-  if (device == "GPU") return 0;
-  if (device.starts_with("GPU.") && device.size() > 4) return std::atoi(device.c_str() + 4);
-  return -1;
+  return openvino_gpu_index(device);
 }
 
 std::unique_ptr<InferenceModel> make_level_zero_model(const std::filesystem::path& path, int gpu,
