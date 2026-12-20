@@ -1,3 +1,4 @@
+#include "grparse/page_layer_route.h"
 #include "grparse/page_scheduler.h"
 
 #include "grparse/ocr_image_regions.h"
@@ -725,19 +726,19 @@ class PageScheduler::Impl final {
       // The pdf inspector's page set, when the document was routed by
       // classification: in kSelective mode it replaces the embedded-layer
       // coverage heuristic with the inspector's answer.
-      const std::unordered_set<int>& ocr_pages = page->request->tuning.ocr_pages;
       const bool inspector_routed =
-          mode == OcrTuning::Mode::kSelective && !ocr_pages.empty();
+          mode == OcrTuning::Mode::kSelective && !page->request->tuning.ocr_pages.empty();
       try {
         std::optional<OcrPage> digital;
         // Forced recognition never reads the embedded layer: dropping the
         // seed here is what makes the recognized text replace it instead of
         // merging with it.
-        if (mode != OcrTuning::Mode::kForce) {
+        if (reads_text_layer(page->request->tuning, page->page_number)) {
           const BusyTimer timer(render_busy_ns_);
           const StageTimer stage(page->timings.digital_ms);
           digital = page->source->extract_digital_page(page->page_number);
         }
+        const bool named = settle_named_page(page->request->tuning, page->page_number, &digital);
         if (digital.has_value()) {
           pages_read_digitally_.fetch_add(1);
           // A page the embedded layer settles needs no raster for OCR, but
@@ -748,7 +749,7 @@ class PageScheduler::Impl final {
           // did not name, whatever the coverage heuristic would have said.
           const bool embedded_settles =
               inspector_routed
-                  ? ocr_pages.count(page->page_number) == 0 && !digital->text_layer_unreadable
+                  ? !named && !digital->text_layer_unreadable
                   : mode == OcrTuning::Mode::kOff || digital->skip_ocr;
           // Characters of the layer with no text are read from the raster.
           const bool reads_characters = mode == OcrTuning::Mode::kSelective &&
@@ -769,7 +770,7 @@ class PageScheduler::Impl final {
         // decides as always.
         const bool run_ocr =
             inspector_routed
-                ? ocr_pages.count(page->page_number) != 0 || !digital.has_value() ||
+                ? named || !digital.has_value() ||
                       digital->text_layer_unreadable
                 : mode == OcrTuning::Mode::kForce ||
                       (mode == OcrTuning::Mode::kSelective &&
@@ -865,7 +866,10 @@ class PageScheduler::Impl final {
               // replace_broken_text_layer: the embedded layer is incomplete
               // (we only OCR when skip_ocr is false), so drop it and keep the
               // OCR read alone, matching docling's broken-layer replacement.
-              if (job.page->request->tuning.replace_broken_text_layer) {
+              // So is a layer with no text for many of its characters: the
+              // rest of it is codes, not words.
+              if (job.page->request->tuning.replace_broken_text_layer ||
+                  job.digital_seed->text_layer_unreadable) {
                 assembled = std::move(ocr);
                 assembled.text_layer_replaced = true;
               } else {

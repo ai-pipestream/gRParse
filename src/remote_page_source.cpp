@@ -563,6 +563,7 @@ class RemotePdfPageSource final : public PageSource {
           pdfv1::PDF_FAMILY_TEXT_CELLS, static_cast<uint32_t>(page_number - 1));
       // The characters with no text are read where they stand, unless they
       // are so many that the layer as a whole is in doubt.
+      result.characters_counted = parsed.characters > 0;
       result.text_layer_unreadable =
           static_cast<double>(parsed.unmapped.size()) >
           unmapped_options().page_ocr_share * static_cast<double>(parsed.characters);

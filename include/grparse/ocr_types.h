@@ -210,6 +210,9 @@ struct OcrPage {
   // So many of the layer's characters have no text (unmapped_options) that
   // the page is recognized whole, whatever else speaks for its layer.
   bool text_layer_unreadable = false;
+  // The backend counted the layer's characters, so text_layer_unreadable is
+  // an answer and not a default.
+  bool characters_counted = false;
   // The page's printed rules (digital pages whose backend reads vector
   // shapes; empty otherwise). A ruled table takes its grid from them
   // (ruled_table.h).
