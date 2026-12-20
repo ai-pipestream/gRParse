@@ -1,10 +1,13 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "grparse/figure_classifier.h"
+#include "grparse/host_memory_gate.h"
 #include "grparse/layout_engine.h"
 #include "grparse/page_scheduler.h"
 #include "grparse/warning.h"
@@ -20,6 +23,12 @@ struct OfficeCvEnrichment {
   RegionDetector* detector = nullptr;
   FigureClassifierBase* classifier = nullptr;
   PageScheduler::BarcodeMode barcode_mode = PageScheduler::BarcodeMode::kOff;
+  // Page renders held as pixels at once, per document
+  // (GRPARSE_OFFICE_PAGE_WINDOW).
+  size_t page_window = 8;
+  // The scheduler's gate: each window of pages waits there for host memory
+  // as one page of a PDF does. Null waits for nothing.
+  HostMemoryGate* host_memory = nullptr;
 };
 
 struct OfficeCvReport {
@@ -41,6 +50,10 @@ struct OfficeCvReport {
   // One WARNING_CODE_PAGE_RENDER_UNREADABLE per such page, naming it, in
   // page order.
   std::vector<Warning> warnings;
+  // True when the wait for host memory ended because the call was cancelled
+  // or the server is shutting down. The remaining pages were not searched,
+  // so the document is not complete and must not be answered.
+  bool stopped = false;
 };
 
 // Runs layout detection, figure classification, and barcode decoding over a
@@ -59,8 +72,13 @@ struct OfficeCvReport {
 // is skipped; so is a page whose render cannot be read, and that one is
 // reported (OfficeCvReport::warnings), because its figures are missing from
 // the document for a reason the caller cannot see otherwise.
+//
+// Only page_window renders are decoded at a time. Throws HostMemoryExhausted
+// when no memory came back for the next ones: figures are never left out for
+// want of memory.
 OfficeCvReport enrich_office_document(const OfficeCvEnrichment& enrichment,
-                                      ai::pipestream::document::v1::Document* document);
+                                      ai::pipestream::document::v1::Document* document,
+                                      const std::function<bool()>& cancelled = {});
 
 // Process-wide totals of the figures this leg added and anchored since
 // startup, beside the repair totals in the metrics exposition.

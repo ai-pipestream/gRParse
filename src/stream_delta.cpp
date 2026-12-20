@@ -1,6 +1,5 @@
 #include "grparse/stream_delta.h"
 
-#include <charconv>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -12,6 +11,7 @@
 
 #include <google/protobuf/util/message_differencer.h>
 
+#include "grparse/arena_ref.h"
 #include "grparse/document_geometry.h"
 #include "grparse/document_merge.h"
 #include "targets/sha256.h"
@@ -33,15 +33,6 @@ constexpr std::string_view kGroups = "#/groups/";
 // leaves is bounded by that page's items; a wild index appends instead of
 // allocating up to it.
 constexpr int kMaximumGap = 1 << 20;
-
-std::optional<int> arena_index(std::string_view ref, std::string_view prefix) {
-  if (!ref.starts_with(prefix)) return std::nullopt;
-  int index = 0;
-  const char* last = ref.data() + ref.size();
-  const auto [end, error] = std::from_chars(ref.data() + prefix.size(), last, index);
-  if (error != std::errc() || end != last || index < 0) return std::nullopt;
-  return index;
-}
 
 std::string self_ref_of(const docv1::BaseTextItem& item) {
   if (item.item_case() == docv1::BaseTextItem::kCode) return item.code().self_ref();

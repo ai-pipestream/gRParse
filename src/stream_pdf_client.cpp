@@ -108,7 +108,11 @@ int main(int argc, char** argv) {
   }
 
   const std::string endpoint = argc == 3 ? argv[2] : "localhost:50051";
-  auto channel = grpc::CreateChannel(endpoint, grpc::InsecureChannelCredentials());
+  // The last message carries the whole document, which for a long deck is
+  // far over gRPC's default of 4 MiB.
+  grpc::ChannelArguments arguments;
+  arguments.SetMaxReceiveMessageSize(-1);
+  auto channel = grpc::CreateCustomChannel(endpoint, grpc::InsecureChannelCredentials(), arguments);
   auto client = pipestream::parse::v1::ParseStreamingService::NewStub(channel);
   grpc::ClientContext context;
   // GRPARSE_STREAM_CLIENT_DEADLINE_S raises the ten-minute default for long

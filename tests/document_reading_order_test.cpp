@@ -588,6 +588,20 @@ void verify_non_finite_boxes_have_no_placement() {
   require(document.body().children_size() == 40, "the body keeps every item");
 }
 
+// An oversized or malformed container reference does not throw out of
+// picture anchoring; it leaves the document untouched with an empty report.
+void verify_oversized_container_ref_returns_empty_report() {
+  docv1::Document document = base_document(1, 800, 1000);
+  add_text(&document, "text", 1, 50, 100, 750, 140);
+  const std::string picture = add_picture(&document, 1, 50, 160, 750, 260);
+  const std::vector<std::string> before = body_refs(document);
+  const grparse::PictureAnchorReport report = grparse::anchor_pictures_by_provenance(
+      &document, {picture}, "#/groups/99999999999999999999");
+  require(report.anchored == 0 && report.appended == 0,
+          "oversized container ref produces an empty report");
+  require(body_refs(document) == before, "body order is unchanged");
+}
+
 }  // namespace
 
 int main() {
@@ -606,5 +620,6 @@ int main() {
       verify_picture_follows_a_shared_box_run,
       verify_unplaced_pictures_keep_body_order,
       verify_non_finite_boxes_have_no_placement,
+      verify_oversized_container_ref_returns_empty_report,
   });
 }

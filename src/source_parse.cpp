@@ -44,6 +44,7 @@
 #include "grparse/heading_hierarchy.h"
 #include "grparse/input_format.h"
 #include "grparse/lighton_ocr.h"
+#include "grparse/page_layer_route.h"
 #include "grparse/page_previews.h"
 #include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
@@ -2321,7 +2322,7 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
     return outcome;
   }
   PageScheduler::OcrTuning routed_tuning = inputs.tuning;
-  routed_tuning.ocr_pages.insert(route.ocr_pages.begin(), route.ocr_pages.end());
+  apply_route_pages(route, &routed_tuning);
   const bool forced =
       route.force_ocr && routed_tuning.mode == PageScheduler::OcrTuning::Mode::kSelective;
   if (forced) routed_tuning.mode = PageScheduler::OcrTuning::Mode::kForce;
@@ -2992,6 +2993,8 @@ constexpr std::string_view kIdentitySettings[] = {
     "GRPARSE_REPAIR",
     "GRPARSE_TABLE_STRUCTURE",
     "GRPARSE_UNLIMITED_OCR_TARGET",
+    "GRPARSE_UNMAPPED_MIN_CONFIDENCE",
+    "GRPARSE_UNMAPPED_PAGE_OCR_SHARE",
     "GRPARSE_VLM_CONVERT_ENDPOINT",
     "GRPARSE_VLM_CONVERT_TARGET",
     "GRPARSE_XML_TARGET",

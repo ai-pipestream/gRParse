@@ -502,6 +502,11 @@ void verify_status_from_exception_covers_every_throw() {
                            std::make_exception_ptr(grparse::SchedulerSaturated("full")))
                            .error_code()),
       static_cast<int>(grpc::StatusCode::RESOURCE_EXHAUSTED), "a saturated scheduler");
+  require_equal(
+      static_cast<int>(grparse::status_from_exception(
+                           std::make_exception_ptr(grparse::HostMemoryExhausted("60 MiB free")))
+                           .error_code()),
+      static_cast<int>(grpc::StatusCode::RESOURCE_EXHAUSTED), "a host without memory for a page");
 }
 
 // A leg that throws reports an ordinary failed outcome carrying the mapped

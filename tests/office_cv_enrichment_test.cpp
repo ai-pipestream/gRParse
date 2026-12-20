@@ -499,6 +499,20 @@ void verify_a_render_in_the_data_field_is_read() {
           "and its figure is added with nothing reported unreadable");
 }
 
+// An oversized group reference in the body does not throw during slide
+// detection; it is skipped and figures still land in the body.
+void verify_oversized_body_group_ref_is_skipped() {
+  WholePageFigureDetector detector;
+  grparse::OfficeCvEnrichment enrichment;
+  enrichment.detector = &detector;
+  docv1::Document document = office_document_with_qr_page(222, 2220);
+  document.mutable_body()->add_children()->set_ref("#/groups/99999999999999999999");
+  const grparse::OfficeCvReport report = grparse::enrich_office_document(enrichment, &document);
+  require_equal(report.pictures_added, 1, "figure is still added");
+  require(document.pictures_size() == 1 && document.pictures(0).parent().ref() == "#/body",
+          "figure lands in body when oversized group ref is skipped");
+}
+
 }  // namespace
 
 int main() {
@@ -512,5 +526,6 @@ int main() {
       verify_detections_over_a_native_table_are_dropped,
       verify_pages_without_usable_images_are_skipped,
       verify_a_render_in_the_data_field_is_read,
+      verify_oversized_body_group_ref_is_skipped,
   });
 }

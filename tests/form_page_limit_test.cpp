@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -87,10 +88,12 @@ class Limits {
   }
 };
 
-// What pages that cost only what they hold stay well under; the sanitizers
-// slow them many times over.
+// What pages that cost only what they hold are well under. There is no time
+// limit under the sanitizer: sanitize.yml has it record a full stack for each
+// allocation, which slows these pages more than a hundred times, and by how
+// much depends on the runner. The image builds check the time.
 #if defined(__SANITIZE_ADDRESS__)
-constexpr double kPagesSeconds = 60.0;
+constexpr double kPagesSeconds = std::numeric_limits<double>::infinity();
 #else
 constexpr double kPagesSeconds = 5.0;
 #endif
@@ -213,6 +216,42 @@ void verify_a_malformed_limit_is_refused() {
     }
     require(refused, std::string("refused: \"") + value + "\"");
   }
+}
+
+void verify_a_limit_past_its_index_is_refused() {
+  const auto check = [](const char* name, size_t bound,
+                        auto make_limits, auto field_of) {
+    const std::string accepted = std::to_string(bound);
+    {
+      const Limits limits = make_limits(accepted.c_str());
+      const grparse::pdf_form::PageLimits read = grparse::pdf_form::page_limits();
+      require_equal(field_of(read), bound, std::string("accepted max: ") + name);
+    }
+    const std::string too_large = std::to_string(bound + 1);
+    {
+      const Limits limits = make_limits(too_large.c_str());
+      bool refused = false;
+      try {
+        grparse::pdf_form::page_limits();
+      } catch (const std::invalid_argument& error) {
+        refused = std::string(error.what()) ==
+                  std::string(name) + " must be at most " + std::to_string(bound);
+      }
+      require(refused, std::string("refused above max: ") + name);
+    }
+  };
+  check(
+      kWidgetsSetting, grparse::pdf_form::kMaxPageWidgetsLimit,
+      [](const char* v) { return Limits(v, nullptr, nullptr, nullptr); },
+      [](const grparse::pdf_form::PageLimits& l) { return l.widgets; });
+  check(
+      kWordsSetting, grparse::pdf_form::kMaxPageWordsLimit,
+      [](const char* v) { return Limits(nullptr, v, nullptr, nullptr); },
+      [](const grparse::pdf_form::PageLimits& l) { return l.words; });
+  check(
+      kSegmentsSetting, grparse::pdf_form::kMaxPageSegmentsLimit,
+      [](const char* v) { return Limits(nullptr, nullptr, nullptr, v); },
+      [](const grparse::pdf_form::PageLimits& l) { return l.segments; });
 }
 
 // A page of a real form drew 39,546 segments, 2.5 times the first bound on
@@ -367,7 +406,8 @@ int main() {
        verify_a_page_with_too_many_words_is_not_read,
        verify_a_page_with_too_many_widgets_is_not_read, verify_words_only_the_document_has_count,
        verify_a_page_with_too_many_painted_segments_is_not_read, verify_the_limits_by_default,
-       verify_a_malformed_limit_is_refused, verify_a_drawn_page_is_read,
+       verify_a_malformed_limit_is_refused, verify_a_limit_past_its_index_is_refused,
+       verify_a_drawn_page_is_read,
        verify_a_long_packet_of_forms_keeps_its_keys,
        verify_many_small_pages_cost_what_they_hold, verify_a_large_page_is_read,
        verify_the_search_for_candidates_is_bounded});

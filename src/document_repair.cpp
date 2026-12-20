@@ -16,6 +16,7 @@
 
 #include <google/protobuf/util/message_differencer.h>
 
+#include "grparse/arena_ref.h"
 #include "grparse/document_geometry.h"
 #include "grparse/document_merge.h"
 #include "grparse/document_reading_order.h"
@@ -66,12 +67,7 @@ std::string_view leading_word(std::string_view text) {
 
 // The arena index a "#/texts/N" reference names.
 std::optional<int> text_index(std::string_view ref) {
-  if (!ref.starts_with(kTextsPrefix)) return std::nullopt;
-  const std::string_view digits = ref.substr(kTextsPrefix.size());
-  if (digits.empty() || !std::ranges::all_of(digits, is_ascii_digit) || digits.size() > 9) {
-    return std::nullopt;
-  }
-  return std::stoi(std::string(digits));
+  return arena_index(ref, kTextsPrefix);
 }
 
 std::string texts_ref(int index) { return std::string(kTextsPrefix) + std::to_string(index); }
