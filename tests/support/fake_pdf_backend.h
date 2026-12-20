@@ -64,6 +64,7 @@ struct FakeParseWarning {
   // PDF_FAMILY_UNSPECIFIED leaves ParseWarning.family unset, the way
   // grpc-qparse reports a page it could not decode at all.
   pdfv1::PdfFamily family = pdfv1::PDF_FAMILY_UNSPECIFIED;
+  pdfv1::ParseWarningCode code = pdfv1::PARSE_WARNING_CODE_UNSPECIFIED;
 };
 
 // One page: the unrotated MediaBox (which is also the CropBox unless one is
@@ -83,6 +84,10 @@ struct FakePdfPage {
   // Trailer warnings about this page, sent on every Parse whose range
   // covers it.
   std::vector<FakeParseWarning> warnings = {};
+  // PageChunk.unmapped_characters in user space, and text_character_count,
+  // which stays unset the way a backend without the list leaves it.
+  std::vector<pdfv1::UnmappedCharacter> unmapped = {};
+  std::optional<uint32_t> text_character_count = std::nullopt;
   // The engine failed on the page: no PageChunk is sent for it, only the
   // warnings above (grpc-qparse's "page skipped").
   bool no_chunk = false;
@@ -485,6 +490,7 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
         warning->set_page_index(index);
         if (said.family != pdfv1::PDF_FAMILY_UNSPECIFIED) warning->set_family(said.family);
         warning->set_message(said.message);
+        warning->set_code(said.code);
       }
       if (page.no_chunk) continue;
       const auto [dx, dy] = shifts[index];
@@ -519,6 +525,14 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
           cell->set_font_size(source.font_size);
         }
         cells_counted += page.cells.size() + page.lost_cells;
+        for (const pdfv1::UnmappedCharacter& source : page.unmapped) {
+          auto* lost = chunk.mutable_page()->add_unmapped_characters();
+          *lost = source;
+          if (lost->has_bbox()) shift(lost->mutable_bbox(), dx, dy);
+        }
+        if (page.text_character_count.has_value()) {
+          chunk.mutable_page()->set_text_character_count(*page.text_character_count);
+        }
       }
       if (wants_shapes) {
         for (const pdfv1::VectorShape& source : page.shapes) {
