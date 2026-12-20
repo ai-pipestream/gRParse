@@ -113,7 +113,8 @@ convert() {  # PDF: one line "ok|failed NAME" in the case's result file
     "$image" "/docs/$(basename "$1")" "$name-server:50051" > "$work/last-$(basename "$1").log" 2>&1; then
     echo "ok $(basename "$1")"
   else
-    echo "failed $(basename "$1"): $(tail -1 "$work/last-$(basename "$1").log" | cut -c1-200)"
+    # The client's page lines can come after its error.
+    echo "failed $(basename "$1"): $( (grep ' failed: ' "$work/last-$(basename "$1").log" || cat "$work/last-$(basename "$1").log") | tail -1 | cut -c1-200)"
   fi
 }
 
