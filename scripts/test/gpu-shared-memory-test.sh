@@ -22,8 +22,8 @@
 # This test's own containers carry a high OOM score, so a shortage ends them
 # and not a neighbour. Engines are kept in the volume named by
 # GRPARSE_ENGINE_VOLUME (default grparse-gpu-engines, which stays): building
-# them takes about 17 minutes on an Orin Nano. GRPARSE_GPU_RUN_ARGS (default
-# "--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all") gives the GPU. DOCKER
+# them takes about 17 minutes on an Orin Nano. GRPARSE_SHORTAGE_ONLY=1 skips
+# "one" and "four". GRPARSE_GPU_RUN_ARGS (default "--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all") gives the GPU. DOCKER
 # (default docker) may be "sudo -n docker".
 set -euo pipefail
 
@@ -131,7 +131,9 @@ run_case() {  # CASE AT_ONCE
   wait "$sampler" 2>/dev/null || true
   sampler=
   lowest=$(sort -n "$work/$label.free" | head -1)
-  killed=$("${docker[@]}" inspect -f '{{.State.OOMKilled}}' "$name-server")
+  # Docker does not always set OOMKilled when the host itself runs out of
+  # memory; exit code 137 is the kernel's kill either way.
+  killed=$("${docker[@]}" inspect -f '{{if or .State.OOMKilled (eq .State.ExitCode 137)}}true{{else}}false{{end}}' "$name-server")
   ok=$(grep -c '^ok ' "$work/$label" || true)
   echo "gpu-shared-memory: $label: $ok of ${#pdfs[@]} documents, $((SECONDS - started)) s, lowest free ${lowest} MB, killed for memory: $killed"
   if [ "$label" = shortage ]; then
