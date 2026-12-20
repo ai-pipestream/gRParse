@@ -181,7 +181,16 @@ RUN libs="/usr/lib/$(uname -m)-linux-gnu" \
 # LD_LIBRARY_PATH stands in for ldconfig, and the numeric USER works with or
 # without a passwd entry (65532 is the conventional nonroot uid in hardened
 # images).
-FROM ${GRPARSE_RUNTIME_IMAGE}
+FROM ${GRPARSE_RUNTIME_IMAGE} AS runtime-amd64
+
+# The CUDA base asks the container toolkit for a driver as new as its own
+# CUDA minor, or a data-center branch. A Jetson's driver comes with JetPack
+# and is neither (JetPack 7.2 reports CUDA 13.2), though CUDA runs every 13.x
+# program on every 13.x driver. So on arm64 the image asks for the major.
+FROM ${GRPARSE_RUNTIME_IMAGE} AS runtime-arm64
+ENV NVIDIA_REQUIRE_CUDA=cuda>=13.0
+
+FROM runtime-${TARGETARCH}
 # The commit this image was built from, so a consumer (the corpus eval's run
 # record, for one) can read it from a local build as it does from a published
 # one, where publish.yml sets the same label. CI passes the commit SHA.
