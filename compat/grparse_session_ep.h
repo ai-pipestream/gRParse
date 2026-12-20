@@ -398,4 +398,12 @@ Ort::Session make_pinned_cpu_session(Ort::Env& env, const std::filesystem::path&
                                      int intra_op_threads = kIntraOpProcessDefault);
 
 
+// Validates an OpenVINO device setting (GPU, GPU.<n>, NPU, NPU.<n>, or CPU).
+// Empty or null defaults to "GPU"; anything else throws std::invalid_argument.
+std::string parse_openvino_device(const char* configured);
+
+// Extracts the non-negative GPU index from an OpenVINO device string
+// ("GPU" -> 0, "GPU.<n>" -> n), or -1 if `device` does not name a valid GPU.
+int openvino_gpu_index(std::string_view device);
+
 }  // namespace grparse

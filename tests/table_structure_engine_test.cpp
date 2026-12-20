@@ -19,6 +19,7 @@ namespace {
 namespace fs = std::filesystem;
 
 using grparse_test::require;
+using grparse_test::require_equal;
 
 void verify_missing_model_fails_loudly() {
   bool threw = false;
@@ -66,6 +67,20 @@ void verify_token_parsing() {
       grparse::structure_from_tokens({"<tr>", "<td></td>", "</tr>"}, {});
   require(no_boxes.cells.size() == 1 && no_boxes.cells[0].right == 0,
           "missing boxes leave zero geometry, not a crash");
+
+  const auto span_of = [](const char* attr) {
+    const auto parsed =
+        grparse::structure_from_tokens({"<tr>", "<td", attr, ">", "</td>", "</tr>"}, {});
+    require(parsed.cells.size() == 1, std::string("expected one cell for ") + attr);
+    return parsed.cells[0].col_span;
+  };
+  require_equal(span_of(" colspan=\"25\""), 20, "colspan past vocabulary clamps to 20");
+  require_equal(span_of(" colspan=\"99999999999999999999\""), 20,
+                "overflowing decimal colspan clamps to 20 without overflow UB");
+  require_equal(span_of(" colspan=\"0\""), 1, "zero colspan clamps to 1");
+  require_equal(span_of(" colspan=\"-3\""), 1, "negative colspan falls back to 1");
+  require_equal(span_of(" colspan=\"abc\""), 1, "non-numeric colspan falls back to 1");
+  require_equal(span_of(" colspan=\"2x\""), 1, "trailing junk colspan falls back to 1");
 }
 
 // Reference output of RapidTable's PPTableStructurer (slanet-plus) on
