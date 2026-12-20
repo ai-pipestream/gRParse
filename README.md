@@ -613,7 +613,13 @@ staying in the pool poisoned. Optional RapidOCR detect knobs:
 (default 0.9): a box scoring under `GRPARSE_OCR_BOX_SCORE` (0.6) but at least the
 rescue score is kept when its mean character score reaches the rescue confidence,
 which brings back underlined lines without the noise a lower box score lets in.
-These are read and range-checked
+A PDF's text layer can draw characters that have no Unicode text. When the PDF
+backend lists them, gRParse reads only those places from the page's pixels and
+keeps the rest of the text layer. `GRPARSE_UNMAPPED_PAGE_OCR_SHARE` (default 0.1)
+is the share of a page's characters above which the whole page is recognized
+instead, and `GRPARSE_UNMAPPED_MIN_CONFIDENCE` (default 0.9) is the mean character
+confidence a read needs. A character that stays unread is counted in a warning on
+its page. These are read and range-checked
 once at startup: a malformed or out-of-range value fails the server immediately
 rather than being silently ignored per page. gRPC memory, thread,
 and stream limits use `GRPARSE_GRPC_MEMORY_MIB`, `GRPARSE_GRPC_MAX_THREADS`,

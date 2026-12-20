@@ -977,6 +977,7 @@ add_library(grparse_core STATIC
   src/pdf_form_widgets.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
+  src/unmapped_characters.cpp
   src/layout_decode.cpp
   src/layout_engine.cpp
   src/code_formula_crops.cpp
@@ -1114,6 +1115,8 @@ if(BUILD_TESTING)
     prometheus-metrics-test
     raster-source-test
     reading-order-test
+    unmapped-characters-test
+    pdf-source-unmapped-test
     assembly-blocks-test
     region-geometry-test
     resource-pool-test

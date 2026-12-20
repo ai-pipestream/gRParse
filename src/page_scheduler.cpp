@@ -3,6 +3,7 @@
 #include "grparse/ocr_image_regions.h"
 #include "grparse/ocr_rect_render.h"
 #include "grparse/page_previews.h"
+#include "grparse/unmapped_characters.h"
 
 #include <algorithm>
 #include <cmath>
@@ -747,9 +748,12 @@ class PageScheduler::Impl final {
           // did not name, whatever the coverage heuristic would have said.
           const bool embedded_settles =
               inspector_routed
-                  ? ocr_pages.count(page->page_number) == 0
+                  ? ocr_pages.count(page->page_number) == 0 && !digital->text_layer_unreadable
                   : mode == OcrTuning::Mode::kOff || digital->skip_ocr;
-          if (embedded_settles && region_detector_ == nullptr &&
+          // Characters of the layer with no text are read from the raster.
+          const bool reads_characters = mode == OcrTuning::Mode::kSelective &&
+                                        !digital->unmapped_characters.empty();
+          if (embedded_settles && !reads_characters && region_detector_ == nullptr &&
               !captures_page_images(page->request->tuning)) {
             // The text layer was this page's last read from its source.
             digital->source_warnings = page->source->page_warnings(page->page_number);
@@ -765,7 +769,8 @@ class PageScheduler::Impl final {
         // decides as always.
         const bool run_ocr =
             inspector_routed
-                ? ocr_pages.count(page->page_number) != 0 || !digital.has_value()
+                ? ocr_pages.count(page->page_number) != 0 || !digital.has_value() ||
+                      digital->text_layer_unreadable
                 : mode == OcrTuning::Mode::kForce ||
                       (mode == OcrTuning::Mode::kSelective &&
                        !(digital.has_value() && digital->skip_ocr));
@@ -938,6 +943,16 @@ class PageScheduler::Impl final {
               OcrPage read = recognizer_.extract_page(sharp(fine));
               scale_read(&read, renderer->scale());
               add_region_read(&assembled, std::move(read), roi.x, roi.y);
+            }
+            if (!assembled.unmapped_characters.empty()) {
+              const StageTimer stage(timings.ocr_ms);
+              const size_t unread = read_unmapped_characters(
+                  &assembled, job.image, [this](const cv::Mat& crop) { return recognizer_.extract_page(crop); },
+                  unmapped_options().min_confidence);
+              if (auto warning = unread_characters_warning(unread, assembled.unmapped_characters.size(),
+                                                           job.page->page_number)) {
+                job.page->source_warnings.push_back(std::move(*warning));
+              }
             }
           }
           // Structure runs on table crops only, grouped with the other device
