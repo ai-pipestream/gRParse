@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -123,13 +124,23 @@ bool match(const std::u32string& text, const std::vector<bool>& raw, const std::
   return false;
 }
 
-// Whether `read` shows about as many letters as `word` has characters.
-bool same_length(std::string_view word, std::string_view read) {
+// Whether `read` is `word` with every code moved by one amount, as a font
+// that numbers its glyphs in alphabet order draws it ("Defendant" is
+// "'HIHQGDQW" plus 29). Three letters in four have to agree, so a misread
+// letter does not hide it. Raw codes can also be the right letters already,
+// so without this a weak read has nothing to speak for it.
+bool shifted(std::string_view word, std::string_view read) {
+  const std::u32string codes = decode(word);
   std::u32string shown = decode(read);
   std::erase_if(shown, space);
-  const size_t drawn = decode(word).size();
-  const size_t apart = std::max(drawn, shown.size()) - std::min(drawn, shown.size());
-  return drawn >= 4 && 4 * apart <= drawn;
+  if (codes.size() < 4) return false;
+  std::map<int64_t, size_t> moves;
+  for (size_t i = 0; i < std::min(codes.size(), shown.size()); ++i) {
+    ++moves[static_cast<int64_t>(shown[i]) - static_cast<int64_t>(codes[i])];
+  }
+  return std::ranges::any_of(moves, [&codes](const auto& move) {
+    return move.first != 0 && 4 * move.second >= 3 * codes.size();
+  });
 }
 
 }  // namespace
@@ -212,12 +223,12 @@ std::optional<std::string> fill_raw_codes(std::string_view text, const std::vect
 bool apply_unmapped_read(OcrPage* page, const UnmappedRead& read, const OcrPage& crop_read,
                          float min_confidence) {
   const auto [text, confidence] = joined(crop_read);
-  // A word of raw codes alone (struck through, court/4669632 page 40) is
-  // wrong for certain, so a weaker read of as many letters replaces it.
-  const bool raw_word = read.line.has_value() &&
-                        read.characters.size() >= decode(page->lines[*read.line].text).size() &&
-                        same_length(page->lines[*read.line].text, text);
-  if (text.empty() || confidence < (raw_word ? min_confidence / 2 : min_confidence)) return false;
+  // A word of raw codes alone (struck through, court/4669632 page 40) takes
+  // a weak read when the codes themselves bear it out.
+  const bool borne_out = read.line.has_value() &&
+                         read.characters.size() >= decode(page->lines[*read.line].text).size() &&
+                         shifted(page->lines[*read.line].text, text);
+  if (text.empty() || (confidence < min_confidence && !borne_out)) return false;
   if (read.line.has_value()) {
     std::vector<char32_t> codes;
     for (const size_t i : read.characters) codes.push_back(page->unmapped_characters[i].raw_code);

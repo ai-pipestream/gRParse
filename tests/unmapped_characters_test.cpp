@@ -96,19 +96,22 @@ void verify_a_weak_read_changes_nothing() {
 // court/4669632 page 40: "Defendant" struck through, every character a raw
 // code and the read below the floor because of the stroke.
 void verify_a_word_of_raw_codes_takes_a_weaker_read() {
-  const auto mended = [](std::string read, float confidence) {
-    grparse::OcrPage page{400, 200, {line_at("'HIHQGDQW", {10, 20, 90, 20})}};
-    for (const char code : page.lines[0].text) {
+  const auto mended = [](const std::string& word, const std::string& read) {
+    grparse::OcrPage page{400, 200, {line_at(word, {10, 20, 90, 20})}};
+    for (const char code : word) {
       page.unmapped_characters.push_back({.line = 0, .raw_code = static_cast<char32_t>(code)});
     }
     grparse::read_unmapped_characters(
         &page, inked(),
-        [&](const cv::Mat&) { return grparse::OcrPage{90, 20, {line_at(read, {0, 0, 90, 20}, confidence)}}; }, 0.9F);
+        [&](const cv::Mat&) { return grparse::OcrPage{90, 20, {line_at(read, {0, 0, 90, 20}, 0.5F)}}; }, 0.9F);
     return page.lines[0].text;
   };
-  require(mended("Defendant", 0.6F) == "Defendant", "a read of as many letters replaces the codes");
-  require(mended("Def", 0.6F) == "'HIHQGDQW", "a read of far fewer letters does not");
-  require(mended("Defendant", 0.3F) == "'HIHQGDQW", "nor does a read with hardly any confidence");
+  require(mended("'HIHQGDQW", "Defendant") == "Defendant", "every letter is its code plus 29");
+  require(mended("'HIHQGDQW", "Defendart") == "Defendart", "one misread letter does not hide that");
+  require(mended("'HIHQGDQW", "Def") == "'HIHQGDQW", "a read of far fewer letters is no evidence");
+  // ACM "LLM-Specific Utility" page 2: codes that are the right letters, read
+  // upside down from a small label.
+  require(mended("Llama3.1-8B", "88-'cewen") == "Llama3.1-8B", "right codes are not overwritten");
 }
 
 void verify_a_blank_character_is_nothing_to_read() {
