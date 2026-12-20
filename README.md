@@ -619,9 +619,9 @@ keeps the rest of the text layer. `GRPARSE_UNMAPPED_PAGE_OCR_SHARE` (default 0.1
 is the share of a page's characters above which the whole page is recognized
 instead, and `GRPARSE_UNMAPPED_MIN_CONFIDENCE` (default 0.9) is the mean character
 confidence a read needs. A character that stays unread is counted in a warning on
-its page. When the pdf inspector finds a broken font encoding, only the pages it
-names are recognized, and a named page whose words still read as language keeps
-its text layer if it is under that share. These are read and range-checked
+its page. When the pdf inspector finds a broken font encoding, a page of that
+document keeps its text layer only if its words still read as language and it is
+under that share; the other pages are recognized. These are read and range-checked
 once at startup: a malformed or out-of-range value fails the server immediately
 rather than being silently ignored per page. gRPC memory, thread,
 and stream limits use `GRPARSE_GRPC_MEMORY_MIB`, `GRPARSE_GRPC_MAX_THREADS`,

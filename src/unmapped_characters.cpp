@@ -123,6 +123,15 @@ bool match(const std::u32string& text, const std::vector<bool>& raw, const std::
   return false;
 }
 
+// Whether `read` shows about as many letters as `word` has characters.
+bool same_length(std::string_view word, std::string_view read) {
+  std::u32string shown = decode(read);
+  std::erase_if(shown, space);
+  const size_t drawn = decode(word).size();
+  const size_t apart = std::max(drawn, shown.size()) - std::min(drawn, shown.size());
+  return drawn >= 4 && 4 * apart <= drawn;
+}
+
 }  // namespace
 
 const UnmappedOptions& unmapped_options() {
@@ -203,7 +212,12 @@ std::optional<std::string> fill_raw_codes(std::string_view text, const std::vect
 bool apply_unmapped_read(OcrPage* page, const UnmappedRead& read, const OcrPage& crop_read,
                          float min_confidence) {
   const auto [text, confidence] = joined(crop_read);
-  if (text.empty() || confidence < min_confidence) return false;
+  // A word of raw codes alone (struck through, court/4669632 page 40) is
+  // wrong for certain, so a weaker read of as many letters replaces it.
+  const bool raw_word = read.line.has_value() &&
+                        read.characters.size() >= decode(page->lines[*read.line].text).size() &&
+                        same_length(page->lines[*read.line].text, text);
+  if (text.empty() || confidence < (raw_word ? min_confidence / 2 : min_confidence)) return false;
   if (read.line.has_value()) {
     std::vector<char32_t> codes;
     for (const size_t i : read.characters) codes.push_back(page->unmapped_characters[i].raw_code);

@@ -241,9 +241,9 @@ struct PdfClassification {
   // inspector knows the layer is garbled without knowing which pages), so
   // the routing consults it independently.
   bool encoding_issues = false;
-  // The pages the flag is about, when the inspector judged every page: those
-  // whose own event reports encoding issues or a garbled layer. They are in
-  // pages_needing_ocr too. Empty beside a set encoding_issues means nobody
+  // The pages whose layer is in doubt: every page the inspector judged, once
+  // one page's own event reports encoding issues or a garbled layer. They are
+  // in pages_needing_ocr too. Empty beside a set encoding_issues means nobody
   // said which pages, and the whole layer is in doubt.
   std::vector<int> encoding_pages;
   // The encoding_pages whose letters still fall where a language puts them

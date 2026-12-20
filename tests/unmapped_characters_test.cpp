@@ -93,6 +93,24 @@ void verify_a_weak_read_changes_nothing() {
           "a read below the confidence floor leaves the page and counts every character");
 }
 
+// court/4669632 page 40: "Defendant" struck through, every character a raw
+// code and the read below the floor because of the stroke.
+void verify_a_word_of_raw_codes_takes_a_weaker_read() {
+  const auto mended = [](std::string read, float confidence) {
+    grparse::OcrPage page{400, 200, {line_at("'HIHQGDQW", {10, 20, 90, 20})}};
+    for (const char code : page.lines[0].text) {
+      page.unmapped_characters.push_back({.line = 0, .raw_code = static_cast<char32_t>(code)});
+    }
+    grparse::read_unmapped_characters(
+        &page, inked(),
+        [&](const cv::Mat&) { return grparse::OcrPage{90, 20, {line_at(read, {0, 0, 90, 20}, confidence)}}; }, 0.9F);
+    return page.lines[0].text;
+  };
+  require(mended("Defendant", 0.6F) == "Defendant", "a read of as many letters replaces the codes");
+  require(mended("Def", 0.6F) == "'HIHQGDQW", "a read of far fewer letters does not");
+  require(mended("Defendant", 0.3F) == "'HIHQGDQW", "nor does a read with hardly any confidence");
+}
+
 void verify_a_blank_character_is_nothing_to_read() {
   grparse::OcrPage page{400, 200, {}};
   page.unmapped_characters = {{.box = cv::Rect(200, 100, 12, 20), .raw_code = 32}};
@@ -122,6 +140,7 @@ int main() {
       verify_a_read_must_agree_with_the_known_letters,
       verify_every_character_is_read_or_counted,
       verify_a_weak_read_changes_nothing,
+      verify_a_word_of_raw_codes_takes_a_weaker_read,
       verify_a_picture_read_is_not_repeated,
       verify_a_blank_character_is_nothing_to_read,
   });

@@ -4649,8 +4649,10 @@ void verify_pdf_extraction_verdicts_name_ocr_pages() {
 }
 
 // The encoding verdict page by page: page 1 has a bad glyph in good words,
-// page 2 is a broken font, page 3 has bad glyphs and is a scan besides, and
-// page 4 is clean.
+// page 2 is a broken font, page 3 has bad glyphs and is a scan besides, page
+// 4 has good words and no verdict, page 5 is broken with no score and no
+// verdict (court/2970254 page 3), and page 6 is broken by its score alone
+// (court/4669632 page 29).
 void verify_pdf_encoding_verdicts_are_kept_by_page() {
   auto bad_glyph = pdf_page(1, "the sum \uFFFD of");
   bad_glyph.set_encoding_issues(true);
@@ -4663,16 +4665,21 @@ void verify_pdf_encoding_verdicts_are_kept_by_page() {
   scan.set_ocr_reason(pdfv1::OCR_REASON_SCANNED);
   scan.set_encoding_issues(true);
   scan.set_garble_score(0.02);
-  ScriptedPdfService service({bad_glyph, broken_font, scan, pdf_page(4, "body")}, canned_document("pdf"), {},
+  auto clean = pdf_page(4, "body");
+  clean.set_garble_score(0.02);
+  auto silent = pdf_page(5, "8VceZWZTReV");
+  auto scored = pdf_page(6, "8VceZWZTReV");
+  scored.set_garble_score(0.77);
+  ScriptedPdfService service({bad_glyph, broken_font, scan, clean, silent, scored}, canned_document("pdf"), {},
                              /*invisible_text=*/false);
   ServerFixture server(&service);
   const auto result = grparse::collect_pdf(server.channel(), "%PDF-fake");
   require(result.outcome.success, "pdf collection succeeds: " + result.outcome.error);
   const auto route = grparse::route_pdf_by_classification(result.classification);
-  require(!route.fast_path && !route.force_ocr, "no page but the named ones is recognized");
-  require(route.ocr_pages == std::vector<int>({1, 2, 3}) && route.distrusted_layers == std::vector<int>({1, 2, 3}),
-          "every page with encoding issues is named");
-  require(route.layers_to_check == std::vector<int>{1}, "only the page with good words has its layer checked");
+  require(!route.fast_path && !route.force_ocr, "recognition is decided page by page");
+  const std::vector<int> all{1, 2, 3, 4, 5, 6};
+  require(route.ocr_pages == all && route.distrusted_layers == all, "one broken page puts every layer in doubt");
+  require(route.layers_to_check == std::vector<int>({1, 4}), "only the pages with good words have a layer to check");
 }
 
 // No OCR verdict anywhere, but the fold came back with nothing in it: an

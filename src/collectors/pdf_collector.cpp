@@ -38,13 +38,15 @@ void add_ocr_page(uint32_t page, std::set<int>* pages) {
 // good text score at most 0.06 and broken fonts from 0.17 up.
 constexpr double kReadableGarbleScore = 0.12;
 
-// Which pages the inspector's encoding verdict is about.
+// What the inspector's encoding verdict means page by page. Once one page is
+// convicted, every page of the document is in doubt: the fonts are shared,
+// and a page with a broken one is not always named (court/2970254 page 3).
 class EncodingVerdicts {
  public:
   void judge(const pdfv1::PageMarkdown& page) {
     const bool garbled = page.needs_ocr() && page.ocr_reason() == pdfv1::OCR_REASON_SUSPECTED_GARBLED;
     if (page.needs_ocr() && !garbled) needs_ocr_otherwise(page.page_no());
-    if (!page.encoding_issues() && !garbled) return;
+    named_ = named_ || page.encoding_issues() || garbled;
     add_ocr_page(page.page_no(), &pages_);
     if (page.has_garble_score() && page.garble_score() < kReadableGarbleScore) {
       add_ocr_page(page.page_no(), &readable_);
@@ -55,7 +57,7 @@ class EncodingVerdicts {
   void needs_ocr_otherwise(uint32_t page) { add_ocr_page(page, &otherwise_); }
 
   void settle(std::set<int>* ocr_pages, PdfClassification* classification) const {
-    if (!classification->encoding_issues) return;
+    if (!classification->encoding_issues || !named_) return;
     ocr_pages->insert(pages_.begin(), pages_.end());
     classification->encoding_pages.assign(pages_.begin(), pages_.end());
     std::ranges::set_difference(readable_, otherwise_,
@@ -63,6 +65,7 @@ class EncodingVerdicts {
   }
 
  private:
+  bool named_ = false;
   std::set<int> pages_;
   std::set<int> readable_;
   std::set<int> otherwise_;
@@ -171,9 +174,10 @@ PdfRouteDecision route_pdf_by_classification(const PdfClassification& classifica
   PdfRouteDecision decision;
   decision.distrusted_layers = classification.encoding_pages;
   decision.layers_to_check = classification.readable_encoding_pages;
-  // Encoding issues on named pages distrust those pages' layers and no
-  // others: one bad glyph on one page says nothing about the exact text of
-  // the rest. Encoding issues on pages nobody names make the embedded layer
+  // Encoding issues with a named page put every page's layer in doubt, and
+  // the pages whose words read as language are checked before recognition
+  // replaces them: one bad glyph does not cost the exact text of the rest.
+  // Encoding issues on pages nobody names make the embedded layer
   // untrustworthy for every class, and a detection that recommends OCR judged recognition the
   // better reading of the whole document; either way the CV run recognizes
   // all pages rather than reading the layer. Except a MIXED document that

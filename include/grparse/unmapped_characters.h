@@ -57,7 +57,9 @@ std::optional<std::string> fill_raw_codes(std::string_view text, const std::vect
 // Puts the recognizer's read of one crop on the page: into the line the
 // characters belong to, or as a line of its own. Returns whether it was
 // taken; a read that is empty, below `min_confidence`, or at odds with the
-// word's known letters is not, and the page is left as it was.
+// word's known letters is not, and the page is left as it was. A word of four
+// or more characters that has no known letter takes a read of about as many
+// letters at half that confidence.
 bool apply_unmapped_read(OcrPage* page, const UnmappedRead& read, const OcrPage& crop_read,
                          float min_confidence);
 
