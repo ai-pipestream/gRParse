@@ -596,6 +596,17 @@ void verify_make_rapidocr_session_fails_loudly_on_openvino() {
   std::filesystem::remove(model);
 }
 
+void verify_openvino_gpu_index() {
+  require_equal(grparse::openvino_gpu_index("GPU"), 0, "bare GPU maps to device 0");
+  require_equal(grparse::openvino_gpu_index("GPU.0"), 0, "explicit GPU.0 maps to device 0");
+  require_equal(grparse::openvino_gpu_index("GPU.12"), 12, "GPU.12 maps to device 12");
+  for (const char* refused : {"CPU", "NPU", "NPU.0", "GPU.", "GPU.foo", "GPU.-0", "GPU.-1",
+                              "GPU.+1", "GPU.1x", "GPU. 1", "GPU.999999999999999", ""}) {
+    require_equal(grparse::openvino_gpu_index(refused), -1,
+                  std::string("malformed or non-GPU device is refused: ") + refused);
+  }
+}
+
 void verify_cpu_selection_failure_does_not_count() {
   grparse::OrtEpSelection selection;
   selection.ep = grparse::OrtEp::kCpu;
@@ -628,6 +639,7 @@ int main() {
       verify_cuda_conv_search_parses_strictly,
       verify_cuda_provider_options,
       verify_make_session_refuses_and_counts,
+      verify_openvino_gpu_index,
       verify_cpu_selection_failure_does_not_count,
       verify_make_session_retries_on_openvino_then_refuses,
       verify_strict_placement_options,

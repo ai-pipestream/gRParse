@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cctype>
 #include <cstdlib>
 #include <format>
 #include <initializer_list>
@@ -178,23 +177,7 @@ std::string available_providers() {
 // silent fallback strict placement exists to rule out.  CPU is accepted
 // because it is an explicit choice, and the placement metric reports it.
 std::string configured_openvino_device() {
-  const char* configured = std::getenv("GRPARSE_OPENVINO_DEVICE");
-  const std::string device =
-      configured == nullptr || *configured == '\0' ? "GPU" : configured;
-  if (device == "CPU") return device;
-  for (const std::string_view family : {"GPU", "NPU"}) {
-    if (!device.starts_with(family)) continue;
-    const std::string_view rest = std::string_view(device).substr(family.size());
-    if (rest.empty()) return device;
-    const bool indexed = rest.size() > 1 && rest.front() == '.' &&
-                         std::all_of(rest.begin() + 1, rest.end(), [](char letter) {
-                           return std::isdigit(static_cast<unsigned char>(letter)) != 0;
-                         });
-    if (indexed) return device;
-  }
-  throw std::invalid_argument(
-      "GRPARSE_OPENVINO_DEVICE must be GPU, GPU.<n>, NPU, NPU.<n> or CPU (got " + device +
-      "); AUTO, HETERO, MULTI and BATCH device lists can move work to CPU on their own");
+  return parse_openvino_device(std::getenv("GRPARSE_OPENVINO_DEVICE"));
 }
 
 // GRPARSE_OPENVINO_CACHE_DIR: where the OpenVINO plugin may keep compiled
