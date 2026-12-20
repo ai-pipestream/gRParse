@@ -11,6 +11,15 @@
 
 namespace grparse::levelzero::graph {
 
+void GraphModel::give_back_arena() {
+  const std::unique_lock lock(mutex_, std::try_to_lock);
+  if (!lock.owns_lock() || arena_ == nullptr) return;
+  drop_plans();  // they hold its address
+  zeMemFree(device_.context(), arena_);
+  arena_ = nullptr;
+  arena_elements_ = 0;
+}
+
 void GraphModel::record_more(Recording& r, size_t index) {
   const IrNode& node = ir_.nodes[index];
   const auto operand = [&](size_t i) -> Value& { return r.values.at(size_t(node.inputs.at(i))); };

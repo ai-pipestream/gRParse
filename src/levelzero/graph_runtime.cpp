@@ -117,6 +117,7 @@ GraphModel::GraphModel(Device& device, IrGraph graph, const std::string& what, c
   ze_check(zeCommandQueueCreate(device_.context(), device_.device(), &queue_desc, &queue_), "command queue");
   auto fence_desc = ze_desc<ze_fence_desc_t>(ZE_STRUCTURE_TYPE_FENCE_DESC);
   ze_check(zeFenceCreate(queue_, &fence_desc, &fence_), "fence");
+  device_.reclaimers().add(this, [this] { give_back_arena(); });
 }
 
 // FP16 mode: the weight block narrowed index for index (constants read as
@@ -211,6 +212,7 @@ void GraphModel::build_pointwise_weights() {
 // (a session rebuilt after a device failure, a test of many graphs) would
 // otherwise fill the device.
 GraphModel::~GraphModel() {
+  device_.reclaimers().remove(this);
   if (fence_ != nullptr) zeFenceDestroy(fence_);
   drop_plans();
   for (ze_event_handle_t event : profile_events_) zeEventDestroy(event);
@@ -356,7 +358,7 @@ std::vector<HostTensor> GraphModel::execute(const Plan& plan, const void* input,
     }
   }
   ze_command_list_handle_t list = plan.list;
-  step(zeCommandQueueExecuteCommandLists(queue_, 1, &list, fence_), "graph submission");
+  step(device_.submit(queue_, list, fence_, this), "graph submission");
   step(zeFenceHostSynchronize(fence_, UINT64_MAX), "graph run");
   step(zeFenceReset(fence_), "fence reset");
   std::vector<HostTensor> outputs(plan.output_shapes.size());
@@ -1115,8 +1117,14 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
       *have = 0;
     }
     const size_t grown = want + want / 2;
-    *memory = static_cast<char*>(host ? device_.allocate_host(grown * element) : device_.allocate(grown * element));
-    *have = grown;
+    if (host) {
+      *memory = static_cast<char*>(device_.allocate_host(grown * element));
+      *have = grown;
+    } else {
+      const Device::Block block = device_.allocate(want * element, grown * element, this);
+      *memory = static_cast<char*>(block.memory);
+      *have = block.bytes / element;
+    }
   };
   size_t output_floats = 0;
   for (int id : ir_.outputs) {

@@ -128,6 +128,9 @@ Env knobs:
 - `GRPARSE_TENSORRT_MEMORY_WAIT_SECONDS=<0..86400>` — how long a TensorRT
   run waits for device memory held by other processes before the request
   fails with RESOURCE_EXHAUSTED (default 300).
+- `GRPARSE_LEVEL_ZERO_MEMORY_WAIT_SECONDS=<0..86400>` — the same wait for
+  the models that run on an Intel GPU through Level Zero (default 300;
+  src/levelzero/memory_wait.h).
 - `GRPARSE_OPENVINO_DEVICE=GPU|GPU.<n>|NPU|NPU.<n>|CPU` — one OpenVINO
   device; `AUTO:`/`HETERO:`/`MULTI:`/`BATCH:` lists are refused because they
   let OpenVINO move work to CPU on its own. Placement is strict: a model the

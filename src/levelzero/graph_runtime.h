@@ -75,7 +75,9 @@ class GraphModel {
 
   // Runs the graph on one float input of `shape`; returns every graph
   // output.  One call at a time per instance.  A device failure throws
-  // InferenceDeviceError; a shape the graph cannot take, std::invalid_argument.
+  // InferenceDeviceError; a device still without memory for the run after
+  // the wait of memory_wait.h, InferenceMemoryExhausted; a shape the graph
+  // cannot take, std::invalid_argument.
   std::vector<HostTensor> run(const float* input, const std::vector<int64_t>& shape);
 
   // Runs the graph on images the device normalizes: `pixels` is `count`
@@ -129,6 +131,9 @@ class GraphModel {
   // `real` copy of the weight block.
   char* address(const Value& value, char* arena) const;
   void drop_plans();
+  // Frees the activation memory unless a run is using it; the next run
+  // allocates it again.
+  void give_back_arena();
   // `input` is the plan's floats, or its image's bytes with each image's
   // valid width (none given: every image is full width).
   std::vector<HostTensor> execute(const Plan& plan, const void* input, std::span<const int> valid_widths = {});

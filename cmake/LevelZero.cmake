@@ -8,7 +8,8 @@ option(GRPARSE_TABLE_LEVEL_ZERO "Build native Level Zero table structure" OFF)
 # The ONNX reader and the graph lowering have no device in them: they build
 # everywhere, so their tests run in every flavor, on a host with no GPU.
 target_sources(grparse_ort_ep PRIVATE src/levelzero/onnx_initializers.cpp src/levelzero/graph_ir.cpp
-  src/levelzero/graph_ir_ops.cpp src/levelzero/graph_fold.cpp src/levelzero/graph_fuse.cpp)
+  src/levelzero/graph_ir_ops.cpp src/levelzero/graph_fold.cpp src/levelzero/graph_fuse.cpp
+  src/levelzero/memory_wait.cpp)
 target_include_directories(grparse_ort_ep PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(grparse_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
@@ -111,6 +112,14 @@ if(BUILD_TESTING)
   add_test(NAME graph-fold-test COMMAND graph-fold-test)
   set_tests_properties(graph-fold-test PROPERTIES LABELS grparse TIMEOUT ${GRPARSE_TEST_TIMEOUT})
   add_dependencies(grparse-tests graph-fold-test)
+  # What a run does on a GPU without memory for it, with a made-up device.
+  add_executable(level-zero-memory-wait-test tests/level_zero_memory_wait_test.cpp)
+  target_include_directories(level-zero-memory-wait-test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(level-zero-memory-wait-test PRIVATE grparse_core grparse_ort_ep grparse_flags)
+  add_test(NAME level-zero-memory-wait-test COMMAND level-zero-memory-wait-test)
+  set_tests_properties(level-zero-memory-wait-test PROPERTIES LABELS grparse TIMEOUT ${GRPARSE_TEST_TIMEOUT})
+  add_dependencies(grparse-tests level-zero-memory-wait-test)
   # What the lowering produces for the real models, pinned.  Needs the model
   # files and nothing else; skips (77) without them.
   add_executable(graph-lowering-model-test tests/graph_lowering_model_test.cpp)
