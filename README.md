@@ -569,13 +569,13 @@ queue memory with `GRPARSE_PAGE_WORKERS`, `GRPARSE_RENDER_WORKERS`,
 and `GRPARSE_MAX_ACTIVE_DOCUMENTS`. `GRPARSE_MAX_IMAGE_PIXELS` (default
 200000000) caps one PNG, JPEG, or TIFF page's pixel count, checked against
 the image header before decode; a multi-page TIFF reads as one page per
-image. `GRPARSE_FORM_KEYING_MAX_PAGE_WIDGETS` (default 10000),
-`GRPARSE_FORM_KEYING_MAX_PAGE_WORDS` (100000),
+image. `GRPARSE_FORM_KEYING_MAX_PAGE_WIDGETS` (default 10000, max `INT_MAX`),
+`GRPARSE_FORM_KEYING_MAX_PAGE_WORDS` (default 100000, max `INT_MAX`),
 `GRPARSE_FORM_KEYING_MAX_PAGE_PAIRS` (widgets x words, 100000000) and
-`GRPARSE_FORM_KEYING_MAX_PAGE_SEGMENTS` (painted path segments, 2000000)
-bound the PDF pages the `GEOMETRIC` form field keying reads: a page past one
-keeps its fields without keys and says so in a warning
-(`src/form_keying_limits.h`). `GRPARSE_INTRA_OP_THREADS` caps how many threads
+`GRPARSE_FORM_KEYING_MAX_PAGE_SEGMENTS` (painted path segments, default 2000000,
+max `INT_MAX / 2`) bound the PDF pages the `GEOMETRIC` form field keying reads:
+a page past one keeps its fields without keys and says so in a warning
+(`src/form_keying_limits.h`; a malformed or out-of-range value stops startup). `GRPARSE_INTRA_OP_THREADS` caps how many threads
 one pooled ONNX Runtime session uses inside a single operator; it defaults to
 cores divided by `GRPARSE_PAGE_WORKERS`, because ONNX Runtime's own default is
 every core per session and a pool of those is oversubscribed by exactly the
@@ -613,7 +613,15 @@ staying in the pool poisoned. Optional RapidOCR detect knobs:
 (default 0.9): a box scoring under `GRPARSE_OCR_BOX_SCORE` (0.6) but at least the
 rescue score is kept when its mean character score reaches the rescue confidence,
 which brings back underlined lines without the noise a lower box score lets in.
-These are read and range-checked
+A PDF's text layer can draw characters that have no Unicode text. When the PDF
+backend lists them, gRParse reads only those places from the page's pixels and
+keeps the rest of the text layer. `GRPARSE_UNMAPPED_PAGE_OCR_SHARE` (default 0.1)
+is the share of a page's characters above which the whole page is recognized
+instead, and `GRPARSE_UNMAPPED_MIN_CONFIDENCE` (default 0.9) is the mean character
+confidence a read needs. A character that stays unread is counted in a warning on
+its page. When the pdf inspector finds a broken font encoding, a page of that
+document keeps its text layer only if its words still read as language and it is
+under that share; the other pages are recognized. These are read and range-checked
 once at startup: a malformed or out-of-range value fails the server immediately
 rather than being silently ignored per page. gRPC memory, thread,
 and stream limits use `GRPARSE_GRPC_MEMORY_MIB`, `GRPARSE_GRPC_MAX_THREADS`,

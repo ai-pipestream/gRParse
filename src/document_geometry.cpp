@@ -1,10 +1,11 @@
 #include "grparse/document_geometry.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <set>
 #include <string>
+
+#include "grparse/arena_ref.h"
 
 namespace grparse {
 
@@ -23,11 +24,9 @@ std::optional<ArenaSlot> arena_slot(std::string_view ref) {
   const std::string_view rest = ref.substr(2);
   const size_t slash = rest.find('/');
   if (slash == std::string_view::npos) return std::nullopt;
-  const std::string_view digits = rest.substr(slash + 1);
-  int index = -1;
-  const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
-  if (error != std::errc() || end != digits.data() + digits.size() || index < 0) return std::nullopt;
-  return ArenaSlot{rest.substr(0, slash), index};
+  const auto index = arena_index(ref, ref.substr(0, slash + 3));
+  if (!index.has_value()) return std::nullopt;
+  return ArenaSlot{rest.substr(0, slash), *index};
 }
 
 void grow(TopDownBox* box, const TopDownBox& other, bool* any) {

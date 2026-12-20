@@ -1,7 +1,6 @@
 #include "grparse/document_reading_order.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -9,9 +8,9 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 
+#include "grparse/arena_ref.h"
 #include "grparse/document_geometry.h"
 #include "grparse/reading_order.h"
 
@@ -210,16 +209,6 @@ bool before(const Mover& a, const Mover& b) {
   return a.position < b.position;
 }
 
-// The arena index a reference such as "#/groups/3" names, for `prefix`.
-std::optional<int> arena_index(std::string_view ref, std::string_view prefix) {
-  if (!ref.starts_with(prefix)) return std::nullopt;
-  const std::string_view digits = ref.substr(prefix.size());
-  int index = 0;
-  const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
-  if (error != std::errc() || end != digits.data() + digits.size() || index < 0) return std::nullopt;
-  return index;
-}
-
 // Where a float splits a group it sits inside: the position of the first
 // placed child that starts at or below the float's top edge, when a placed
 // child starts above it, every child is a text and every placed one is on
@@ -367,9 +356,9 @@ PictureAnchorReport anchor_pictures_by_provenance(docv1::Document* document,
   docv1::GroupItem* holder = nullptr;
   if (container == "#/body") {
     holder = document->mutable_body();
-  } else if (container.starts_with("#/groups/")) {
-    const int index = std::stoi(container.substr(9));
-    if (index >= 0 && index < document->groups_size()) holder = document->mutable_groups(index);
+  } else if (const auto index = arena_index(container, "#/groups/");
+             index.has_value() && *index < document->groups_size()) {
+    holder = document->mutable_groups(*index);
   }
   if (holder == nullptr) return report;
   const std::set<std::string> moving(picture_refs.begin(), picture_refs.end());

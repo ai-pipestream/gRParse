@@ -977,6 +977,7 @@ add_library(grparse_core STATIC
   src/pdf_form_widgets.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
+  src/unmapped_characters.cpp
   src/layout_decode.cpp
   src/layout_engine.cpp
   src/code_formula_crops.cpp
@@ -986,6 +987,7 @@ add_library(grparse_core STATIC
   src/page_source_watch.cpp
   src/page_projection.cpp
   src/stream_delta.cpp
+  src/page_layer_route.cpp
   src/page_scheduler.cpp
   src/prometheus_metrics.cpp
   src/placement_metrics.cpp
@@ -1083,6 +1085,7 @@ if(BUILD_TESTING)
     document-repair-test
     structure-rules-test
     structure-repair-test
+    arena-ref-test
     epub-book-test
     figure-classifier-test
     gdocs-renderer-test
@@ -1114,6 +1117,9 @@ if(BUILD_TESTING)
     prometheus-metrics-test
     raster-source-test
     reading-order-test
+    unmapped-characters-test
+    page-layer-route-test
+    pdf-source-unmapped-test
     assembly-blocks-test
     region-geometry-test
     resource-pool-test

@@ -105,6 +105,14 @@ class PageScheduler final {
     // layer.  kForce and kOff ignore it: an explicit recognition override
     // outranks the classification.
     std::unordered_set<int> ocr_pages;
+    // Pages whose embedded layer the inspector says holds the wrong
+    // characters (broken font encodings): a subset of ocr_pages, and the
+    // recognized text replaces their layer, as kForce does for every page.
+    std::unordered_set<int> distrusted_layers;
+    // The distrusted pages whose text still reads as language, so that only
+    // some characters are bad. Their layer is kept when the PDF backend has
+    // text for enough of its characters (page_layer_route.h).
+    std::unordered_set<int> layers_to_check;
     // When true, a page whose embedded layer is incomplete (skip_ocr false)
     // is recognized and the OCR text replaces that layer instead of merging
     // with it. Complete pages (skip_ocr true) keep their embedded text.
