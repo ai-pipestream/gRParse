@@ -128,6 +128,11 @@ Env knobs:
 - `GRPARSE_TENSORRT_MEMORY_WAIT_SECONDS=<0..86400>` — how long a TensorRT
   run waits for device memory held by other processes before the request
   fails with RESOURCE_EXHAUSTED (default 300).
+- `GRPARSE_PAGE_MEMORY_MIB`, `GRPARSE_STARTUP_MEMORY_MIB=<0..1048576>` —
+  host memory that must be free before a page or the model load starts
+  (default 0, off; the arm64 CUDA image sets 768 and 1536).
+  `GRPARSE_MEMORY_WAIT_SECONDS=<0..86400>` is how long they wait for it
+  before failing (default 300; include/grparse/host_memory_gate.h).
 - `GRPARSE_OPENVINO_DEVICE=GPU|GPU.<n>|NPU|NPU.<n>|CPU` — one OpenVINO
   device; `AUTO:`/`HETERO:`/`MULTI:`/`BATCH:` lists are refused because they
   let OpenVINO move work to CPU on its own. Placement is strict: a model the

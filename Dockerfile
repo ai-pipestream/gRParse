@@ -189,6 +189,12 @@ FROM ${GRPARSE_RUNTIME_IMAGE} AS runtime-amd64
 # program on every 13.x driver. So on arm64 the image asks for the major.
 FROM ${GRPARSE_RUNTIME_IMAGE} AS runtime-arm64
 ENV NVIDIA_REQUIRE_CUDA=cuda>=13.0
+# A Jetson's GPU takes its memory from the system, where a shortage gets a
+# process killed instead of failing an allocation. So pages and the model
+# load wait until the host has this much free (include/grparse/host_memory_gate.h).
+# From an Orin Nano: the models took 1250 MiB, the first page 330 MiB, and the
+# kernel kills with some 100 MiB still free, which it keeps for itself.
+ENV GRPARSE_PAGE_MEMORY_MIB=768 GRPARSE_STARTUP_MEMORY_MIB=1536
 
 FROM runtime-${TARGETARCH}
 # The commit this image was built from, so a consumer (the corpus eval's run
