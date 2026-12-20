@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "grparse/arena_ref.h"
 #include "selector_types.h"
 #include "storage_blocks.h"
 #include "storage_node.h"
@@ -102,11 +103,9 @@ void append_paragraph_runs(std::vector<InlineRun> paragraph,
 docv1::GroupItem* StorageFold::group_by_ref(const std::string& ref) {
   if (ref == "#/furniture") return document_->mutable_furniture();
   static constexpr std::string_view kPrefix = "#/groups/";
-  if (ref.starts_with(kPrefix)) {
-    const int index = std::stoi(ref.substr(kPrefix.size()));
-    if (index >= 0 && index < document_->groups_size()) {
-      return document_->mutable_groups(index);
-    }
+  if (const auto index = arena_index(ref, kPrefix);
+      index.has_value() && *index < document_->groups_size()) {
+    return document_->mutable_groups(*index);
   }
   return document_->mutable_body();
 }

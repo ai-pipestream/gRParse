@@ -1085,6 +1085,7 @@ if(BUILD_TESTING)
     document-repair-test
     structure-rules-test
     structure-repair-test
+    arena-ref-test
     epub-book-test
     figure-classifier-test
     gdocs-renderer-test
