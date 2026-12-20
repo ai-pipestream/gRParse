@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -4510,6 +4511,23 @@ void verify_pdf_encoding_issues_defeat_the_fast_path() {
           "the digital extraction of the flagged layer");
 }
 
+// court/4669632 and the acm-text papers: the trailer's flag is about a few
+// pages, each named by its own event. Those pages lose their layer; the
+// exact text of the others stays.
+void verify_encoding_issues_on_named_pages_distrust_only_those() {
+  grparse::PdfClassification classification;
+  classification.pdf_class = grparse::PdfClass::kTextBased;
+  classification.encoding_issues = true;
+  classification.encoding_pages = {4, 9};
+  classification.readable_encoding_pages = {4};
+  classification.pages_needing_ocr = {4, 9, 12};
+  const auto route = grparse::route_pdf_by_classification(classification);
+  require(!route.fast_path && !route.force_ocr, "the document goes to CV and no page is forced");
+  require(route.ocr_pages == std::vector<int>{4, 9, 12} && route.distrusted_layers == std::vector<int>{4, 9} &&
+              route.layers_to_check == std::vector<int>{4},
+          "the named pages alone are recognized, and the readable one is checked first");
+}
+
 // Serves a scripted FULL stream for the routing guards: TEXT_BASED with no
 // OCR pages on info, then the given page events, the given fold, and a
 // trailer carrying the given extraction verdicts and invisible-text flag.
@@ -4551,6 +4569,8 @@ class ScriptedPdfService final : public pdfv1::PdfParseService::Service {
       reasons->add_reasons(pdfv1::OCR_REASON_SUSPECTED_GARBLED);
     }
     status->set_has_invisible_text(invisible_text_);
+    status->set_has_encoding_issues(std::ranges::any_of(
+        pages_, [](const pdfv1::PageMarkdown& page) { return page.encoding_issues(); }));
     stream->Write(event);
     return grpc::Status::OK;
   }
@@ -4626,6 +4646,40 @@ void verify_pdf_extraction_verdicts_name_ocr_pages() {
           "need OCR; the blank page does not");
   require(!grparse::route_pdf_by_classification(result.classification).fast_path,
           "a text-based document with extraction verdicts does not fast-path");
+}
+
+// The encoding verdict page by page: page 1 has a bad glyph in good words,
+// page 2 is a broken font, page 3 has bad glyphs and is a scan besides, page
+// 4 has good words and no verdict, page 5 is broken with no score and no
+// verdict (court/2970254 page 3), and page 6 is broken by its score alone
+// (court/4669632 page 29).
+void verify_pdf_encoding_verdicts_are_kept_by_page() {
+  auto bad_glyph = pdf_page(1, "the sum \uFFFD of");
+  bad_glyph.set_encoding_issues(true);
+  bad_glyph.set_garble_score(0.02);
+  auto broken_font = pdf_page(2, "8VceZWZTReV", /*needs_ocr=*/true);
+  broken_font.set_ocr_reason(pdfv1::OCR_REASON_SUSPECTED_GARBLED);
+  broken_font.set_encoding_issues(true);
+  broken_font.set_garble_score(0.47);
+  auto scan = pdf_page(3, "the \uFFFD", /*needs_ocr=*/true);
+  scan.set_ocr_reason(pdfv1::OCR_REASON_SCANNED);
+  scan.set_encoding_issues(true);
+  scan.set_garble_score(0.02);
+  auto clean = pdf_page(4, "body");
+  clean.set_garble_score(0.02);
+  auto silent = pdf_page(5, "8VceZWZTReV");
+  auto scored = pdf_page(6, "8VceZWZTReV");
+  scored.set_garble_score(0.77);
+  ScriptedPdfService service({bad_glyph, broken_font, scan, clean, silent, scored}, canned_document("pdf"), {},
+                             /*invisible_text=*/false);
+  ServerFixture server(&service);
+  const auto result = grparse::collect_pdf(server.channel(), "%PDF-fake");
+  require(result.outcome.success, "pdf collection succeeds: " + result.outcome.error);
+  const auto route = grparse::route_pdf_by_classification(result.classification);
+  require(!route.fast_path && !route.force_ocr, "recognition is decided page by page");
+  const std::vector<int> all{1, 2, 3, 4, 5, 6};
+  require(route.ocr_pages == all && route.distrusted_layers == all, "one broken page puts every layer in doubt");
+  require(route.layers_to_check == std::vector<int>({1, 4}), "only the pages with good words have a layer to check");
 }
 
 // No OCR verdict anywhere, but the fold came back with nothing in it: an
@@ -4859,6 +4913,8 @@ int main() {
       verify_pdf_routing_decision_logic,
       verify_pdf_ocr_recommendation_routing,
       verify_pdf_encoding_issues_defeat_the_fast_path,
+      verify_encoding_issues_on_named_pages_distrust_only_those,
+      verify_pdf_encoding_verdicts_are_kept_by_page,
       verify_pdf_searchable_scan_refuses_the_fast_path,
       verify_pdf_extraction_verdicts_name_ocr_pages,
       verify_pdf_empty_fold_refuses_the_fast_path,

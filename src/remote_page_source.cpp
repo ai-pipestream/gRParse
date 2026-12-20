@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "grparse/document_parser_service.h"
 #include "grparse/pdf_backend_trailer.h"
 #include "grparse/pdf_page_frame.h"
+#include "grparse/unmapped_characters.h"
 #include "pdf_printed_rules.h"
 #include "raster_adopt.h"
 #include "targets/sha256.h"
@@ -282,6 +284,8 @@ struct ParsedPage {
   std::vector<pdfv1::TextCell> cells;
   std::vector<pdfv1::BoundingBox> images;
   std::vector<pdfv1::VectorShape> shapes;
+  std::vector<pdfv1::UnmappedCharacter> unmapped;
+  uint64_t characters = 0;
   // The answer against its own trailer: what the engine says it skipped,
   // and whether everything the trailer counts arrived.
   PdfParseTally tally;
@@ -304,6 +308,14 @@ struct ParsedPage {
         }
         break;
       case pdfv1::ParseResponse::kPage:
+        // Cell indices count within one chunk; a page may come in several.
+        for (const auto& lost : message.page().unmapped_characters()) {
+          unmapped.push_back(lost);
+          if (lost.has_text_cell_index()) {
+            unmapped.back().set_text_cell_index(lost.text_cell_index() + static_cast<uint32_t>(cells.size()));
+          }
+        }
+        characters += message.page().text_character_count();
         for (const auto& cell : message.page().text_cells()) {
           cells.push_back(cell);
         }
@@ -344,6 +356,12 @@ class RemotePdfPageSource final : public PageSource {
   int page_count() const override {
     open();
     return pages_;
+  }
+
+  uint64_t page_pixels(int page_number) const override {
+    open();
+    const auto found = page_pixels_.find(page_number);
+    return found == page_pixels_.end() ? 0 : found->second;
   }
 
   std::string backend_name() const override {
@@ -443,6 +461,18 @@ class RemotePdfPageSource final : public PageSource {
     }
   }
 
+  // A page-space box on the raster, clipped to the page; absent when none of
+  // it is on the page.
+  std::optional<cv::Rect> placed_rect(const PdfPageFrame& frame, const pdfv1::BoundingBox& box) const {
+    const auto [left, top, right, bottom] = frame.place(box);
+    const cv::Point from(scaled(std::clamp(left, 0.0, frame.display_width())),
+                         scaled(std::clamp(top, 0.0, frame.display_height())));
+    const cv::Point to(scaled(std::clamp(right, 0.0, frame.display_width())),
+                       scaled(std::clamp(bottom, 0.0, frame.display_height())));
+    if (to.x <= from.x || to.y <= from.y) return std::nullopt;
+    return cv::Rect(from, to);
+  }
+
   std::optional<OcrPage> digital_page(ParsedPage parsed, int page_number) const {
     {
       auto& frame = parsed.frame;
@@ -459,7 +489,9 @@ class RemotePdfPageSource final : public PageSource {
       double text_top = frame->display_height();
       double text_bottom = 0.0;
       result.lines.reserve(cells.size());
-      for (const auto& cell : cells) {
+      std::map<uint32_t, size_t> line_of_cell;
+      for (uint32_t index = 0; index < cells.size(); ++index) {
+        const auto& cell = cells[index];
         if (cell.text().empty()) continue;
         // The fold works in the top-left frame of the rendered page. A cell
         // the file put wholly off the page (a slide's footer placeholder
@@ -505,9 +537,19 @@ class RemotePdfPageSource final : public PageSource {
         if (cell.has_font_size() && cell.font_size() > 0) {
           line.font_size_pt = cell.font_size();
         }
+        line_of_cell[index] = result.lines.size();
         result.lines.push_back(std::move(line));
       }
       if (result.lines.empty()) return std::nullopt;
+      for (const auto& lost : parsed.unmapped) {
+        UnmappedCharacter character{.raw_code = static_cast<char32_t>(lost.raw_code())};
+        if (lost.has_text_cell_index()) {
+          const auto line = line_of_cell.find(lost.text_cell_index());
+          if (line != line_of_cell.end()) character.line = line->second;
+        }
+        if (lost.has_bbox()) character.box = placed_rect(*frame, lost.bbox());
+        result.unmapped_characters.push_back(character);
+      }
       for (const auto& bbox : images) {
         auto [left_pts, top_pts, right_pts, bottom_pts] = frame->place(bbox);
         const int left = scaled(std::clamp(left_pts, 0.0, frame->display_width()));
@@ -526,7 +568,13 @@ class RemotePdfPageSource final : public PageSource {
       // stays open to recognition, which reads what the layer lacks.
       const bool layer_cut_short = parsed.tally.reads_short(
           pdfv1::PDF_FAMILY_TEXT_CELLS, static_cast<uint32_t>(page_number - 1));
-      result.skip_ocr = !layer_cut_short &&
+      // The characters with no text are read where they stand, unless they
+      // are so many that the layer as a whole is in doubt.
+      result.characters_counted = parsed.characters > 0;
+      result.text_layer_unreadable =
+          static_cast<double>(parsed.unmapped.size()) >
+          unmapped_options().page_ocr_share * static_cast<double>(parsed.characters);
+      result.skip_ocr = !layer_cut_short && !result.text_layer_unreadable &&
                         non_whitespace_bytes >= kMinDigitalNonWhitespace &&
                         result.lines.size() >= kMinDigitalLines &&
                         (vertical_coverage >= kMinDigitalVerticalCoverage ||
@@ -653,6 +701,7 @@ class RemotePdfPageSource final : public PageSource {
     const pdfv1::ParseHeader header = start_session(password, &session);
     pdfv1::ProbeResponse response;
     *response.mutable_capabilities() = header.capabilities();
+    keep_page_pixels(header);
     auto* caps = response.mutable_capabilities();
     if (caps->load_status() == pdfv1::LOAD_STATUS_OK && caps->page_count() == 0) {
       caps->set_page_count(static_cast<uint32_t>(header.pages_size()));
@@ -663,6 +712,18 @@ class RemotePdfPageSource final : public PageSource {
       session_ = std::move(session);
     }
     return response;
+  }
+
+  // The size each page renders at, from the inventory the open answers with.
+  void keep_page_pixels(const pdfv1::ParseHeader& header) const {
+    page_pixels_.clear();
+    for (const auto& page : header.pages()) {
+      const double pixels =
+          page.width_pts() * render_scale_ * page.height_pts() * render_scale_;
+      if (!(pixels > 0.0)) continue;  // no size, or not a number
+      page_pixels_[static_cast<int>(page.page_index()) + 1] =
+          pixels < 1e18 ? static_cast<uint64_t>(pixels) : uint64_t{1000000000000000000};
+    }
   }
 
   // Opens a ParseStream session and waits for the open's header. A backend
@@ -962,6 +1023,7 @@ class RemotePdfPageSource final : public PageSource {
   mutable std::exception_ptr open_failure_;
   mutable int pages_ = 0;
   mutable std::string backend_name_;
+  mutable std::unordered_map<int, uint64_t> page_pixels_;
   // The request's candidates (set_passwords(), before the first use) and
   // the one that opened the document, chosen once by open() under
   // open_mutex_; every later call happens after open() returned.

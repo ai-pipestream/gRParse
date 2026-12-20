@@ -31,7 +31,8 @@ class PdfParseTally {
   // about the family (or about no family in particular), or the trailer
   // counts more items of the family than arrived. A warning that names no
   // page is about the document, not about this page's content, and does not
-  // count.
+  // count. Nor does a warning about unmapped characters when the page lists
+  // them: the rest of the text layer is whole.
   bool reads_short(ai::protomolt::parse::pdf::v1::PdfFamily family, uint32_t page_index) const;
 
   // The answer's account of itself as typed warnings, the engine's first and
@@ -51,6 +52,8 @@ class PdfParseTally {
 
   std::map<ai::protomolt::parse::pdf::v1::PdfFamily, uint64_t> received_;
   std::optional<ai::protomolt::parse::pdf::v1::ParseTrailer> trailer_;
+  // A page came with its unmapped characters listed (or none to list).
+  bool characters_listed_ = false;
 };
 
 // What a Render answer says about the raster it carries
