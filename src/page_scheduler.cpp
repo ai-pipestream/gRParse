@@ -866,10 +866,10 @@ class PageScheduler::Impl final {
               // replace_broken_text_layer: the embedded layer is incomplete
               // (we only OCR when skip_ocr is false), so drop it and keep the
               // OCR read alone, matching docling's broken-layer replacement.
-              // So is a layer with no text for many of its characters: the
-              // rest of it is codes, not words.
-              if (job.page->request->tuning.replace_broken_text_layer ||
-                  job.digital_seed->text_layer_unreadable) {
+              // A layer with no text for many of its characters still merges:
+              // the rest of a page of formulas is exact. A layer of wrong
+              // words never gets here (page_layer_route.h).
+              if (job.page->request->tuning.replace_broken_text_layer) {
                 assembled = std::move(ocr);
                 assembled.text_layer_replaced = true;
               } else {
