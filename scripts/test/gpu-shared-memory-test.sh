@@ -114,19 +114,34 @@ convert() {  # PDF: one line "ok|failed NAME" in the case's result file
   fi
 }
 
-conversions() { jobs -rp | grep -vx -e "$sampler" -e "${ballast:-none}" || true; }
+# Drops the conversions that ended from `running`. Not `jobs`: inside $(...)
+# it does not see them, and every document would start at once.
+running=()
+most=0
+prune_running() {
+  local pid left=()
+  for pid in ${running[@]+"${running[@]}"}; do
+    ! kill -0 "$pid" 2>/dev/null || left+=("$pid")
+  done
+  running=(${left[@]+"${left[@]}"})
+}
 
 run_case() {  # CASE AT_ONCE
   local label=$1 at_once=$2 started=$SECONDS lowest killed ok
+  most=0
   : > "$work/$label"
   : > "$work/$label.free"
   (while :; do available_mb >> "$work/$label.free"; sleep 1; done) &
   sampler=$!
   for pdf in "${pdfs[@]}"; do
-    while [ "$(conversions | wc -l)" -ge "$at_once" ]; do sleep 0.2; done
+    prune_running
+    while [ ${#running[@]} -ge "$at_once" ]; do sleep 0.2; prune_running; done
     convert "$pdf" >> "$work/$label" &
+    running+=($!)
+    [ ${#running[@]} -le "$most" ] || most=${#running[@]}
   done
-  for job in $(conversions); do wait "$job" || true; done
+  for job in ${running[@]+"${running[@]}"}; do wait "$job" || true; done
+  running=()
   kill "$sampler" 2>/dev/null || true
   wait "$sampler" 2>/dev/null || true
   sampler=
@@ -135,7 +150,7 @@ run_case() {  # CASE AT_ONCE
   # memory; exit code 137 is the kernel's kill either way.
   killed=$("${docker[@]}" inspect -f '{{if or .State.OOMKilled (eq .State.ExitCode 137)}}true{{else}}false{{end}}' "$name-server")
   ok=$(grep -c '^ok ' "$work/$label" || true)
-  echo "gpu-shared-memory: $label: $ok of ${#pdfs[@]} documents, $((SECONDS - started)) s, lowest free ${lowest} MB, killed for memory: $killed"
+  echo "gpu-shared-memory: $label: $ok of ${#pdfs[@]} documents, at most $most at once, $((SECONDS - started)) s, lowest free ${lowest} MB, killed for memory: $killed"
   if [ "$label" = shortage ]; then
     sed -n 's/^failed [^:]*: //p' "$work/$label" | sort | uniq -c | sort -rn | head -5
     "${docker[@]}" inspect -f 'gRParse: running {{.State.Running}}, exit code {{.State.ExitCode}}' "$name-server"
