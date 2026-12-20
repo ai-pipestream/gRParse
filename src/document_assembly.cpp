@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -10,12 +9,12 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 #include "render/renderer_base.h"
+#include "grparse/arena_ref.h"
 #include "grparse/assembly_blocks.h"
 #include "grparse/assembly_floats.h"
 #include "grparse/assembly_table_data.h"
@@ -811,15 +810,9 @@ int group_list_items(pipestream::document::v1::Document* document) {
   // The texts index of a body child that is a list item parented to the
   // body itself, or nothing.
   const auto body_list_item = [document](const std::string& ref) -> std::optional<int> {
-    constexpr std::string_view kTexts = "#/texts/";
-    if (!ref.starts_with(kTexts)) return std::nullopt;
-    int index = 0;
-    const char* last = ref.data() + ref.size();
-    const auto [end, error] = std::from_chars(ref.data() + kTexts.size(), last, index);
-    if (error != std::errc() || end != last || index < 0 || index >= document->texts_size()) {
-      return std::nullopt;
-    }
-    const auto& text = document->texts(index);
+    const auto index = arena_index(ref, "#/texts/");
+    if (!index.has_value() || *index >= document->texts_size()) return std::nullopt;
+    const auto& text = document->texts(*index);
     if (text.item_case() != pipestream::document::v1::BaseTextItem::kListItem ||
         text.list_item().base().parent().ref() != "#/body") {
       return std::nullopt;

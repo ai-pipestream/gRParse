@@ -50,6 +50,7 @@ void PdfParseTally::absorb(const pdfv1::ParseResponse& message) {
   switch (message.payload_case()) {
     case pdfv1::ParseResponse::kPage: {
       const pdfv1::PageChunk& page = message.page();
+      characters_listed_ = characters_listed_ || page.has_text_character_count();
       received_[pdfv1::PDF_FAMILY_TEXT_CELLS] += static_cast<uint64_t>(page.text_cells_size());
       received_[pdfv1::PDF_FAMILY_PLACED_IMAGES] += static_cast<uint64_t>(page.images_size());
       received_[pdfv1::PDF_FAMILY_HYPERLINKS] += static_cast<uint64_t>(page.hyperlinks_size());
@@ -78,6 +79,8 @@ bool PdfParseTally::reads_short(pdfv1::PdfFamily family, uint32_t page_index) co
   if (!trailer_.has_value()) return false;
   for (const pdfv1::ParseWarning& warning : trailer_->warnings()) {
     if (!warning.has_page_index() || warning.page_index() != page_index) continue;
+    // Listed one by one on the page itself: the caller weighs them there.
+    if (warning.code() == pdfv1::PARSE_WARNING_CODE_UNMAPPED_CHARACTERS && characters_listed_) continue;
     if (!names_family(warning) || warning.family() == family) return true;
   }
   if (!countable(family)) return false;

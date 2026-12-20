@@ -1,6 +1,7 @@
 #include "grparse/ocr_engine.h"
 
 #include "grparse/text_geometry.h"
+#include "grparse/unmapped_characters.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -89,6 +90,7 @@ OcrEngine::OcrEngine(const std::filesystem::path& model_directory, int gpu_index
   }
   // Surface a malformed GRPARSE_OCR_* value at startup, not on the first page.
   const OcrDetectOptions& options = ocr_detect_options();
+  unmapped_options();
   // The detector's shape range follows the configured side and padding.
   set_ocr_detector_side_limit(options.max_side_len, options.padding);
 

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -21,6 +20,7 @@
 #include "ai/pipestream/enrich/v1/enrich_service.grpc.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
 #include "collectors/collector_support.h"
+#include "grparse/arena_ref.h"
 #include "grparse/image_ref.h"
 #include "grparse/data_totals.h"
 #include "grparse/prometheus_metrics.h"
@@ -102,15 +102,9 @@ docv1::PictureItem* picture_for(const std::string& self_ref, docv1::Document* do
   for (docv1::PictureItem& picture : *document->mutable_pictures()) {
     if (!picture.self_ref().empty() && picture.self_ref() == self_ref) return &picture;
   }
-  constexpr std::string_view kPrefix = "#/pictures/";
-  if (!self_ref.starts_with(kPrefix)) return nullptr;
-  const std::string_view digits(self_ref.data() + kPrefix.size(),
-                                self_ref.size() - kPrefix.size());
-  int index = 0;
-  const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
-  if (error != std::errc() || end != digits.data() + digits.size()) return nullptr;
-  if (index < 0 || index >= document->pictures_size()) return nullptr;
-  docv1::PictureItem* picture = document->mutable_pictures(index);
+  const auto index = arena_index(self_ref, "#/pictures/");
+  if (!index.has_value() || *index >= document->pictures_size()) return nullptr;
+  docv1::PictureItem* picture = document->mutable_pictures(*index);
   return picture->self_ref().empty() ? picture : nullptr;
 }
 
@@ -380,15 +374,9 @@ docv1::BaseTextItem* text_item_for(const std::string& self_ref, docv1::Document*
       return &item;
     }
   }
-  constexpr std::string_view kPrefix = "#/texts/";
-  if (!self_ref.starts_with(kPrefix)) return nullptr;
-  const std::string_view digits(self_ref.data() + kPrefix.size(),
-                                self_ref.size() - kPrefix.size());
-  int index = 0;
-  const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
-  if (error != std::errc() || end != digits.data() + digits.size()) return nullptr;
-  if (index < 0 || index >= document->texts_size()) return nullptr;
-  return document->mutable_texts(index);
+  const auto index = arena_index(self_ref, "#/texts/");
+  if (!index.has_value() || *index >= document->texts_size()) return nullptr;
+  return document->mutable_texts(*index);
 }
 
 namespace {
