@@ -141,6 +141,59 @@ jobs:
         # gate makes that impossible to miss.
         run: ./scripts/smoke-test.sh grparse-ci-cuda
 
+  # The same image for a Jetson, on GitHub's ARM runner. Forgejo has no ARM
+  # runner that can build it. The seed is missing until publish-deps.yml has
+  # run on main with the same inputs; the build then compiles everything,
+  # which is why this leg gets more time than the amd64 one.
+  cuda-image-arm64:
+    needs: changes
+    if: >-
+      github.server_url == 'https://github.com' &&
+      needs.changes.result == 'success' && (
+      needs.changes.outputs.ep == 'true' ||
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'ci:full'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free runner disk for the seeded build
+        run: sh scripts/free-runner-disk.sh start
+      - name: Log in to Docker Hub (docker.io)
+        uses: docker/login-action@v4
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKER_USER }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+      - name: Find the deps seed for this build
+        id: seed
+        run: sh scripts/find-seed.sh Dockerfile cuda arm64 >> "$GITHUB_OUTPUT"
+      - name: Restore the compile cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-cuda-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-cuda-arm64-
+      - name: Load the compile cache into the build's ccache mount
+        run: sh scripts/ccache-mount.sh load cuda arm64 "$RUNNER_TEMP/ccache"
+      - name: Wait for the freed runner disk
+        run: sh scripts/free-runner-disk.sh wait
+      - name: Build full image and run non-GPU tests
+        run: |
+          docker build --progress=plain \
+            --build-arg GRPARSE_BUILD_JOBS="$(scripts/build-jobs.sh)" \
+            --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
+            --build-arg GRPARSE_REVISION="${{ github.sha }}" -t grparse-ci-cuda .
+      - name: Copy the compile cache out of the ccache mount
+        run: sh scripts/ccache-mount.sh save cuda arm64 "$RUNNER_TEMP/ccache"
+      - name: Save the compile cache
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-cuda-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Boot-proof the runtime image
+        run: ./scripts/smoke-test.sh grparse-ci-cuda
+
   openvino-image:
     needs: changes
     if: >-
