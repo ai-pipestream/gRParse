@@ -11,6 +11,7 @@
 #include "form_keying/geometry.h"
 #include "form_keying/reading_slots.h"
 #include "form_keying/text.h"
+#include "grparse/arena_ref.h"
 #include "grparse/document_assembly.h"
 #include "grparse/document_geometry.h"
 #include "grparse/line_joiner.h"
@@ -27,9 +28,9 @@ constexpr std::string_view kTexts = "#/texts/";
 constexpr int kMaxGroupDepth = 32;
 
 docv1::BaseTextItem* text_item(docv1::Document* document, const std::string& ref) {
-  if (!ref.starts_with(kTexts)) return nullptr;
-  const int index = std::stoi(ref.substr(kTexts.size()));
-  return index < document->texts_size() ? document->mutable_texts(index) : nullptr;
+  const auto index = arena_index(ref, kTexts);
+  return (index.has_value() && *index < document->texts_size()) ? document->mutable_texts(*index)
+                                                                : nullptr;
 }
 
 // Sets the item's box on the page to `box`; a second box on the same page
