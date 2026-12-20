@@ -773,3 +773,5 @@ jobs:
         run: sh scripts/test/fuzz-smoke-apt-key-test.sh
       - name: The hard cap around every fuzz-smoke target
         run: sh scripts/test/fuzz-smoke-run-test.sh
+      - name: Publish Image survives a registry that does not answer
+        run: sh scripts/test/setup-buildkit-test.sh

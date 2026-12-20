@@ -175,7 +175,7 @@ void solver_reports_like_scipy() {
           "one of two is cheaper than paying for both");
 }
 
-// Expected values recorded from the reference; 20,000 random pages agree too.
+// Hand-built cases recorded from the reference; form-keying-indexes-test checks random pages.
 void fields_interleave_with_text_by_geometry() {
   const fk::Box before{0, 0, 10, 10};
   require_equal(fk::reading_order(before, {20, 4, 30, 14}), -1, "one line reads left to right");
