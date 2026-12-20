@@ -27,7 +27,10 @@ bool read_as_picture(const LayoutRegion& region, int raster_width, int raster_he
 // bitmap, whatever its label; it keys on the PDF's own image placements,
 // not on the picture label. Here the reads are:
 //   - every picture region, each on its own, as before (a chart's labels
-//     drawn into it), first, so their lines win where reads overlap; then
+//     drawn into it), first, so their lines win where reads overlap;
+//   - with them, every table region that was boxed as a picture too, or that
+//     has none of the text layer's `lines` in it: its words are drawn, as an
+//     image or as outlines, and nothing else on the page would read them; then
 //   - every image placement that a layout region of any label overlaps, or
 //     that covers at least `min_page_share` of the page on its own, unless
 //     the picture regions already cover half of it or more.
@@ -38,7 +41,8 @@ bool read_as_picture(const LayoutRegion& region, int raster_width, int raster_he
 // skipped. Each group runs top to bottom. Pure.
 std::vector<cv::Rect> ocr_image_rects(const std::vector<LayoutRegion>& regions,
                                       const std::vector<cv::Rect>& placements,
-                                      int raster_width, int raster_height, int min_side,
+                                      const std::vector<OcrLine>& lines, int raster_width,
+                                      int raster_height, int min_side,
                                       double min_page_share = kImageReadMinPageShare);
 
 }  // namespace grparse

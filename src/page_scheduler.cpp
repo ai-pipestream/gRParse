@@ -904,7 +904,7 @@ class PageScheduler::Impl final {
           // already ran OCR read its pictures with the rest.
           if (settled_by_text_layer &&
               job.page->request->tuning.mode == OcrTuning::Mode::kSelective) {
-            const auto rects = ocr_image_rects(regions, assembled.image_placements, job.image.cols,
+            const auto rects = ocr_image_rects(regions, assembled.image_placements, assembled.lines, job.image.cols,
                                                job.image.rows, kMinPictureReadSide);
             // Rectangles read sharper from a second render at the OCR DPI
             // when one is configured; the page raster otherwise.

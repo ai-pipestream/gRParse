@@ -129,6 +129,10 @@ struct LayoutRegion {
   // configured for the source, when it succeeded, and on every region the
   // picture read does not cover.
   bool read_at_page_resolution = false;
+  // A table the detector also boxed as a picture, which was dropped
+  // (resolve_region_overlaps). Its pixels are read as the picture's would
+  // have been, since the text layer may hold only part of its words.
+  bool picture_twin = false;
 };
 
 // One consensus word linked to the same word in another backend's stream;

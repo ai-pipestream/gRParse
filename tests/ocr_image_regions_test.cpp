@@ -6,6 +6,7 @@
 // the question "is this region one of the picture reads" answers the way the
 // reads were chosen.
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,16 +33,16 @@ constexpr int kWidth = 1700;
 constexpr int kHeight = 2200;
 
 void verify_picture_regions_are_read_as_before() {
-  const auto rects = grparse::ocr_image_rects({region("picture", 100, 100, 600, 500)}, {}, kWidth, kHeight, 32);
+  const auto rects = grparse::ocr_image_rects({region("picture", 100, 100, 600, 500)}, {}, {}, kWidth, kHeight, 32);
   require(rects.size() == 1 && rects[0] == cv::Rect(100, 100, 500, 400), "a picture region alone is read");
-  const auto none = grparse::ocr_image_rects({region("text", 100, 100, 600, 500)}, {}, kWidth, kHeight, 32);
+  const auto none = grparse::ocr_image_rects({region("text", 100, 100, 600, 500)}, {}, {}, kWidth, kHeight, 32);
   require(none.empty(), "a text region with no image under it is not read");
 }
 
 void verify_a_placement_under_any_label_is_read_whole() {
   // A text region over part of a screenshot: the whole placement is read.
   const auto rects = grparse::ocr_image_rects({region("text", 300, 300, 400, 340)},
-                                              {cv::Rect(200, 200, 600, 400)}, kWidth, kHeight, 32);
+                                              {cv::Rect(200, 200, 600, 400)}, {}, kWidth, kHeight, 32);
   require(rects.size() == 1 && rects[0] == cv::Rect(200, 200, 600, 400),
           "the placement itself is read, not its overlap with the region");
 }
@@ -49,21 +50,21 @@ void verify_a_placement_under_any_label_is_read_whole() {
 void verify_a_large_placement_without_a_region_is_read() {
   // Code-as-Auditor p1: a raster figure the detector saw only as icons
   // elsewhere; no region overlaps this part of it, but it covers >1% of the page.
-  const auto rects = grparse::ocr_image_rects({}, {cv::Rect(880, 680, 670, 620)}, kWidth, kHeight, 32);
+  const auto rects = grparse::ocr_image_rects({}, {cv::Rect(880, 680, 670, 620)}, {}, kWidth, kHeight, 32);
   require(rects.size() == 1, "a placement over 1% of the page is read without a region");
-  const auto small = grparse::ocr_image_rects({}, {cv::Rect(10, 10, 60, 60)}, kWidth, kHeight, 32);
+  const auto small = grparse::ocr_image_rects({}, {cv::Rect(10, 10, 60, 60)}, {}, kWidth, kHeight, 32);
   require(small.empty(), "a small placement no region overlaps (an icon, a logo) is skipped");
-  const auto thin = grparse::ocr_image_rects({region("text", 0, 0, 1700, 200)}, {cv::Rect(0, 100, 1700, 10)},
+  const auto thin = grparse::ocr_image_rects({region("text", 0, 0, 1700, 200)}, {cv::Rect(0, 100, 1700, 10)}, {},
                                              kWidth, kHeight, 32);
   require(thin.empty(), "a rule thinner than the minimum side is skipped");
 }
 
 void verify_reads_clip_merge_and_order() {
   const auto off = grparse::ocr_image_rects({region("text", 1600, 2050, 1700, 2200)},
-                                            {cv::Rect(1650, 2100, 400, 400)}, kWidth, kHeight, 32);
+                                            {cv::Rect(1650, 2100, 400, 400)}, {}, kWidth, kHeight, 32);
   require(off.size() == 1 && off[0] == cv::Rect(1650, 2100, 50, 100), "a placement past the edge is clipped");
   const auto covered = grparse::ocr_image_rects({region("picture", 200, 200, 800, 600)},
-                                                {cv::Rect(210, 210, 600, 400)}, kWidth, kHeight, 32);
+                                                {cv::Rect(210, 210, 600, 400)}, {}, kWidth, kHeight, 32);
   require(covered.size() == 1 && covered[0] == cv::Rect(200, 200, 600, 400),
           "a placement the picture region already reads adds no second read");
   // Quantized Contrastive p7: one wide raster strip, read panel by panel.
@@ -71,17 +72,34 @@ void verify_reads_clip_merge_and_order() {
       {region("picture", 150, 260, 380, 480), region("picture", 390, 260, 610, 480),
        region("picture", 620, 260, 850, 480), region("picture", 860, 260, 1080, 480),
        region("picture", 1090, 260, 1310, 480), region("picture", 1320, 260, 1550, 480)},
-      {cv::Rect(150, 250, 1400, 240)}, kWidth, kHeight, 32);
+      {cv::Rect(150, 250, 1400, 240)}, {}, kWidth, kHeight, 32);
   require(strip.size() == 6, "a strip the panels cover is not read whole: " + std::to_string(strip.size()));
-  const auto merged = grparse::ocr_image_rects({}, {cv::Rect(200, 200, 600, 400), cv::Rect(210, 210, 600, 400)},
+  const auto merged = grparse::ocr_image_rects({}, {cv::Rect(200, 200, 600, 400), cv::Rect(210, 210, 600, 400)}, {},
                                                kWidth, kHeight, 32);
   require(merged.size() == 1 && merged[0] == cv::Rect(200, 200, 610, 410), "overlapping placements merge");
   const auto ordered = grparse::ocr_image_rects(
-      {region("picture", 900, 1200, 1500, 1600), region("picture", 100, 300, 700, 700)}, {}, kWidth, kHeight, 32);
+      {region("picture", 900, 1200, 1500, 1600), region("picture", 100, 300, 700, 700)}, {}, {}, kWidth, kHeight, 32);
   require(ordered.size() == 2 && ordered[0].y == 300 && ordered[1].y == 1200, "reads go top to bottom");
   const auto first = grparse::ocr_image_rects({region("picture", 100, 1500, 400, 1800)},
-                                              {cv::Rect(100, 100, 600, 400)}, kWidth, kHeight, 32);
+                                              {cv::Rect(100, 100, 600, 400)}, {}, kWidth, kHeight, 32);
   require(first.size() == 2 && first[0].y == 1500, "pictures are read before placements");
+}
+
+// ACM "Evidence-Guided Region Calibration" p10: a figure laid out as a table,
+// its words drawn as outlines, boxed as a picture and as a table. With the
+// picture gone as the table's twin, the table region is what gets read.
+void verify_a_table_without_text_is_read() {
+  std::vector<grparse::LayoutRegion> table = {region("table", 225, 230, 1474, 940)};
+  const auto line = [](int top) {
+    return grparse::OcrLine{"a cell", {{300, top}, {400, top}, {400, top + 20}, {300, top + 20}}, std::nullopt};
+  };
+  const auto drawn = grparse::ocr_image_rects(table, {}, {line(1000)}, kWidth, kHeight, 32);
+  require(drawn.size() == 1 && drawn[0] == cv::Rect(225, 230, 1249, 710), "no text of the layer is in it");
+  require(grparse::ocr_image_rects(table, {}, {line(300)}, kWidth, kHeight, 32).empty(),
+          "a table the text layer fills is not read again");
+  table[0].picture_twin = true;
+  require(grparse::ocr_image_rects(table, {}, {line(300)}, kWidth, kHeight, 32).size() == 1,
+          "a table that was a picture too is read for the words the layer lacks");
 }
 
 // A caller that reports on the picture reads (which pictures were read
@@ -99,7 +117,7 @@ void verify_the_picture_read_question_matches_the_reads() {
   for (const auto& each : regions) read.push_back(grparse::read_as_picture(each, kWidth, kHeight, 32));
   require(read == std::vector<bool>{true, false, false, false, false, true},
           "only a picture region of the minimum side, on the raster, is a picture read");
-  require(grparse::ocr_image_rects(regions, {}, kWidth, kHeight, 32).size() == 2,
+  require(grparse::ocr_image_rects(regions, {}, {}, kWidth, kHeight, 32).size() == 2,
           "and those are the rectangles read");
 }
 
@@ -111,6 +129,7 @@ int main() {
       verify_a_placement_under_any_label_is_read_whole,
       verify_a_large_placement_without_a_region_is_read,
       verify_reads_clip_merge_and_order,
+      verify_a_table_without_text_is_read,
       verify_the_picture_read_question_matches_the_reads,
   });
 }

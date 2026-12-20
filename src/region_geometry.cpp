@@ -245,6 +245,7 @@ void resolve_region_overlaps(std::vector<LayoutRegion>& regions, const std::vect
     for (const size_t table : tables) {
       if (!dropped[table] && box_iou(regions[index], regions[table]) > kSameDetection) {
         dropped[index] = true;
+        regions[table].picture_twin = true;
         break;
       }
     }

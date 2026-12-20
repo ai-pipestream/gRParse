@@ -277,7 +277,7 @@ void verify_picture_twin_of_a_table_is_dropped() {
   std::vector<grparse::LayoutRegion> twins = {make_region("picture", 0.9F, 198, 343, 1334, 803),
                                               make_region("table", 0.7F, 198, 343, 1334, 803)};
   grparse::resolve_region_overlaps(twins, {make_line(200, 380, 740, 420)}, 1700, 2200);
-  require(twins.size() == 1 && twins[0].label == "table", "the table twin stays, the picture goes");
+  require(twins.size() == 1 && twins[0].label == "table" && twins[0].picture_twin, "the table twin stays, the picture goes");
 
   std::vector<grparse::LayoutRegion> holder = {make_region("picture", 0.9F, 100, 100, 1500, 1500),
                                                make_region("table", 0.8F, 400, 400, 800, 800)};
