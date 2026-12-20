@@ -37,6 +37,7 @@
 #include "grparse/document_repair.h"
 #include "grparse/image_ref.h"
 #include "grparse/input_format.h"
+#include "grparse/page_layer_route.h"
 #include "grparse/page_previews.h"
 #include "grparse/page_projection.h"
 #include "grparse/pdf_form_widgets.h"
@@ -1404,7 +1405,7 @@ class DocumentStreamReactor final
         collector_call_status_for(parsed.outcome.success, parsed.outcome.code),
         pdf_elapsed_ns, parsed.outcome.warnings.size());
     if (parsed.outcome.success) {
-      leg.tuning.ocr_pages.insert(route.ocr_pages.begin(), route.ocr_pages.end());
+      apply_route_pages(route, &leg.tuning);
       if (forced) leg.tuning.mode = PageScheduler::OcrTuning::Mode::kForce;
       with_reactor(weak_gate, [&parsed, &route, forced](DocumentStreamReactor& reactor) {
         reactor.note_cv_route(parsed, route, forced);

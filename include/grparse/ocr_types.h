@@ -175,6 +175,18 @@ struct ConsensusVote {
   std::vector<Leg> legs;
 };
 
+// A character of a digital page's text layer that has no Unicode text.
+struct UnmappedCharacter {
+  // Where it is drawn, in the frame of OcrPage::lines. Absent when the PDF
+  // backend has no place for it, or the place is off the page.
+  std::optional<cv::Rect> box = std::nullopt;
+  // The entry of OcrPage::lines that holds it as a raw code; absent when it
+  // is in no line.
+  std::optional<size_t> line = std::nullopt;
+  // The raw character code.
+  char32_t raw_code = 0;
+};
+
 struct OcrPage {
   enum class Source { kOcr, kDigitalPdf, kMerged };
 
@@ -190,6 +202,17 @@ struct OcrPage {
   // (digital pages only; empty otherwise). The OCR of a text-layer page reads
   // these (ocr_image_regions.h).
   std::vector<cv::Rect> image_placements = {};
+  // The characters of the text layer that have no text (digital pages whose
+  // backend lists them). Each is read from the page's pixels
+  // (unmapped_characters.h) or reported. The indices hold until `lines` is
+  // reordered; the merge with a whole-page read drops the list.
+  std::vector<UnmappedCharacter> unmapped_characters = {};
+  // So many of the layer's characters have no text (unmapped_options) that
+  // the page is recognized whole, whatever else speaks for its layer.
+  bool text_layer_unreadable = false;
+  // The backend counted the layer's characters, so text_layer_unreadable is
+  // an answer and not a default.
+  bool characters_counted = false;
   // The page's printed rules (digital pages whose backend reads vector
   // shapes; empty otherwise). A ruled table takes its grid from them
   // (ruled_table.h).
