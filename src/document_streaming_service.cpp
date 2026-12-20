@@ -40,6 +40,7 @@
 #include "grparse/page_layer_route.h"
 #include "grparse/page_previews.h"
 #include "grparse/page_projection.h"
+#include "grparse/pdf_catalog.h"
 #include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
 #include "grparse/stream_delta.h"
@@ -805,6 +806,7 @@ class DocumentStreamReactor final
       // event. The bytes are kept for that read, which starts once the
       // pages are recognized (on_scheduler_finish).
       if (pdf && form_widgets_deliverable(false)) form_widget_bytes_ = bytes;
+      if (pdf && pdf_catalog_backend_configured()) catalog_bytes_ = bytes;
     }
     try {
       const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
@@ -964,6 +966,9 @@ class DocumentStreamReactor final
     // The PDF backend's answer for the AcroForm widgets; absent when the
     // leg was not asked for them.
     std::optional<PdfFormWidgetAnswer> form_widgets;
+    // The PDF backend's catalog families, when the inspector did not
+    // already lend them.
+    std::optional<PdfCatalogAnswer> catalog;
   };
 
   // The heading levels the terminal event ships, clustered once from every
@@ -1019,6 +1024,9 @@ class DocumentStreamReactor final
   void start_cv_post_leg_locked() {
     std::shared_ptr<const std::string> bytes = std::move(form_widget_bytes_);
     form_widget_bytes_.reset();
+    std::shared_ptr<const std::string> catalog_bytes = std::move(catalog_bytes_);
+    catalog_bytes_.reset();
+    const bool inspector_catalog = inspector_catalog_.has_value();
     std::shared_ptr<PreparedFold> fold;
     if (enrichment_configured()) {
       if (enrichment_deliverable(false) && !stream_fold_.empty() && !fold_settled_) {
@@ -1036,14 +1044,15 @@ class DocumentStreamReactor final
       // repaired document to read: the step is named as left out.
       if (fold == nullptr) enrichment_left_out_ = true;
     }
-    if (bytes == nullptr && fold == nullptr) return;
+    if (bytes == nullptr && fold == nullptr && catalog_bytes == nullptr) return;
     const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
     const std::chrono::system_clock::time_point deadline = context_->deadline();
     std::string refused;
     grpc::StatusCode refused_code = grpc::StatusCode::RESOURCE_EXHAUSTED;
     try {
       const bool queued =
-          executor_.submit([weak_gate, bytes, fold, endpoints = endpoints_, deadline] {
+          executor_.submit([weak_gate, bytes, catalog_bytes, inspector_catalog, fold,
+                            endpoints = endpoints_, deadline] {
             // The part this leg holds is settled whatever happens in it:
             // a step that throws is a step that failed, said in its words.
             CvPostAnswer answer;
@@ -1070,6 +1079,17 @@ class DocumentStreamReactor final
                 answer.form_widgets->warnings.emplace_back(
                     pipestream::document::v1::WARNING_CODE_FORM_FIELDS_UNREADABLE,
                     std::string("AcroForm widgets not read: ") + error.what());
+              }
+            }
+            if (catalog_bytes != nullptr && !inspector_catalog) {
+              try {
+                answer.catalog = fetch_pdf_catalog_from_backend(*catalog_bytes, deadline, {},
+                                                                leg_cancelled(weak_gate));
+              } catch (const std::exception& error) {
+                answer.catalog.emplace();
+                answer.catalog->warnings.emplace_back(
+                    pipestream::document::v1::WARNING_CODE_UNSPECIFIED,
+                    std::string("PDF catalog not read: ") + error.what());
               }
             }
             with_reactor(weak_gate, [&answer](DocumentStreamReactor& reactor) {
@@ -1125,6 +1145,7 @@ class DocumentStreamReactor final
     fold_enrichment_warnings_ = std::move(answer.enrichment_warnings);
     report_enrich_failures_locked(answer.enrich_failures);
     form_widgets_ = std::move(answer.form_widgets);
+    catalog_answer_ = std::move(answer.catalog);
   }
 
   void on_cv_post_done(CvPostAnswer answer) {
@@ -1452,6 +1473,7 @@ class DocumentStreamReactor final
   // both surfaces.
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced) {
     std::lock_guard<std::mutex> lock(mutex_);
+    inspector_catalog_ = catalog_from_inspector_document(parsed.outcome.document);
     if (parsed.outcome.document.has_source_meta()) {
       inspector_source_meta_ = parsed.outcome.document.source_meta();
       // Each field names the collector that answered it, the record the
@@ -1630,6 +1652,9 @@ class DocumentStreamReactor final
       event->message.set_total_pages(total_pages_);
       append_page_data(*page_it->second, next_page_, &assembly_cursor_, event->message.mutable_page(),
                        &assembly_warnings_);
+      if (inspector_catalog_.has_value()) {
+        apply_pdf_catalog_to_page(*inspector_catalog_, event->message.mutable_page());
+      }
       pass_demand_.note(*page_it->second);
       page_scores_.push_back(page_confidence(*page_it->second, next_page_));
       fold_locked(event->message.page());
@@ -1906,6 +1931,11 @@ class DocumentStreamReactor final
     *complete->mutable_collector_failures() = collector_failures_;
     if (inspector_source_meta_.has_value()) {
       *complete->mutable_source_meta() = std::move(*inspector_source_meta_);
+    } else if (catalog_answer_.has_value() && catalog_answer_->answered &&
+               catalog_answer_->catalog.source_meta.has_value()) {
+      *complete->mutable_source_meta() = *catalog_answer_->catalog.source_meta;
+    } else if (inspector_catalog_.has_value() && inspector_catalog_->source_meta.has_value()) {
+      *complete->mutable_source_meta() = *inspector_catalog_->source_meta;
     }
     name_omitted_steps_locked(complete);
     if (const auto confidence = document_confidence(page_scores_)) {
@@ -1990,6 +2020,14 @@ class DocumentStreamReactor final
         }
         take_form_widget_warnings_locked(std::move(form_widgets_->warnings));
         form_widgets_.reset();
+      }
+      if (inspector_catalog_.has_value()) {
+        apply_pdf_catalog(*inspector_catalog_, &after);
+      } else if (catalog_answer_.has_value()) {
+        if (catalog_answer_->answered) apply_pdf_catalog(catalog_answer_->catalog, &after);
+        for (const Warning& warning : catalog_answer_->warnings) {
+          assembly_warnings_.push_back(warning);
+        }
       }
     } catch (const std::exception& error) {
       if (validates) {
@@ -2221,6 +2259,7 @@ class DocumentStreamReactor final
   // Document or into the CV pages' repair event, or said as a typed
   // warning), so it is not named as left out.
   std::shared_ptr<const std::string> form_widget_bytes_;
+  std::shared_ptr<const std::string> catalog_bytes_;
   bool form_widgets_ran_ = false;
   std::optional<PdfFormWidgetAnswer> form_widgets_;
   // The enrichment leg. A document of this stream went out without it (a
@@ -2237,6 +2276,8 @@ class DocumentStreamReactor final
   // note_cv_route), held for the complete event.
   std::vector<Warning> route_warnings_;
   std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
+  std::optional<PdfCatalog> inspector_catalog_;
+  std::optional<PdfCatalogAnswer> catalog_answer_;
   // What the CV pages held for the table and figure passes, and the tuning
   // they ran under: together they decide which pass the deployment runs
   // without is named on the complete event (model_pass_report.h).

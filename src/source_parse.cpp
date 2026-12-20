@@ -46,6 +46,7 @@
 #include "grparse/lighton_ocr.h"
 #include "grparse/page_layer_route.h"
 #include "grparse/page_previews.h"
+#include "grparse/pdf_catalog.h"
 #include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
 #include "grparse/schema_version.h"
@@ -2222,12 +2223,12 @@ ParseInputs parse_inputs(const ParseCall& call,
 
 // The CV path reads pixels and the text layer, never the file's own
 // dictionaries; what the inspector read from them (title, authors, dates,
-// the catalog /Lang) is the same file's account, so the CV document takes
-// it unless it already has its own.
+// the catalog /Lang, outline, attachments, anchors, page labels, links)
+// is the same file's account, so the CV document takes it unless it
+// already has its own.
 void lend_source_meta(const CollectorOutcome& inspector, CollectorOutcome* cv) {
-  if (cv->success && inspector.document.has_source_meta() && !cv->document.has_source_meta()) {
-    *cv->document.mutable_source_meta() = inspector.document.source_meta();
-  }
+  if (!cv->success) return;
+  lend_pdf_catalog(inspector.document, &cv->document);
 }
 
 // The inspector's own extraction as the leg's result: the fast path, or
@@ -2912,6 +2913,17 @@ grpc::Status parse_source(const ParseCall& call,
           fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document,
                                              run_cv.computed_sha256(), form_keying),
           &result);
+    }
+    // Catalog families the CV path cannot read itself: outline, links,
+    // attachments, DocumentMeta, page media sizes. Inspector lending above
+    // already filled what that collector folded; this fills remaining gaps
+    // and is the only source when no inspector ran.
+    if (pdf && !call.cancelled()) {
+      for (Warning& warning : apply_pdf_catalog_from_backend(
+               *bytes, inputs.inbound_deadline, &result.document, run_cv.computed_sha256())) {
+        result.warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
+                                     std::move(warning));
+      }
     }
     // The document is final here: every surface renders, chunks or delivers
     // exactly this, so the structural rules check this.

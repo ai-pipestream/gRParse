@@ -975,6 +975,7 @@ add_library(grparse_core STATIC
   src/raster_adopt.cpp
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
+  src/pdf_catalog.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
   src/unmapped_characters.cpp
@@ -1630,6 +1631,7 @@ if(BUILD_TESTING)
     mediawiki-input-test
     load-normalization-test
     pdf-form-widgets-test
+    pdf-catalog-test
     render-determinism-test
     render-map-order-test
     renderer-base-test
