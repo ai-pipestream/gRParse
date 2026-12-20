@@ -1,5 +1,7 @@
 #include "grparse/office_collector.h"
 
+#include <chrono>
+#include <string>
 #include <utility>
 
 #include "ai/pipestream/office/v1/office_service.grpc.pb.h"
@@ -11,6 +13,18 @@
 namespace officev1 = ai::pipestream::office::v1;
 
 namespace grparse {
+namespace {
+
+// The document's pages were not all searched for figures, so it is not
+// answered at all: a document short of its pictures would pass for whole.
+CollectorOutcome unfinished(grpc::StatusCode code, const std::string& why) {
+  CollectorOutcome outcome;
+  outcome.error = "libreoffice collector: " + why;
+  outcome.code = code;
+  return outcome;
+}
+
+}  // namespace
 
 // The office worker has its own per-document timeout well inside the shared
 // kDeadline ceiling; the upload, the status mapping and the deadline are the
@@ -26,7 +40,7 @@ CollectorOutcome collect_office_document(
   grpc::ClientContext context;
   context.set_deadline(capped_collector_deadline(inbound_deadline, kDeadline));
   attach_document_passwords(context, passwords);
-  const CancelWatch watch(context, std::move(cancelled));
+  const CancelWatch watch(context, cancelled);
   auto stream = stub->StreamPages(&context);
 
   // The identity rides the first frame, which the worker reads it from; the
@@ -94,7 +108,25 @@ CollectorOutcome collect_office_document(
   // figure regions, their classes, and barcode payloads.
   // A render that leg could not read is the collector's own warning: the
   // page's figures are absent from this collector's document.
-  OfficeCvReport enriched = enrich_office_document(enrichment, &outcome.document);
+  const auto gone = [&cancelled] { return cancelled && cancelled(); };
+  const auto overdue = [inbound_deadline] {
+    return std::chrono::system_clock::now() >= inbound_deadline;
+  };
+  OfficeCvReport enriched;
+  try {
+    enriched = enrich_office_document(enrichment, &outcome.document,
+                                      [&] { return gone() || overdue(); });
+  } catch (const HostMemoryExhausted& error) {
+    return unfinished(grpc::StatusCode::RESOURCE_EXHAUSTED, error.what());
+  }
+  if (enriched.stopped) {
+    if (gone()) return unfinished(grpc::StatusCode::CANCELLED, "cancelled waiting for host memory");
+    if (overdue()) {
+      return unfinished(grpc::StatusCode::DEADLINE_EXCEEDED,
+                        "the deadline passed waiting for host memory");
+    }
+    return unfinished(grpc::StatusCode::UNAVAILABLE, "the server is shutting down");
+  }
   for (Warning& unreadable : enriched.warnings) {
     outcome.warnings.push_back(std::move(unreadable));
   }

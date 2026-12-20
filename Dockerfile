@@ -108,6 +108,9 @@ COPY . .
 # concurrent builder its own tree: --build-arg GRPARSE_BUILD_CACHE_SCOPE=ci
 # suffixes the cache id; the default keeps the existing tree.
 ARG GRPARSE_BUILD_CACHE_SCOPE=
+# One build tree for each architecture: both build on one host under
+# docker build --platform.
+ARG TARGETARCH
 # A /build that is still empty (a fresh runner, a new cache id) is first
 # filled from /opt/grparse-seed when this stage starts from a seed image.
 # Cache-mounted build trees outlive proto changes, and ninja cannot see a
@@ -118,8 +121,8 @@ ARG GRPARSE_BUILD_CACHE_SCOPE=
 # #247). No models, embedding bundle or emulators in this build, so those
 # three; any other skip fails the build.
 ARG GRPARSE_EXPECTED_SKIPS=models,embeddings,emulators
-RUN --mount=type=cache,id=grparse-ubuntu26-cuda13.5-trt11.4-grpc1.84.1-ort1.30.0-cxx23-sessionep2-static1-simdutf9-ocv500-tokcpp1-ocrbackend3-reclimits1${GRPARSE_BUILD_CACHE_SCOPE},sharing=locked,target=/build \
-    --mount=type=cache,id=grparse-ccache-cuda-amd64,target=/ccache \
+RUN --mount=type=cache,id=grparse-ubuntu26-cuda13.5-trt11.4-grpc1.84.1-ort1.30.0-cxx23-sessionep2-static1-simdutf9-ocv500-tokcpp1-ocrbackend3-reclimits1-${TARGETARCH}${GRPARSE_BUILD_CACHE_SCOPE},sharing=locked,target=/build \
+    --mount=type=cache,id=grparse-ccache-cuda-${TARGETARCH},target=/ccache \
     if [ -d /opt/grparse-seed ] && [ ! -f /build/CMakeCache.txt ]; then \
       cp -a /opt/grparse-seed/. /build/ && echo "seed: /build seeded from /opt/grparse-seed"; \
     fi \
@@ -155,15 +158,16 @@ RUN --mount=type=cache,id=grparse-ubuntu26-cuda13.5-trt11.4-grpc1.84.1-ort1.30.0
 # only to be copied out here; ONNX Runtime dlopens it, so ldd alone would
 # never surface it. The last line holds this image to the invariant the
 # vendored OpenCV exists for: no poppler in the staged closure.
-RUN ls /usr/lib/x86_64-linux-gnu/libcudnn.so.9* >/dev/null \
+RUN libs="/usr/lib/$(uname -m)-linux-gnu" \
+    && ls "$libs"/libcudnn.so.9* >/dev/null \
     && mkdir -p /out/runtime-libs \
-    && cp -a /usr/lib/x86_64-linux-gnu/libcudnn* /out/runtime-libs/ \
-    && cp -a /usr/lib/x86_64-linux-gnu/libnvinfer*.so* /usr/lib/x86_64-linux-gnu/libnvonnxparser*.so* /out/runtime-libs/ \
+    && cp -a "$libs"/libcudnn* /out/runtime-libs/ \
+    && cp -a "$libs"/libnvinfer*.so* "$libs"/libnvonnxparser*.so* /out/runtime-libs/ \
     && for f in /out/grparse-server /out/grparse-stream-client /out/grparse-embed-text /out/grparse-embedding-check /out/grparse-embedding-reference \
                 /out/grparse-tensorrt-check \
-                /out/onnxruntime-lib/*.so* /usr/lib/x86_64-linux-gnu/libcudnn*.so* \
-                /usr/lib/x86_64-linux-gnu/libnvinfer*.so* \
-                /usr/lib/x86_64-linux-gnu/libnvonnxparser*.so*; do \
+                /out/onnxruntime-lib/*.so* "$libs"/libcudnn*.so* \
+                "$libs"/libnvinfer*.so* \
+                "$libs"/libnvonnxparser*.so*; do \
          LD_LIBRARY_PATH=/out/onnxruntime-lib:/opt/opencv/lib ldd "$f" 2>/dev/null; \
        done \
        | awk '/=> \// {print $3}' | sort -u \
@@ -177,7 +181,22 @@ RUN ls /usr/lib/x86_64-linux-gnu/libcudnn.so.9* >/dev/null \
 # LD_LIBRARY_PATH stands in for ldconfig, and the numeric USER works with or
 # without a passwd entry (65532 is the conventional nonroot uid in hardened
 # images).
-FROM ${GRPARSE_RUNTIME_IMAGE}
+FROM ${GRPARSE_RUNTIME_IMAGE} AS runtime-amd64
+
+# The CUDA base asks the container toolkit for a driver as new as its own
+# CUDA minor, or a data-center branch. A Jetson's driver comes with JetPack
+# and is neither (JetPack 7.2 reports CUDA 13.2), though CUDA runs every 13.x
+# program on every 13.x driver. So on arm64 the image asks for the major.
+FROM ${GRPARSE_RUNTIME_IMAGE} AS runtime-arm64
+ENV NVIDIA_REQUIRE_CUDA=cuda>=13.0
+# A Jetson's GPU takes its memory from the system, where a shortage gets a
+# process killed instead of failing an allocation. So pages and the model
+# load wait until the host has this much free (include/grparse/host_memory_gate.h).
+# From an Orin Nano: the models took 1250 MiB, the first page 330 MiB, and the
+# kernel kills with some 100 MiB still free, which it keeps for itself.
+ENV GRPARSE_PAGE_MEMORY_MIB=768 GRPARSE_STARTUP_MEMORY_MIB=1536
+
+FROM runtime-${TARGETARCH}
 # The commit this image was built from, so a consumer (the corpus eval's run
 # record, for one) can read it from a local build as it does from a published
 # one, where publish.yml sets the same label. CI passes the commit SHA.

@@ -339,6 +339,16 @@ def test_email_shape() -> None:
     del doc["email"]
     found, _ = failing(doc, "m.eml")
     assert "EmailMeta" in found["email_shape"].cause
+    # an HTML alternative the fold did not map is listed as kind "body", with
+    # no name; it is not an attachment and does not count as one
+    doc = email_document()
+    doc["attachments"].append({"id": "part:1.1.2", "media_type": "text/html", "size_bytes": "90", "kind": "body"})
+    assert failing(doc, "m.eml", facts=SourceFacts(attachments=1))[0] == {}
+    found, _ = failing(doc, "m.eml", facts=SourceFacts(attachments=2))
+    assert "fewer attachments" in found["email_shape"].cause
+    doc["attachments"][-1]["media_type"] = ""
+    found, _ = failing(doc, "m.eml", facts=SourceFacts(attachments=1))
+    assert "body entry without a media type" in str(found["email_shape"].evidence)
 
 
 def test_epub_spine() -> None:
@@ -379,6 +389,14 @@ def test_ocr_text_and_reading_order() -> None:
     _, checks = failing(blank.build(), "blank.pdf")
     assert checks["ocr_text"] == "pass"
     blank.doc["pages"]["1"]["image"]["uri"] = "data:image/png;base64," + base64.b64encode(flat_png(4, 3, (128, 128, 128), dot=True)).decode()
+    found, _ = failing(blank.build(), "blank.pdf")
+    assert found["ocr_text"].evidence["previews"] == "content"
+    # the preview's bytes in image.data, as producers send them now
+    blank.doc["pages"]["1"]["image"] = {"mimetype": "image/png",
+                                       "data": base64.b64encode(flat_png(4, 3, (128, 128, 128))).decode()}
+    _, checks = failing(blank.build(), "blank.pdf")
+    assert checks["ocr_text"] == "pass"
+    blank.doc["pages"]["1"]["image"]["data"] = base64.b64encode(flat_png(4, 3, (128, 128, 128), dot=True)).decode()
     found, _ = failing(blank.build(), "blank.pdf")
     assert found["ocr_text"].evidence["previews"] == "content"
 
@@ -498,6 +516,15 @@ def test_expected_collector() -> None:
     doc["pages"] = {}
     assert "expected_collector" in failing(doc, "s.png")[0]
     assert failing(word_document(), "a.bin")[1]["expected_collector"] == "n/a"
+    # An HTML page with no visible text: markup's claim carries the title,
+    # gRParse makes the one item from it, and markup still answered.
+    b = Builder("text/html", "app.html", collectors=())
+    b.text("title", "Experience", source=[{"collector": {"collector": "grparse", "model": "source-meta-title"}}])
+    doc = b.build()
+    doc["claims"].append({"source": {"collector": "markup"}, "source_meta": {"title": "Experience"}})
+    assert failing(doc, "app.html", facts=SourceFacts(has_text=False, title="Experience"))[1]["expected_collector"] == "pass"
+    found, _ = failing(doc, "app.html", facts=SourceFacts(has_text=True, title="Experience"))
+    assert found["expected_collector"].cause == "markup did not answer"
 
 
 def test_a_timeout_fails_the_object_whatever_its_status() -> None:

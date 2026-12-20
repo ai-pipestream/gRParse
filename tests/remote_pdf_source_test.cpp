@@ -594,6 +594,7 @@ int main() {
   const double dpi = 144.0;  // scale factor 2 keeps the pixel math legible
   const auto source = grparse::open_remote_pdf_document(bytes, target, dpi);
   require(source->page_count() == 1, "page count from the open's header");
+  require(source->page_pixels(1) == 0, "a header that lists no page gives no size");
 
   const auto page = source->extract_digital_page(1);
   require(page.has_value(), "digital page extracted");
@@ -895,6 +896,11 @@ int main() {
 
     const auto source = grparse::open_remote_pdf_document(streamed, streaming_target, dpi);
     require(source->page_count() == 2, "the stream's header counts the pages");
+    const grparse_test::FakePdfPage sized;
+    require(source->page_pixels(2) == static_cast<uint64_t>(sized.width_pts * dpi / 72.0 *
+                                                            sized.height_pts * dpi / 72.0),
+            "and gives each page's raster size before any render");
+    require(source->page_pixels(3) == 0, "a page past the end has none");
     require(source->backend_name() == "fake-pdf-backend", "backend name from the stream header");
     require(streaming.opens() == 1, "no Probe beside the stream");
     require(streaming.stream_opens() == 1 && streaming.stream_bytes() == streamed_bytes.size(),
