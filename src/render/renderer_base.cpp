@@ -16,6 +16,7 @@
 #include <simdutf.h>
 
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
+#include "grparse/arena_ref.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 namespace parsev1 = ai::pipestream::parse::v1;
@@ -36,15 +37,11 @@ ArenaRef parse_ref(const std::string& ref) {
   };
   for (const auto& [prefix, kind] : kArenas) {
     if (!ref.starts_with(prefix)) continue;
-    const std::string digits = ref.substr(prefix.size());
-    // Nine digits keeps the index inside int range; anything longer cannot
-    // name a real arena entry and resolves to kUnknown like other malformed
-    // references.
-    if (digits.empty() || digits.size() > 9 ||
-        digits.find_first_not_of("0123456789") != std::string::npos) {
-      return {};
-    }
-    return {kind, std::stoi(digits)};
+    // Preserve the renderer's existing 9-digit contract: a 10-digit ref
+    // resolves to kUnknown even when it fits in int.
+    if (ref.size() - prefix.size() > 9) return {};
+    const auto index = arena_index(ref, prefix);
+    return index.has_value() ? ArenaRef{kind, *index} : ArenaRef{};
   }
   return {};
 }
