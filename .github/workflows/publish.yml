@@ -151,6 +151,10 @@ jobs:
             dockerfile: Dockerfile
             platform: linux/amd64
             runner: ubuntu-latest
+          - variant: cuda
+            dockerfile: Dockerfile
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
           - variant: cpu
             dockerfile: Dockerfile.cpu
             platform: linux/amd64
@@ -336,7 +340,7 @@ jobs:
         include:
           - variant: cuda
             suffix: ''
-            platforms: linux/amd64
+            platforms: linux/amd64,linux/arm64
           - variant: cpu
             suffix: -cpu
             platforms: linux/amd64,linux/arm64

@@ -167,7 +167,8 @@ A tag is never created or pushed by automation; a human cuts it.
 | `workflow_dispatch` with the `version` input | the same as a tag push (the input must equal the CMake version) |
 | `workflow_dispatch` without it | the same as a `main` push |
 
-`latest` / `<version>` is the CUDA image (`Dockerfile`, linux/amd64).
+`latest` / `<version>` is the CUDA image (`Dockerfile`), a manifest list of
+linux/amd64 and linux/arm64 (Jetson with JetPack 7).
 `latest-cpu` / `<version>-cpu` is a manifest list of linux/amd64 and
 linux/arm64, each leg built and tested natively on its own runner
 (`ubuntu-latest`, `ubuntu-24.04-arm`), no emulation. `latest-openvino` /

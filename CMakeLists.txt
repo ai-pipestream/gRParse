@@ -262,7 +262,23 @@ set(GRPARSE_ORT_MIRROR
   "https://github.com/ai-pipestream/gRParse/releases/download/ort-archives-1")
 set(GRPARSE_ORT_PACKAGE "cuda" CACHE STRING
   "ONNX Runtime package to link: cuda, openvino, or cpu")
-if(GRPARSE_ORT_PACKAGE STREQUAL "cuda")
+if(GRPARSE_ORT_PACKAGE STREQUAL "cuda" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  # There is no aarch64 GPU release of ONNX Runtime, and none is needed: with
+  # native TensorRT a CUDA selection creates no ONNX Runtime session for an
+  # image model (cmake/TensorRt.cmake). The library is linked for its API and
+  # for the CPU reference of tensorrt-model-test.
+  if(NOT GRPARSE_NATIVE_TENSORRT)
+    message(FATAL_ERROR "GRPARSE_ORT_PACKAGE=cuda on ${CMAKE_SYSTEM_PROCESSOR} needs "
+      "-DGRPARSE_NATIVE_TENSORRT=ON: ONNX Runtime has no CUDA provider for it")
+  endif()
+  FetchContent_Declare(onnxruntime
+    URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-aarch64-1.30.0.tgz"
+        https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-aarch64-1.30.0.tgz
+    URL_HASH SHA256=e16a27a8ed330bbc698df7330b0cf56e722f354e3bcc92118682c74ef3c3e3da
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(onnxruntime)
+  set(GRPARSE_ORT_LIBRARY "${onnxruntime_SOURCE_DIR}/lib/libonnxruntime.so")
+elseif(GRPARSE_ORT_PACKAGE STREQUAL "cuda")
   FetchContent_Declare(onnxruntime
     URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz"
         https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz

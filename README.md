@@ -1432,6 +1432,16 @@ docker run --rm --gpus all -v /path/to/models:/models:ro -p 50051:50051 \
   pipestreamai/grparse:latest
 ```
 
+**Jetson.** The same image is published for linux/arm64 and runs on a Jetson
+with JetPack 7, whose GPU takes ordinary CUDA 13 programs. Start it with
+`--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all` in place of `--gpus all`. The
+GPU shares the memory of the system, so set `GRPARSE_TENSORRT_RUNS=1` on an
+8 GB board and leave 2 GB free after the start. A shortage there does not
+fail a GPU allocation that gRParse could wait out: the kernel kills a
+process. `scripts/test/gpu-shared-memory-test.sh` checks this on the board. The engines take 17 minutes or more to build there on the first
+start, so give the cache a volume. CI builds the image on an ARM runner; do
+not build it on the Jetson, which runs out of memory.
+
 **Engines and startup.** One engine per model file, shared by every worker,
 built at startup from the ONNX file with explicit optimization profiles.
 On an RTX 4080 SUPER the seven engines take about five minutes to build (30
@@ -1822,7 +1832,7 @@ stage with `scripts/smoke-test.sh`: library closure of the shipped binaries
 (asked of the dynamic loader itself, so no shell is needed in the image), a
 boot-to-main check that needs no GPU and no models, and the image's user
 being the non-root 65532. The publish workflow runs the same gate on every
-leg (CUDA, CPU amd64, CPU arm64, OpenVINO) against the exact digest it
+leg (CUDA amd64 and arm64, CPU amd64 and arm64, OpenVINO) against the exact digest it
 pushed, before any tag exists; how a release is cut, which tags appear on
 Docker Hub and the Forgejo registry, and how the compose stack pins one are
 in [docs/RELEASING.md](docs/RELEASING.md). With models present locally (or
