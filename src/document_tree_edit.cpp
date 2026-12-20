@@ -1,11 +1,11 @@
 #include "document_tree_edit.h"
 
-#include <charconv>
 #include <map>
 #include <optional>
 #include <utility>
 #include <vector>
 
+#include "grparse/arena_ref.h"
 #include "grparse/document_geometry.h"
 #include "grparse/document_merge.h"
 
@@ -20,14 +20,8 @@ constexpr std::string_view kTexts = "#/texts/";
 // The index a reference names in the arena `prefix` ("#/texts/"), when it
 // names one of its `size` items.
 std::optional<int> index_in(std::string_view ref, std::string_view prefix, int size) {
-  if (!ref.starts_with(prefix)) return std::nullopt;
-  const std::string_view digits = ref.substr(prefix.size());
-  int index = 0;
-  const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
-  if (error != std::errc() || end != digits.data() + digits.size() || index < 0 ||
-      index >= size) {
-    return std::nullopt;
-  }
+  const auto index = arena_index(ref, prefix);
+  if (!index.has_value() || *index >= size) return std::nullopt;
   return index;
 }
 
