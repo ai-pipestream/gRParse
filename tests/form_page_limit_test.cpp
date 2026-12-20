@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -87,10 +88,12 @@ class Limits {
   }
 };
 
-// What pages that cost only what they hold stay well under; the sanitizers
-// slow them many times over.
+// What pages that cost only what they hold are well under. There is no time
+// limit under the sanitizer: sanitize.yml has it record a full stack for each
+// allocation, which slows these pages more than a hundred times, and by how
+// much depends on the runner. The image builds check the time.
 #if defined(__SANITIZE_ADDRESS__)
-constexpr double kPagesSeconds = 60.0;
+constexpr double kPagesSeconds = std::numeric_limits<double>::infinity();
 #else
 constexpr double kPagesSeconds = 5.0;
 #endif
