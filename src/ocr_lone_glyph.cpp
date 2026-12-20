@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "grparse/check_box_mark.h"
 #include "grparse/text_geometry.h"
 
 namespace grparse {
@@ -66,46 +67,96 @@ bool inside(const LayoutRegion& region, const OcrLine& line) {
   return AxisAlignedBox{region.left, region.top, region.right, region.bottom}.contains(bounding_box(line).center());
 }
 
-bool only_text_of_a_check_box(size_t glyph, const std::vector<OcrLine>& lines,
-                              const std::vector<LayoutRegion>& regions) {
-  return std::ranges::any_of(regions, [&](const LayoutRegion& region) {
-    if (!region.label.starts_with("checkbox_") || !inside(region, lines[glyph])) return false;
-    for (size_t i = 0; i < lines.size(); ++i) {
-      if (i != glyph && !lines[i].text.empty() && inside(region, lines[i])) return false;
+constexpr std::string_view kSelected = "checkbox_selected";
+constexpr std::string_view kUnselected = "checkbox_unselected";
+
+std::string_view box_symbol(bool selected) { return selected ? "\u2611" : "\u2610"; }
+
+// The check box region whose only text is the glyph, or null.
+const LayoutRegion* check_box_of(size_t glyph, const std::vector<OcrLine>& lines,
+                                 const std::vector<LayoutRegion>& regions) {
+  for (const LayoutRegion& region : regions) {
+    if (region.label != kSelected && region.label != kUnselected) continue;
+    if (!inside(region, lines[glyph])) continue;
+    bool alone = true;
+    for (size_t i = 0; i < lines.size() && alone; ++i) {
+      alone = i == glyph || lines[i].text.empty() || !inside(region, lines[i]);
     }
-    return true;
+    if (alone) return &region;
+  }
+  return nullptr;
+}
+
+bool in_check_box_region(const OcrLine& line, const std::vector<LayoutRegion>& regions) {
+  return std::ranges::any_of(regions, [&](const LayoutRegion& region) {
+    return region.label.starts_with("checkbox_") && inside(region, line);
   });
 }
 
-}  // namespace
-
-size_t drop_lone_cjk_marks(std::vector<OcrLine>* lines, const std::vector<LayoutRegion>& regions) {
-  // CJK text comes in runs: one line with two or more CJK characters means
-  // the page is (partly) CJK and every line stays.
+// A Latin page: Latin letters, and no line with two or more CJK characters.
+// CJK text comes in runs, so one such line means the page is (partly) CJK.
+bool latin_page(const std::vector<OcrLine>& lines) {
   bool latin = false;
-  for (const OcrLine& line : *lines) {
+  for (const OcrLine& line : lines) {
     int cjk = 0;
     for (const char32_t point : code_points(line.text)) {
       if (is_cjk(point)) ++cjk;
       else if (is_latin_letter(point)) latin = true;
     }
-    if (cjk >= 2) return 0;
+    if (cjk >= 2) return false;
   }
-  if (!latin) return 0;
-  std::vector<OcrLine> kept;
-  kept.reserve(lines->size());
+  return latin;
+}
+
+// Rewrites the line as a check box when it is one. A region that holds a
+// label too carries the state already, and the glyph would only be noise.
+bool settle_check_box(const cv::Mat& page, size_t glyph, std::vector<OcrLine>* lines,
+                      std::vector<LayoutRegion>* regions) {
+  OcrLine& line = (*lines)[glyph];
+  if (const LayoutRegion* region = check_box_of(glyph, *lines, *regions)) {
+    line.text = box_symbol(region->label == kSelected);
+    return true;
+  }
+  if (in_check_box_region(line, *regions)) return false;
+  const auto box = find_check_box(page, bounding_box(line));
+  if (!box) return false;
+  const bool covered = std::ranges::any_of(
+      *regions, [&](const LayoutRegion& region) { return inside(region, line); });
+  if (!covered) {
+    LayoutRegion region;
+    region.label = box->selected ? kSelected : kUnselected;
+    region.confidence = line.confidence.value_or(0.0F);
+    region.left = box->frame.left;
+    region.top = box->frame.top;
+    region.right = box->frame.right;
+    region.bottom = box->frame.bottom;
+    regions->push_back(std::move(region));
+  }
+  line.text = box_symbol(box->selected);
+  return true;
+}
+
+}  // namespace
+
+LoneMarkCounts settle_lone_cjk_marks(const cv::Mat& page, std::vector<OcrLine>* lines,
+                                     std::vector<LayoutRegion>* regions) {
+  LoneMarkCounts counts;
+  if (!latin_page(*lines)) return counts;
   std::vector<bool> drop(lines->size());
   for (size_t i = 0; i < lines->size(); ++i) {
     const OcrLine& line = (*lines)[i];
-    drop[i] = line.origin.value_or(TextOrigin::kOcr) == TextOrigin::kOcr &&
-              lone_cjk(code_points(line.text)) && !only_text_of_a_check_box(i, *lines, regions);
+    if (line.origin.value_or(TextOrigin::kOcr) != TextOrigin::kOcr || !lone_cjk(code_points(line.text))) continue;
+    if (settle_check_box(page, i, lines, regions)) ++counts.check_boxes;
+    else drop[i] = true;
   }
+  std::vector<OcrLine> kept;
+  kept.reserve(lines->size());
   for (size_t i = 0; i < lines->size(); ++i) {
     if (!drop[i]) kept.push_back(std::move((*lines)[i]));
   }
-  const size_t removed = lines->size() - kept.size();
+  counts.removed = lines->size() - kept.size();
   *lines = std::move(kept);
-  return removed;
+  return counts;
 }
 
 }  // namespace grparse

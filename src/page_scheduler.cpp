@@ -941,7 +941,7 @@ class PageScheduler::Impl final {
               add_region_read(&assembled, std::move(read), roi.x, roi.y);
             }
           }
-          drop_lone_cjk_marks(&assembled.lines, regions);
+          settle_lone_cjk_marks(job.image, &assembled.lines, &regions);
           // Structure runs on table crops only, grouped with the other device
           // calls while the raster is alive; cells shift into page coordinates
           // so assembly and text binding share one space. Docling

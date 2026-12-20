@@ -978,6 +978,7 @@ add_library(grparse_core STATIC
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
   src/ocr_lone_glyph.cpp
+  src/check_box_mark.cpp
   src/layout_decode.cpp
   src/layout_engine.cpp
   src/code_formula_crops.cpp
@@ -1116,6 +1117,7 @@ if(BUILD_TESTING)
     raster-source-test
     reading-order-test
     ocr-lone-glyph-test
+    check-box-mark-test
     assembly-blocks-test
     region-geometry-test
     resource-pool-test
