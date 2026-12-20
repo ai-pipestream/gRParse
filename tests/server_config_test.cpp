@@ -339,7 +339,9 @@ void verify_openvino_device_setting() {
             std::string("a single device is accepted: ") + accepted);
   }
   for (const char* refused : {"AUTO:GPU,CPU", "AUTO", "HETERO:GPU,CPU", "MULTI:GPU,CPU",
-                              "BATCH:GPU", "GPU.", "GPU.x", "GPUX", "gpu", "GPU;rm"}) {
+                              "BATCH:GPU", "GPU.", "GPU.x", "GPUX", "gpu", "GPU;rm",
+                              "GPU.999999999999999", "NPU.999999999999999", "GPU.-0",
+                              "GPU.-1", "GPU.+0", "GPU.0x1", "GPU.1x"}) {
     ::setenv("GRPARSE_OPENVINO_DEVICE", refused, 1);
     bool threw = false;
     try {
