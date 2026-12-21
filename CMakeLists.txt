@@ -994,6 +994,8 @@ add_library(grparse_core STATIC
   src/pdf_form_widgets.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
+  src/ocr_lone_glyph.cpp
+  src/check_box_mark.cpp
   src/unmapped_characters.cpp
   src/layout_decode.cpp
   src/layout_engine.cpp
@@ -1138,6 +1140,8 @@ if(BUILD_TESTING)
     prometheus-metrics-test
     raster-source-test
     reading-order-test
+    ocr-lone-glyph-test
+    check-box-mark-test
     unmapped-characters-test
     page-layer-route-test
     pdf-source-unmapped-test

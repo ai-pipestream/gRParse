@@ -2,6 +2,7 @@
 #include "grparse/page_scheduler.h"
 
 #include "grparse/ocr_image_regions.h"
+#include "grparse/ocr_lone_glyph.h"
 #include "grparse/ocr_rect_render.h"
 #include "grparse/page_previews.h"
 #include "grparse/unmapped_characters.h"
@@ -1113,6 +1114,7 @@ class PageScheduler::Impl final {
               }
             }
           }
+          settle_lone_cjk_marks(job.image, &assembled.lines, &regions);
           // Structure runs on table crops only, grouped with the other device
           // calls while the raster is alive; cells shift into page coordinates
           // so assembly and text binding share one space. Docling
