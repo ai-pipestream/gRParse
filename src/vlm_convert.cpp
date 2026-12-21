@@ -152,7 +152,8 @@ docv1::CollectorSource vlm_claimant() {
 docv1::VlmStopReason vlm_stop_reason(std::string_view finish_reason) {
   if (finish_reason == "length") return docv1::VLM_STOP_REASON_LENGTH;
   if (finish_reason == "stop_sequence") return docv1::VLM_STOP_REASON_STOP_SEQUENCE;
-  if (finish_reason == "end_of_sequence" || finish_reason == "stop") {
+  if (finish_reason == "end_of_sequence" || finish_reason == "stop" ||
+      finish_reason == "tool_calls") {
     return docv1::VLM_STOP_REASON_END_OF_SEQUENCE;
   }
   if (finish_reason == "content_filter") return docv1::VLM_STOP_REASON_CONTENT_FILTERED;

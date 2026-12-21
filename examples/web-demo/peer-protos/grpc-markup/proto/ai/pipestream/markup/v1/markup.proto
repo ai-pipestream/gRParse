@@ -337,6 +337,23 @@ message MarkupInfo {
   // and Docling JSON identity are naturally flat scalars. Empty when the
   // format carries none.
   map<string, MetaValue> metadata = 4;
+
+  // The syntax `metadata` was written in, when it came from a fenced front
+  // matter block: Markdown's `---` YAML or `+++` TOML. Unspecified for every
+  // other source of metadata, which has no front matter syntax to name.
+  FrontMatterSyntax front_matter_syntax = 5;
+}
+
+// FrontMatterSyntax is the syntax of a fenced front matter block.
+enum FrontMatterSyntax {
+  // Not front matter, or no metadata at all.
+  FRONT_MATTER_SYNTAX_UNSPECIFIED = 0;
+
+  // YAML between `---` fences.
+  FRONT_MATTER_SYNTAX_YAML = 1;
+
+  // TOML between `+++` fences.
+  FRONT_MATTER_SYNTAX_TOML = 2;
 }
 
 // MetaValue is one metadata value, holding the shape the source declared.
@@ -791,6 +808,11 @@ enum WarningCode {
   // Raw embedded HTML inside a non-HTML format was flattened to its text
   // rather than parsed.
   WARNING_CODE_EMBEDDED_HTML_FLATTENED = 5;
+
+  // A limit cut something short: more distinct warning kinds than the
+  // trailer lists, for example. The message names the limit; `count` is how
+  // many occurrences it covers.
+  WARNING_CODE_LIMIT_REACHED = 6;
 }
 
 // ParseWarning is one non-fatal finding, carried on the trailer.

@@ -547,7 +547,8 @@ void verify_vlm_stop_reason_classifies_like_docling() {
       {"REPETITION", docv1::VLM_STOP_REASON_UNSPECIFIED},
       {"inference_error", docv1::VLM_STOP_REASON_INFERENCE_ERROR},
       {"unspecified", docv1::VLM_STOP_REASON_UNSPECIFIED},
-      {"tool_calls", docv1::VLM_STOP_REASON_UNSPECIFIED},
+      {"tool_calls", docv1::VLM_STOP_REASON_END_OF_SEQUENCE},
+      {"TOOL_CALLS", docv1::VLM_STOP_REASON_UNSPECIFIED},
       {"LENGTH", docv1::VLM_STOP_REASON_UNSPECIFIED},
       {"", docv1::VLM_STOP_REASON_UNSPECIFIED},
   };

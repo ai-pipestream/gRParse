@@ -285,6 +285,60 @@ void verify_picture_twin_of_a_table_is_dropped() {
   require(holder.size() == 2, "a picture holding a small table is not its twin");
 }
 
+// Docling #4704 / issue #4701: a two-line title is boxed once as a whole
+// and again as the second line. The nested box sits below the 0.5 IoU NMS
+// gate (IoU about 0.12) and more than 80% of it lies inside the outer box,
+// so the outer header stays and both lines bind to it. Headers that do not
+// nest, a nested text region, and a nested header of another label stay.
+void verify_nested_section_headers_keep_the_outer() {
+  std::vector<grparse::LayoutRegion> nested = {
+      make_region("section_header", 0.714F, 0, 0, 100, 100),
+      make_region("section_header", 0.530F, 70, 40, 105, 80)};
+  const std::vector<grparse::OcrLine> lines = {make_line(10, 10, 90, 20),
+                                               make_line(75, 45, 99, 75)};
+  grparse::resolve_region_overlaps(nested, lines, 200, 200);
+  require(nested.size() == 1 && nested[0].left == 0 && nested[0].right == 100 &&
+              nested[0].bottom == 100,
+          "a nested section_header keeps the outer box");
+
+  grparse::OcrPage page;
+  page.width = 200;
+  page.height = 200;
+  page.regions = nested;
+  const auto* title = grparse::region_for_line(page, lines[0]);
+  const auto* date = grparse::region_for_line(page, lines[1]);
+  require(title != nullptr && title->left == 0 && date != nullptr && date->left == 0,
+          "both title lines bind to the outer header");
+
+  // The nested box can score higher and still lose: the outer header is
+  // the one that holds both lines.
+  std::vector<grparse::LayoutRegion> surer_inner = {
+      make_region("section_header", 0.60F, 0, 0, 100, 100),
+      make_region("section_header", 0.90F, 70, 40, 105, 80)};
+  grparse::resolve_region_overlaps(surer_inner, lines, 200, 200);
+  require(surer_inner.size() == 1 && surer_inner[0].confidence == 0.60F,
+          "a surer nested section_header still yields to the outer box");
+
+  std::vector<grparse::LayoutRegion> apart = {
+      make_region("section_header", 0.80F, 10, 10, 200, 40),
+      make_region("section_header", 0.70F, 10, 80, 200, 110)};
+  grparse::resolve_region_overlaps(apart, {}, 400, 200);
+  require(apart.size() == 2, "headers that do not overlap stay two");
+
+  std::vector<grparse::LayoutRegion> partial = {
+      make_region("section_header", 0.80F, 0, 0, 100, 40),
+      make_region("section_header", 0.70F, 60, 0, 160, 40)};
+  grparse::resolve_region_overlaps(partial, {}, 200, 200);
+  require(partial.size() == 2, "headers that overlap without nesting stay two");
+
+  std::vector<grparse::LayoutRegion> with_text = {
+      make_region("section_header", 0.80F, 0, 0, 200, 80),
+      make_region("text", 0.70F, 20, 20, 80, 50)};
+  grparse::resolve_region_overlaps(with_text, {}, 400, 200);
+  require(labels_of(with_text) == std::vector<std::string>{"section_header", "text"},
+          "a text region nested in a header stays");
+}
+
 }  // namespace
 
 int main() {
@@ -300,5 +354,6 @@ int main() {
       verify_figure_keeps_its_panels,
       verify_column_box_inside_a_figure_is_dropped,
       verify_picture_twin_of_a_table_is_dropped,
+      verify_nested_section_headers_keep_the_outer,
   });
 }

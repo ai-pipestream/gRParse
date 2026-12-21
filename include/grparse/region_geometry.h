@@ -40,6 +40,13 @@ const LayoutRegion* region_for_line(const OcrPage& page, const OcrLine& line);
 //    same object detected twice; the table stays and the picture is
 //    dropped, so the lines land in the table's cells instead of hanging off
 //    a picture with an empty table after it.
+// 5. Nested pictures settle as documented beside the picture pass: a
+//    duplicate nested figure goes, a figure of panels stays.
+// 6. Section headers that overlap (IoU above 0.8, or either box more than
+//    80% inside the other) are one header detected twice, including a
+//    nested pair whose IoU sits below the detector NMS gate. Each group
+//    keeps the outer (largest) box so the lines bind to one header
+//    (docling #4704). Headers that overlap without nesting stay two.
 //
 // `lines` are the page's lines in the regions' coordinate space; the page
 // size is the raster the regions were detected on. Region order is kept.
