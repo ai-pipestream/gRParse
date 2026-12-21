@@ -267,6 +267,10 @@ class DocumentStreamReactor final
   // stream slot went back when the call was finished (pump_locked); the
   // call here only covers a reactor torn down without ever finishing.
   ~DocumentStreamReactor() override {
+    // Join the deadline watcher here, not in OnDone: OnDone may run while a
+    // pin is still outstanding, and the last unpin can destroy this reactor
+    // on another thread. Joining from both places races the jthread.
+    stop_cv_deadline_watch();
     record_stream_completion_locked();
     if (inflight_ != nullptr) inflight_->release(charged_bytes_);
     return_slot();
@@ -347,7 +351,10 @@ class DocumentStreamReactor final
       if (gate->pins == 0) dying = this;
       else gate->orphaned = this;
     }
-    stop_cv_deadline_watch();
+    // Wake the watcher without joining it on this gRPC thread. The join
+    // happens in the destructor, after the last pin drops, so OnDone never
+    // waits on the watcher and never races the unpin that deletes us.
+    if (cv_deadline_watch_.joinable()) cv_deadline_watch_.request_stop();
     // A leg still running has nobody left to deliver to.
     cancel_registry_->cancel();
     if (dying != nullptr) delete dying;
@@ -1482,10 +1489,14 @@ class DocumentStreamReactor final
     std::weak_ptr<CancelRegistry> registry;
     if (const auto gate = weak_gate.lock()) registry = gate->cancel;
     return CollectorCancelled(std::move(registry), [weak_gate = std::move(weak_gate)] {
-      const auto gate = weak_gate.lock();
-      if (gate == nullptr) return true;
-      std::lock_guard<std::mutex> lock(gate->mutex);
-      return gate->reactor == nullptr || gate->reactor->client_gone();
+      // Pin like every other off-reactor callback: holding the gate mutex
+      // while client_gone() takes mutex_ deadlocks with a pin that holds
+      // mutex_ and then needs the gate to unpin.
+      bool gone = true;
+      with_reactor(weak_gate, [&gone](DocumentStreamReactor& reactor) {
+        gone = reactor.client_gone();
+      });
+      return gone;
     });
   }
 
@@ -2534,6 +2545,12 @@ class DocumentStreamReactor final
   void stop_cv_deadline_watch() {
     if (!cv_deadline_watch_.joinable()) return;
     cv_deadline_watch_.request_stop();
+    // The watcher can be the thread that drops the last pin and destroys
+    // this reactor; joining ourselves would deadlock.
+    if (cv_deadline_watch_.get_id() == std::this_thread::get_id()) {
+      cv_deadline_watch_.detach();
+      return;
+    }
     cv_deadline_watch_.join();
   }
 
