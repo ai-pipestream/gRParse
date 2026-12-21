@@ -203,7 +203,10 @@ std::string render_model_runs(const std::vector<std::pair<std::string, uint64_t>
 // one to one; the page-latency buckets become a histogram (cumulative
 // _bucket series plus _count; there is no _sum series because the scheduler
 // tracks bucket counts, not a latency total - histogram_quantile() needs
-// only the buckets).  Stage busy nanoseconds are exported as
+// only the buckets).  Per-page layout, table, figure and encode durations
+// export as grparse_page_layout_seconds, grparse_page_tables_seconds,
+// grparse_page_figures_seconds and grparse_page_encode_seconds.  Stage busy
+// nanoseconds are exported as
 // grparse_stage_busy_seconds_total next to grparse_stage_workers, so
 // rate(busy_seconds[1m]) / workers is the same busy fraction the stdout line
 // prints.  Orientation recovery exports as grparse_pages_rerecognized_total,

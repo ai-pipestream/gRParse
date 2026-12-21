@@ -140,6 +140,10 @@ void verify_render_counters_and_gauges() {
   require_contains(text, "grparse_ocr_pool_discards_total 1\n", "pool discards");
   require_contains(text, "grparse_ocr_pool_wait_seconds_total 2\n", "pool wait seconds");
   require_contains(text, "# TYPE grparse_page_latency_seconds histogram\n", "histogram type");
+  require_contains(text, "# TYPE grparse_page_layout_seconds histogram\n", "layout histogram");
+  require_contains(text, "# TYPE grparse_page_tables_seconds histogram\n", "tables histogram");
+  require_contains(text, "# TYPE grparse_page_figures_seconds histogram\n", "figures histogram");
+  require_contains(text, "# TYPE grparse_page_encode_seconds histogram\n", "encode histogram");
 }
 
 void verify_render_ort_session_placements() {
