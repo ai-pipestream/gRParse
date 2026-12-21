@@ -562,6 +562,13 @@ state until the client's credits return or the stream ends. The reactor's
 in-flight write buffer is sized from `GRPARSE_PAGE_WINDOW`, so raising the page
 window raises both bounds together.
 
+**Memory.** The images set `MALLOC_ARENA_MAX=2`. By default glibc opens
+up to eight heaps per core for its threads, and each heap retains what its
+largest document needed, so the server's memory climbs for thousands of documents.
+Over the same 1,810 documents the peak was 8.1 GB with the default and
+3.4 GB with this limit, at the same output and CPU time. Set it when you run
+the binary outside the images.
+
 The server has two CUDA RapidOCR sessions by default. Tune concurrency and
 queue memory with `GRPARSE_PAGE_WORKERS`, `GRPARSE_RENDER_WORKERS`,
 `GRPARSE_ASSEMBLY_WORKERS`, `GRPARSE_DOCUMENT_QUEUE`, `GRPARSE_RENDER_QUEUE`,
