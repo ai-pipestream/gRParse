@@ -410,6 +410,7 @@ void verify_raster_source() {
   const std::string png(reinterpret_cast<const char*>(kPng), sizeof(kPng));
   const auto source = grparse::open_in_memory_document(bytes_of(png), false);
   require(source->page_count() == 1, "raster sources are single page");
+  require(source->page_pixels(1) == 1 && source->page_pixels(2) == 0, "the header states the page's size");
   require(!source->extract_digital_page(1).has_value(), "raster sources carry no digital text");
   const cv::Mat image = source->render_page(1);
   require(image.rows == 1 && image.cols == 1, "raster decoded from memory");

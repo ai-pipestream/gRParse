@@ -15,6 +15,7 @@
 #include "collector_support.h"
 #include "grparse/document_geometry.h"
 #include "grparse/table_cell_offsets.h"
+#include "grparse/table_grid_shape.h"
 #include "grparse/track_validation.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -367,6 +368,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
       if (!error.has_value()) {
         error = track_validation_error(event.page_document().document());
       }
+      if (!error.has_value()) error = table_grid_shape_error(event.page_document().document());
       if (error.has_value()) {
         if (!invalid_slice_error.has_value()) {
           invalid_slice_error = "page_document[" + std::to_string(page_no) + "]." +
@@ -449,6 +451,15 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   }
   result.outcome = finish_outcome("pdf", stream->Finish(), trailer_seen, document_seen,
                                   std::move(result.outcome));
+  // A backend table whose grid rows fall short of num_cols is refused, not
+  // passed on: the parse degrades to the CV path with the reason named.
+  if (result.outcome.success) {
+    if (auto malformed = table_grid_shape_error(result.outcome.document)) {
+      result.outcome.success = false;
+      result.outcome.code = grpc::StatusCode::INVALID_ARGUMENT;
+      result.outcome.error = "collector returned a malformed table: " + std::move(*malformed);
+    }
+  }
   if (result.outcome.success && invalid_slice_error.has_value()) {
     result.outcome.success = false;
     result.outcome.code = grpc::StatusCode::INVALID_ARGUMENT;

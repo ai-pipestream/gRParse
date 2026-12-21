@@ -2,6 +2,7 @@
 #include "grparse/page_scheduler.h"
 
 #include "grparse/ocr_image_regions.h"
+#include "grparse/ocr_lone_glyph.h"
 #include "grparse/ocr_rect_render.h"
 #include "grparse/page_previews.h"
 #include "grparse/unmapped_characters.h"
@@ -226,6 +227,8 @@ struct PageScheduler::Ticket::State {
 
   Callbacks callbacks;
   OcrTuning tuning;
+  // What the document's pages are rendered from (set once at submit).
+  RasterOrigin raster_origin = RasterOrigin::kImage;
   // Names the document on page timing lines; counts submissions from 1.
   uint64_t serial = 0;
   std::atomic<bool> cancelled{false};
@@ -263,6 +266,8 @@ class PageScheduler::Impl final {
     // page is assembled, so it reaches the delivered page whichever way the
     // page ends up being read. Stage-ordered like the timings below.
     std::vector<Warning> source_warnings;
+    // This page's share of the host's memory, from render to delivery.
+    std::optional<HostMemoryGate::Hold> memory;
     // Set when the page enters the render queue; delivery latency is measured
     // from here so it includes every queue wait, not just compute.
     std::chrono::steady_clock::time_point scheduled_at{};
@@ -315,6 +320,7 @@ class PageScheduler::Impl final {
         figure_classifier_(figure_classifier),
         options_(options),
         source_factory_(std::move(source_factory)),
+        host_memory_(options.host_memory),
         documents_(options.document_queue_capacity),
         render_(options.render_queue_capacity),
         inference_(options.inference_queue_capacity),
@@ -372,6 +378,7 @@ class PageScheduler::Impl final {
     }
     auto state = std::make_shared<Ticket::State>(std::move(callbacks));
     state->tuning = tuning;
+    state->raster_origin = pdf ? RasterOrigin::kPdf : RasterOrigin::kImage;
     state->serial = next_serial_.fetch_add(1) + 1;
     state->page_window = options_.page_window;
     state->wake_scheduler = [this](std::shared_ptr<Ticket::State> request) {
@@ -399,6 +406,8 @@ class PageScheduler::Impl final {
     return Ticket(state);
   }
 
+  HostMemoryGate& host_memory() { return host_memory_; }
+
   Metrics metrics() const {
     Metrics snapshot{documents_submitted_.load(),    documents_rejected_.load(),
                      pages_rendered_.load(),         pages_read_digitally_.load(),
@@ -413,6 +422,9 @@ class PageScheduler::Impl final {
       snapshot.page_latency[bucket] = latency_buckets_[bucket].load();
     }
     snapshot.page_latency_ns = latency_sum_ns_.load();
+    const HostMemoryGate::Counts memory = host_memory_.counts();
+    snapshot.pages_waited_for_host_memory = memory.waits;
+    snapshot.pages_without_host_memory = memory.exhausted;
     snapshot.pages_rerecognized = pages_rerecognized_.load();
     snapshot.rerecognition_passes = rerecognition_passes_.load();
     snapshot.pages_picture_ocr_at_page_resolution = pages_picture_ocr_at_page_resolution_.load();
@@ -450,6 +462,7 @@ class PageScheduler::Impl final {
       pending_reschedules_.clear();
     }
     reschedule_changed_.notify_all();
+    host_memory_.close();
     render_.close();
     inference_.close();
     assembly_.close();
@@ -729,6 +742,17 @@ class PageScheduler::Impl final {
       const bool inspector_routed =
           mode == OcrTuning::Mode::kSelective && !page->request->tuning.ocr_pages.empty();
       try {
+        page->memory = host_memory_.admit([&] { return page->request->cancelled.load(); },
+                                          page->source->page_pixels(page->page_number),
+                                          page->request->raster_origin);
+        if (!page->memory.has_value()) {
+          if (!page->request->cancelled.load()) {
+            page->request->fail(std::make_exception_ptr(SchedulerShuttingDown("Scheduler is shutting down")));
+          }
+          complete_page(page, PageOutcome::kCancelled);
+          page.reset();
+          continue;
+        }
         std::optional<OcrPage> digital;
         // Forced recognition never reads the embedded layer: dropping the
         // seed here is what makes the recognized text replace it instead of
@@ -913,7 +937,7 @@ class PageScheduler::Impl final {
           // already ran OCR read its pictures with the rest.
           if (settled_by_text_layer &&
               job.page->request->tuning.mode == OcrTuning::Mode::kSelective) {
-            const auto rects = ocr_image_rects(regions, assembled.image_placements, job.image.cols,
+            const auto rects = ocr_image_rects(regions, assembled.image_placements, assembled.lines, job.image.cols,
                                                job.image.rows, kMinPictureReadSide);
             // Rectangles read sharper from a second render at the OCR DPI
             // when one is configured; the page raster otherwise.
@@ -959,6 +983,7 @@ class PageScheduler::Impl final {
               }
             }
           }
+          settle_lone_cjk_marks(job.image, &assembled.lines, &regions);
           // Structure runs on table crops only, grouped with the other device
           // calls while the raster is alive; cells shift into page coordinates
           // so assembly and text binding share one space. Docling
@@ -1115,6 +1140,8 @@ class PageScheduler::Impl final {
   FigureClassifierBase* figure_classifier_;
   Options options_;
   PageSourceFactory source_factory_;
+  // Ahead of the queues: the pages they hold give their shares back to it.
+  HostMemoryGate host_memory_;
   BoundedQueue<DocumentJob> documents_;
   BoundedQueue<std::shared_ptr<PageJob>> render_;
   BoundedQueue<InferenceJob> inference_;
@@ -1191,6 +1218,8 @@ PageScheduler::Ticket PageScheduler::submit(std::shared_ptr<const std::string> b
 }
 
 PageScheduler::Metrics PageScheduler::metrics() const { return impl_->metrics(); }
+
+HostMemoryGate& PageScheduler::host_memory_gate() { return impl_->host_memory(); }
 
 size_t PageScheduler::page_window() const { return impl_->page_window(); }
 bool PageScheduler::captures_page_images() const { return impl_->captures_page_images(); }

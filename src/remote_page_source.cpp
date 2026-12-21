@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -355,6 +356,12 @@ class RemotePdfPageSource final : public PageSource {
   int page_count() const override {
     open();
     return pages_;
+  }
+
+  uint64_t page_pixels(int page_number) const override {
+    open();
+    const auto found = page_pixels_.find(page_number);
+    return found == page_pixels_.end() ? 0 : found->second;
   }
 
   std::string backend_name() const override {
@@ -694,6 +701,7 @@ class RemotePdfPageSource final : public PageSource {
     const pdfv1::ParseHeader header = start_session(password, &session);
     pdfv1::ProbeResponse response;
     *response.mutable_capabilities() = header.capabilities();
+    keep_page_pixels(header);
     auto* caps = response.mutable_capabilities();
     if (caps->load_status() == pdfv1::LOAD_STATUS_OK && caps->page_count() == 0) {
       caps->set_page_count(static_cast<uint32_t>(header.pages_size()));
@@ -704,6 +712,18 @@ class RemotePdfPageSource final : public PageSource {
       session_ = std::move(session);
     }
     return response;
+  }
+
+  // The size each page renders at, from the inventory the open answers with.
+  void keep_page_pixels(const pdfv1::ParseHeader& header) const {
+    page_pixels_.clear();
+    for (const auto& page : header.pages()) {
+      const double pixels =
+          page.width_pts() * render_scale_ * page.height_pts() * render_scale_;
+      if (!(pixels > 0.0)) continue;  // no size, or not a number
+      page_pixels_[static_cast<int>(page.page_index()) + 1] =
+          pixels < 1e18 ? static_cast<uint64_t>(pixels) : uint64_t{1000000000000000000};
+    }
   }
 
   // Opens a ParseStream session and waits for the open's header. A backend
@@ -1003,6 +1023,7 @@ class RemotePdfPageSource final : public PageSource {
   mutable std::exception_ptr open_failure_;
   mutable int pages_ = 0;
   mutable std::string backend_name_;
+  mutable std::unordered_map<int, uint64_t> page_pixels_;
   // The request's candidates (set_passwords(), before the first use) and
   // the one that opened the document, chosen once by open() under
   // open_mutex_; every later call happens after open() returned.
