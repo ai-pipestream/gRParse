@@ -641,7 +641,8 @@ void extract_form_fields_is_typed() {
 // cannot be reached so every fold attempt leaves a warning naming it. Unset
 // folds (gRParse keeps the AcroForm widgets by default; docling's unset is
 // false, which would drop field_items that downstream readers rely on), true
-// folds, and false never dials the backend.
+// folds, and false never asks the backend for form fields. Catalog families
+// are a separate read and may still name the unreachable target.
 void extract_form_fields_unset_true_false_on_a_pdf() {
   ::setenv("GRPARSE_PDF_BACKEND", "127.0.0.1:1", 1);
   ParseServer server;
@@ -655,8 +656,7 @@ void extract_form_fields_unset_true_false_on_a_pdf() {
                              ": " + status.error_message());
     bool attempted = false;
     for (const auto& warning : response.response().document().doc().warnings()) {
-      attempted = attempted || (warning.message().contains("AcroForm widgets not read") ||
-                                warning.message().contains("127.0.0.1:1"));
+      attempted = attempted || warning.message().contains("AcroForm widgets not read");
     }
     return attempted;
   };

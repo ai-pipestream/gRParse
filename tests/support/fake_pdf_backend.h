@@ -81,6 +81,8 @@ struct FakePdfPage {
   std::vector<pdfv1::FormField> form_fields = {};
   // Painted paths in user space; answered for PDF_FAMILY_VECTOR_SHAPES.
   std::vector<pdfv1::VectorShape> shapes = {};
+  // Link regions in user space; answered for PDF_FAMILY_HYPERLINKS.
+  std::vector<pdfv1::Hyperlink> hyperlinks = {};
   // Trailer warnings about this page, sent on every Parse whose range
   // covers it.
   std::vector<FakeParseWarning> warnings = {};
@@ -98,6 +100,14 @@ struct FakePdfPage {
   // What the engine says on the page's raster about content it skipped or
   // repaired while drawing: RenderResponse.warnings on every Render of it.
   std::vector<FakeParseWarning> render_warnings = {};
+};
+
+// Document-level catalog families the fake answers when asked.
+struct FakePdfCatalog {
+  std::optional<pdfv1::DocMeta> meta;
+  std::optional<pdfv1::EncryptionInfo> encryption;
+  std::vector<pdfv1::OutlineNode> outline;
+  std::vector<pdfv1::AttachmentMeta> attachments;
 };
 
 // Lines of 24pt text from the top of a Letter page down, one cell per line,
@@ -121,6 +131,20 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
   void add_document(const std::string& bytes, std::vector<FakePdfPage> pages) {
     const std::lock_guard<std::mutex> lock(mutex_);
     known_[bytes] = std::move(pages);
+  }
+
+  void add_catalog(const std::string& bytes, FakePdfCatalog catalog) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    catalogs_[bytes] = std::move(catalog);
+  }
+
+  // Catalog-family Parse calls fail with UNAVAILABLE, while page-source
+  // reads of the same document still succeed: a backend that opened the
+  // PDF and cannot answer outline, metadata, attachments, links or
+  // encryption.
+  void refuse_catalog_reads() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    refuse_catalog_ = true;
   }
 
   int render_calls() const {
@@ -417,6 +441,30 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
                         const std::function<bool(const pdfv1::ParseResponse&)>& emit) {
     const pdfv1::ParseRequest* request = &request_ref;
     const auto [status, pages] = load(request->document());
+    const FakePdfCatalog catalog = catalog_for(request->document());
+    bool wants_fields = false;
+    bool wants_cells = request->families().empty();
+    bool wants_shapes = request->families().empty();
+    bool wants_links = false;
+    bool wants_outline = false;
+    bool wants_meta = false;
+    bool wants_attachments = false;
+    bool wants_encryption = false;
+    for (const int family : request->families()) {
+      wants_fields = wants_fields || family == pdfv1::PDF_FAMILY_FORM_FIELDS;
+      wants_cells = wants_cells || family == pdfv1::PDF_FAMILY_TEXT_CELLS;
+      wants_shapes = wants_shapes || family == pdfv1::PDF_FAMILY_VECTOR_SHAPES;
+      wants_links = wants_links || family == pdfv1::PDF_FAMILY_HYPERLINKS;
+      wants_outline = wants_outline || family == pdfv1::PDF_FAMILY_OUTLINE;
+      wants_meta = wants_meta || family == pdfv1::PDF_FAMILY_DOC_METADATA;
+      wants_attachments = wants_attachments || family == pdfv1::PDF_FAMILY_ATTACHMENTS;
+      wants_encryption = wants_encryption || family == pdfv1::PDF_FAMILY_ENCRYPTION_INFO;
+    }
+    if (refuse_catalog() && (wants_links || wants_outline || wants_meta || wants_attachments ||
+                             wants_encryption) &&
+        !wants_cells && !wants_fields && !wants_shapes) {
+      return grpc::Status(grpc::StatusCode::UNAVAILABLE, "catalog families refused");
+    }
     pdfv1::ParseResponse header;
     auto* caps = header.mutable_header()->mutable_capabilities();
     caps->set_backend_name("fake-pdf-backend");
@@ -434,14 +482,6 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
                                     : pdfv1::FAMILY_SUPPORT_ABSENT_IN_DOCUMENT);
     // An empty family list asks for every family; form fields stay opt-in
     // here, as they were before the fake read the list for anything else.
-    bool wants_fields = false;
-    bool wants_cells = request->families().empty();
-    bool wants_shapes = request->families().empty();
-    for (const int family : request->families()) {
-      wants_fields = wants_fields || family == pdfv1::PDF_FAMILY_FORM_FIELDS;
-      wants_cells = wants_cells || family == pdfv1::PDF_FAMILY_TEXT_CELLS;
-      wants_shapes = wants_shapes || family == pdfv1::PDF_FAMILY_VECTOR_SHAPES;
-    }
     const pdfv1::PageSpace space = page_space();
     // Per page, what the frame subtracts from user space.
     std::vector<std::pair<double, double>> shifts;
@@ -472,6 +512,31 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
       }
     }
     emit(header);
+
+    if (wants_meta && catalog.meta.has_value()) {
+      pdfv1::ParseResponse meta;
+      *meta.mutable_doc_meta() = *catalog.meta;
+      emit(meta);
+    }
+    if (wants_encryption && catalog.encryption.has_value()) {
+      pdfv1::ParseResponse encryption;
+      *encryption.mutable_encryption() = *catalog.encryption;
+      emit(encryption);
+    }
+    if (wants_outline) {
+      pdfv1::ParseResponse outline;
+      for (const pdfv1::OutlineNode& node : catalog.outline) {
+        *outline.mutable_outline()->add_roots() = node;
+      }
+      emit(outline);
+    }
+    if (wants_attachments) {
+      for (const pdfv1::AttachmentMeta& file : catalog.attachments) {
+        pdfv1::ParseResponse attachment;
+        *attachment.mutable_attachment() = file;
+        emit(attachment);
+      }
+    }
 
     const uint32_t begin = request->has_pages() ? request->pages().begin() : 0;
     const uint32_t end = request->has_pages() ? request->pages().end()
@@ -532,6 +597,13 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
         }
         if (page.text_character_count.has_value()) {
           chunk.mutable_page()->set_text_character_count(*page.text_character_count);
+        }
+      }
+      if (wants_links) {
+        for (const pdfv1::Hyperlink& source : page.hyperlinks) {
+          auto* link = chunk.mutable_page()->add_hyperlinks();
+          *link = source;
+          if (link->has_bbox()) shift(link->mutable_bbox(), dx, dy);
         }
       }
       if (wants_shapes) {
@@ -661,12 +733,33 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     if (document.has_sha256()) {
       by_hash_[document.sha256()] = known->second;
       if (locked != passwords_.end()) passwords_by_hash_[document.sha256()] = locked->second;
+      if (const auto catalog = catalogs_.find(document.data()); catalog != catalogs_.end()) {
+        catalogs_by_hash_[document.sha256()] = catalog->second;
+      }
     }
     if (locked != passwords_.end()) {
       const pdfv1::LoadStatus verdict = password_verdict(document, locked->second);
       if (verdict != pdfv1::LOAD_STATUS_OK) return {verdict, {}};
     }
     return {pdfv1::LOAD_STATUS_OK, known->second};
+  }
+
+  bool refuse_catalog() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return refuse_catalog_;
+  }
+
+  FakePdfCatalog catalog_for(const pdfv1::PdfDocument& document) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!document.data().empty()) {
+      const auto found = catalogs_.find(document.data());
+      if (found != catalogs_.end()) return found->second;
+    }
+    if (document.has_sha256()) {
+      const auto found = catalogs_by_hash_.find(document.sha256());
+      if (found != catalogs_by_hash_.end()) return found->second;
+    }
+    return {};
   }
 
   static pdfv1::LoadStatus password_verdict(const pdfv1::PdfDocument& document,
@@ -679,6 +772,9 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
   mutable std::mutex mutex_;
   std::map<std::string, std::vector<FakePdfPage>> known_;
   std::map<std::string, std::vector<FakePdfPage>> by_hash_;
+  std::map<std::string, FakePdfCatalog> catalogs_;
+  std::map<std::string, FakePdfCatalog> catalogs_by_hash_;
+  bool refuse_catalog_ = false;
   std::set<uint32_t> failing_renders_;
   std::map<std::string, std::string> passwords_;
   std::map<std::string, std::string> passwords_by_hash_;

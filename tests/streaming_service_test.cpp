@@ -2998,6 +2998,9 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   // Holds the folded document and the status trailer back this long after
   // the info event: an inspector still reading a long document.
   void set_trailer_delay(std::chrono::milliseconds delay) { trailer_delay_ = delay; }
+  // Page labels the fold writes onto Document.pages, the catalog field the
+  // CV path cannot read from pixels.
+  void set_page_labels(bool labels) { page_labels_ = labels; }
   // Adds one picture the fold labels a chart and holds the pixels of: what
   // the enrichment leg sends for its data table.
   void set_chart_picture(std::string png) { chart_png_ = std::move(png); }
@@ -3062,6 +3065,13 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
     // The real fold reads the file's own dictionaries whenever it folds,
     // and writes the catalog /Lang into source_meta.
     document.mutable_source_meta()->set_language("fr-FR");
+    if (page_labels_) {
+      for (const int page_no : {1, 2, 3}) {
+        auto& page = (*document.mutable_pages())[page_no];
+        page.set_page_no(page_no);
+        page.set_page_label(page_no == 1 ? "i" : page_no == 2 ? "ii" : "iii");
+      }
+    }
     if (paged_document_) {
       // A two-page fold: the first text on page 1 with a box, a second
       // text and a picture on page 2, a page-less table after them, and
@@ -3139,6 +3149,7 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   std::chrono::milliseconds trailer_delay_{0};
   std::string chart_png_;
   bool fail_after_info_ = false;
+  bool page_labels_ = false;
   mutable std::mutex trailer_mutex_;
   std::chrono::steady_clock::time_point trailer_sent_at_{};
 };
@@ -8013,6 +8024,186 @@ void verify_streamed_cv_route_carries_what_the_unary_route_does() {
   }
 }
 
+bool warning_contains(const docv1::Document& document, std::string_view needle) {
+  return std::ranges::any_of(document.warnings(), [&](const docv1::CollectorWarning& warning) {
+    return warning.message().contains(needle);
+  });
+}
+
+bool complete_warning_contains(const pipestream::parse::v1::DocumentComplete& complete,
+                               std::string_view needle) {
+  return std::ranges::any_of(complete.warnings(),
+                             [&](const std::string& warning) { return warning.contains(needle); });
+}
+
+grparse_test::FakePdfPage cropped_text_page(const std::vector<std::string>& lines) {
+  grparse_test::FakePdfPage page = grparse_test::text_page(lines);
+  page.crop_box = std::vector<double>{36.0, 36.0, 576.0, 756.0};
+  return page;
+}
+
+grparse_test::FakePdfCatalog backend_catalog_fixture() {
+  grparse_test::FakePdfCatalog catalog;
+  catalog.meta.emplace();
+  catalog.meta->set_title("BackendTitle");
+  catalog.meta->set_pdf_version("1.7");
+  grparse_test::pdfv1::OutlineNode node;
+  node.set_title("Intro");
+  node.mutable_destination()->set_page_index(0);
+  catalog.outline.push_back(node);
+  return catalog;
+}
+
+void register_three_cropped_pages(grparse_test::ScopedPdfBackend& pdf_backend) {
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {cropped_text_page({"One"}), cropped_text_page({"Two"}), cropped_text_page({"Three"})});
+  pdf_backend.backend().add_catalog("%PDF-in-memory", backend_catalog_fixture());
+}
+
+// pdf-inspector already folded the catalog, so ConvertSource must not ask
+// the PDF backend for the same families. A backend catalog with a distinct
+// title would fill that empty field if the unary path still dialed it.
+void verify_unary_inspector_catalog_skips_the_backend() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  register_three_cropped_pages(pdf_backend);
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "unary parse with inspector catalog failed: " +
+                                 unary.status.error_message());
+  const docv1::Document& document = unary.response.response().document().doc();
+  require(document.source_meta().language() == "fr-FR",
+          "the unary Document takes the inspector's source metadata");
+  require(document.source_meta().title() != "BackendTitle",
+          "the unary Document does not take the backend catalog when the inspector supplied one");
+  require(!warning_contains(document, "PDF catalog not read"),
+          "skipping the backend catalog read leaves no catalog warning");
+}
+
+// With no inspector, ConvertSource still fills catalog fields from the PDF
+// backend.
+void verify_unary_backend_catalog_fills_when_no_inspector_ran() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  register_three_cropped_pages(pdf_backend);
+  const UnaryPdfRun unary = run_unary_pdf("");
+  require(unary.status.ok(),
+          "unary parse without an inspector failed: " + unary.status.error_message());
+  const docv1::Document& document = unary.response.response().document().doc();
+  require_equal(document.source_meta().title(), std::string("BackendTitle"),
+                "the unary Document takes the backend catalog title");
+  require_equal(document.outline_size(), 1, "the unary Document takes the backend outline");
+  require_equal(document.outline(0).title(), std::string("Intro"),
+                "the backend outline title lands on the Document");
+  require(document.pages().contains(1) && document.pages().at(1).has_media_size(),
+          "the backend media size lands on the CV page");
+}
+
+// Streamed CV pages take the backend catalog when no inspector supplied
+// one: page events carry media_size, the complete event carries the title,
+// and the rebuilt pages keep the media size. Outline stays off the stream:
+// DocumentComplete has no outline field, and the repair delta does not
+// carry one.
+void verify_streamed_backend_catalog_lands_on_pages() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  register_three_cropped_pages(pdf_backend);
+  const StreamPdfRun stream = run_stream_pdf("");
+  require(stream.status.ok(),
+          "stream without an inspector failed: " + stream.status.error_message());
+  require(!stream.events.empty() && stream.events.back().has_complete(),
+          "the stream closes with the complete event");
+  bool page_had_media = false;
+  for (const auto& event : stream.events) {
+    if (event.has_page() && event.page().page_meta().has_media_size()) page_had_media = true;
+  }
+  require(page_had_media,
+          "a streamed page event carries the backend media size once the catalog answered");
+  const auto& complete = stream.events.back().complete();
+  require(complete.has_source_meta(), "the complete event carries the backend source metadata");
+  require_equal(complete.source_meta().title(), std::string("BackendTitle"),
+                "the complete event's source metadata is the backend catalog's");
+  const docv1::Document streamed = rebuild_streamed_pdf(stream, "backend catalog");
+  require(streamed.pages().contains(1) && streamed.pages().at(1).has_media_size(),
+          "the rebuilt page keeps the backend media size");
+}
+
+// A client that opts out of the repair event leaves the stream with no
+// fold. Catalog warnings from a backend that refused the families still
+// have to reach the complete event.
+void verify_stream_without_repair_keeps_catalog_warnings() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
+       grparse_test::text_page({"Three"})});
+  pdf_backend.backend().refuse_catalog_reads();
+  // Repeat: the catalog part used to be counted after CV submit, and a
+  // fast finish with the repair event off could close the stream first.
+  for (int attempt = 0; attempt < 12; ++attempt) {
+    const StreamPdfRun stream =
+        run_stream_pdf("", false, "%PDF-in-memory", {}, false, /*repair_delta=*/false);
+    require(stream.status.ok(), "stream without the repair event failed: " +
+                                    stream.status.error_message());
+    require(!stream.events.empty() && stream.events.back().has_complete(),
+            "the stream closes with the complete event");
+    require(complete_warning_contains(stream.events.back().complete(), "PDF catalog not read"),
+            "the complete event keeps the catalog warning when the fold is empty");
+  }
+}
+
+// The inspector's trailer can arrive after CV pages have already gone out.
+// Those page events cannot carry labels the inspector had not yet folded;
+// the repair event still has to put the labels on the rebuilt Document.
+// Page events that leave after note_cv_route records the catalog carry the
+// labels themselves.
+void verify_submitted_early_still_carries_inspector_page_labels() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
+       grparse_test::text_page({"Three"})});
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  inspector.set_ocr_recommended(true);
+  inspector.set_trailer_delay(1s);
+  inspector.set_page_labels(true);
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "early CV stream failed: " + stream.status.error_message());
+  const docv1::Document streamed = rebuild_streamed_pdf(stream, "early inspector catalog");
+  require(streamed.pages().contains(1) && streamed.pages().at(1).page_label() == "i",
+          "the rebuilt first page keeps the inspector page label");
+  require(streamed.pages().contains(2) && streamed.pages().at(2).page_label() == "ii",
+          "the rebuilt second page keeps the inspector page label");
+}
+
+// When the route settles on the trailer, note_cv_route records the
+// inspector catalog before any CV page is assembled, so every page event
+// carries the labels.
+void verify_streamed_inspector_page_labels_land_on_page_events() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
+       grparse_test::text_page({"Three"})});
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  inspector.set_page_labels(true);
+  PdfInspectorServer inspector_server(&inspector);
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "trailer-settled CV stream failed: " + stream.status.error_message());
+  int labelled = 0;
+  for (const auto& event : stream.events) {
+    if (!event.has_page()) continue;
+    require(event.page().page_meta().page_label() ==
+                (event.page().page_number() == 1   ? "i"
+                 : event.page().page_number() == 2 ? "ii"
+                                                   : "iii"),
+            "page event " + std::to_string(event.page().page_number()) +
+                " carries the inspector page label");
+    ++labelled;
+  }
+  require(labelled == 3, "every CV page event carried a page label");
+}
+
 // A PDF whose inspector is down is read by the CV path on both surfaces.
 // The unary Document says so with a typed warning. The stream must say it
 // too, in the same words, beside the failure entry it already carries: a
@@ -10216,6 +10407,12 @@ int main() {
         verify_pdf_mixed_recommendation_without_reasons_forces_every_page();
         verify_streaming_pdf_mixed_recommendation_stays_on_named_pages();
         verify_streamed_cv_route_carries_what_the_unary_route_does();
+        verify_unary_inspector_catalog_skips_the_backend();
+        verify_unary_backend_catalog_fills_when_no_inspector_ran();
+        verify_streamed_backend_catalog_lands_on_pages();
+        verify_stream_without_repair_keeps_catalog_warnings();
+        verify_submitted_early_still_carries_inspector_page_labels();
+        verify_streamed_inspector_page_labels_land_on_page_events();
         verify_streamed_pdf_fallback_is_a_typed_warning();
         verify_inspector_failure_after_an_early_cv_start_is_a_typed_warning();
         verify_stream_carries_what_the_unary_claims_hold();
