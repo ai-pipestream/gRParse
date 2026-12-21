@@ -45,11 +45,14 @@ extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
 #include "../src/targets/bundle.h"
 #include "../src/targets/sha256.h"
 #include "../src/targets/zip_writer.h"
+#include "ai/pipestream/ebcdic/v1/ebcdic_service.grpc.pb.h"
 #include "ai/pipestream/email/v1/email_service.grpc.pb.h"
 #include "ai/pipestream/enrich/v1/enrich_service.grpc.pb.h"
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
+#include "ai/pipestream/unlimitedocr/v1/unlimited_ocr.grpc.pb.h"
 #include "ai/pipestream/vlm/v1/vlm_convert.grpc.pb.h"
+#include "lolhtml/v1/lolhtml_service.grpc.pb.h"
 #include "google/rpc/status.pb.h"
 #include "grparse/base64.h"
 #include "grparse/confluence_storage.h"
@@ -69,6 +72,9 @@ namespace {
 
 using namespace std::chrono_literals;
 namespace docv1 = ai::pipestream::document::v1;
+namespace ebcdicv1 = ai::pipestream::ebcdic::v1;
+namespace lolv1 = lolhtml::v1;
+namespace ocrv1 = ai::pipestream::unlimitedocr::v1;
 namespace pdfv1 = ai::pipestream::pdf::v1;
 namespace pipestream = ai::pipestream;
 
@@ -3411,6 +3417,495 @@ void verify_document_timeout_bounds_the_cv_leg() {
   const grpc::Status status = client->ConvertSource(&context, request, &response);
   require(status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED,
           "document_timeout must stop the CV leg: " + status.error_message());
+}
+
+// StreamProcessDocument honours options.document_timeout the same way.
+void verify_stream_document_timeout_bounds_the_cv_leg() {
+  TestServer server(2500ms);
+  auto client = server.stub();
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  auto stream = client->StreamProcessDocument(&context);
+  auto source = chunk(true);
+  source.mutable_options()->set_document_timeout(1);
+  require(stream->Write(source), "timeout stream client could not write the source chunk");
+  stream->WritesDone();
+  pipestream::parse::v1::DocumentStreamEvent ignored;
+  while (stream->Read(&ignored)) {
+  }
+  const grpc::Status status = stream->Finish();
+  require(status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED,
+          "stream document_timeout must stop the CV leg: " + status.error_message());
+}
+
+class FivePageSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 5; }
+  std::optional<grparse::OcrPage> extract_digital_page(int) const override { return std::nullopt; }
+  cv::Mat render_page(int page_number) const override {
+    return cv::Mat(1, 1, CV_8UC1, cv::Scalar(page_number)).clone();
+  }
+};
+
+class FivePageRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    const int page = image.at<unsigned char>(0, 0);
+    return {100, 200, {{"page-" + std::to_string(page), {{1, 2}, {20, 2}, {20, 12}, {1, 12}}, 0.95F}}};
+  }
+};
+
+void verify_stream_page_range_emits_original_numbers() {
+  FivePageRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<FivePageSource>();
+      });
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "page_range stream server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  auto stream = client->StreamProcessDocument(&context);
+  auto source = chunk(true);
+  source.mutable_options()->mutable_page_range()->set_start(2);
+  source.mutable_options()->mutable_page_range()->set_end(3);
+  require(stream->Write(source), "page_range stream client could not write the source chunk");
+  stream->WritesDone();
+  std::vector<int> pages;
+  pipestream::parse::v1::DocumentStreamEvent event;
+  while (stream->Read(&event)) {
+    if (event.has_page()) pages.push_back(event.page().page_number());
+  }
+  const grpc::Status status = stream->Finish();
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  require(status.ok(), "page_range stream failed: " + status.error_message());
+  require(pages.size() == 2 && pages[0] == 2 && pages[1] == 3,
+          "page_range {2,3} emits exactly pages 2 and 3 with their original numbers");
+}
+
+docv1::Document canned_collector_document(const std::string& collector) {
+  docv1::Document document;
+  document.set_schema_name("docling_document_v2");
+  document.mutable_body()->set_self_ref("#/body");
+  document.mutable_furniture()->set_self_ref("#/furniture");
+  auto* base = document.add_texts()->mutable_text()->mutable_base();
+  base->set_self_ref("#/texts/0");
+  base->mutable_parent()->set_ref("#/body");
+  base->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+  base->set_text("from " + collector);
+  base->add_source()->mutable_collector()->set_collector(collector);
+  document.mutable_body()->add_children()->set_ref("#/texts/0");
+  return document;
+}
+
+class FakeEbcdicService final : public ebcdicv1::EbcdicParseService::Service {
+ public:
+  grpc::Status ParseEbcdic(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ebcdicv1::ParseEbcdicResponse, ebcdicv1::ParseEbcdicRequest>* stream)
+      override {
+    ebcdicv1::ParseEbcdicRequest request;
+    ebcdicv1::ParseOptions options;
+    std::string bytes;
+    while (stream->Read(&request)) {
+      if (request.has_options()) {
+        options = request.options();
+      } else {
+        bytes += request.chunk();
+      }
+    }
+    if (!options.has_layout() || options.layout().records_size() != 1 ||
+        options.layout().records(0).name() != "CUSTOMER" || !options.emit_document() ||
+        bytes.empty()) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          "fake ebcdic expects the layout as the request gave it");
+    }
+    ebcdicv1::ParseEbcdicResponse event;
+    *event.mutable_document() = canned_collector_document("ebcdic");
+    stream->Write(event);
+    event.Clear();
+    event.mutable_status();
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+class FakeLolHtmlService final : public lolv1::LolHtmlService::Service {
+ public:
+  grpc::Status Extract(grpc::ServerContext*,
+                       grpc::ServerReaderWriter<lolv1::ExtractResponse, lolv1::ExtractRequest>* stream)
+      override {
+    lolv1::ExtractRequest request;
+    lolv1::ExtractOptions options;
+    bool options_seen = false;
+    std::string bytes;
+    while (stream->Read(&request)) {
+      if (request.has_options()) {
+        options = request.options();
+        options_seen = true;
+      } else {
+        bytes += request.chunk();
+      }
+    }
+    if (!options_seen || options.rules_size() != 1 || options.rules(0).id() != "links" ||
+        bytes.empty()) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          "fake lol-html expects the typed rules and bytes");
+    }
+    lolv1::ExtractResponse event;
+    event.mutable_started()->set_rule_count(1);
+    stream->Write(event);
+    event.Clear();
+    auto* element = event.mutable_element();
+    element->set_rule_id("links");
+    element->set_tag_name("a");
+    auto* attribute = element->add_attributes();
+    attribute->set_name("href");
+    attribute->set_value("/about");
+    stream->Write(event);
+    event.Clear();
+    auto* text = event.mutable_text();
+    text->set_rule_id("links");
+    text->set_text("About us");
+    text->set_text_type(lolv1::TEXT_TYPE_DATA);
+    stream->Write(event);
+    event.Clear();
+    auto* finished = event.mutable_finished();
+    finished->set_bytes_parsed(bytes.size());
+    (*finished->mutable_matches_by_rule())["links"] = 1;
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+std::string start_collector(grpc::Service* service, std::unique_ptr<grpc::Server>* server) {
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(service);
+  *server = builder.BuildAndStart();
+  require(*server && port != 0, "fake collector failed to start");
+  return "127.0.0.1:" + std::to_string(port);
+}
+
+void verify_stream_ebcdic_layout_and_lol_html_options() {
+  FakeEbcdicService ebcdic;
+  FakeLolHtmlService lol_html;
+  std::unique_ptr<grpc::Server> ebcdic_server;
+  std::unique_ptr<grpc::Server> lol_server;
+  const std::string ebcdic_target = start_collector(&ebcdic, &ebcdic_server);
+  const std::string lol_target = start_collector(&lol_html, &lol_server);
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<FakeSource>();
+      });
+  grparse::CollectorTargets targets;
+  targets.ebcdic = ebcdic_target;
+  targets.lol_html = lol_target;
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "collector options stream server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    pipestream::parse::v1::DocumentChunk source;
+    source.set_document_id("ebcdic-stream");
+    source.set_filename("records.bin");
+    source.set_content_type("application/octet-stream");
+    source.set_data(std::string("\xC1\xC2\xC3", 3));
+    source.set_complete(true);
+    source.add_collectors(pipestream::parse::v1::COLLECTOR_EBCDIC);
+    source.mutable_options()->mutable_ebcdic_layout()->add_records()->set_name("CUSTOMER");
+    require(stream->Write(source), "ebcdic stream client could not write the source chunk");
+    stream->WritesDone();
+    bool saw_document = false;
+    pipestream::parse::v1::DocumentStreamEvent event;
+    while (stream->Read(&event)) {
+      if (event.has_collector_document() &&
+          event.collector_document().collector() == pipestream::parse::v1::COLLECTOR_EBCDIC) {
+        saw_document = true;
+        require(event.collector_document().document().texts_size() == 1 &&
+                    event.collector_document().document().texts(0).text().base().text() ==
+                        "from ebcdic",
+                "ebcdic stream carries the collector Document");
+      }
+    }
+    const grpc::Status status = stream->Finish();
+    require(status.ok(), "ebcdic stream with options.ebcdic_layout failed: " + status.error_message());
+    require(saw_document, "ebcdic stream emits the collector Document");
+  }
+
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    pipestream::parse::v1::DocumentChunk source;
+    source.set_document_id("lol-html-stream");
+    source.set_filename("page.html");
+    source.set_content_type("text/html");
+    source.set_data("<a href=\"/about\">About us</a>");
+    source.set_complete(true);
+    source.add_collectors(pipestream::parse::v1::COLLECTOR_LOL_HTML);
+    auto* rule = source.mutable_options()->mutable_lol_html_options()->add_rules();
+    rule->set_id("links");
+    rule->set_selector("a[href]");
+    rule->add_captures(lolv1::CAPTURE_TAG_NAME);
+    rule->add_captures(lolv1::CAPTURE_ATTRIBUTES);
+    rule->add_captures(lolv1::CAPTURE_TEXT);
+    require(stream->Write(source), "lol-html stream client could not write the source chunk");
+    stream->WritesDone();
+    bool saw_groups = false;
+    pipestream::parse::v1::DocumentStreamEvent event;
+    while (stream->Read(&event)) {
+      if (event.has_collector_document() &&
+          event.collector_document().collector() == pipestream::parse::v1::COLLECTOR_LOL_HTML) {
+        const auto& document = event.collector_document().document();
+        saw_groups = document.groups_size() == 1 && document.groups(0).name() == "links";
+      }
+    }
+    const grpc::Status status = stream->Finish();
+    require(status.ok(),
+            "lol-html stream with options.lol_html_options failed: " + status.error_message());
+    require(saw_groups, "lol-html stream produces match groups");
+  }
+
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  ebcdic_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  ebcdic_server->Wait();
+  lol_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  lol_server->Wait();
+}
+
+// options.render_scale must reach CollectorRules for the unlimited-OCR
+// collector. Raster inputs ignore DPI, so this uses a PDF and a fake
+// backend whose rasters are sized from the requested DPI.
+class FakeUnlimitedOcrService final : public ocrv1::UnlimitedOcrService::Service {
+ public:
+  std::atomic<uint32_t> first_width_px{0};
+
+  grpc::Status ParseDocument(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ocrv1::ParseDocumentResponse, ocrv1::ParseDocumentRequest>* stream)
+      override {
+    ocrv1::ParseDocumentRequest request;
+    if (!stream->Read(&request) || !request.has_options() || request.options().page_count() == 0) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          "fake unlimited-ocr expects options first");
+    }
+    const uint32_t pages = request.options().page_count();
+    uint64_t steps = 0;
+    for (uint32_t page = 1; page <= pages; ++page) {
+      if (!stream->Read(&request) || !request.has_page() || request.page().page_no() != page) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                            "fake unlimited-ocr expects ordered pages");
+      }
+      if (page == 1) first_width_px.store(request.page().width_px());
+      ocrv1::ParseDocumentResponse event;
+      auto* tokens = event.mutable_tokens();
+      tokens->set_page_no(page);
+      tokens->set_first_step(steps);
+      tokens->set_text("raw");
+      tokens->add_steps()->set_token(1);
+      stream->Write(event);
+      ++steps;
+    }
+    ocrv1::ParseDocumentResponse document_event;
+    *document_event.mutable_document() = canned_collector_document("unlimited-ocr");
+    stream->Write(document_event);
+    ocrv1::ParseDocumentResponse complete_event;
+    auto* complete = complete_event.mutable_complete();
+    complete->set_pages_ok(pages);
+    complete->set_completion_tokens(steps);
+    stream->Write(complete_event);
+    return grpc::Status::OK;
+  }
+};
+
+void verify_stream_options_render_scale_reaches_unlimited_ocr() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  const std::string pdf = "%PDF-unlimited-ocr-render-scale";
+  pdf_backend.backend().add_document(pdf, {grparse_test::text_page({"Scale"})});
+
+  FakeUnlimitedOcrService ocr;
+  std::unique_ptr<grpc::Server> ocr_server;
+  const std::string ocr_target = start_collector(&ocr, &ocr_server);
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<FakeSource>();
+      });
+  grparse::CollectorTargets targets;
+  targets.unlimited_ocr = ocr_target;
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "unlimited-ocr render_scale stream server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  auto stream = client->StreamProcessDocument(&context);
+  pipestream::parse::v1::DocumentChunk source;
+  source.set_document_id("unlimited-ocr-scale");
+  source.set_filename("page.pdf");
+  source.set_content_type("application/pdf");
+  source.set_data(pdf);
+  source.set_complete(true);
+  source.add_collectors(pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR);
+  source.mutable_options()->set_render_scale(2.0);
+  require(stream->Write(source), "unlimited-ocr stream client could not write the source chunk");
+  stream->WritesDone();
+  bool saw_document = false;
+  pipestream::parse::v1::DocumentStreamEvent event;
+  while (stream->Read(&event)) {
+    if (event.has_collector_document() &&
+        event.collector_document().collector() ==
+            pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR) {
+      saw_document = true;
+    }
+  }
+  const grpc::Status status = stream->Finish();
+  require(status.ok(),
+          "unlimited-ocr stream with options.render_scale failed: " + status.error_message());
+  require(saw_document, "unlimited-ocr stream emits the collector Document");
+  // Letter width is 612 pt. render_scale 2.0 is 144 DPI, so the raster is
+  // 1224 px wide. The default 200 DPI raster would be 1700 px.
+  require(ocr.first_width_px.load() == 1224,
+          "options.render_scale must reach the unlimited-OCR collector rules");
+
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  ocr_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  ocr_server->Wait();
+}
+
+void verify_stream_rejects_scalar_and_options_conflicts(TestServer* server) {
+  auto client = server->stub();
+  const auto rejected = [&](pipestream::parse::v1::DocumentChunk source, const char* first,
+                            const char* second) {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    require(stream->Write(source), "conflict stream client could not write the source chunk");
+    stream->WritesDone();
+    pipestream::parse::v1::DocumentStreamEvent ignored;
+    while (stream->Read(&ignored)) {
+    }
+    const grpc::Status status = stream->Finish();
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                status.error_message().contains(first) && status.error_message().contains(second),
+            std::string("conflict must name both ") + first + " and " + second + ": " +
+                status.error_message());
+  };
+
+  auto dual_ocr = chunk(true);
+  dual_ocr.set_do_ocr(false);
+  dual_ocr.mutable_options()->set_do_ocr(false);
+  rejected(dual_ocr, "do_ocr", "options.do_ocr");
+
+  auto dual_force = chunk(true);
+  dual_force.set_force_ocr(true);
+  dual_force.mutable_options()->set_force_ocr(true);
+  rejected(dual_force, "force_ocr", "options.force_ocr");
+
+  auto dual_scale = chunk(true);
+  dual_scale.set_render_scale(2.0);
+  dual_scale.mutable_options()->set_render_scale(2.0);
+  rejected(dual_scale, "render_scale", "options.render_scale");
+
+  auto dual_collectors = chunk(true);
+  dual_collectors.add_collectors(pipestream::parse::v1::COLLECTOR_GRPARSE_CV);
+  dual_collectors.mutable_options()->add_collectors(pipestream::parse::v1::COLLECTOR_GRPARSE_CV);
+  rejected(dual_collectors, "collectors", "options.collectors");
+
+  auto dual_structure = chunk(true);
+  dual_structure.set_structure_validation(pipestream::parse::v1::STRUCTURE_VALIDATION_REPORT);
+  dual_structure.mutable_options()->set_structure_validation(
+      pipestream::parse::v1::STRUCTURE_VALIDATION_REPORT);
+  rejected(dual_structure, "structure_validation", "options.structure_validation");
+
+  auto formats = chunk(true);
+  formats.mutable_options()->add_to_formats(pipestream::parse::v1::OUTPUT_FORMAT_MARKDOWN);
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    require(stream->Write(formats), "to_formats stream client could not write the source chunk");
+    stream->WritesDone();
+    pipestream::parse::v1::DocumentStreamEvent ignored;
+    while (stream->Read(&ignored)) {
+    }
+    const grpc::Status status = stream->Finish();
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                status.error_message().contains("to_formats"),
+            "non-empty options.to_formats is rejected naming the field: " + status.error_message());
+  }
+
+  auto chunking = chunk(true);
+  chunking.mutable_options()->set_chunking_preset("hierarchical");
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    require(stream->Write(chunking), "chunking stream client could not write the source chunk");
+    stream->WritesDone();
+    pipestream::parse::v1::DocumentStreamEvent ignored;
+    while (stream->Read(&ignored)) {
+    }
+    const grpc::Status status = stream->Finish();
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                status.error_message().contains("chunking_preset"),
+            "options.chunking_preset is rejected naming the field: " + status.error_message());
+  }
+
+  auto hierarchical = chunk(true);
+  hierarchical.mutable_options()->mutable_hierarchical_chunking();
+  {
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 10s);
+    auto stream = client->StreamProcessDocument(&context);
+    require(stream->Write(hierarchical),
+            "hierarchical_chunking stream client could not write the source chunk");
+    stream->WritesDone();
+    pipestream::parse::v1::DocumentStreamEvent ignored;
+    while (stream->Read(&ignored)) {
+    }
+    const grpc::Status status = stream->Finish();
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                status.error_message().contains("hierarchical_chunking"),
+            "options.hierarchical_chunking is rejected naming the field: " +
+                status.error_message());
+  }
 }
 
 // The in-flight byte budget refuses a unary request or a stream chunk that
@@ -9937,6 +10432,11 @@ int main() {
         }
         verify_stream_rejects_invalid_collectors(&server);
         verify_document_timeout_bounds_the_cv_leg();
+        verify_stream_document_timeout_bounds_the_cv_leg();
+        verify_stream_page_range_emits_original_numbers();
+        verify_stream_ebcdic_layout_and_lol_html_options();
+        verify_stream_options_render_scale_reaches_unlimited_ocr();
+        verify_stream_rejects_scalar_and_options_conflicts(&server);
         verify_inflight_byte_budget();
         verify_incremental_digests_match_the_whole_upload();
         verify_stream_hands_the_chunk_digest_to_the_source();
