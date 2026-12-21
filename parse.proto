@@ -217,16 +217,16 @@ message HealthResponse {
 // Frontend advertisement. Same shape in every ai-pipestream grpc service:
 // the demo shell reads it to build its tab bar.
 message UiInfo {
-  string title = 1;        // tab title, e.g. "EPUB"
-  string path = 2;         // shell mount path, e.g. "/ui/epub"
-  string description = 3;  // one line, used as the tab tooltip
+  string title = 1; // tab title, e.g. "EPUB"
+  string path = 2; // shell mount path, e.g. "/ui/epub"
+  string description = 3; // one line, used as the tab tooltip
 }
 
 message GetServiceInfoRequest {}
 
 message GetServiceInfoResponse {
-  string name = 1;     // repo name, e.g. "gRParse"
-  string version = 2;  // build version
+  string name = 1; // repo name, e.g. "gRParse"
+  string version = 2; // build version
   UiInfo ui = 3;
   EmbeddingCapabilities embeddings = 4;
 }
