@@ -42,7 +42,7 @@ docv1::Document skeleton(const std::vector<std::string>& chapter_hrefs,
     *group->mutable_parent() = ref("#/body");
     group->set_label(docv1::GROUP_LABEL_CHAPTER);
     group->set_name(href);
-    (*group->mutable_meta()->mutable_custom_fields())["epub.idref"].set_string_value(href);
+    group->mutable_spine()->set_idref(href);
     *book.mutable_body()->add_children() = ref(group->self_ref());
   }
   for (const auto& href : image_hrefs) {
@@ -52,9 +52,7 @@ docv1::Document skeleton(const std::vector<std::string>& chapter_hrefs,
     picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
     picture->mutable_image()->set_mimetype("image/jpeg");
     picture->mutable_image()->set_uri("epub:" + href);
-    auto& fields = *picture->mutable_meta()->mutable_custom_fields();
-    fields["epub.href"].set_string_value(href);
-    fields["epub.manifest_id"].set_string_value("img-" + href);
+    picture->mutable_meta()->set_source_id("img-" + href);
     picture->add_source()->mutable_collector()->set_collector("epub");
     *book.mutable_body()->add_children() = ref(picture->self_ref());
   }
@@ -174,6 +172,12 @@ void verify_chapters_plug_into_their_groups() {
           "a chapter's page title never becomes the book's identity");
   require(book.origin().mimetype() == "application/epub+zip",
           "the chapter's text/html origin does not overwrite the book's");
+  for (const auto& group : book.groups()) {
+    require(!group.has_meta() || group.meta().custom_fields().empty(),
+            "a chapter group carries no custom fields");
+    require(group.has_spine() && group.spine().idref() == group.name(),
+            "the chapter group's spine idref is the typed home of its identity");
+  }
 }
 
 // A chapter's body can name an item that does not exist, with an index no
@@ -228,14 +232,16 @@ void verify_images_are_placed_and_inlined() {
   require(placed.image().data() == "JPEGBYTES" && placed.image().mimetype() == "image/jpeg" &&
               placed.image().uri().empty(),
           "the placed picture holds its bytes, with no URI");
-  const auto& fields = placed.meta().custom_fields();
   require(placed.image().source_ref() == "images/a.jpg",
           "the author's relative src is the image's source_ref, got '" +
               placed.image().source_ref() + "'");
-  require(!fields.contains("html.src"), "the src rides no custom field");
-  require(fields.contains("epub.manifest_id") &&
-              fields.at("epub.manifest_id").string_value() == "img-OPS/images/a.jpg",
-          "the retired skeleton picture's manifest facts moved onto the chapter picture");
+  require(placed.meta().source_id() == "img-OPS/images/a.jpg",
+          "the retired skeleton picture's manifest id moved onto the chapter picture");
+  require(placed.meta().custom_fields().empty(),
+          "the placed picture carries no custom fields");
+  require(cover.meta().custom_fields().empty() &&
+              cover.meta().source_id() == "img-OPS/cover.png",
+          "the unplaced cover keeps its typed manifest id and no custom fields");
   bool epub_source = false;
   bool markup_source = false;
   for (const auto& source : placed.source()) {

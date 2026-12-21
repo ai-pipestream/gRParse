@@ -7,7 +7,9 @@
 // exclusivity (one chart picture, one bound table under it, one caption from
 // the title), the header and span marking a sheet keeps, the rule that typed
 // facts never degrade into colon-keyed strings on custom_fields, and that two
-// identical event streams fold to identical bytes.
+// identical event streams fold to identical bytes. The Confluence and EPUB
+// folds are held to the same rule, with an empty allowlist: a fold that
+// mints any custom_fields key fails here.
 
 #include <cstddef>
 #include <cstdio>
@@ -19,9 +21,11 @@
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/office/v1/office_service.pb.h"
+#include "grparse/confluence_storage.h"
 #include "grparse/data_totals.h"
 #include "grparse/docling_map.h"
 #include "grparse/document_render.h"
+#include "grparse/epub_book.h"
 #include "support/check.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -293,12 +297,22 @@ std::vector<std::string> custom_field_keys(const docv1::Document& document) {
       collect("texts", item.section_header().base().meta().custom_fields());
     }
     if (item.has_list_item()) collect("texts", item.list_item().base().meta().custom_fields());
+    if (item.has_formula()) collect("texts", item.formula().base().meta().custom_fields());
+    if (item.has_code()) collect("texts", item.code().meta().custom_fields());
+    if (item.has_field_heading()) {
+      collect("texts", item.field_heading().base().meta().custom_fields());
+    }
+    if (item.has_field_value()) {
+      collect("texts", item.field_value().base().meta().custom_fields());
+    }
   }
   for (const docv1::TableItem& item : document.tables()) collect("tables", item.meta().custom_fields());
   for (const docv1::PictureItem& item : document.pictures()) {
     collect("pictures", item.meta().custom_fields());
   }
   for (const docv1::GroupItem& item : document.groups()) collect("groups", item.meta().custom_fields());
+  collect("body", document.body().meta().custom_fields());
+  collect("furniture", document.furniture().meta().custom_fields());
   return keys;
 }
 
@@ -309,6 +323,22 @@ void require_no_colon_keys(const docv1::Document& document, const std::string& w
   for (const std::string& key : custom_field_keys(document)) {
     require(!key.substr(key.find(": ") + 2).contains(':'),
             what + " minted a colon-keyed custom field: " + key);
+  }
+}
+
+// The folds may mint no custom_fields keys. The allowlist is empty, so any
+// new key fails this battery rather than riding as a string a consumer has
+// to know.
+void require_no_minted_custom_fields(const docv1::Document& document,
+                                     const std::string& what) {
+  static constexpr const char* kAllowed[] = {};
+  for (const std::string& keyed : custom_field_keys(document)) {
+    const std::string key = keyed.substr(keyed.find(": ") + 2);
+    bool allowed = false;
+    for (const char* candidate : kAllowed) {
+      if (key == candidate) allowed = true;
+    }
+    require(allowed, what + " minted a custom field: " + keyed);
   }
 }
 
@@ -394,6 +424,7 @@ void verify_the_chart_composite_is_exactly_one_of_each() {
   require(after.charts_bound - before.charts_bound == 1, "one chart binding is counted");
   require(after.chart_captions - before.chart_captions == 1, "one minted caption is counted");
   require_no_colon_keys(document, "the chart fold");
+  require_no_minted_custom_fields(document, "the chart fold");
   require_no_misc_annotations(document, "the chart fold");
   require(integrity_errors(document).empty(), "the chart composite is well formed");
 }
@@ -423,6 +454,7 @@ void verify_sheet_header_marking_keeps_the_spans() {
   require(after.sheet_header_rows - before.sheet_header_rows == 1,
           "one marked header row is counted");
   require_no_colon_keys(document, "the sheet fold");
+  require_no_minted_custom_fields(document, "the sheet fold");
   require_no_misc_annotations(document, "the sheet fold");
   require(integrity_errors(document).empty(), "the sheet stays well formed");
 }
@@ -452,6 +484,7 @@ void verify_inline_drawings_keep_their_place_and_their_types() {
             "each drawing carries page-local provenance");
   }
   require_no_colon_keys(document, "the text document fold");
+  require_no_minted_custom_fields(document, "the text document fold");
   require_no_misc_annotations(document, "the text document fold");
   require(integrity_errors(document).empty(),
           "the inline drawings stay well formed");
@@ -480,6 +513,7 @@ void verify_an_unplaceable_cell_is_typed_and_mints_no_colon_key() {
   const docv1::Document document = mapper.take();
 
   require_no_colon_keys(document, "the unplaceable cell fold");
+  require_no_minted_custom_fields(document, "the unplaceable cell fold");
   require(custom_field_keys(document).empty(),
           "the unplaceable cell rides no custom field at all");
   const docv1::TableData& data = document.tables(0).data();
@@ -509,6 +543,102 @@ void verify_identical_streams_fold_to_identical_bytes() {
           "the chart fold depends on the identity of its events");
 }
 
+// The Confluence fold writes every typed fact to its typed home: two links
+// are two spans, a picture's alt is alt_text, a macro's parameters live on
+// the group's MacroContext, and no folded item carries a custom field.
+void verify_the_confluence_fold_mints_no_custom_fields() {
+  const auto outcome = grparse::parse_confluence_storage(
+      "<p>see <a href=\"https://example.com/one\">one</a> and "
+      "<a href=\"https://example.com/two\">two</a></p>"
+      "<p><ac:image ac:alt=\"the diagram\">"
+      "<ri:attachment ri:filename=\"diagram.png\" /></ac:image></p>"
+      "<ac:structured-macro ac:name=\"expand\">"
+      "<ac:parameter ac:name=\"title\">More</ac:parameter>"
+      "<ac:rich-text-body><p>hidden</p></ac:rich-text-body>"
+      "</ac:structured-macro>");
+  require(outcome.success, "the confluence fold succeeds: " + outcome.error);
+  const docv1::Document& document = outcome.document;
+  require(document.texts_size() >= 1, "the two-link paragraph is kept");
+  const auto& linked = document.texts(0).text().base();
+  require(linked.spans_size() == 2, "every link is a typed span");
+  require(linked.spans(0).hyperlink() == "https://example.com/one" &&
+              linked.spans(1).hyperlink() == "https://example.com/two",
+          "the spans name both targets");
+  require(document.pictures_size() == 1 &&
+              document.pictures(0).meta().alt_text() == "the diagram",
+          "the picture's alternative text is PictureMeta.alt_text");
+  require(document.groups_size() == 1 && document.groups(0).has_macro() &&
+              document.groups(0).macro().macro() == "expand" &&
+              document.groups(0).macro().parameters_size() == 1 &&
+              document.groups(0).macro().parameters(0).name() == "title" &&
+              document.groups(0).macro().parameters(0).value() == "More",
+          "the macro's parameters are stamped once on its group");
+  require_no_minted_custom_fields(document, "the confluence fold");
+  require_no_colon_keys(document, "the confluence fold");
+}
+
+docv1::RefItem epub_ref(const std::string& value) {
+  docv1::RefItem item;
+  item.set_ref(value);
+  return item;
+}
+
+// The EPUB fold keeps the author's src on ImageRef.source_ref and the
+// skeleton's manifest id on PictureMeta.source_id, and copies no
+// custom_fields bag from the skeleton onto the placed picture.
+void verify_the_epub_fold_mints_no_custom_fields() {
+  docv1::Document book;
+  book.set_schema_name("docling_document_v2");
+  book.mutable_body()->set_self_ref("#/body");
+  book.mutable_furniture()->set_self_ref("#/furniture");
+  auto* group = book.add_groups();
+  group->set_self_ref("#/groups/0");
+  *group->mutable_parent() = epub_ref("#/body");
+  group->set_label(docv1::GROUP_LABEL_CHAPTER);
+  group->set_name("OPS/ch01.xhtml");
+  group->mutable_spine()->set_idref("ch01");
+  *book.mutable_body()->add_children() = epub_ref("#/groups/0");
+  auto* skeleton = book.add_pictures();
+  skeleton->set_self_ref("#/pictures/0");
+  *skeleton->mutable_parent() = epub_ref("#/body");
+  skeleton->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
+  skeleton->mutable_image()->set_mimetype("image/jpeg");
+  skeleton->mutable_image()->set_uri("epub:OPS/images/a.jpg");
+  skeleton->mutable_meta()->set_source_id("img-a");
+  skeleton->add_source()->mutable_collector()->set_collector("epub");
+  *book.mutable_body()->add_children() = epub_ref("#/pictures/0");
+
+  docv1::Document chapter;
+  chapter.mutable_body()->set_self_ref("#/body");
+  chapter.mutable_furniture()->set_self_ref("#/furniture");
+  auto* picture = chapter.add_pictures();
+  picture->set_self_ref("#/pictures/0");
+  *picture->mutable_parent() = epub_ref("#/body");
+  picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
+  picture->mutable_image()->set_uri("images/a.jpg");
+  picture->add_source()->mutable_collector()->set_collector("markup");
+  *chapter.mutable_body()->add_children() = epub_ref("#/pictures/0");
+
+  std::vector<grparse::ParsedChapter> chapters;
+  chapters.push_back({"OPS/ch01.xhtml", std::move(chapter)});
+  std::vector<grparse::EpubResource> resources = {
+      {"OPS/images/a.jpg", "image/jpeg", "JPEGBYTES"},
+  };
+  std::vector<grparse::Warning> warnings;
+  grparse::fold_epub_book(std::move(chapters), resources, &book, &warnings);
+  require(warnings.empty(), "the epub fold reports nothing");
+  require(book.pictures_size() == 1, "the placed picture is the only one left");
+  const auto& placed = book.pictures(0);
+  require(placed.image().source_ref() == "images/a.jpg",
+          "the author's src is ImageRef.source_ref");
+  require(placed.meta().source_id() == "img-a",
+          "the skeleton's manifest id is PictureMeta.source_id");
+  require(placed.image().data() == "JPEGBYTES" && placed.image().uri().empty(),
+          "the picture holds its bytes");
+  require_no_minted_custom_fields(book, "the epub fold");
+  require_no_colon_keys(book, "the epub fold");
+}
+
 }  // namespace
 
 int main() {
@@ -518,5 +648,7 @@ int main() {
       verify_inline_drawings_keep_their_place_and_their_types,
       verify_an_unplaceable_cell_is_typed_and_mints_no_colon_key,
       verify_identical_streams_fold_to_identical_bytes,
+      verify_the_confluence_fold_mints_no_custom_fields,
+      verify_the_epub_fold_mints_no_custom_fields,
   });
 }

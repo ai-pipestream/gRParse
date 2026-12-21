@@ -745,6 +745,34 @@ std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
   out << "grparse_page_latency_seconds_sum " << seconds(metrics.page_latency_ns) << '\n'
       << "grparse_page_latency_seconds_count " << cumulative << '\n';
 
+  const auto render_stage = [&](const char* name, const char* help,
+                                const PageScheduler::StageHistogram& hist) {
+    out << "# HELP " << name << ' ' << help << '\n' << "# TYPE " << name << " histogram\n";
+    uint64_t stage_cumulative = 0;
+    for (size_t bucket = 0; bucket < hist.buckets.size(); ++bucket) {
+      stage_cumulative += hist.buckets[bucket];
+      out << name << "_bucket{le=\"";
+      if (bucket < PageScheduler::kStageDurationBoundsMs.size()) {
+        out << static_cast<double>(PageScheduler::kStageDurationBoundsMs[bucket]) / 1000.0;
+      } else {
+        out << "+Inf";
+      }
+      out << "\"} " << stage_cumulative << '\n';
+    }
+    out << name << "_sum " << seconds(hist.sum_ns) << '\n'
+        << name << "_count " << stage_cumulative << '\n';
+  };
+  render_stage("grparse_page_layout_seconds",
+               "Per-page layout detection duration of completed pages.", metrics.layout_duration);
+  render_stage("grparse_page_tables_seconds",
+               "Per-page table structure duration of completed pages.", metrics.tables_duration);
+  render_stage("grparse_page_figures_seconds",
+               "Per-page figure classification duration of completed pages.",
+               metrics.figures_duration);
+  render_stage("grparse_page_encode_seconds",
+               "Per-page PNG encode and barcode decode duration of completed pages.",
+               metrics.encode_duration);
+
   counter(out, "grparse_executor_task_exceptions_total",
           "Exceptions a call executor task let escape to its worker; each is a task that "
           "failed outside its own error handling.",

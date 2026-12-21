@@ -41,15 +41,26 @@ class TableStructurer {
  public:
   virtual ~TableStructurer() = default;
   virtual TableStructure recognize(const cv::Mat& crop) = 0;
+  // One page's table crops in one call. The default loops the batch-1
+  // overload so existing fakes keep working; engines and pools override
+  // with a real batched run.
+  virtual std::vector<TableStructure> recognize(const std::vector<cv::Mat>& crops) {
+    std::vector<TableStructure> out;
+    out.reserve(crops.size());
+    for (const cv::Mat& crop : crops) out.push_back(recognize(crop));
+    return out;
+  }
 };
 
 // SLANet-plus table structure recognition (RapidTable export) on ONNX
 // Runtime.  The session binds the process-wide execution provider selection,
 // pooled exactly like OCR and layout sessions.
 //
-// Anti-seesaw contract: recognize is a batch=1 device call on a table crop
-// of the raster the inference stage already holds; it neither retains the
-// crop nor blocks on anything but its own inference.
+// Anti-seesaw contract: recognize is a device call on table crops of the
+// raster the inference stage already holds; it neither retains the crops
+// nor blocks on anything but its own inference. The vector overload builds
+// one [N,3,488,488] tensor when the loaded graph has a free batch
+// dimension, capped at GRPARSE_OCR_BATCH.
 class TableStructureEngine final {
  public:
   // Throws when the model is missing or the configured execution provider
@@ -61,6 +72,8 @@ class TableStructureEngine final {
 
   // BGR table crop in, cell grid in that crop's pixel space out.
   TableStructure recognize(const cv::Mat& crop);
+  // One structure result per crop, in order. Empty input returns empty.
+  std::vector<TableStructure> recognize(const std::vector<cv::Mat>& crops);
 
  private:
   class Impl;
@@ -76,6 +89,7 @@ class TableStructureEnginePool final : public TableStructurer {
   TableStructureEnginePool(const std::filesystem::path& model_path, size_t worker_count);
 
   TableStructure recognize(const cv::Mat& crop) override;
+  std::vector<TableStructure> recognize(const std::vector<cv::Mat>& crops) override;
   size_t size() const { return engines_.capacity(); }
   Stats stats() const { return engines_.stats(); }
 

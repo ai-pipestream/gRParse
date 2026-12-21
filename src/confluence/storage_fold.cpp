@@ -626,8 +626,10 @@ void StorageFold::emit_macro(const Node& node, const std::string& parent_ref) {
   // says which.
   static constexpr std::string_view kCallouts[] = {"info", "note", "warning", "tip"};
   const bool callout = std::ranges::find(kCallouts, name) != std::end(kCallouts);
-  const std::string group_ref =
-      add_group(parent_ref, docv1::GROUP_LABEL_UNSPECIFIED, name)->self_ref();
+  docv1::GroupItem* group =
+      add_group(parent_ref, docv1::GROUP_LABEL_UNSPECIFIED, name);
+  stamp_macro(group, node, name);
+  const std::string group_ref = group->self_ref();
   {
     AdmonitionScope scope(this, callout ? name : std::string());
     for (const Node& child : node.children) {
@@ -650,6 +652,42 @@ void StorageFold::emit_macro(const Node& node, const std::string& parent_ref) {
   }
 }
 
+// The value a macro parameter contributes: its character data when it has
+// any, otherwise the resource a nested pointer names, so a parameter that
+// is a page or an attachment is not dropped for having no text of its own.
+std::string parameter_value(const Node& parameter) {
+  const std::string text = raw_text(parameter);
+  if (!blank(text)) return text;
+  if (const Node* page = find_child(parameter, "ri", "page")) {
+    const std::string title = attribute_or_empty(*page, "ri", "content-title");
+    if (!title.empty()) return "confluence-page:" + title;
+  }
+  if (const Node* attachment = find_child(parameter, "ri", "attachment")) {
+    const std::string filename = attribute_or_empty(*attachment, "ri", "filename");
+    if (!filename.empty()) return "confluence-attachment:" + filename;
+  }
+  if (const Node* url = find_child(parameter, "ri", "url")) {
+    return attribute_or_empty(*url, "ri", "value");
+  }
+  if (const Node* space = find_child(parameter, "ri", "space")) {
+    const std::string key = attribute_or_empty(*space, "ri", "space-key");
+    if (!key.empty()) return "confluence-space:" + key;
+  }
+  return text;
+}
+
+void StorageFold::stamp_macro(docv1::GroupItem* group, const Node& node,
+                              const std::string& name) {
+  docv1::MacroContext* macro = group->mutable_macro();
+  macro->set_macro(name);
+  for (const Node& child : node.children) {
+    if (!element_is(child, "ac", "parameter")) continue;
+    docv1::MacroParameter* parameter = macro->add_parameters();
+    parameter->set_name(attribute_or_empty(child, "ac", "name"));
+    parameter->set_value(parameter_value(child));
+  }
+}
+
 void StorageFold::emit_code_macro(const Node& node,
                                   const std::string& parent_ref) {
   std::string language;
@@ -664,16 +702,23 @@ void StorageFold::emit_code_macro(const Node& node,
     text = raw_text(*body);
   }
 
+  // The code macro is a group like every other macro, so its parameters
+  // have one typed home and the code item hangs under it.
+  docv1::GroupItem* group =
+      add_group(parent_ref, docv1::GROUP_LABEL_UNSPECIFIED, "code");
+  stamp_macro(group, node, "code");
+  const std::string group_ref = group->self_ref();
+
   const std::string ref = "#/texts/" + std::to_string(document_->texts_size());
   docv1::CodeItem* code = document_->add_texts()->mutable_code();
   code->set_self_ref(ref);
-  code->mutable_parent()->set_ref(parent_ref);
+  code->mutable_parent()->set_ref(group_ref);
   code->set_label(docv1::DOC_ITEM_LABEL_CODE);
   code->set_content_layer(docv1::CONTENT_LAYER_BODY);
   code->set_text(text);
   code->set_orig(text);
   stamp_source(code->mutable_source());
-  link_child(parent_ref, ref);
+  link_child(group_ref, ref);
   ++emitted_;
 
   if (language.empty()) return;

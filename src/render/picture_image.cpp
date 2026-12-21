@@ -54,7 +54,7 @@ cv::Mat decode(const std::string& bytes, int flags) {
 std::optional<std::string> encode_png(const cv::Mat& image) {
   std::vector<unsigned char> png;
   try {
-    // The same fixed compression level as the page previews, so a crop of
+    // The same PNG compression level as the page previews, so a crop of
     // the same pixels always encodes to the same bytes.
     if (!cv::imencode(".png", image, png, kPngEncodeParams)) return std::nullopt;
   } catch (const cv::Exception&) {

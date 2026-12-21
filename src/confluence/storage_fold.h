@@ -126,6 +126,11 @@ class StorageFold {
                        docv1::TableData* data, int* num_cols, bool* clamped);
   void emit_macro(const Node& node, const std::string& parent_ref);
   void emit_code_macro(const Node& node, const std::string& parent_ref);
+  // Stamps the macro's name and every parameter onto the group's typed
+  // MacroContext, once, instead of copying key/value strings onto the
+  // items the body produced.
+  void stamp_macro(docv1::GroupItem* group, const Node& node,
+                   const std::string& name);
   void emit_image(const Node& node, const std::string& parent_ref);
   void warn(std::string message) {
     if (warnings_ != nullptr) warnings_->push_back(std::move(message));

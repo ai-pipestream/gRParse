@@ -502,6 +502,21 @@ struct CollectorDocumentTransferObserver {
   std::function<void()> after_transfer;
 };
 
+// Test-only probe of StreamProcessDocument's reactor lock. Production leaves
+// it unset. `max_write_done_wait_ns` is the longest time OnWriteDone waited
+// to take `mutex_` while a collector or fold delta was computing.
+// `on_fold_delta_compute` runs on the finishing thread after `mutex_` is
+// released and before the repair event is committed; a test may block there
+// to cancel the stream mid-computation.
+struct StreamLockProbe {
+  std::atomic<uint64_t> max_write_done_wait_ns{0};
+  std::atomic<bool> collector_delta_computing{false};
+  std::atomic<bool> fold_delta_computing{false};
+  std::atomic<bool> cv_credit_during_collector_delta{false};
+  std::function<void()> on_collector_delta_compute;
+  std::function<void()> on_fold_delta_compute;
+};
+
 // StreamProcessDocument's bounds (GRPARSE_MAX_ACTIVE_STREAMS,
 // GRPARSE_STREAM_WORKERS, GRPARSE_STREAM_QUEUE; see read_streaming_limits).
 struct StreamingLimits {
@@ -568,6 +583,11 @@ class DocumentStreamingService final : public ai::pipestream::parse::v1::ParseSt
   // asked for structure_validation, which checks the same fold. For tests.
   uint64_t folded_page_events() const { return folded_pages_->load(); }
 
+  // Installed before serving; null leaves the stream unprobed.
+  void set_stream_lock_probe(std::shared_ptr<StreamLockProbe> probe) {
+    stream_lock_probe_ = std::move(probe);
+  }
+
  private:
   PageScheduler& scheduler_;
   std::shared_ptr<CollectorEndpoints> endpoints_;
@@ -581,6 +601,7 @@ class DocumentStreamingService final : public ai::pipestream::parse::v1::ParseSt
       std::make_shared<std::atomic<size_t>>(0);
   std::shared_ptr<RemoteFetchSlots> fetch_slots_ =
       std::make_shared<RemoteFetchSlots>(kDefaultRemoteFetchConcurrency);
+  std::shared_ptr<StreamLockProbe> stream_lock_probe_;
   // Declared last so it is torn down first, as on DocumentParserService:
   // StreamDocument's parses are joined before what they read goes away.
   CallExecutor executor_;
