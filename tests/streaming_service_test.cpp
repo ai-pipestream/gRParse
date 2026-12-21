@@ -6038,6 +6038,12 @@ void verify_collector_document_moves_into_its_event() {
   require(growth < serialized / 2,
           std::format("collector transfer allocated {} live bytes, at least half the Document's "
                       "{} serialized bytes: expected a move, not a copy", growth, serialized));
+#elif defined(__SANITIZE_THREAD__)
+  // TSan's shadow memory inflates RSS, so peak growth is not a move check.
+  // The event still has to carry the whole Document; ASan and the
+  // unsanitized run keep the allocation and RSS proofs.
+  std::println("collector-document emission: peak RSS growth {} bytes, Document serialized {} bytes",
+               growth, serialized);
 #else
   std::println("collector-document emission: peak RSS growth {} bytes, Document serialized {} bytes",
                growth, serialized);
@@ -9443,6 +9449,223 @@ void verify_stream_total_bytes_hint() {
   server->Wait();
 }
 
+constexpr int kHugeCollectorItems = 50000;
+
+docv1::Document huge_collector_document() {
+  docv1::Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  document.mutable_furniture()->set_self_ref("#/furniture");
+  auto& page = (*document.mutable_pages())[1];
+  page.set_page_no(1);
+  page.mutable_size()->set_width(612);
+  page.mutable_size()->set_height(792);
+  for (int i = 0; i < kHugeCollectorItems; ++i) {
+    const std::string ref = std::format("#/texts/{}", i);
+    auto* base = document.add_texts()->mutable_text()->mutable_base();
+    base->set_self_ref(ref);
+    base->mutable_parent()->set_ref("#/body");
+    base->set_label(docv1::DOC_ITEM_LABEL_TEXT);
+    base->set_text(std::format("item {}", i));
+    auto* prov = base->add_prov();
+    prov->set_page_no(1);
+    document.mutable_body()->add_children()->set_ref(ref);
+  }
+  return document;
+}
+
+class HugeEmailCollector final : public ai::pipestream::email::v1::EmailParseService::Service {
+ public:
+  grpc::Status ParseEmail(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::email::v1::ParseEmailResponse,
+                               ai::pipestream::email::v1::ParseEmailRequest>* stream) override {
+    ai::pipestream::email::v1::ParseEmailRequest request;
+    while (stream->Read(&request)) {
+    }
+    // Let the CV leg start streaming pages before this 50,000-item Document
+    // arrives, so a page credit can return while the collector delta computes.
+    std::this_thread::sleep_for(500ms);
+    ai::pipestream::email::v1::ParseEmailResponse info;
+    info.mutable_email_info()->set_format(ai::pipestream::email::v1::EMAIL_FORMAT_EML);
+    stream->Write(info);
+    ai::pipestream::email::v1::ParseEmailResponse doc_event;
+    *doc_event.mutable_document() = huge_collector_document();
+    stream->Write(doc_event);
+    ai::pipestream::email::v1::ParseEmailResponse trailer;
+    trailer.mutable_status()->set_state(ai::pipestream::email::v1::ParseStatus::STATE_OK);
+    stream->Write(trailer);
+    return grpc::Status::OK;
+  }
+};
+
+// A 50,000-item collector Document must not pin mutex_ while its repair
+// delta computes: OnWriteDone stays under 5 ms, and a CV page credit
+// returns during that computation so the scheduler can keep delivering.
+void verify_collector_delta_does_not_block_write_done() {
+  HugeEmailCollector email;
+  grpc::ServerBuilder email_builder;
+  int email_port = 0;
+  email_builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &email_port);
+  email_builder.RegisterService(&email);
+  auto email_server = email_builder.BuildAndStart();
+  require(email_server && email_port != 0, "huge email collector failed to start");
+
+  constexpr int kPages = 6;
+  grparse::PageScheduler::Options options{
+      .document_queue_capacity = 4,
+      .render_queue_capacity = 16,
+      .inference_queue_capacity = 16,
+      .assembly_queue_capacity = 16,
+      .render_workers = 2,
+      .inference_workers = 2,
+      .assembly_workers = 1,
+      .page_window = 1,
+  };
+  class SlowPages final : public grparse::PageRecognizer {
+   public:
+    grparse::OcrPage extract_page(const cv::Mat& image) override {
+      const int page = image.at<unsigned char>(0, 0);
+      std::this_thread::sleep_for(400ms);
+      return {100, 200, {{"page-" + std::to_string(page), {{1, 2}, {20, 2}, {20, 12}, {1, 12}}}}};
+    }
+  } recognizer;
+  grparse::PageScheduler scheduler(recognizer, options,
+                                   [pages = kPages](std::shared_ptr<const std::string>, bool, double,
+                                                    const std::string&) {
+                                     return std::make_shared<WideSource>(pages);
+                                   });
+  auto probe = std::make_shared<grparse::StreamLockProbe>();
+  probe->on_collector_delta_compute = [probe] {
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!probe->cv_credit_during_collector_delta.load() &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(1ms);
+    }
+  };
+  grparse::CollectorTargets targets;
+  targets.email = "127.0.0.1:" + std::to_string(email_port);
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  streaming_service.set_stream_lock_probe(probe);
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "delta lock test server failed to start");
+  grpc::ChannelArguments arguments;
+  arguments.SetMaxReceiveMessageSize(64 << 20);
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateCustomChannel("127.0.0.1:" + std::to_string(port),
+                                grpc::InsecureChannelCredentials(), arguments));
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 60s);
+  auto stream = client->StreamProcessDocument(&context);
+  pipestream::parse::v1::DocumentChunk source;
+  source.set_document_id("huge-delta");
+  source.set_filename("image.png");
+  source.set_content_type("image/png");
+  source.set_data("in-memory-source");
+  source.add_collectors(pipestream::parse::v1::COLLECTOR_GRPARSE_CV);
+  source.add_collectors(pipestream::parse::v1::COLLECTOR_EMAIL);
+  source.set_complete(true);
+  require(stream->Write(source), "delta lock client could not write the source chunk");
+  stream->WritesDone();
+  int cv_pages = 0;
+  bool email_document = false;
+  pipestream::parse::v1::DocumentStreamEvent event;
+  while (stream->Read(&event)) {
+    if (event.has_page() && event.page().texts_size() > 0 &&
+        event.page().texts(0).text().base().text().starts_with("page-")) {
+      ++cv_pages;
+    }
+    if (event.has_collector_document() &&
+        event.collector_document().collector() == pipestream::parse::v1::COLLECTOR_EMAIL) {
+      email_document = true;
+    }
+  }
+  const grpc::Status status = stream->Finish();
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  email_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  email_server->Wait();
+  require(status.ok(), "huge collector stream failed: " + status.error_message());
+  require(email_document, "the huge email collector Document reached the stream");
+  require(cv_pages == kPages, "every CV page streamed beside the huge collector document");
+  const uint64_t waited_ns = probe->max_write_done_wait_ns.load();
+  require(waited_ns < 5'000'000,
+          "OnWriteDone waited " + std::to_string(waited_ns) +
+              " ns for mutex_ while the collector delta computed");
+  require(probe->cv_credit_during_collector_delta.load(),
+          "a CV page credit returned while the collector delta was computing");
+}
+
+// Cancelling while the fold delta is computing finishes CANCELLED and
+// never emits the repair event the computation would have queued.
+void verify_cancel_during_fold_delta_skips_repair() {
+  auto probe = std::make_shared<grparse::StreamLockProbe>();
+  std::mutex gate;
+  std::condition_variable changed;
+  bool computing = false;
+  bool release = false;
+  probe->on_fold_delta_compute = [&] {
+    std::unique_lock<std::mutex> lock(gate);
+    computing = true;
+    changed.notify_all();
+    changed.wait(lock, [&] { return release; });
+  };
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<FakeSource>();
+      });
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(grparse::CollectorTargets{}));
+  streaming_service.set_stream_lock_probe(probe);
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "cancel-during-delta server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  auto stream = client->StreamProcessDocument(&context);
+  auto source = chunk(true);
+  require(stream->Write(source), "cancel-during-delta client could not write");
+  stream->WritesDone();
+
+  std::vector<pipestream::parse::v1::DocumentStreamEvent> events;
+  std::thread reader([&] {
+    pipestream::parse::v1::DocumentStreamEvent event;
+    while (stream->Read(&event)) events.push_back(std::move(event));
+  });
+  {
+    std::unique_lock<std::mutex> lock(gate);
+    require(changed.wait_for(lock, 10s, [&] { return computing; }),
+            "the fold delta never started computing");
+  }
+  context.TryCancel();
+  {
+    std::lock_guard<std::mutex> lock(gate);
+    release = true;
+    changed.notify_all();
+  }
+  reader.join();
+  const grpc::Status status = stream->Finish();
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  require(status.error_code() == grpc::StatusCode::CANCELLED,
+          "cancel during fold delta finishes CANCELLED: " + status.error_message());
+  for (const auto& event : events) {
+    require(!event.has_repair(), "cancel during fold delta emits no repair event");
+  }
+}
+
 int main() {
   return grparse_test::run_test_main("streaming-service-test", {
       [] {
@@ -9537,6 +9760,8 @@ int main() {
         verify_streaming_pdf_page_by_page_names_the_page_without_a_preview();
         verify_streaming_pdf_handed_to_the_cv_path_keeps_the_preview_warning();
         verify_streamed_pages_plus_repair_rebuild_the_document();
+        verify_collector_delta_does_not_block_write_done();
+        verify_cancel_during_fold_delta_skips_repair();
         verify_stream_is_invariant_under_worker_counts();
         verify_repair_delta_opt_out_keeps_no_fold();
         verify_structure_validation_reaches_cv_pages();
