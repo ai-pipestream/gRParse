@@ -161,10 +161,17 @@ def no_timeouts(ctx: ObjectContext) -> list[Failure]:
 def expected_collector(ctx: ObjectContext) -> list[Failure]:
     doc = ctx.view.doc
     answered = collectors_of(doc)
+    claimed = {(claim.get("source") or {}).get("collector", "") for claim in doc.get("claims", []) or []}
     if not answered and doc.get("pages"):
         # A blank raster or scan: pages came back with nothing on them, so the
         # collectors that claimed the document are the ones that replied.
-        answered = {(claim.get("source") or {}).get("collector", "") for claim in doc.get("claims", []) or []}
+        answered = claimed
+    if ctx.facts.has_text is False:
+        # A page with no visible text (a script-built app shell) leaves its
+        # collector nothing to answer with but the title, which gRParse
+        # lifts from the claim's source_meta into an item of its own; the
+        # claim is the answer.
+        answered = answered | claimed
     # gRParse never fans an encrypted workbook out to calamine.
     calamine_leg = ctx.calamine_leg and not ctx.facts.encrypted_package
     missing = [sorted(wanted) for wanted in expected_collectors(ctx.ext, ctx.family, calamine_leg)
@@ -907,7 +914,13 @@ def email_shape(ctx: ObjectContext) -> list[Failure]:
         failures.append(_fail("email_shape", "no subject (source_meta.title or title item)"))
     if not any(node.kind == "text" and node.text_kind != "title" and view.text(node) for node in view.body.nodes):
         failures.append(_fail("email_shape", "no body text"))
-    attachments = doc.get("attachments", []) or []
+    entries = doc.get("attachments", []) or []
+    # kind "body" registers a message body the mail fold did not map (an HTML
+    # alternative, say) so a reader knows it was left out. It is not an
+    # attachment and the message gave it no name, so it needs only its media
+    # type.
+    attachments = [entry for entry in entries if entry.get("kind") != "body"]
+    bodies = [entry for entry in entries if entry.get("kind") == "body"]
     if ctx.facts.attachments and len(attachments) < ctx.facts.attachments:
         failures.append(_fail("email_shape", "fewer attachments entries than attachment parts",
                               attachments=len(attachments), source=ctx.facts.attachments))
@@ -917,6 +930,8 @@ def email_shape(ctx: ObjectContext) -> list[Failure]:
             bad.append(f"{entry.get('id', '')}: name={entry.get('name', '')!r} media_type={entry.get('media_type', '')!r}")
         elif entry.get("item_ref") and entry["item_ref"] not in view.arena:
             bad.append(f"{entry.get('id', '')}: item_ref {entry['item_ref']} does not resolve")
+    bad += [f"{entry.get('id', '')}: body entry without a media type" for entry in bodies
+            if not entry.get("media_type")]
     if bad:
         failures.append(_fail("email_shape", "attachment entry without name, media type or a resolving item_ref",
                               entries=_cap(bad)))
@@ -968,14 +983,23 @@ def _ocr_scope(ctx: ObjectContext) -> bool:
 def _previews_blank(view: View) -> bool | None:
     """True when every page preview is one flat colour, False when some page
     has content, None when no preview can be judged."""
+    import base64
+
     verdicts = []
     for page in view.pages.values():
-        uri = ((page.get("image") or {}).get("uri") or "")
-        if not uri.startswith("data:image/png;base64,"):
+        # A producer that holds the preview's bytes puts them in image.data
+        # (base64 in the JSON form); a data: URI in image.uri is the older
+        # spelling of the same thing.
+        image = page.get("image") or {}
+        data = image.get("data")
+        uri = image.get("uri") or ""
+        if data:
+            png = base64.b64decode(data) if isinstance(data, str) else bytes(data)
+        elif uri.startswith("data:image/png;base64,"):
+            png = base64.b64decode(uri.split(",", 1)[1])
+        else:
             return None
-        import base64
-
-        verdict = png_is_uniform(base64.b64decode(uri.split(",", 1)[1]))
+        verdict = png_is_uniform(png)
         if verdict is None:
             return None
         verdicts.append(verdict)

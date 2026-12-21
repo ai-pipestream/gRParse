@@ -14,6 +14,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "grparse/host_memory_gate.h"
 #include "grparse/in_memory_document.h"
 #include "grparse/figure_classifier.h"
 #include "grparse/layout_engine.h"
@@ -77,6 +78,8 @@ class PageScheduler final {
     // the request's deadline and cancel reach it; pages of documents that
     // are already open keep being scheduled meanwhile.
     size_t open_workers = 4;
+    // Holds pages back while the host is short of memory; off by default.
+    HostMemoryOptions host_memory = {};
   };
 
   // Per-document recognition tuning, resolved by the caller from request
@@ -226,6 +229,10 @@ class PageScheduler final {
     // sharper render at Options::ocr_image_dpi failed. Each is also a typed
     // warning on its document; this is the same loss, seen across documents.
     uint64_t pages_picture_ocr_at_page_resolution = 0;
+    // Pages that waited for host memory and then ran, and pages that failed
+    // because none came back in time (HostMemoryGate::Counts).
+    uint64_t pages_waited_for_host_memory = 0;
+    uint64_t pages_without_host_memory = 0;
   };
 
   class Ticket {
@@ -264,6 +271,10 @@ class PageScheduler final {
   Ticket submit(std::shared_ptr<const std::string> bytes, bool pdf, OcrTuning tuning,
                 Callbacks callbacks);
   Metrics metrics() const;
+
+  // Where pages wait for host memory, for page work that does not run on the
+  // scheduler (the renders of an office document). Lives as long as this.
+  HostMemoryGate& host_memory_gate();
   // Pages a single document may hold undelivered before it needs credits back.
   // Stream reactors must size their own buffers from this, not from a constant.
   size_t page_window() const;
