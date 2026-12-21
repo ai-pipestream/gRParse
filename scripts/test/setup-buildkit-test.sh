@@ -1,11 +1,10 @@
 #!/bin/sh
-# Pins scripts/setup-buildkit.sh, and that publish.yml sets up Buildx with it
+# Pins scripts/setup-buildkit.sh, and that the publish workflows set up Buildx with it
 # and leaves it the time to retry. Run from the repository root. A fake docker
 # stands in for both registries, so it needs no daemon and no network.
 set -eu
 
 script=scripts/setup-buildkit.sh
-workflow=.github/workflows/publish.yml
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail=0
@@ -68,27 +67,43 @@ check "both down: exit" 1 "$rc"
 check "both down: builder" "" "$builder"
 check "both down: pulls" "$mirror $hub $mirror $hub $mirror $hub " "$pulls"
 
-# Every job that builds or assembles images sets Buildx up with the script.
-check "publish.yml: no setup-buildx-action" 0 \
-  "$(grep -c 'uses: docker/setup-buildx-action@' "$workflow" || true)"
-jobs_with_script=$(awk '
-  /^  [a-z-]+:$/ { job = substr($1, 1, length($1) - 1) }
-  /run: sh scripts\/setup-buildkit.sh$/ { printf "%s ", job }' "$workflow")
-check "publish.yml: jobs using the script" \
-  "build publish build-demo-shell publish-demo-shell " "$jobs_with_script"
-
-# A job's time limit covers every pull hanging to its cap plus all the waits,
-# with 25 minutes left for the job's own work.
+# Every job that builds or assembles images sets Buildx up with the script,
+# and declares timeout-minutes covering every pull hanging to its cap plus
+# all the waits, with 25 minutes left for the job's own work.
 delays=$(sed -n 's/^delays=.*-"\(.*\)"}$/\1/p' "$script")
 cap=$(sed -n 's/^cap=.*-\([0-9]*\)}$/\1/p' "$script")
 worst=$((2 * cap))
 for delay in $delays; do worst=$((worst + delay + 2 * cap)); done
-limits=$(sed -n 's/^    timeout-minutes: \([0-9]*\)$/\1/p' "$workflow")
-for minutes in $limits; do
-  [ "$minutes" -eq 5 ] && continue # report-failure runs no Buildx
-  check "publish.yml: $minutes min covers a ${worst}s setup" yes \
-    "$([ $((minutes * 60)) -ge $((worst + 1500)) ] && echo yes || echo no)"
-done
+
+check_workflow() {
+  # check_workflow WORKFLOW EXPECTED_JOBS
+  wf=$1
+  expected_jobs=$2
+  name=$(basename "$wf")
+
+  check "$name: no setup-buildx-action" 0 \
+    "$(grep -c 'uses: docker/setup-buildx-action@' "$wf" || true)"
+
+  jobs_with_script=$(awk '
+    /^  [a-z-]+:$/ { job = substr($1, 1, length($1) - 1) }
+    /run: sh scripts\/setup-buildkit.sh$/ { printf "%s ", job }' "$wf")
+  check "$name: jobs using the script" "$expected_jobs" "$jobs_with_script"
+
+  # Every declared non-5 timeout-minutes covers every pull hanging to its cap
+  # plus all waits, with 25 minutes left for the job's own work (undeclared jobs
+  # inherit GitHub Actions' 360 min default).
+  limits=$(sed -n 's/^    timeout-minutes: \([0-9]*\)$/\1/p' "$wf")
+  for minutes in $limits; do
+    [ "$minutes" -eq 5 ] && continue # report-failure runs no Buildx
+    check "$name: $minutes min covers a ${worst}s setup" yes \
+      "$([ $((minutes * 60)) -ge $((worst + 1500)) ] && echo yes || echo no)"
+  done
+}
+
+check_workflow .github/workflows/publish.yml \
+  "build publish build-demo-shell publish-demo-shell "
+check_workflow .github/workflows/publish-deps.yml "seed "
+check_workflow .github/workflows/publish-models.yml "publish-models "
 
 [ "$fail" -eq 0 ] && echo "setup-buildkit: all checks passed"
 exit "$fail"

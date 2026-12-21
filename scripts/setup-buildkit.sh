@@ -1,5 +1,5 @@
 #!/bin/sh
-# Creates the Buildx builder publish.yml builds with, pulling its BuildKit
+# Creates the Buildx builder the publish workflows build with, pulling its BuildKit
 # image from Google's Docker Hub mirror or Docker Hub.
 #
 #   sh scripts/setup-buildkit.sh
