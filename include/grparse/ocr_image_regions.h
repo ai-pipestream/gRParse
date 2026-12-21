@@ -27,10 +27,16 @@ bool read_as_picture(const LayoutRegion& region, int raster_width, int raster_he
 // bitmap, whatever its label; it keys on the PDF's own image placements,
 // not on the picture label. Here the reads are:
 //   - every picture region, each on its own, as before (a chart's labels
-//     drawn into it), first, so their lines win where reads overlap; then
+//     drawn into it), first, so their lines win where reads overlap;
+//   - with them, every table region that was boxed as a picture too, or that
+//     has none of the text layer's `lines` in it: its words are drawn, as an
+//     image or as outlines, and nothing else on the page would read them; then
 //   - every image placement that a layout region of any label overlaps, or
 //     that covers at least `min_page_share` of the page on its own, unless
-//     the picture regions already cover half of it or more.
+//     the picture regions already cover half of it or more; then
+//   - every block of words (a caption, a heading, a paragraph) that has no
+//     line of the text layer in it and that no read above covers: a label
+//     drawn into an image beside the picture the detector boxed.
 // A placement is read whole, not its overlap with a region: a detector that
 // splits a raster figure into icons would otherwise read only the icons.
 // Placements that overlap by more than half of the smaller one merge into
@@ -38,7 +44,8 @@ bool read_as_picture(const LayoutRegion& region, int raster_width, int raster_he
 // skipped. Each group runs top to bottom. Pure.
 std::vector<cv::Rect> ocr_image_rects(const std::vector<LayoutRegion>& regions,
                                       const std::vector<cv::Rect>& placements,
-                                      int raster_width, int raster_height, int min_side,
+                                      const std::vector<OcrLine>& lines, int raster_width,
+                                      int raster_height, int min_side,
                                       double min_page_share = kImageReadMinPageShare);
 
 }  // namespace grparse

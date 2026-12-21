@@ -58,6 +58,8 @@ class PrintedCells {
     double last_ = 0.0;
     double width_ = 1.0;
     std::vector<std::vector<int>> lanes_;
+    std::vector<int> before_;
+    std::vector<int> after_;
     std::vector<int> all_;
   };
 

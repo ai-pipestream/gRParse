@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <set>
@@ -14,6 +15,7 @@
 #include "collector_support.h"
 #include "grparse/document_geometry.h"
 #include "grparse/table_cell_offsets.h"
+#include "grparse/table_grid_shape.h"
 #include "grparse/track_validation.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -31,6 +33,44 @@ void add_ocr_page(uint32_t page, std::set<int>* pages) {
     pages->insert(static_cast<int>(page));
   }
 }
+
+// How far a page's letters may sit from natural language before its words
+// are taken to be wrong. Over the corpus eval, pages with some bad glyphs in
+// good text score at most 0.06 and broken fonts from 0.17 up.
+constexpr double kReadableGarbleScore = 0.12;
+
+// What the inspector's encoding verdict means page by page. Once one page is
+// convicted, every page of the document is in doubt: the fonts are shared,
+// and a page with a broken one is not always named (court/2970254 page 3).
+class EncodingVerdicts {
+ public:
+  void judge(const pdfv1::PageMarkdown& page) {
+    const bool garbled = page.needs_ocr() && page.ocr_reason() == pdfv1::OCR_REASON_SUSPECTED_GARBLED;
+    if (page.needs_ocr() && !garbled) needs_ocr_otherwise(page.page_no());
+    named_ = named_ || page.encoding_issues() || garbled;
+    add_ocr_page(page.page_no(), &pages_);
+    if (page.has_garble_score() && page.garble_score() < kReadableGarbleScore) {
+      add_ocr_page(page.page_no(), &readable_);
+    }
+  }
+
+  // The page goes to recognition whatever its encoding is like.
+  void needs_ocr_otherwise(uint32_t page) { add_ocr_page(page, &otherwise_); }
+
+  void settle(std::set<int>* ocr_pages, PdfClassification* classification) const {
+    if (!classification->encoding_issues || !named_) return;
+    ocr_pages->insert(pages_.begin(), pages_.end());
+    classification->encoding_pages.assign(pages_.begin(), pages_.end());
+    std::ranges::set_difference(readable_, otherwise_,
+                                std::back_inserter(classification->readable_encoding_pages));
+  }
+
+ private:
+  bool named_ = false;
+  std::set<int> pages_;
+  std::set<int> readable_;
+  std::set<int> otherwise_;
+};
 
 bool blank(const std::string& text) {
   return std::ranges::all_of(text, [](unsigned char c) { return std::isspace(c) != 0; });
@@ -133,8 +173,13 @@ bool pdf_page_is_clean(bool needs_ocr, bool encoding_issues, const std::string& 
 
 PdfRouteDecision route_pdf_by_classification(const PdfClassification& classification) {
   PdfRouteDecision decision;
-  // Document-wide encoding issues make the embedded layer untrustworthy for
-  // every class, and a detection that recommends OCR judged recognition the
+  decision.distrusted_layers = classification.encoding_pages;
+  decision.layers_to_check = classification.readable_encoding_pages;
+  // Encoding issues with a named page put every page's layer in doubt, and
+  // the pages whose words read as language are checked before recognition
+  // replaces them: one bad glyph does not cost the exact text of the rest.
+  // Encoding issues on pages nobody names make the embedded layer
+  // untrustworthy for every class, and a detection that recommends OCR judged recognition the
   // better reading of the whole document; either way the CV run recognizes
   // all pages rather than reading the layer. Except a MIXED document that
   // names its pages and recommends OCR for its scanned pages and nothing
@@ -147,7 +192,7 @@ PdfRouteDecision route_pdf_by_classification(const PdfClassification& classifica
   // keeps the recommendation on every page.
   const bool recommendation_names_its_pages =
       !classification.pages_needing_ocr.empty() && recommends_only_named_scans(classification);
-  decision.force_ocr = classification.encoding_issues ||
+  decision.force_ocr = (classification.encoding_issues && classification.encoding_pages.empty()) ||
                        (classification.ocr_recommended && !recommendation_names_its_pages);
   switch (classification.pdf_class) {
     case PdfClass::kTextBased:
@@ -244,6 +289,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   bool document_seen = false;
   uint32_t page_count = 0;
   std::set<int> ocr_pages;
+  EncodingVerdicts encoding;
   // Pages whose markdown came back empty; whether that means "scanned"
   // needs the fold's pictures and the trailer's invisible-text flag, which
   // arrive after the pages.
@@ -281,7 +327,10 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
         result.classification.ocr_recommendation_reasons.push_back(
             ocr_recommendation_reason(static_cast<pdfv1::OcrRecommendationReason>(reason)));
       }
-      for (const uint32_t page : info.pages_needing_ocr()) add_ocr_page(page, &ocr_pages);
+      for (const uint32_t page : info.pages_needing_ocr()) {
+        add_ocr_page(page, &ocr_pages);
+        encoding.needs_ocr_otherwise(page);
+      }
       // The same document-wide conditions route_pdf_by_classification
       // reads off the info event; anything the pages or the trailer add is
       // judged page by page below.
@@ -297,6 +346,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
       // The pass that decoded the page can convict it where the sampling
       // detection on info did not look.
       if (event.page().needs_ocr()) add_ocr_page(event.page().page_no(), &ocr_pages);
+      encoding.judge(event.page());
       if (blank(event.page().markdown())) empty_pages.push_back(event.page().page_no());
       if (streaming) {
         pending_page.emplace(event.page().page_no(),
@@ -318,6 +368,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
       if (!error.has_value()) {
         error = track_validation_error(event.page_document().document());
       }
+      if (!error.has_value()) error = table_grid_shape_error(event.page_document().document());
       if (error.has_value()) {
         if (!invalid_slice_error.has_value()) {
           invalid_slice_error = "page_document[" + std::to_string(page_no) + "]." +
@@ -362,6 +413,9 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
       }
       for (const auto& reasons : event.status().extraction_ocr_reasons()) {
         add_ocr_page(reasons.page(), &ocr_pages);
+        for (const int reason : reasons.reasons()) {
+          if (reason != pdfv1::OCR_REASON_SUSPECTED_GARBLED) encoding.needs_ocr_otherwise(reasons.page());
+        }
       }
       result.classification.invisible_text = event.status().has_invisible_text();
       trailer_seen = true;
@@ -386,6 +440,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
       }
     }
   }
+  encoding.settle(&ocr_pages, &result.classification);
   result.classification.pages_needing_ocr.assign(ocr_pages.begin(), ocr_pages.end());
   result.classification.empty_body =
       document_seen && page_count > 0 && !has_body_content(result.outcome.document);
@@ -396,6 +451,15 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   }
   result.outcome = finish_outcome("pdf", stream->Finish(), trailer_seen, document_seen,
                                   std::move(result.outcome));
+  // A backend table whose grid rows fall short of num_cols is refused, not
+  // passed on: the parse degrades to the CV path with the reason named.
+  if (result.outcome.success) {
+    if (auto malformed = table_grid_shape_error(result.outcome.document)) {
+      result.outcome.success = false;
+      result.outcome.code = grpc::StatusCode::INVALID_ARGUMENT;
+      result.outcome.error = "collector returned a malformed table: " + std::move(*malformed);
+    }
+  }
   if (result.outcome.success && invalid_slice_error.has_value()) {
     result.outcome.success = false;
     result.outcome.code = grpc::StatusCode::INVALID_ARGUMENT;

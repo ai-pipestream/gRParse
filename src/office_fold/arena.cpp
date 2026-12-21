@@ -1,11 +1,11 @@
 #include "grparse/office_fold/arena.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "grparse/arena_ref.h"
 #include "grparse/office_fold/grid_cells.h"
 #include "grparse/office_fold/value_convert.h"
 #include "grparse/schema_version.h"
@@ -23,8 +23,7 @@ constexpr const char* kSchemaVersion = kUpstreamSchemaVersion;
 // The index a "#/<arena>/N" reference names, or -1 when the reference does
 // not name that arena.
 int index_in_arena(const std::string& ref, const std::string& prefix) {
-  if (!ref.starts_with(prefix)) return -1;
-  return std::atoi(ref.c_str() + prefix.size());
+  return arena_index(ref, prefix).value_or(-1);
 }
 
 // The code a gap is raised under: the office core failed part way through

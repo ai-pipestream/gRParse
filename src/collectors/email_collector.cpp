@@ -12,6 +12,7 @@
 
 #include "ai/pipestream/email/v1/email_service.grpc.pb.h"
 #include "collector_support.h"
+#include "grparse/arena_ref.h"
 #include "grparse/document_merge.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -32,10 +33,9 @@ int body_insertion_point(const docv1::Document& document) {
   const auto& children = document.body().children();
   for (int index = 0; index < children.size(); ++index) {
     const std::string& ref = children.Get(index).ref();
-    if (!ref.starts_with(kGroupsPrefix)) continue;
-    const int group = std::atoi(ref.c_str() + kGroupsPrefix.size());
-    if (group >= 0 && group < document.groups_size() &&
-        document.groups(group).name() == "attachments") {
+    const auto group = arena_index(ref, kGroupsPrefix);
+    if (group.has_value() && *group < document.groups_size() &&
+        document.groups(*group).name() == "attachments") {
       return index;
     }
   }

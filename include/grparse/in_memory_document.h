@@ -65,6 +65,10 @@ class PageSource {
   virtual int page_count() const = 0;
   virtual std::optional<OcrPage> extract_digital_page(int page_number) const;
   virtual cv::Mat render_page(int page_number) const = 0;
+  // The pixels render_page() answers with, known before any of them exist:
+  // from an image's header, or the page size a PDF backend states when the
+  // document opens. 0 when the source does not know.
+  virtual uint64_t page_pixels(int) const { return 0; }
   // The engine name a PDF backend reported through Probe; empty for
   // rasters. Consensus mode names its vote legs with it.
   virtual std::string backend_name() const { return {}; }
@@ -109,6 +113,10 @@ uint64_t max_image_pixels();
 // the header cannot be read, so a caller decoding embedded or collector
 // images refuses what it cannot bound before cv::imdecode allocates.
 bool encoded_image_within_pixel_cap(const std::string& bytes);
+
+// The pixels of the largest page such an image states; 0 when its header
+// cannot be read.
+uint64_t encoded_image_pixels(const std::string& bytes);
 
 // The rasterization DPI a source uses when no per-document value arrives.
 inline constexpr double kDefaultRenderDpi = 200.0;
