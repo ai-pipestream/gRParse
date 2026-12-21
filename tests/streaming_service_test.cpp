@@ -7642,14 +7642,18 @@ void verify_stream_without_repair_keeps_catalog_warnings() {
       {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
        grparse_test::text_page({"Three"})});
   pdf_backend.backend().refuse_catalog_reads();
-  const StreamPdfRun stream =
-      run_stream_pdf("", false, "%PDF-in-memory", {}, false, /*repair_delta=*/false);
-  require(stream.status.ok(), "stream without the repair event failed: " +
-                                  stream.status.error_message());
-  require(!stream.events.empty() && stream.events.back().has_complete(),
-          "the stream closes with the complete event");
-  require(complete_warning_contains(stream.events.back().complete(), "PDF catalog not read"),
-          "the complete event keeps the catalog warning when the fold is empty");
+  // Repeat: the catalog part used to be counted after CV submit, and a
+  // fast finish with the repair event off could close the stream first.
+  for (int attempt = 0; attempt < 12; ++attempt) {
+    const StreamPdfRun stream =
+        run_stream_pdf("", false, "%PDF-in-memory", {}, false, /*repair_delta=*/false);
+    require(stream.status.ok(), "stream without the repair event failed: " +
+                                    stream.status.error_message());
+    require(!stream.events.empty() && stream.events.back().has_complete(),
+            "the stream closes with the complete event");
+    require(complete_warning_contains(stream.events.back().complete(), "PDF catalog not read"),
+            "the complete event keeps the catalog warning when the fold is empty");
+  }
 }
 
 // The inspector's trailer can arrive after CV pages have already gone out.

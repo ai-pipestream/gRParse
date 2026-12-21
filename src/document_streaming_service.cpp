@@ -924,12 +924,16 @@ class DocumentStreamReactor final
       if (pdf && form_widgets_deliverable(false)) form_widget_bytes_ = bytes;
       // Catalog families the CV path cannot read. Held until the inspector
       // has either lent its catalog or failed; a CV run with no inspector
-      // starts the backend read as soon as recognition is submitted, so
-      // page events can carry the answer.
+      // starts the backend read before recognition is submitted, so the
+      // catalog part is pending before any page can finish.
       if (pdf && pdf_catalog_backend_configured() && !inspector_catalog_.has_value()) {
         catalog_bytes_ = bytes;
       }
     }
+    // Count the catalog part before the scheduler can finish: a fast CV
+    // run, especially with the repair event off, can settle the stream in
+    // the gap after submit and drop the catalog warnings and fields.
+    start_backend_catalog_fetch();
     try {
       const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
       auto ticket = scheduler_.submit(
@@ -964,7 +968,6 @@ class DocumentStreamReactor final
       settle_part(lock);
       return;
     }
-    start_backend_catalog_fetch();
   }
 
   OutcomePrep outcome_prep() {
