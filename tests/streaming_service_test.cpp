@@ -50,6 +50,7 @@ extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
 #include "ai/pipestream/enrich/v1/enrich_service.grpc.pb.h"
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
+#include "ai/pipestream/unlimitedocr/v1/unlimited_ocr.grpc.pb.h"
 #include "ai/pipestream/vlm/v1/vlm_convert.grpc.pb.h"
 #include "lolhtml/v1/lolhtml_service.grpc.pb.h"
 #include "google/rpc/status.pb.h"
@@ -73,6 +74,7 @@ using namespace std::chrono_literals;
 namespace docv1 = ai::pipestream::document::v1;
 namespace ebcdicv1 = ai::pipestream::ebcdic::v1;
 namespace lolv1 = lolhtml::v1;
+namespace ocrv1 = ai::pipestream::unlimitedocr::v1;
 namespace pdfv1 = ai::pipestream::pdf::v1;
 namespace pipestream = ai::pipestream;
 
@@ -3684,6 +3686,116 @@ void verify_stream_ebcdic_layout_and_lol_html_options() {
   ebcdic_server->Wait();
   lol_server->Shutdown(std::chrono::system_clock::now() + 2s);
   lol_server->Wait();
+}
+
+// options.render_scale must reach CollectorRules for the unlimited-OCR
+// collector. Raster inputs ignore DPI, so this uses a PDF and a fake
+// backend whose rasters are sized from the requested DPI.
+class FakeUnlimitedOcrService final : public ocrv1::UnlimitedOcrService::Service {
+ public:
+  std::atomic<uint32_t> first_width_px{0};
+
+  grpc::Status ParseDocument(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ocrv1::ParseDocumentResponse, ocrv1::ParseDocumentRequest>* stream)
+      override {
+    ocrv1::ParseDocumentRequest request;
+    if (!stream->Read(&request) || !request.has_options() || request.options().page_count() == 0) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          "fake unlimited-ocr expects options first");
+    }
+    const uint32_t pages = request.options().page_count();
+    uint64_t steps = 0;
+    for (uint32_t page = 1; page <= pages; ++page) {
+      if (!stream->Read(&request) || !request.has_page() || request.page().page_no() != page) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                            "fake unlimited-ocr expects ordered pages");
+      }
+      if (page == 1) first_width_px.store(request.page().width_px());
+      ocrv1::ParseDocumentResponse event;
+      auto* tokens = event.mutable_tokens();
+      tokens->set_page_no(page);
+      tokens->set_first_step(steps);
+      tokens->set_text("raw");
+      tokens->add_steps()->set_token(1);
+      stream->Write(event);
+      ++steps;
+    }
+    ocrv1::ParseDocumentResponse document_event;
+    *document_event.mutable_document() = canned_collector_document("unlimited-ocr");
+    stream->Write(document_event);
+    ocrv1::ParseDocumentResponse complete_event;
+    auto* complete = complete_event.mutable_complete();
+    complete->set_pages_ok(pages);
+    complete->set_completion_tokens(steps);
+    stream->Write(complete_event);
+    return grpc::Status::OK;
+  }
+};
+
+void verify_stream_options_render_scale_reaches_unlimited_ocr() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  const std::string pdf = "%PDF-unlimited-ocr-render-scale";
+  pdf_backend.backend().add_document(pdf, {grparse_test::text_page({"Scale"})});
+
+  FakeUnlimitedOcrService ocr;
+  std::unique_ptr<grpc::Server> ocr_server;
+  const std::string ocr_target = start_collector(&ocr, &ocr_server);
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 3, 2, 3, 2, 2, 2},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<FakeSource>();
+      });
+  grparse::CollectorTargets targets;
+  targets.unlimited_ocr = ocr_target;
+  grparse::DocumentStreamingService streaming_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&streaming_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "unlimited-ocr render_scale stream server failed to start");
+  auto client = pipestream::parse::v1::ParseStreamingService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 20s);
+  auto stream = client->StreamProcessDocument(&context);
+  pipestream::parse::v1::DocumentChunk source;
+  source.set_document_id("unlimited-ocr-scale");
+  source.set_filename("page.pdf");
+  source.set_content_type("application/pdf");
+  source.set_data(pdf);
+  source.set_complete(true);
+  source.add_collectors(pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR);
+  source.mutable_options()->set_render_scale(2.0);
+  require(stream->Write(source), "unlimited-ocr stream client could not write the source chunk");
+  stream->WritesDone();
+  bool saw_document = false;
+  pipestream::parse::v1::DocumentStreamEvent event;
+  while (stream->Read(&event)) {
+    if (event.has_collector_document() &&
+        event.collector_document().collector() ==
+            pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR) {
+      saw_document = true;
+    }
+  }
+  const grpc::Status status = stream->Finish();
+  require(status.ok(),
+          "unlimited-ocr stream with options.render_scale failed: " + status.error_message());
+  require(saw_document, "unlimited-ocr stream emits the collector Document");
+  // Letter width is 612 pt. render_scale 2.0 is 144 DPI, so the raster is
+  // 1224 px wide. The default 200 DPI raster would be 1700 px.
+  require(ocr.first_width_px.load() == 1224,
+          "options.render_scale must reach the unlimited-OCR collector rules");
+
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  ocr_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  ocr_server->Wait();
 }
 
 void verify_stream_rejects_scalar_and_options_conflicts(TestServer* server) {
@@ -10126,6 +10238,7 @@ int main() {
         verify_stream_document_timeout_bounds_the_cv_leg();
         verify_stream_page_range_emits_original_numbers();
         verify_stream_ebcdic_layout_and_lol_html_options();
+        verify_stream_options_render_scale_reaches_unlimited_ocr();
         verify_stream_rejects_scalar_and_options_conflicts(&server);
         verify_inflight_byte_budget();
         verify_incremental_digests_match_the_whole_upload();

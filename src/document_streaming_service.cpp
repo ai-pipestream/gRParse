@@ -1820,9 +1820,9 @@ class DocumentStreamReactor final
   // abandons the result and cancels the leg's own call (pushed through the
   // stream's cancel registry, and a torn-down reactor reads as gone); the
   // leg's deadline, the sooner of this call's own and the collector's cap,
-  // still bounds it. ConvertDocumentOptions.ebcdic_layout and
-  // lol_html_options fill CollectorRules, which run_remote_collector
-  // already forwards.
+  // still bounds it. ConvertDocumentOptions.ebcdic_layout,
+  // lol_html_options, and render_scale fill CollectorRules, which
+  // run_remote_collector already forwards.
   void spawn_remote_collector(pipestream::parse::v1::Collector id,
                               std::shared_ptr<const std::string> bytes) {
     std::string document_id;
@@ -1837,7 +1837,8 @@ class DocumentStreamReactor final
       rules = collector_rules_;
       rules.passwords = passwords_;
       if (unlimited_ocr_) rules.unlimited_ocr = *unlimited_ocr_;
-      if (render_scale_.has_value()) rules.render_scale = *render_scale_;
+      const pipestream::parse::v1::ConvertDocumentOptions effective = effective_options_locked();
+      if (effective.has_render_scale()) rules.render_scale = effective.render_scale();
     }
     start_leg(id, [endpoints = endpoints_, id, bytes, document_id, filename, content_type,
                    rules = std::move(rules), inbound_deadline = inbound_deadline_](
