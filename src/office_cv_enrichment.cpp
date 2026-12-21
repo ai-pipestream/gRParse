@@ -185,6 +185,19 @@ std::string append_figure(const LayoutRegion& region, int page_number, double sc
   return ref;
 }
 
+// The pixels those renders decode to, as their headers state them.
+uint64_t render_pixels(const docv1::Document& document, std::span<const int> page_numbers) {
+  uint64_t pixels = 0;
+  for (const int number : page_numbers) {
+    const HeldImage held = held_image(document.pages().at(number).image());
+    // One over the cap is never decoded.
+    if (held.hold == ImageHold::kBytes && encoded_image_within_pixel_cap(held.bytes)) {
+      pixels += encoded_image_pixels(held.bytes);
+    }
+  }
+  return pixels;
+}
+
 // The renders of `page_numbers`, decoded side by side.
 std::vector<PageRender> decode_page_images(const docv1::Document& document,
                                            std::span<const int> page_numbers) {
@@ -325,7 +338,8 @@ OfficeCvReport enrich_office_document(const OfficeCvEnrichment& enrichment,
     // Held until these pages' rasters are gone; the next ones ask again.
     std::optional<HostMemoryGate::Hold> memory;
     if (enrichment.host_memory != nullptr) {
-      memory = enrichment.host_memory->admit([&] { return cancelled && cancelled(); });
+      memory = enrichment.host_memory->admit([&] { return cancelled && cancelled(); },
+                                             render_pixels(*document, pages), RasterOrigin::kImage);
       if (!memory.has_value()) {
         report.stopped = true;
         return report;

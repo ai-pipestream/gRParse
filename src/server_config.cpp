@@ -399,6 +399,9 @@ HostMemoryOptions read_host_memory_options() {
   constexpr int kMaxMib = 1024 * 1024;
   HostMemoryOptions memory;
   memory.page_bytes = uint64_t(configured_index("GRPARSE_PAGE_MEMORY_MIB", 0, kMaxMib)) << 20;
+  // Measured on a Jetson Orin Nano (docs/ARCHITECTURE.md).
+  memory.pdf_bytes_per_pixel = uint64_t(configured_index("GRPARSE_PDF_PAGE_BYTES_PER_PIXEL", 44, 4096));
+  memory.image_bytes_per_pixel = uint64_t(configured_index("GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL", 16, 4096));
   memory.startup_bytes = uint64_t(configured_index("GRPARSE_STARTUP_MEMORY_MIB", 0, kMaxMib)) << 20;
   memory.wait = std::chrono::seconds(configured_index("GRPARSE_MEMORY_WAIT_SECONDS", 300, 86400));
   return memory;
