@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cctype>
 #include <cstdlib>
 #include <format>
 #include <initializer_list>
@@ -178,23 +177,7 @@ std::string available_providers() {
 // silent fallback strict placement exists to rule out.  CPU is accepted
 // because it is an explicit choice, and the placement metric reports it.
 std::string configured_openvino_device() {
-  const char* configured = std::getenv("GRPARSE_OPENVINO_DEVICE");
-  const std::string device =
-      configured == nullptr || *configured == '\0' ? "GPU" : configured;
-  if (device == "CPU") return device;
-  for (const std::string_view family : {"GPU", "NPU"}) {
-    if (!device.starts_with(family)) continue;
-    const std::string_view rest = std::string_view(device).substr(family.size());
-    if (rest.empty()) return device;
-    const bool indexed = rest.size() > 1 && rest.front() == '.' &&
-                         std::all_of(rest.begin() + 1, rest.end(), [](char letter) {
-                           return std::isdigit(static_cast<unsigned char>(letter)) != 0;
-                         });
-    if (indexed) return device;
-  }
-  throw std::invalid_argument(
-      "GRPARSE_OPENVINO_DEVICE must be GPU, GPU.<n>, NPU, NPU.<n> or CPU (got " + device +
-      "); AUTO, HETERO, MULTI and BATCH device lists can move work to CPU on their own");
+  return parse_openvino_device(std::getenv("GRPARSE_OPENVINO_DEVICE"));
 }
 
 // GRPARSE_OPENVINO_CACHE_DIR: where the OpenVINO plugin may keep compiled
@@ -412,6 +395,20 @@ MetricsConfig read_metrics_config() {
   return metrics;
 }
 
+HostMemoryOptions read_host_memory_options() {
+  constexpr int kMaxMib = 1024 * 1024;
+  HostMemoryOptions memory;
+  memory.page_bytes = uint64_t(configured_index("GRPARSE_PAGE_MEMORY_MIB", 0, kMaxMib)) << 20;
+  // Measured on a Jetson Orin Nano (docs/ARCHITECTURE.md).
+  memory.pdf_bytes_per_pixel = uint64_t(configured_index("GRPARSE_PDF_PAGE_BYTES_PER_PIXEL", 44, 4096));
+  memory.image_bytes_per_pixel = uint64_t(configured_index("GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL", 16, 4096));
+  memory.startup_bytes = uint64_t(configured_index("GRPARSE_STARTUP_MEMORY_MIB", 0, kMaxMib)) << 20;
+  memory.wait = std::chrono::seconds(configured_index("GRPARSE_MEMORY_WAIT_SECONDS", 300, 86400));
+  return memory;
+}
+
+size_t read_office_page_window() { return configured_size("GRPARSE_OFFICE_PAGE_WINDOW", 8, 64); }
+
 PageScheduler::Options read_scheduler_options(const WorkerConfig& workers, bool layout_active,
                                               bool classifier_active) {
   // Named assignment on purpose: a positional brace list of nine same-typed
@@ -432,6 +429,7 @@ PageScheduler::Options read_scheduler_options(const WorkerConfig& workers, bool 
   // DPI (200) they are read from the page raster, as before this setting.
   options.ocr_image_dpi = static_cast<double>(
       configured_size("GRPARSE_OCR_IMAGE_DPI", static_cast<size_t>(kDefaultOcrImageDpi), 1200));
+  options.host_memory = read_host_memory_options();
   options.barcode_mode = configure_barcode_mode(layout_active, classifier_active);
   options.orientation.enabled = configure_ocr_rotation();
   // Read per input; read here too so a malformed value fails startup.

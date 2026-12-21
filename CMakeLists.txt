@@ -262,7 +262,23 @@ set(GRPARSE_ORT_MIRROR
   "https://github.com/ai-pipestream/gRParse/releases/download/ort-archives-1")
 set(GRPARSE_ORT_PACKAGE "cuda" CACHE STRING
   "ONNX Runtime package to link: cuda, openvino, or cpu")
-if(GRPARSE_ORT_PACKAGE STREQUAL "cuda")
+if(GRPARSE_ORT_PACKAGE STREQUAL "cuda" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  # There is no aarch64 GPU release of ONNX Runtime, and none is needed: with
+  # native TensorRT a CUDA selection creates no ONNX Runtime session for an
+  # image model (cmake/TensorRt.cmake). The library is linked for its API and
+  # for the CPU reference of tensorrt-model-test.
+  if(NOT GRPARSE_NATIVE_TENSORRT)
+    message(FATAL_ERROR "GRPARSE_ORT_PACKAGE=cuda on ${CMAKE_SYSTEM_PROCESSOR} needs "
+      "-DGRPARSE_NATIVE_TENSORRT=ON: ONNX Runtime has no CUDA provider for it")
+  endif()
+  FetchContent_Declare(onnxruntime
+    URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-aarch64-1.30.0.tgz"
+        https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-aarch64-1.30.0.tgz
+    URL_HASH SHA256=e16a27a8ed330bbc698df7330b0cf56e722f354e3bcc92118682c74ef3c3e3da
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(onnxruntime)
+  set(GRPARSE_ORT_LIBRARY "${onnxruntime_SOURCE_DIR}/lib/libonnxruntime.so")
+elseif(GRPARSE_ORT_PACKAGE STREQUAL "cuda")
   FetchContent_Declare(onnxruntime
     URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz"
         https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz
@@ -944,6 +960,7 @@ add_library(grparse_core STATIC
   src/selector_types.cpp
   src/embedding_model_validation.cpp
   src/table_cell_offsets.cpp
+  src/table_grid_shape.cpp
   src/track_validation.cpp
   src/iwork/cell_format.cpp
   src/iwork/iwa_stream.cpp
@@ -977,6 +994,8 @@ add_library(grparse_core STATIC
   src/pdf_form_widgets.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
+  src/ocr_lone_glyph.cpp
+  src/check_box_mark.cpp
   src/unmapped_characters.cpp
   src/layout_decode.cpp
   src/layout_engine.cpp
@@ -987,6 +1006,7 @@ add_library(grparse_core STATIC
   src/page_source_watch.cpp
   src/page_projection.cpp
   src/stream_delta.cpp
+  src/host_memory_gate.cpp
   src/page_layer_route.cpp
   src/page_scheduler.cpp
   src/prometheus_metrics.cpp
@@ -1070,6 +1090,7 @@ if(BUILD_TESTING)
     form-field-keying-test
     asr-preset-test
     table-cell-offsets-test
+    table-grid-shape-test
     track-schema-112-test
     track-schema-113-test
     webvtt-parity-test
@@ -1095,6 +1116,7 @@ if(BUILD_TESTING)
     office-fallback-test
     image-bytes-e2e-test
     office-cv-enrichment-test
+    office-page-memory-test
     ocr-shape-buckets-test
     ort-session-ep-test
     inference-model-test
@@ -1109,6 +1131,7 @@ if(BUILD_TESTING)
     time-limits-test
     page-projection-test
     stream-delta-test
+    host-memory-gate-test
     page-scheduler-test
     pdf-source-test
     remote-pdf-source-test
@@ -1117,6 +1140,8 @@ if(BUILD_TESTING)
     prometheus-metrics-test
     raster-source-test
     reading-order-test
+    ocr-lone-glyph-test
+    check-box-mark-test
     unmapped-characters-test
     page-layer-route-test
     pdf-source-unmapped-test

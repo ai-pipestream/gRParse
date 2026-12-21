@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <exception>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -124,6 +127,42 @@ std::vector<TopDownBox> existing_picture_boxes(const docv1::Document& document, 
   return boxes;
 }
 
+// A detection that is mostly one of the document's own tables (the table
+// covers at least this share of the detected box) is that table seen as a
+// figure: the office core has its cells already.
+constexpr double kTableShare = 0.5;
+
+// The box around each table the document places on `page` (the union of
+// the table's provenance boxes there), in the page's top-down space.
+std::vector<TopDownBox> existing_table_boxes(const docv1::Document& document, int page,
+                                             double page_height) {
+  std::vector<TopDownBox> boxes;
+  for (const auto& table : document.tables()) {
+    std::optional<TopDownBox> around;
+    for (const auto& entry : table.prov()) {
+      if (entry.page_no() != page || !entry.has_bbox()) continue;
+      const TopDownBox box = top_down_box(entry.bbox(), page_height);
+      if (!around.has_value()) {
+        around = box;
+        continue;
+      }
+      around->left = std::min(around->left, box.left);
+      around->top = std::min(around->top, box.top);
+      around->right = std::max(around->right, box.right);
+      around->bottom = std::max(around->bottom, box.bottom);
+    }
+    if (around.has_value()) boxes.push_back(*around);
+  }
+  return boxes;
+}
+
+bool mostly_table(const TopDownBox& table, const TopDownBox& detected) {
+  const double width = std::min(table.right, detected.right) - std::max(table.left, detected.left);
+  const double height = std::min(table.bottom, detected.bottom) - std::max(table.top, detected.top);
+  const double area = detected.width() * detected.height();
+  return width > 0 && height > 0 && area > 0 && width * height >= kTableShare * area;
+}
+
 // Detections in page order: top edge, then left, then the far edges, so
 // two detectors reporting the same boxes in a different order add the same
 // pictures arena.
@@ -182,10 +221,142 @@ std::string append_figure(const LayoutRegion& region, int page_number, double sc
   return ref;
 }
 
+// The pixels those renders decode to, as their headers state them.
+uint64_t render_pixels(const docv1::Document& document, std::span<const int> page_numbers) {
+  uint64_t pixels = 0;
+  for (const int number : page_numbers) {
+    const HeldImage held = held_image(document.pages().at(number).image());
+    // One over the cap is never decoded.
+    if (held.hold == ImageHold::kBytes && encoded_image_within_pixel_cap(held.bytes)) {
+      pixels += encoded_image_pixels(held.bytes);
+    }
+  }
+  return pixels;
+}
+
+// The renders of `page_numbers`, decoded side by side.
+std::vector<PageRender> decode_page_images(const docv1::Document& document,
+                                           std::span<const int> page_numbers) {
+  std::vector<PageRender> renders(page_numbers.size());
+  std::vector<std::exception_ptr> failures(page_numbers.size());
+  std::atomic<size_t> next_slot{0};
+  const auto decode_worker = [&] {
+    for (;;) {
+      const size_t slot = next_slot.fetch_add(1, std::memory_order_relaxed);
+      if (slot >= page_numbers.size()) break;
+      // Out of memory, say: an exception that left this thread would end
+      // the process.
+      try {
+        renders[slot] = decode_page_image(document.pages().at(page_numbers[slot]));
+      } catch (...) {
+        failures[slot] = std::current_exception();
+      }
+    }
+  };
+  std::vector<std::jthread> workers;
+  for (size_t w = 1; w < std::min(page_numbers.size(), kMaxDecodeWorkers); ++w) {
+    workers.emplace_back(decode_worker);
+  }
+  decode_worker();
+  workers.clear();
+  for (const std::exception_ptr& failure : failures) {
+    if (failure) std::rethrow_exception(failure);
+  }
+  return renders;
+}
+
+// Counts the page as one the engines never saw: its figures, their classes
+// and their barcodes are missing, which is a loss the caller has to be able
+// to tell from a page that has none.
+void report_unreadable(int page_number, const std::string& why, OfficeCvReport* report) {
+  ++report->pages_unreadable;
+  report->warnings.push_back(
+      Warning(docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE,
+              "office CV enrichment: " + why + "; the page was not searched for figures")
+          .on_page(page_number));
+}
+
+// Adds the figures of one page to the document under `parent` and returns
+// their refs in (top, left) order.
+std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, int page_number,
+                                          const PageRender& render, const std::string& parent,
+                                          docv1::Document* document, OfficeCvReport* report) {
+  std::vector<std::string> added;
+  const docv1::PageItem& page = document->pages().at(page_number);
+  const cv::Mat& raster = render.raster;
+  if (!render.unreadable.empty()) {
+    report_unreadable(page_number,
+                      "the render of page " + std::to_string(page_number) + " " + render.unreadable,
+                      report);
+    return added;
+  }
+  if (raster.empty()) return added;
+  // The page's coordinate space (twips for office documents) and the
+  // render's pixel space share only their aspect ratio; every typed item's
+  // provenance is in the former, so detected boxes convert on the way in.
+  if (page.size().width() <= 0) {
+    // The render is readable and still cannot be used: without the page's
+    // size a box found on it converts to nothing. The same loss as an
+    // unreadable render, told the same way.
+    report_unreadable(page_number,
+                      "page " + std::to_string(page_number) +
+                          " states no size, so nothing found on its render could be placed",
+                      report);
+    return added;
+  }
+  const double scale = page.size().width() / static_cast<double>(raster.cols);
+
+  std::vector<LayoutRegion> regions = enrichment.detector->detect_regions(raster);
+  std::erase_if(regions, [](const LayoutRegion& region) { return region.label != "picture"; });
+  std::ranges::stable_sort(regions, region_before);
+  const std::string layout_model = enrichment.detector->model_name();
+  std::vector<TopDownBox> taken = existing_picture_boxes(*document, page_number, page.size().height());
+  const std::vector<TopDownBox> tables = existing_table_boxes(*document, page_number, page.size().height());
+  for (auto& region : regions) {
+    const TopDownBox box{region.left * scale, region.top * scale, region.right * scale,
+                         region.bottom * scale};
+    if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); }) ||
+        std::ranges::any_of(tables, [&box](const TopDownBox& table) { return mostly_table(table, box); })) {
+      ++report->pictures_deduplicated;
+      continue;
+    }
+    taken.push_back(box);
+    const cv::Mat crop = crop_region(raster, region);
+    if (crop.empty()) continue;
+    if (enrichment.classifier != nullptr) {
+      region.figure_classes = enrichment.classifier->classify(crop);
+    }
+    const bool decode =
+        enrichment.barcode_mode == PageScheduler::BarcodeMode::kAll ||
+        (enrichment.barcode_mode == PageScheduler::BarcodeMode::kClassTriggered &&
+         barcode_class(region));
+    if (decode) region.barcodes = decode_barcodes(crop);
+    added.push_back(append_figure(region, page_number, scale, layout_model, parent, document));
+  }
+  return added;
+}
+
+// A deck's items sit in one group per slide, in slide order; a figure found
+// on a slide belongs in that slide's group, read among its items, not after
+// the whole slide in the body. Empty for a document that is not a deck.
+std::vector<std::string> slide_group_refs(const docv1::Document& document) {
+  std::vector<std::string> slide_groups;
+  for (const auto& child : document.body().children()) {
+    const auto index = arena_index(child.ref(), "#/groups/");
+    if (index.has_value() && *index < document.groups_size() &&
+        document.groups(*index).label() == docv1::GROUP_LABEL_SLIDE) {
+      slide_groups.push_back(child.ref());
+    }
+  }
+  if (slide_groups.size() != static_cast<size_t>(document.pages().size())) slide_groups.clear();
+  return slide_groups;
+}
+
 }  // namespace
 
 OfficeCvReport enrich_office_document(const OfficeCvEnrichment& enrichment,
-                                      docv1::Document* document) {
+                                      docv1::Document* document,
+                                      const std::function<bool()>& cancelled) {
   OfficeCvReport report;
   if (enrichment.detector == nullptr || document == nullptr) return report;
   // The page map is a hash map; walking it directly numbers the pictures
@@ -196,108 +367,31 @@ OfficeCvReport enrich_office_document(const OfficeCvEnrichment& enrichment,
   for (const auto& [page_number, _] : document->pages()) page_numbers.push_back(page_number);
   std::ranges::sort(page_numbers);
 
-  std::vector<PageRender> renders(page_numbers.size());
-  if (page_numbers.size() == 1) {
-    renders[0] = decode_page_image(document->pages().at(page_numbers[0]));
-  } else if (page_numbers.size() > 1) {
-    std::atomic<size_t> next_slot{0};
-    const auto decode_worker = [&] {
-      for (;;) {
-        const size_t slot = next_slot.fetch_add(1, std::memory_order_relaxed);
-        if (slot >= page_numbers.size()) break;
-        renders[slot] = decode_page_image(document->pages().at(page_numbers[slot]));
-      }
-    };
-    const size_t worker_count = std::min(page_numbers.size(), kMaxDecodeWorkers);
-    std::vector<std::thread> workers;
-    workers.reserve(worker_count - 1);
-    for (size_t w = 1; w < worker_count; ++w) {
-      workers.emplace_back(decode_worker);
-    }
-    decode_worker();
-    for (auto& worker : workers) worker.join();
-  }
-
-  // A deck's items sit in one group per slide, in slide order; a figure
-  // found on a slide belongs in that slide's group, read among its items,
-  // not after the whole slide in the body.
-  std::vector<std::string> slide_groups;
-  for (const auto& child : document->body().children()) {
-    const auto index = arena_index(child.ref(), "#/groups/");
-    if (index.has_value() && *index < document->groups_size() &&
-        document->groups(*index).label() == docv1::GROUP_LABEL_SLIDE) {
-      slide_groups.push_back(child.ref());
-    }
-  }
-  const bool deck = !slide_groups.empty() && slide_groups.size() == page_numbers.size();
+  const std::vector<std::string> slide_groups = slide_group_refs(*document);
   std::map<std::string, std::vector<std::string>> added_by_container;
-
-  std::vector<std::string> added;
-  for (size_t page_slot = 0; page_slot < page_numbers.size(); ++page_slot) {
-    const int page_number = page_numbers[page_slot];
-    const std::string parent = deck ? slide_groups[page_slot] : "#/body";
-    const docv1::PageItem& page = document->pages().at(page_number);
-    const cv::Mat& raster = renders[page_slot].raster;
-    if (!renders[page_slot].unreadable.empty()) {
-      // The page has a render and the engines never saw it: its figures,
-      // their classes and their barcodes are missing, which is a loss the
-      // caller has to be able to tell from a page that has none.
-      ++report.pages_unreadable;
-      report.warnings.push_back(
-          Warning(docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE,
-                  "office CV enrichment: the render of page " + std::to_string(page_number) +
-                      " " + renders[page_slot].unreadable +
-                      "; the page was not searched for figures")
-              .on_page(page_number));
-      continue;
-    }
-    if (raster.empty()) continue;
-    // The page's coordinate space (twips for office documents) and the
-    // render's pixel space share only their aspect ratio; every typed item's
-    // provenance is in the former, so detected boxes convert on the way in.
-    if (page.size().width() <= 0) {
-      // The render is readable and still cannot be used: without the
-      // page's size a box found on it converts to nothing. The same loss
-      // as an unreadable render, told the same way.
-      ++report.pages_unreadable;
-      report.warnings.push_back(
-          Warning(docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE,
-                  "office CV enrichment: page " + std::to_string(page_number) +
-                      " states no size, so nothing found on its render could be placed; "
-                      "the page was not searched for figures")
-              .on_page(page_number));
-      continue;
-    }
-    const double scale = page.size().width() / static_cast<double>(raster.cols);
-
-    std::vector<LayoutRegion> regions = enrichment.detector->detect_regions(raster);
-    std::erase_if(regions, [](const LayoutRegion& region) { return region.label != "picture"; });
-    std::ranges::stable_sort(regions, region_before);
-    const std::string layout_model = enrichment.detector->model_name();
-    std::vector<TopDownBox> taken = existing_picture_boxes(*document, page_number, page.size().height());
-    for (auto& region : regions) {
-      const TopDownBox box{region.left * scale, region.top * scale, region.right * scale,
-                           region.bottom * scale};
-      if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); })) {
-        ++report.pictures_deduplicated;
-        continue;
+  const size_t window = std::max<size_t>(enrichment.page_window, 1);
+  for (size_t first = 0; first < page_numbers.size(); first += window) {
+    const auto pages = std::span<const int>(page_numbers).subspan(
+        first, std::min(window, page_numbers.size() - first));
+    // Held until these pages' rasters are gone; the next ones ask again.
+    std::optional<HostMemoryGate::Hold> memory;
+    if (enrichment.host_memory != nullptr) {
+      memory = enrichment.host_memory->admit([&] { return cancelled && cancelled(); },
+                                             render_pixels(*document, pages), RasterOrigin::kImage);
+      if (!memory.has_value()) {
+        report.stopped = true;
+        return report;
       }
-      taken.push_back(box);
-      const cv::Mat crop = crop_region(raster, region);
-      if (crop.empty()) continue;
-      if (enrichment.classifier != nullptr) {
-        region.figure_classes = enrichment.classifier->classify(crop);
-      }
-      const bool decode =
-          enrichment.barcode_mode == PageScheduler::BarcodeMode::kAll ||
-          (enrichment.barcode_mode == PageScheduler::BarcodeMode::kClassTriggered &&
-           barcode_class(region));
-      if (decode) region.barcodes = decode_barcodes(crop);
-      added.push_back(append_figure(region, page_number, scale, layout_model, parent, document));
-      added_by_container[parent].push_back(added.back());
+    }
+    const std::vector<PageRender> renders = decode_page_images(*document, pages);
+    for (size_t slot = 0; slot < pages.size(); ++slot) {
+      const std::string parent = slide_groups.empty() ? "#/body" : slide_groups[first + slot];
+      const std::vector<std::string> added =
+          add_page_figures(enrichment, pages[slot], renders[slot], parent, document, &report);
+      report.pictures_added += static_cast<int>(added.size());
+      if (!added.empty()) std::ranges::copy(added, std::back_inserter(added_by_container[parent]));
     }
   }
-  report.pictures_added = static_cast<int>(added.size());
   for (const auto& [container, refs] : added_by_container) {
     report.pictures_anchored += anchor_pictures_by_provenance(document, refs, container).anchored;
   }
