@@ -395,6 +395,15 @@ MetricsConfig read_metrics_config() {
   return metrics;
 }
 
+HostMemoryOptions read_host_memory_options() {
+  constexpr int kMaxMib = 1024 * 1024;
+  HostMemoryOptions memory;
+  memory.page_bytes = uint64_t(configured_index("GRPARSE_PAGE_MEMORY_MIB", 0, kMaxMib)) << 20;
+  memory.startup_bytes = uint64_t(configured_index("GRPARSE_STARTUP_MEMORY_MIB", 0, kMaxMib)) << 20;
+  memory.wait = std::chrono::seconds(configured_index("GRPARSE_MEMORY_WAIT_SECONDS", 300, 86400));
+  return memory;
+}
+
 PageScheduler::Options read_scheduler_options(const WorkerConfig& workers, bool layout_active,
                                               bool classifier_active) {
   // Named assignment on purpose: a positional brace list of nine same-typed
@@ -415,6 +424,7 @@ PageScheduler::Options read_scheduler_options(const WorkerConfig& workers, bool 
   // DPI (200) they are read from the page raster, as before this setting.
   options.ocr_image_dpi = static_cast<double>(
       configured_size("GRPARSE_OCR_IMAGE_DPI", static_cast<size_t>(kDefaultOcrImageDpi), 1200));
+  options.host_memory = read_host_memory_options();
   options.barcode_mode = configure_barcode_mode(layout_active, classifier_active);
   options.orientation.enabled = configure_ocr_rotation();
   // Read per input; read here too so a malformed value fails startup.

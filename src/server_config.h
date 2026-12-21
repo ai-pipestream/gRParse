@@ -86,6 +86,11 @@ struct MetricsConfig {
 
 MetricsConfig read_metrics_config();
 
+// GRPARSE_PAGE_MEMORY_MIB and GRPARSE_STARTUP_MEMORY_MIB (default 0, off):
+// the host memory a page and the model load each need before they start.
+// GRPARSE_MEMORY_WAIT_SECONDS (default 300): how long they wait for it.
+HostMemoryOptions read_host_memory_options();
+
 // The queue capacities, worker counts and page options the scheduler runs
 // with, plus the recognition switches whose answer depends on which engines
 // actually came up. Prints the lines that say which optional features are

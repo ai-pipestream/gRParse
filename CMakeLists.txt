@@ -1003,6 +1003,7 @@ add_library(grparse_core STATIC
   src/page_source_watch.cpp
   src/page_projection.cpp
   src/stream_delta.cpp
+  src/host_memory_gate.cpp
   src/page_layer_route.cpp
   src/page_scheduler.cpp
   src/prometheus_metrics.cpp
@@ -1125,6 +1126,7 @@ if(BUILD_TESTING)
     time-limits-test
     page-projection-test
     stream-delta-test
+    host-memory-gate-test
     page-scheduler-test
     pdf-source-test
     remote-pdf-source-test

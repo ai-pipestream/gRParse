@@ -13,9 +13,11 @@
 #   four    four documents at a time, two TensorRT runs
 #   shortage (only with --shortage) one document at a time while another
 #           process holds all but GRPARSE_SHORTAGE_FREE_MB (default 600).
-#           gRParse may fail documents or be killed; it must not take
-#           another container with it.
-# In "one" and "four" every document must parse, gRParse must not be killed,
+#           Every document must parse or fail for want of memory, and
+#           gRParse must not be killed. The wait is cut to
+#           GRPARSE_SHORTAGE_WAIT_S (default 20). Then the memory is given
+#           back, and every document must parse.
+# In "one" and "four" every document must parse, gRParse must not be killed
 # and MemAvailable must stay above GRPARSE_MIN_FREE_MB (default 300). In all
 # cases the containers that ran before must still run and not have restarted.
 #
@@ -85,13 +87,14 @@ pdfs=("$docs"/*.pdf)
 "${docker[@]}" network create "$name" >/dev/null
 neighbours > "$work/before"
 
-start_stack() {  # RUNS PAGE_WORKERS
+start_stack() {  # RUNS PAGE_WORKERS [WAIT_SECONDS]
   stop_stack
   "${docker[@]}" run -d --name "$name-pdfium" --network "$name" --oom-score-adj 800 "$pdfium" >/dev/null
   "${docker[@]}" run -d --name "$name-server" --network "$name" --oom-score-adj 900 "${gpu[@]}" \
     -v "$models:/models:ro" -v "$engines:/var/cache/tensorrt" \
     -e GRPARSE_TENSORRT_CACHE_DIR=/var/cache/tensorrt -e GRPARSE_PDF_BACKEND="$name-pdfium:50069" \
-    -e GRPARSE_TENSORRT_RUNS="$1" -e GRPARSE_PAGE_WORKERS="$2" "$image" >/dev/null
+    -e GRPARSE_TENSORRT_RUNS="$1" -e GRPARSE_PAGE_WORKERS="$2" \
+    -e GRPARSE_MEMORY_WAIT_SECONDS="${3:-300}" "$image" >/dev/null
   local waited=0
   until "${docker[@]}" logs "$name-server" 2>&1 | grep -q '^gRParse listening on'; do
     if [ "$("${docker[@]}" inspect -f '{{.State.Running}}' "$name-server")" != true ] || [ "$waited" -ge "$boot_seconds" ]; then
@@ -110,7 +113,8 @@ convert() {  # PDF: one line "ok|failed NAME" in the case's result file
     "$image" "/docs/$(basename "$1")" "$name-server:50051" > "$work/last-$(basename "$1").log" 2>&1; then
     echo "ok $(basename "$1")"
   else
-    echo "failed $(basename "$1"): $(tail -1 "$work/last-$(basename "$1").log" | cut -c1-200)"
+    # The client's page lines can come after its error.
+    echo "failed $(basename "$1"): $( (grep ' failed: ' "$work/last-$(basename "$1").log" || cat "$work/last-$(basename "$1").log") | tail -1 | cut -c1-200)"
   fi
 }
 
@@ -155,6 +159,8 @@ run_case() {  # CASE AT_ONCE
     sed -n 's/^failed [^:]*: //p' "$work/$label" | sort | uniq -c | sort -rn | head -5
     "${docker[@]}" inspect -f 'gRParse: running {{.State.Running}}, exit code {{.State.ExitCode}}' "$name-server"
     "${docker[@]}" logs "$name-server" 2>&1 | grep -v '^gRParse metrics' | tail -5
+    [ "$killed" = false ] || fail "$label: the kernel killed gRParse"
+    ! grep -v '^ok ' "$work/$label" | grep -vE "no (host|device) memory" >&2 || fail "$label: a document failed for another reason"
   else
     [ "$ok" -eq "${#pdfs[@]}" ] || { grep -v '^ok ' "$work/$label" >&2 || true; fail "$label: not every document parsed"; }
     [ "$killed" = false ] || fail "$label: the kernel killed gRParse"
@@ -171,12 +177,14 @@ if [ "${GRPARSE_SHORTAGE_ONLY:-0}" != 1 ]; then
   run_case four 4
 fi
 if [ "$shortage" = 1 ]; then
-  start_stack 1 1
+  start_stack 1 1 "${GRPARSE_SHORTAGE_WAIT_S:-20}"
   size=$(($(available_mb) - shortage_free))
   [ "$size" -le 0 ] || hold_memory "$size"
   echo "gpu-shared-memory: shortage: $(available_mb) MB left free"
   run_case shortage 1
   release_memory
+  sleep 3
+  run_case after-shortage 1
 fi
 [ "$failures" -eq 0 ] || exit 1
 echo "gpu-shared-memory: all cases passed"
