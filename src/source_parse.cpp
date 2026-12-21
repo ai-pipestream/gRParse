@@ -13,6 +13,7 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -1970,6 +1971,11 @@ struct ParseInputs {
   std::vector<std::string> picture_description_allow;
   std::vector<std::string> picture_description_deny;
   double picture_description_min_confidence = 0.0;
+  // Set by the pdf routing leg when pdf-inspector folded the catalog onto
+  // the result (fast path or CV lend). The post-merge backend catalog read
+  // skips when this is true.
+  std::shared_ptr<std::atomic<bool>> inspector_supplied_catalog =
+      std::make_shared<std::atomic<bool>>(false);
 };
 
 // Docling PictureClassificationLabel → figure-classifier class_name strings.
@@ -2297,7 +2303,11 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
   const PdfRouteDecision route = route_pdf_for_request(
       parsed.classification, enrichment_needs_layout(inputs, parsed.outcome.document));
   if (parsed.outcome.success && (route.fast_path || inputs.native_pipeline)) {
-    return take_inspector_extraction(inputs, parsed, route);
+    CollectorOutcome extracted = take_inspector_extraction(inputs, parsed, route);
+    if (extracted.success && inputs.inspector_supplied_catalog) {
+      inputs.inspector_supplied_catalog->store(true);
+    }
+    return extracted;
   }
   if (!parsed.outcome.success && inputs.native_pipeline) {
     // Degrading to the CV path would run the models NATIVE excludes.
@@ -2337,6 +2347,7 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
                         collector_call_status_for(outcome.success, outcome.code),
                         cv_elapsed_ns, 0);
   lend_source_meta(parsed.outcome, &outcome);
+  if (inputs.inspector_supplied_catalog) inputs.inspector_supplied_catalog->store(true);
   outcome.warnings.push_back(cv_route_warning(parsed.classification, route, forced));
   return outcome;
 }
@@ -2915,10 +2926,14 @@ grpc::Status parse_source(const ParseCall& call,
           &result);
     }
     // Catalog families the CV path cannot read itself: outline, links,
-    // attachments, DocumentMeta, page media sizes. Inspector lending above
-    // already filled what that collector folded; this fills remaining gaps
-    // and is the only source when no inspector ran.
-    if (pdf && !call.cancelled()) {
+    // attachments, DocumentMeta, page media sizes. When pdf-inspector
+    // already supplied the catalog (fast path or CV lend), that read is
+    // the file's account and the backend is not asked again. The backend
+    // is the source when no inspector ran, or when the inspector failed
+    // and the CV path took over.
+    const bool inspector_supplied =
+        inputs.inspector_supplied_catalog && inputs.inspector_supplied_catalog->load();
+    if (pdf && !call.cancelled() && !inspector_supplied) {
       for (Warning& warning : apply_pdf_catalog_from_backend(
                *bytes, inputs.inbound_deadline, &result.document, run_cv.computed_sha256())) {
         result.warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,

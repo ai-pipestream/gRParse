@@ -138,6 +138,15 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     catalogs_[bytes] = std::move(catalog);
   }
 
+  // Catalog-family Parse calls fail with UNAVAILABLE, while page-source
+  // reads of the same document still succeed: a backend that opened the
+  // PDF and cannot answer outline, metadata, attachments, links or
+  // encryption.
+  void refuse_catalog_reads() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    refuse_catalog_ = true;
+  }
+
   int render_calls() const {
     const std::lock_guard<std::mutex> lock(mutex_);
     return render_calls_;
@@ -433,23 +442,6 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     const pdfv1::ParseRequest* request = &request_ref;
     const auto [status, pages] = load(request->document());
     const FakePdfCatalog catalog = catalog_for(request->document());
-    pdfv1::ParseResponse header;
-    auto* caps = header.mutable_header()->mutable_capabilities();
-    caps->set_backend_name("fake-pdf-backend");
-    caps->set_load_status(status);
-    if (status != pdfv1::LOAD_STATUS_OK) {
-      emit(header);
-      return grpc::Status::OK;
-    }
-    caps->set_page_count(static_cast<uint32_t>(pages.size()));
-    bool any_fields = false;
-    for (const FakePdfPage& page : pages) any_fields = any_fields || !page.form_fields.empty();
-    auto* verdict = caps->add_families();
-    verdict->set_family(pdfv1::PDF_FAMILY_FORM_FIELDS);
-    verdict->set_support(any_fields ? pdfv1::FAMILY_SUPPORT_SUPPORTED
-                                    : pdfv1::FAMILY_SUPPORT_ABSENT_IN_DOCUMENT);
-    // An empty family list asks for every family; form fields stay opt-in
-    // here, as they were before the fake read the list for anything else.
     bool wants_fields = false;
     bool wants_cells = request->families().empty();
     bool wants_shapes = request->families().empty();
@@ -468,6 +460,28 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
       wants_attachments = wants_attachments || family == pdfv1::PDF_FAMILY_ATTACHMENTS;
       wants_encryption = wants_encryption || family == pdfv1::PDF_FAMILY_ENCRYPTION_INFO;
     }
+    if (refuse_catalog() && (wants_links || wants_outline || wants_meta || wants_attachments ||
+                             wants_encryption) &&
+        !wants_cells && !wants_fields && !wants_shapes) {
+      return grpc::Status(grpc::StatusCode::UNAVAILABLE, "catalog families refused");
+    }
+    pdfv1::ParseResponse header;
+    auto* caps = header.mutable_header()->mutable_capabilities();
+    caps->set_backend_name("fake-pdf-backend");
+    caps->set_load_status(status);
+    if (status != pdfv1::LOAD_STATUS_OK) {
+      emit(header);
+      return grpc::Status::OK;
+    }
+    caps->set_page_count(static_cast<uint32_t>(pages.size()));
+    bool any_fields = false;
+    for (const FakePdfPage& page : pages) any_fields = any_fields || !page.form_fields.empty();
+    auto* verdict = caps->add_families();
+    verdict->set_family(pdfv1::PDF_FAMILY_FORM_FIELDS);
+    verdict->set_support(any_fields ? pdfv1::FAMILY_SUPPORT_SUPPORTED
+                                    : pdfv1::FAMILY_SUPPORT_ABSENT_IN_DOCUMENT);
+    // An empty family list asks for every family; form fields stay opt-in
+    // here, as they were before the fake read the list for anything else.
     const pdfv1::PageSpace space = page_space();
     // Per page, what the frame subtracts from user space.
     std::vector<std::pair<double, double>> shifts;
@@ -730,6 +744,11 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     return {pdfv1::LOAD_STATUS_OK, known->second};
   }
 
+  bool refuse_catalog() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return refuse_catalog_;
+  }
+
   FakePdfCatalog catalog_for(const pdfv1::PdfDocument& document) const {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (!document.data().empty()) {
@@ -755,6 +774,7 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
   std::map<std::string, std::vector<FakePdfPage>> by_hash_;
   std::map<std::string, FakePdfCatalog> catalogs_;
   std::map<std::string, FakePdfCatalog> catalogs_by_hash_;
+  bool refuse_catalog_ = false;
   std::set<uint32_t> failing_renders_;
   std::map<std::string, std::string> passwords_;
   std::map<std::string, std::string> passwords_by_hash_;

@@ -922,7 +922,13 @@ class DocumentStreamReactor final
       // event. The bytes are kept for that read, which starts once the
       // pages are recognized (on_scheduler_finish).
       if (pdf && form_widgets_deliverable(false)) form_widget_bytes_ = bytes;
-      if (pdf && pdf_catalog_backend_configured()) catalog_bytes_ = bytes;
+      // Catalog families the CV path cannot read. Held until the inspector
+      // has either lent its catalog or failed; a CV run with no inspector
+      // starts the backend read as soon as recognition is submitted, so
+      // page events can carry the answer.
+      if (pdf && pdf_catalog_backend_configured() && !inspector_catalog_.has_value()) {
+        catalog_bytes_ = bytes;
+      }
     }
     try {
       const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
@@ -956,7 +962,9 @@ class DocumentStreamReactor final
       record_collector_done_cv_locked(status);
       record_part_failure_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, status);
       settle_part(lock);
+      return;
     }
+    start_backend_catalog_fetch();
   }
 
   OutcomePrep outcome_prep() {
@@ -1100,9 +1108,6 @@ class DocumentStreamReactor final
     // The PDF backend's answer for the AcroForm widgets; absent when the
     // leg was not asked for them.
     std::optional<PdfFormWidgetAnswer> form_widgets;
-    // The PDF backend's catalog families, when the inspector did not
-    // already lend them.
-    std::optional<PdfCatalogAnswer> catalog;
   };
 
   // The heading levels the terminal event ships, clustered once from every
@@ -1162,15 +1167,10 @@ class DocumentStreamReactor final
   // for it.
   void start_cv_post_leg() {
     std::shared_ptr<const std::string> bytes;
-    std::shared_ptr<const std::string> catalog_bytes;
-    bool inspector_catalog = false;
     {
       std::lock_guard<ReactorMutex> lock(mutex_);
       bytes = std::move(form_widget_bytes_);
       form_widget_bytes_.reset();
-      catalog_bytes = std::move(catalog_bytes_);
-      catalog_bytes_.reset();
-      inspector_catalog = inspector_catalog_.has_value();
     }
     std::shared_ptr<PreparedFold> fold;
     if (enrichment_configured()) {
@@ -1201,7 +1201,7 @@ class DocumentStreamReactor final
         enrichment_left_out_ = true;
       }
     }
-    if (bytes == nullptr && fold == nullptr && catalog_bytes == nullptr) return;
+    if (bytes == nullptr && fold == nullptr) return;
     const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
     const std::chrono::system_clock::time_point deadline = context_->deadline();
     std::string refused;
@@ -1215,8 +1215,7 @@ class DocumentStreamReactor final
     }
     try {
       const bool queued =
-          executor_.submit([weak_gate, bytes, catalog_bytes, inspector_catalog, fold,
-                            endpoints = endpoints_, deadline] {
+          executor_.submit([weak_gate, bytes, fold, endpoints = endpoints_, deadline] {
             // The part this leg holds is settled whatever happens in it:
             // a step that throws is a step that failed, said in its words.
             CvPostAnswer answer;
@@ -1243,17 +1242,6 @@ class DocumentStreamReactor final
                 answer.form_widgets->warnings.emplace_back(
                     pipestream::document::v1::WARNING_CODE_FORM_FIELDS_UNREADABLE,
                     std::string("AcroForm widgets not read: ") + error.what());
-              }
-            }
-            if (catalog_bytes != nullptr && !inspector_catalog) {
-              try {
-                answer.catalog = fetch_pdf_catalog_from_backend(*catalog_bytes, deadline, {},
-                                                                leg_cancelled(weak_gate));
-              } catch (const std::exception& error) {
-                answer.catalog.emplace();
-                answer.catalog->warnings.emplace_back(
-                    pipestream::document::v1::WARNING_CODE_UNSPECIFIED,
-                    std::string("PDF catalog not read: ") + error.what());
               }
             }
             with_reactor(weak_gate, [&answer](DocumentStreamReactor& reactor) {
@@ -1306,7 +1294,6 @@ class DocumentStreamReactor final
     fold_enrichment_warnings_ = std::move(answer.enrichment_warnings);
     report_enrich_failures_locked(answer.enrich_failures);
     form_widgets_ = std::move(answer.form_widgets);
-    catalog_answer_ = std::move(answer.catalog);
   }
 
   void on_cv_post_done(CvPostAnswer answer) {
@@ -1320,6 +1307,133 @@ class DocumentStreamReactor final
     }
     keep_cv_post_locked(std::move(answer));
     settle_part(lock);
+  }
+
+  // Asks the PDF backend for catalog families the CV path cannot read.
+  // Starts once we know pdf-inspector will not lend them: no inspector on
+  // this stream, the inspector already failed, or an early CV start whose
+  // inspector then failed. The inspector still in flight holds the bytes
+  // until release_inspector_hold decides.
+  void start_backend_catalog_fetch() {
+    std::shared_ptr<const std::string> bytes;
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      if (client_cancelled_ || finish_requested_) return;
+      if (catalog_fetch_started_ || inspector_waiting_ || inspector_catalog_.has_value() ||
+          catalog_bytes_ == nullptr) {
+        return;
+      }
+      catalog_fetch_started_ = true;
+      bytes = std::move(catalog_bytes_);
+      catalog_bytes_.reset();
+      ++pending_parts_;
+    }
+    const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
+    const std::chrono::system_clock::time_point deadline = context_->deadline();
+    std::string refused;
+    try {
+      const bool queued = executor_.submit([weak_gate, bytes, deadline] {
+        PdfCatalogAnswer answer;
+        try {
+          answer = fetch_pdf_catalog_from_backend(*bytes, deadline, {}, leg_cancelled(weak_gate));
+        } catch (const std::exception& error) {
+          answer.warnings.emplace_back(pipestream::document::v1::WARNING_CODE_UNSPECIFIED,
+                                       std::string("PDF catalog not read: ") + error.what());
+        }
+        with_reactor(weak_gate, [&answer](DocumentStreamReactor& reactor) {
+          reactor.on_catalog_done(std::move(answer));
+        });
+      });
+      if (queued) return;
+      refused = "the stream worker queue is full (GRPARSE_STREAM_QUEUE)";
+    } catch (const std::exception& error) {
+      refused = error.what();
+    }
+    PdfCatalogAnswer answer;
+    answer.warnings.emplace_back(pipestream::document::v1::WARNING_CODE_UNSPECIFIED,
+                                 "PDF catalog not read: " + refused);
+    std::unique_lock<ReactorMutex> lock(mutex_);
+    catalog_answer_ = std::move(answer);
+    settle_part(lock);
+  }
+
+  void on_catalog_done(PdfCatalogAnswer answer) {
+    std::optional<std::exception_ptr> deferred_finish;
+    {
+      std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+      {
+        std::unique_lock<ReactorMutex> lock(mutex_);
+        if (client_cancelled_ || finish_requested_) return;
+        catalog_answer_ = std::move(answer);
+      }
+      drain_ready_cv_pages();
+      std::unique_lock<ReactorMutex> lock(mutex_);
+      if (client_cancelled_ || finish_requested_) return;
+      deferred_finish = std::move(deferred_cv_finish_);
+      deferred_cv_finish_.reset();
+      if (!deferred_finish.has_value()) {
+        settle_part(lock);
+        return;
+      }
+    }
+    on_scheduler_finish(std::move(*deferred_finish));
+    std::unique_lock<ReactorMutex> lock(mutex_);
+    if (client_cancelled_ || finish_requested_) return;
+    settle_part(lock);
+  }
+
+  // True while a backend catalog read is in flight and pdf-inspector is
+  // not the catalog source. CV pages wait so their events can carry the
+  // answer. An inspector still in flight does not hold pages: the early
+  // OCR route must emit the first CV page before the trailer.
+  bool hold_cv_pages_for_backend_catalog() {
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    return catalog_fetch_started_ && !catalog_answer_.has_value() &&
+           !inspector_catalog_.has_value() && !inspector_waiting_;
+  }
+
+  // Assembles every consecutive completed CV page into events_. Caller
+  // holds assembly_mutex_.
+  void drain_ready_cv_pages() {
+    std::vector<std::unique_ptr<Event>> ready;
+    std::vector<Warning> page_warnings;
+    while (true) {
+      auto page_it = completed_pages_.find(next_page_);
+      if (page_it == completed_pages_.end()) break;
+      auto event = std::make_unique<Event>();
+      append_page_data(*page_it->second, next_page_, &assembly_cursor_,
+                       event->message.mutable_page(), &page_warnings);
+      std::optional<PdfCatalog> page_catalog;
+      {
+        std::lock_guard<ReactorMutex> catalog_lock(mutex_);
+        if (inspector_catalog_.has_value()) {
+          page_catalog = inspector_catalog_;
+        } else if (catalog_answer_.has_value() && catalog_answer_->answered) {
+          page_catalog = catalog_answer_->catalog;
+        }
+      }
+      if (page_catalog.has_value()) {
+        apply_pdf_catalog_to_page(*page_catalog, event->message.mutable_page());
+      }
+      pass_demand_.note(*page_it->second);
+      page_scores_.push_back(page_confidence(*page_it->second, next_page_));
+      fold_locked(event->message.page());
+      fold_has_cv_ = true;
+      collect_header_heights(event->message.page(), &header_heights_);
+      completed_pages_.erase(page_it);
+      event->scheduler_credit = true;
+      ready.push_back(std::move(event));
+      ++next_page_;
+    }
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    if (client_cancelled_ || finish_requested_) return;
+    for (Warning& warning : page_warnings) assembly_warnings_.push_back(std::move(warning));
+    for (auto& event : ready) {
+      event->message.set_document_id(document_id_);
+      event->message.set_total_pages(total_pages_);
+      events_.push_back(std::move(event));
+    }
+    pump_locked();
   }
 
   // The widget step's warnings join the complete event's, as they join the
@@ -1635,6 +1749,7 @@ class DocumentStreamReactor final
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced) {
     std::lock_guard<ReactorMutex> lock(mutex_);
     inspector_catalog_ = catalog_from_inspector_document(parsed.outcome.document);
+    catalog_bytes_.reset();
     if (parsed.outcome.document.has_source_meta()) {
       inspector_source_meta_ = parsed.outcome.document.source_meta();
       // Each field names the collector that answered it, the record the
@@ -1651,6 +1766,7 @@ class DocumentStreamReactor final
   // so a failure it ends with still rides the complete event.
   void hold_for_inspector() {
     std::lock_guard<ReactorMutex> lock(mutex_);
+    inspector_waiting_ = true;
     ++pending_parts_;
   }
 
@@ -1659,18 +1775,25 @@ class DocumentStreamReactor final
   // unary Document): the pages were read without the inspector's result,
   // and a client learns how a document was read from its warnings.
   void release_inspector_hold(const CollectorOutcome& outcome) {
-    std::unique_lock<ReactorMutex> lock(mutex_);
-    if (!outcome.success) {
-      static constexpr std::string_view kAlreadyReading =
-          "the CV path was already reading the document on the inspector's OCR recommendation";
-      record_part_failure_locked(
-          pipestream::parse::v1::COLLECTOR_PDF,
-          grpc::Status(outcome.code, outcome.error + "; " + std::string(kAlreadyReading)));
-      route_warnings_.push_back(
-          Warning(pipestream::document::v1::WARNING_CODE_COLLECTOR_FALLBACK,
-                  "pdf collector failed (" + outcome.error + "); " +
-                      std::string(kAlreadyReading)));
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      inspector_waiting_ = false;
+      if (!outcome.success) {
+        static constexpr std::string_view kAlreadyReading =
+            "the CV path was already reading the document on the inspector's OCR recommendation";
+        record_part_failure_locked(
+            pipestream::parse::v1::COLLECTOR_PDF,
+            grpc::Status(outcome.code, outcome.error + "; " + std::string(kAlreadyReading)));
+        route_warnings_.push_back(
+            Warning(pipestream::document::v1::WARNING_CODE_COLLECTOR_FALLBACK,
+                    "pdf collector failed (" + outcome.error + "); " +
+                        std::string(kAlreadyReading)));
+      } else {
+        catalog_bytes_.reset();
+      }
     }
+    if (!outcome.success) start_backend_catalog_fetch();
+    std::unique_lock<ReactorMutex> lock(mutex_);
     settle_part(lock);
   }
 
@@ -1790,8 +1913,6 @@ class DocumentStreamReactor final
   }
 
   PageScheduler::DeliveryResult on_page(int page_number, std::shared_ptr<const OcrPage> page) {
-    std::vector<std::unique_ptr<Event>> ready;
-    std::vector<Warning> page_warnings;
     // Drain and enqueue stay under assembly_mutex_ together: two assembly
     // workers can finish pages out of order, and releasing the lock between
     // the drain and the enqueue would let a later page reach events_ first.
@@ -1816,38 +1937,14 @@ class DocumentStreamReactor final
       ++buffered_pages_;
     }
     completed_pages_.emplace(page_number, std::move(page));
-    while (true) {
-      auto page_it = completed_pages_.find(next_page_);
-      if (page_it == completed_pages_.end()) break;
-      auto event = std::make_unique<Event>();
-      append_page_data(*page_it->second, next_page_, &assembly_cursor_,
-                       event->message.mutable_page(), &page_warnings);
-      if (inspector_catalog_.has_value()) {
-        apply_pdf_catalog_to_page(*inspector_catalog_, event->message.mutable_page());
-      }
-      pass_demand_.note(*page_it->second);
-      page_scores_.push_back(page_confidence(*page_it->second, next_page_));
-      fold_locked(event->message.page());
-      fold_has_cv_ = true;
-      // Heading depth needs every page's heights; the terminal event ships
-      // the clustered result for the level-0 headers streamed here.
-      collect_header_heights(event->message.page(), &header_heights_);
-      completed_pages_.erase(page_it);
-      event->scheduler_credit = true;
-      ready.push_back(std::move(event));
-      ++next_page_;
+    if (hold_cv_pages_for_backend_catalog()) {
+      return PageScheduler::DeliveryResult::kAccepted;
     }
+    drain_ready_cv_pages();
     std::lock_guard<ReactorMutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) {
       return PageScheduler::DeliveryResult::kCancelled;
     }
-    for (Warning& warning : page_warnings) assembly_warnings_.push_back(std::move(warning));
-    for (auto& event : ready) {
-      event->message.set_document_id(document_id_);
-      event->message.set_total_pages(total_pages_);
-      events_.push_back(std::move(event));
-    }
-    pump_locked();
     return PageScheduler::DeliveryResult::kAccepted;
   }
 
@@ -1868,6 +1965,11 @@ class DocumentStreamReactor final
         const grpc::Status cancelled(grpc::StatusCode::CANCELLED, "request cancelled");
         record_collector_done_cv_locked(cancelled);
         request_finish_locked(cancelled);
+        return;
+      }
+      if (leftover_pages && catalog_fetch_started_ && !catalog_answer_.has_value() &&
+          !inspector_catalog_.has_value() && !inspector_waiting_) {
+        deferred_cv_finish_ = std::move(failure);
         return;
       }
       grpc::Status status = status_from_exception(std::move(failure));
@@ -2248,7 +2350,27 @@ class DocumentStreamReactor final
       std::vector<Warning>* extra_warnings, std::optional<PreparedFold> prepared,
       std::optional<PdfFormWidgetAnswer> widgets, std::vector<Warning> fold_enrichment_warnings,
       bool* enrichment_left_out, bool* widgets_ran) {
-    if (stream_fold_.empty() || fold_settled_) return grpc::Status::OK;
+    std::optional<PdfCatalog> inspector_catalog;
+    std::optional<PdfCatalogAnswer> catalog_answer;
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      inspector_catalog = inspector_catalog_;
+      catalog_answer = catalog_answer_;
+    }
+    const auto take_catalog_warnings = [&] {
+      if (inspector_catalog.has_value() || !catalog_answer.has_value()) return;
+      for (const Warning& warning : catalog_answer->warnings) {
+        extra_warnings->push_back(warning);
+      }
+    };
+    // A client that opted out of the repair event leaves no fold, and a
+    // fold already settled has nothing left to repair. Catalog warnings
+    // still belong on the complete event: they describe a backend read
+    // that ran, whether or not a Document remains to apply the answer to.
+    if (stream_fold_.empty() || fold_settled_) {
+      take_catalog_warnings();
+      return grpc::Status::OK;
+    }
     fold_settled_ = true;
     bool validates = false;
     bool want_delta = false;
@@ -2292,13 +2414,11 @@ class DocumentStreamReactor final
         *widgets_ran = true;
         std::ranges::move(widgets->warnings, std::back_inserter(*extra_warnings));
       }
-      if (inspector_catalog_.has_value()) {
-        apply_pdf_catalog(*inspector_catalog_, &after);
-      } else if (catalog_answer_.has_value()) {
-        if (catalog_answer_->answered) apply_pdf_catalog(catalog_answer_->catalog, &after);
-        for (const Warning& warning : catalog_answer_->warnings) {
-          assembly_warnings_.push_back(warning);
-        }
+      if (inspector_catalog.has_value()) {
+        apply_pdf_catalog(*inspector_catalog, &after);
+      } else if (catalog_answer.has_value()) {
+        if (catalog_answer->answered) apply_pdf_catalog(catalog_answer->catalog, &after);
+        take_catalog_warnings();
       }
     } catch (const std::exception& error) {
       if (validates) {
@@ -2537,6 +2657,9 @@ class DocumentStreamReactor final
   // warning), so it is not named as left out.
   std::shared_ptr<const std::string> form_widget_bytes_;
   std::shared_ptr<const std::string> catalog_bytes_;
+  bool catalog_fetch_started_ = false;
+  bool inspector_waiting_ = false;
+  std::optional<std::exception_ptr> deferred_cv_finish_;
   bool form_widgets_ran_ = false;
   std::optional<PdfFormWidgetAnswer> form_widgets_;
   // The enrichment leg. A document of this stream went out without it (a
