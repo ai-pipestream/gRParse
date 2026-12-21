@@ -144,13 +144,16 @@ class GrparseClient:
             raise Unreachable(f"{self.target}: {error.code().name}: {error.details()}") from error
         return ServiceInfo(name=info.name, version=info.version, target=self.target)
 
-    def convert(self, path: Path, filename: str | None = None) -> ConvertResult:
-        """One ConvertSource with markdown requested; RPC failures are returned, not raised."""
-        return self.convert_bytes(path.read_bytes(), filename or path.name)
+    def convert(self, path: Path, filename: str | None = None,
+                collectors: tuple[str, ...] = ()) -> ConvertResult:
+        """One ConvertSource with markdown requested; RPC failures are returned, not raised.
+        ``collectors`` names the route, as in ``convert_bytes``."""
+        return self.convert_bytes(path.read_bytes(), filename or path.name, collectors=collectors)
 
     def convert_bytes(self, data: bytes, filename: str, *, formats: tuple[str, ...] = DEFAULT_FORMATS,
                       collectors: tuple[str, ...] = (), ebcdic_layout: bytes | None = None,
                       timeout: float | None = None, passwords: tuple[str, ...] = (),
+                      include_page_images: bool | None = None,
                       formula_enrichment: bool = False) -> ConvertResult:
         """One ConvertSource over in-memory bytes (nothing touches disk). ``formats``
         are OutputFormat names without the prefix, ``collectors`` Collector enum
@@ -158,7 +161,9 @@ class GrparseClient:
         ``ebcdic_layout`` is a Docling ``EbcdicLayout`` file (the companion an
         ``.ebc`` object travels with); it is sent as the typed
         ``ConvertDocumentOptions.ebcdic_layout``, the only form gRParse
-        accepts. ``formula_enrichment`` sets ``do_formula_enrichment``. ``passwords``
+        accepts. ``include_page_images`` sets the request's override of the
+        server's GRPARSE_PAGE_IMAGES (None defers to the server). ``formula_enrichment``
+        sets ``do_formula_enrichment``. ``passwords``
         are candidates for an encrypted document: they ride the call's metadata
         (``document-password-bin``, one entry each, in order), never the request."""
         import grpc
@@ -176,6 +181,8 @@ class GrparseClient:
                 self._parse_types_pb2.Collector.Value(f"COLLECTOR_{name}"))
         if ebcdic_layout is not None:
             fill_ebcdic_layout(request.request.options.ebcdic_layout, ebcdic_layout)
+        if include_page_images is not None:
+            request.request.options.include_page_images = include_page_images
         if formula_enrichment:
             request.request.options.do_formula_enrichment = True
         started = time.monotonic()
@@ -193,7 +200,8 @@ class GrparseClient:
         body = response.response
         document = MessageToDict(body.document.doc, preserving_proto_field_name=True)
         errors = [{"module": e.module_name, "component": self._parse_types_pb2.ComponentType.Name(e.component_type),
-                   "message": e.error_message} for e in body.errors]
+                   "message": e.error_message,
+                   "category": self._parse_types_pb2.FailureCategory.Name(e.category)} for e in body.errors]
         status = self._parse_types_pb2.ConversionStatus.Name(body.status)
         exports = {EXPORT_FIELDS[name]: getattr(body.document.exports, EXPORT_FIELDS[name]) or ""
                    for name in formats if name in EXPORT_FIELDS}

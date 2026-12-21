@@ -63,6 +63,24 @@ struct BarcodeResult {
   std::string text;
 };
 
+// One straight rule a digital page prints, in page pixel coordinates: `at`
+// is the y of a horizontal rule or the x of a vertical one, `start` and
+// `end` its extent along the other axis.
+struct PrintedRule {
+  bool horizontal = false;
+  double at = 0.0;
+  double start = 0.0;
+  double end = 0.0;
+  bool operator==(const PrintedRule&) const = default;
+};
+
+// The rules of a page with the scale they were placed at, so a reader can
+// keep its tolerances in points.
+struct PrintedRules {
+  double pixels_per_point = 1.0;
+  std::vector<PrintedRule> rules = {};
+};
+
 // One detected layout region in page pixel coordinates (top-left origin,
 // the same space text boxes use).  Boxes are corners, edges inclusive.
 struct LayoutRegion {
@@ -111,6 +129,10 @@ struct LayoutRegion {
   // configured for the source, when it succeeded, and on every region the
   // picture read does not cover.
   bool read_at_page_resolution = false;
+  // A table the detector also boxed as a picture, which was dropped
+  // (resolve_region_overlaps). Its pixels are read as the picture's would
+  // have been, since the text layer may hold only part of its words.
+  bool picture_twin = false;
 };
 
 // One consensus word linked to the same word in another backend's stream;
@@ -157,6 +179,18 @@ struct ConsensusVote {
   std::vector<Leg> legs;
 };
 
+// A character of a digital page's text layer that has no Unicode text.
+struct UnmappedCharacter {
+  // Where it is drawn, in the frame of OcrPage::lines. Absent when the PDF
+  // backend has no place for it, or the place is off the page.
+  std::optional<cv::Rect> box = std::nullopt;
+  // The entry of OcrPage::lines that holds it as a raw code; absent when it
+  // is in no line.
+  std::optional<size_t> line = std::nullopt;
+  // The raw character code.
+  char32_t raw_code = 0;
+};
+
 struct OcrPage {
   enum class Source { kOcr, kDigitalPdf, kMerged };
 
@@ -172,6 +206,21 @@ struct OcrPage {
   // (digital pages only; empty otherwise). The OCR of a text-layer page reads
   // these (ocr_image_regions.h).
   std::vector<cv::Rect> image_placements = {};
+  // The characters of the text layer that have no text (digital pages whose
+  // backend lists them). Each is read from the page's pixels
+  // (unmapped_characters.h) or reported. The indices hold until `lines` is
+  // reordered; the merge with a whole-page read drops the list.
+  std::vector<UnmappedCharacter> unmapped_characters = {};
+  // So many of the layer's characters have no text (unmapped_options) that
+  // the page is recognized whole, whatever else speaks for its layer.
+  bool text_layer_unreadable = false;
+  // The backend counted the layer's characters, so text_layer_unreadable is
+  // an answer and not a default.
+  bool characters_counted = false;
+  // The page's printed rules (digital pages whose backend reads vector
+  // shapes; empty otherwise). A ruled table takes its grid from them
+  // (ruled_table.h).
+  PrintedRules printed_rules = {};
   // Which detector produced `regions`, for item source attribution; empty
   // when no layout model ran.
   std::string layout_model = {};

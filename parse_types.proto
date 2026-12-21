@@ -67,6 +67,13 @@ enum InputFormat {
   // No collector reads it. A detected calendar input is NOT_IMPLEMENTED.
   // Naming it in from_formats does not reject other formats.
   INPUT_FORMAT_CALENDAR = 37;
+  // MediaWiki wikitext and XML exports (Docling InputFormat.MEDIAWIKI,
+  // docling #5536, released in v2.157.0). A .wiki or .wikitext name, the
+  // same names gzipped, and an XML export whose root element is mediawiki
+  // (bare or gzipped) map to it. No collector reads wikitext yet, so a
+  // detected MediaWiki input is NOT_IMPLEMENTED, before any collector sees
+  // the bytes. Naming it in from_formats does not reject other formats.
+  INPUT_FORMAT_MEDIAWIKI = 38;
 }
 
 // Output format types for converted documents.
@@ -554,6 +561,8 @@ enum Collector {
   // the only collector listed it selects the VLM convert pipeline. Must not
   // be mixed with other collectors.
   COLLECTOR_VLM = 15;
+  // Whole-page OCR over gRPC. Explicit selection only.
+  COLLECTOR_UNLIMITED_OCR = 16;
 }
 
 // ============================================================================
@@ -1112,7 +1121,12 @@ message PictureDescriptionApi {
   map<string, string> headers = 2;
   // Optional model parameters (open scalar map; serve parity)
   map<string, ScalarValue> params = 3;
-  // Timeout in seconds
+  // Timeout in seconds of one model call, not of the whole document. It
+  // replaces the server's GRPARSE_ENRICH_ITEM_TIMEOUT_MS for every enrichment
+  // call of the request (formulas, code and charts too), rounded up to whole
+  // seconds, and grpc-enrich's ENRICH_VLM_TIMEOUT_SECONDS caps it. A call
+  // that runs out of it fails the request with DEADLINE_EXCEEDED; it is not
+  // a warning on a successful response.
   optional double timeout = 4;
   // Max concurrent requests
   optional int32 concurrency = 5;
@@ -1590,9 +1604,13 @@ enum AsrTask {
   ASR_TASK_TRANSLATE = 2;
 }
 
-// Closed preset enum matching docling slim AsrModelType (2.145.0). Values
-// this deployment cannot run stay on the wire and grpc-asr answers
-// UNIMPLEMENTED with a typed reason; gRParse forwards them unchanged.
+// Closed preset enum matching docling slim AsrModelType (2.158.0): 74
+// members at tags 1 to 12 and 15 to 76, each named after its docling id in
+// upper case (ASR_MODEL_TYPE_WHISPER_TINY_NATIVE is "whisper_tiny_native").
+// WHISPER_NATIVE = 13 and WHISPER_S2T = 14 are engine selectors with no
+// docling member. Values this deployment cannot run stay on the wire and
+// grpc-asr answers UNIMPLEMENTED with a typed reason; gRParse forwards them
+// unchanged. The tags are grpc-asr's AsrModelType tags (cast one to one).
 enum AsrModelType {
   ASR_MODEL_TYPE_UNSPECIFIED = 0;
   ASR_MODEL_TYPE_WHISPER_TINY = 1;
@@ -1643,6 +1661,121 @@ enum AsrModelType {
   ASR_MODEL_TYPE_NEMOTRON_3_5_ASR_STREAMING_TRANSFORMERS = 46;
   ASR_MODEL_TYPE_NEMOTRON_SPEECH_STREAMING_EN_0_6B_TRANSFORMERS = 47;
   ASR_MODEL_TYPE_PARAKEET_CTC_1_1B_TRANSFORMERS = 48;
+  ASR_MODEL_TYPE_WHISPER_TINY_NATIVE = 49;
+  ASR_MODEL_TYPE_WHISPER_SMALL_NATIVE = 50;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_NATIVE = 51;
+  ASR_MODEL_TYPE_WHISPER_BASE_NATIVE = 52;
+  ASR_MODEL_TYPE_WHISPER_LARGE_NATIVE = 53;
+  ASR_MODEL_TYPE_WHISPER_TURBO_NATIVE = 54;
+  ASR_MODEL_TYPE_WHISPER_TINY_EN_NATIVE = 55;
+  ASR_MODEL_TYPE_WHISPER_BASE_EN_NATIVE = 56;
+  ASR_MODEL_TYPE_WHISPER_SMALL_EN_NATIVE = 57;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_EN_NATIVE = 58;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_SMALL_EN_NATIVE = 59;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_MEDIUM_EN_NATIVE = 60;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_LARGE_V3_NATIVE = 61;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_LARGE_V3_5_NATIVE = 62;
+  ASR_MODEL_TYPE_WHISPER_TINY_S2T = 63;
+  ASR_MODEL_TYPE_WHISPER_TINY_EN_S2T = 64;
+  ASR_MODEL_TYPE_WHISPER_BASE_S2T = 65;
+  ASR_MODEL_TYPE_WHISPER_BASE_EN_S2T = 66;
+  ASR_MODEL_TYPE_WHISPER_SMALL_S2T = 67;
+  ASR_MODEL_TYPE_WHISPER_SMALL_EN_S2T = 68;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_SMALL_EN_S2T = 69;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_S2T = 70;
+  ASR_MODEL_TYPE_WHISPER_MEDIUM_EN_S2T = 71;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_MEDIUM_EN_S2T = 72;
+  ASR_MODEL_TYPE_WHISPER_LARGE_V3_S2T = 73;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_LARGE_V3_S2T = 74;
+  ASR_MODEL_TYPE_WHISPER_DISTIL_LARGE_V3_5_S2T = 75;
+  ASR_MODEL_TYPE_WHISPER_LARGE_V3_TURBO_S2T = 76;
+}
+
+// ASR preset ids of docling slim 2.158.0 (ConvertDocumentsOptions.asr_preset,
+// docling #5546): "default" plus the 74 registry ids, in registry order, each
+// named after its id in upper case (ASR_PRESET_WHISPER_TINY is
+// "whisper_tiny"). Tags are this enum's own; a preset other than DEFAULT
+// selects the AsrModelType member of the same name. An id this enum lacks
+// travels as ConvertDocumentOptions.asr_preset_raw.
+enum AsrPreset {
+  ASR_PRESET_UNSPECIFIED = 0;
+  // "default": the admin-controlled default (docling-serve asr_preset). gRParse
+  // names no model, so the deployment ASR model applies.
+  ASR_PRESET_DEFAULT = 1;
+  ASR_PRESET_GRANITE_SPEECH_5_0_2B = 2;
+  ASR_PRESET_GRANITE_SPEECH_5_0_470M_TURBOCTC = 3;
+  ASR_PRESET_GRANITE_SPEECH_5_0_470M_TURBOCTC_NC = 4;
+  ASR_PRESET_GRANITE_SPEECH_4_1_2B = 5;
+  ASR_PRESET_GRANITE_SPEECH_4_1_2B_PLUS = 6;
+  ASR_PRESET_NEMOTRON_SPEECH_STREAMING_EN_0_6B = 7;
+  ASR_PRESET_PARAKEET_CTC_1_1B = 8;
+  ASR_PRESET_GRANITE_4_0_1B_SPEECH = 9;
+  ASR_PRESET_NEMOTRON_3_5_ASR_STREAMING = 10;
+  ASR_PRESET_WHISPER_TINY = 11;
+  ASR_PRESET_WHISPER_BASE = 12;
+  ASR_PRESET_WHISPER_SMALL = 13;
+  ASR_PRESET_WHISPER_MEDIUM = 14;
+  ASR_PRESET_WHISPER_LARGE = 15;
+  ASR_PRESET_WHISPER_TURBO = 16;
+  ASR_PRESET_WHISPER_TINY_TRANSFORMERS = 17;
+  ASR_PRESET_WHISPER_BASE_TRANSFORMERS = 18;
+  ASR_PRESET_WHISPER_SMALL_TRANSFORMERS = 19;
+  ASR_PRESET_WHISPER_MEDIUM_TRANSFORMERS = 20;
+  ASR_PRESET_WHISPER_LARGE_TRANSFORMERS = 21;
+  ASR_PRESET_WHISPER_TURBO_TRANSFORMERS = 22;
+  ASR_PRESET_WHISPER_TINY_MLX = 23;
+  ASR_PRESET_WHISPER_SMALL_MLX = 24;
+  ASR_PRESET_WHISPER_MEDIUM_MLX = 25;
+  ASR_PRESET_WHISPER_BASE_MLX = 26;
+  ASR_PRESET_WHISPER_LARGE_MLX = 27;
+  ASR_PRESET_WHISPER_TURBO_MLX = 28;
+  ASR_PRESET_WHISPER_TINY_MLX_WHISPER = 29;
+  ASR_PRESET_WHISPER_SMALL_MLX_WHISPER = 30;
+  ASR_PRESET_WHISPER_MEDIUM_MLX_WHISPER = 31;
+  ASR_PRESET_WHISPER_BASE_MLX_WHISPER = 32;
+  ASR_PRESET_WHISPER_LARGE_MLX_WHISPER = 33;
+  ASR_PRESET_WHISPER_TURBO_MLX_WHISPER = 34;
+  ASR_PRESET_WHISPER_TINY_MLX_AUDIO = 35;
+  ASR_PRESET_GRANITE_SPEECH_4_1_2B_PLUS_MLX_AUDIO = 36;
+  ASR_PRESET_GRANITE_SPEECH_5_0_2B_MLX_AUDIO = 37;
+  ASR_PRESET_GRANITE_SPEECH_5_0_470M_TURBOCTC_MLX_AUDIO = 38;
+  ASR_PRESET_NEMOTRON_3_5_ASR_STREAMING_MLX_AUDIO = 39;
+  ASR_PRESET_NEMOTRON_SPEECH_STREAMING_EN_0_6B_MLX_AUDIO = 40;
+  ASR_PRESET_PARAKEET_CTC_1_1B_MLX_AUDIO = 41;
+  ASR_PRESET_GRANITE_SPEECH_4_1_2B_PLUS_TRANSFORMERS = 42;
+  ASR_PRESET_GRANITE_SPEECH_5_0_2B_TRANSFORMERS = 43;
+  ASR_PRESET_GRANITE_SPEECH_5_0_470M_TURBOCTC_TRANSFORMERS = 44;
+  ASR_PRESET_NEMOTRON_3_5_ASR_STREAMING_TRANSFORMERS = 45;
+  ASR_PRESET_NEMOTRON_SPEECH_STREAMING_EN_0_6B_TRANSFORMERS = 46;
+  ASR_PRESET_PARAKEET_CTC_1_1B_TRANSFORMERS = 47;
+  ASR_PRESET_WHISPER_TINY_NATIVE = 48;
+  ASR_PRESET_WHISPER_SMALL_NATIVE = 49;
+  ASR_PRESET_WHISPER_MEDIUM_NATIVE = 50;
+  ASR_PRESET_WHISPER_BASE_NATIVE = 51;
+  ASR_PRESET_WHISPER_LARGE_NATIVE = 52;
+  ASR_PRESET_WHISPER_TURBO_NATIVE = 53;
+  ASR_PRESET_WHISPER_TINY_EN_NATIVE = 54;
+  ASR_PRESET_WHISPER_BASE_EN_NATIVE = 55;
+  ASR_PRESET_WHISPER_SMALL_EN_NATIVE = 56;
+  ASR_PRESET_WHISPER_MEDIUM_EN_NATIVE = 57;
+  ASR_PRESET_WHISPER_DISTIL_SMALL_EN_NATIVE = 58;
+  ASR_PRESET_WHISPER_DISTIL_MEDIUM_EN_NATIVE = 59;
+  ASR_PRESET_WHISPER_DISTIL_LARGE_V3_NATIVE = 60;
+  ASR_PRESET_WHISPER_DISTIL_LARGE_V3_5_NATIVE = 61;
+  ASR_PRESET_WHISPER_TINY_S2T = 62;
+  ASR_PRESET_WHISPER_TINY_EN_S2T = 63;
+  ASR_PRESET_WHISPER_BASE_S2T = 64;
+  ASR_PRESET_WHISPER_BASE_EN_S2T = 65;
+  ASR_PRESET_WHISPER_SMALL_S2T = 66;
+  ASR_PRESET_WHISPER_SMALL_EN_S2T = 67;
+  ASR_PRESET_WHISPER_DISTIL_SMALL_EN_S2T = 68;
+  ASR_PRESET_WHISPER_MEDIUM_S2T = 69;
+  ASR_PRESET_WHISPER_MEDIUM_EN_S2T = 70;
+  ASR_PRESET_WHISPER_DISTIL_MEDIUM_EN_S2T = 71;
+  ASR_PRESET_WHISPER_LARGE_V3_S2T = 72;
+  ASR_PRESET_WHISPER_DISTIL_LARGE_V3_S2T = 73;
+  ASR_PRESET_WHISPER_DISTIL_LARGE_V3_5_S2T = 74;
+  ASR_PRESET_WHISPER_LARGE_V3_TURBO_S2T = 75;
 }
 
 // Engine arm for ASR (docling AsrEngineConfig / inline vs API).
@@ -1726,6 +1859,27 @@ message AsrPipelineOptions {
   // MLX Audio inline options (docling InlineAsrMlxAudioOptions), forwarded
   // to grpc-asr TranscribeOptions.mlx_audio = 22.
   optional InlineAsrMlxAudioOptions mlx_audio = 20;
+  // The audio models grpc-asr can run beside the transcript, each asked for
+  // by setting its message (an empty message is a complete request: every
+  // field has a server default). The messages are grpc-asr's own and are
+  // forwarded as they are to the TranscribeOptions field of the same name
+  // (23 to 27); what each model heard is folded into Document.media. A
+  // server without the named model, or with none of that kind, fails the
+  // ASR leg with grpc-asr's own message; a model that was asked for is
+  // never skipped. None can be combined with `remote`.
+  //
+  // Sound event tags (speech, music, an alarm): MediaMeta.sound_events.
+  optional ai.pipestream.asr.v1.AudioEventOptions audio_events = 21;
+  // A voice print per window: MediaMeta.speaker_embeddings.
+  optional ai.pipestream.asr.v1.SpeakerEmbeddingOptions speaker_embeddings = 22;
+  // The language the audio sounds like, a second reading that never changes
+  // the transcript's language: MediaMeta.spoken_languages.
+  optional ai.pipestream.asr.v1.LanguageIdOptions language_id = 23;
+  // A general audio embedding per window: MediaMeta.audio_embeddings.
+  optional ai.pipestream.asr.v1.AudioEmbeddingOptions audio_embeddings = 24;
+  // A description in words per window, which is not a transcript:
+  // MediaMeta.audio_captions.
+  optional ai.pipestream.asr.v1.AudioCaptionOptions audio_captions = 25;
 }
 
 // OcrMode mirrors docling slim OcrOptions.mode / serve OcrMode.
@@ -1883,6 +2037,16 @@ enum FormattingFallbackMode {
   FORMATTING_FALLBACK_MODE_UNSPECIFIED = 0;
   FORMATTING_FALLBACK_MODE_NONE = 1;
   FORMATTING_FALLBACK_MODE_HTML = 2;
+}
+
+// How the key of each PDF AcroForm widget value is chosen.
+enum FormFieldKeying {
+  FORM_FIELD_KEYING_UNSPECIFIED = 0;
+  // From geometric key candidates around the widget, chosen by a small
+  // integer program; no model.
+  FORM_FIELD_KEYING_GEOMETRIC = 1;
+  // Key candidates scored by a gradient-boosted tree model.
+  FORM_FIELD_KEYING_CLASSIFIER = 2;
 }
 
 message ConvertDocumentOptions {
@@ -2149,6 +2313,103 @@ message ConvertDocumentOptions {
   // Serve's typed chart_extraction_preset (serve tag 70). Field 56 stays
   // the raw id.
   optional ChartExtractionPreset chart_extraction_preset_enum = 85;
+  // Docling's MediaWikiBackendOptions (docling #5536). No collector reads
+  // wikitext yet, so setting it is NOT_IMPLEMENTED like a MediaWiki input
+  // itself; it is typed now so a client can send the request it will send
+  // once one does.
+  optional MediaWikiBackendOptions mediawiki_backend_options = 86;
+  // How form field keys are chosen. Unset, gRParse keys each AcroForm
+  // widget from the widget itself: its tooltip (/TU), else its field name
+  // (/T). GEOMETRIC keys each widget value from the text printed on its
+  // page: one field item per printed key with the values it names, the key
+  // text taken out of the body, and a WARNING_CODE_PAGE_PASS_INCOMPLETE for
+  // a page the keying could not read in full or abstained on. It needs a
+  // PDF backend (NOT_IMPLEMENTED without one); on input that is not a PDF,
+  // or whose widgets are not read, the request is answered with a
+  // WARNING_CODE_OPTION_NOT_APPLICABLE. CLASSIFIER is turned down as
+  // NOT_IMPLEMENTED rather than answered with another keying under its
+  // name. An explicit UNSPECIFIED is rejected as an unknown value.
+  optional FormFieldKeying form_field_keying = 87;
+  // The same choice by raw name ("geometric" or "classifier"), mapped onto
+  // FormFieldKeying by name. Any other name, the empty string included, is
+  // an unknown value; set beside form_field_keying it must name the same
+  // member.
+  optional string form_field_keying_raw = 88;
+  // Docling's ConvertDocumentsOptions.asr_preset (slim 2.158.0, #5546): the
+  // ASR preset of audio and video input. DEFAULT is docling's "default", the
+  // deployment's own ASR model; any other value selects the AsrModelType of
+  // the same name and is forwarded to grpc-asr as its model_type. UNSPECIFIED
+  // or a value outside the enum is rejected as an unknown value. Unset
+  // leaves the choice to asr_options and the deployment. It names the model
+  // and engine, so asr_options must not also pick one (model, model_type,
+  // model_type_raw, remote or an inline engine message): that is a CONFLICT.
+  // A preset grpc-asr cannot run is UNIMPLEMENTED from grpc-asr, never
+  // answered with another model. Ignored for input that is not audio or
+  // video, like asr_options.
+  optional AsrPreset asr_preset = 89;
+  // An ASR preset id by its docling name, only for an id AsrPreset does not
+  // have (a registry newer than this contract). A name AsrPreset has, the
+  // empty string included, is rejected: use asr_preset. Mutually exclusive
+  // with asr_preset. Forwarded to grpc-asr as model_type_raw, which answers
+  // UNIMPLEMENTED for a name it has no member for.
+  optional string asr_preset_raw = 90;
+  // Overrides for COLLECTOR_UNLIMITED_OCR. Setting these does not select it.
+  optional UnlimitedOcrOptions unlimited_ocr_options = 91;
+}
+
+// The coordinator supplies page_count and requests the folded Document.
+message UnlimitedOcrOptions {
+  enum ViewMode {
+    VIEW_MODE_UNSPECIFIED = 0;
+    VIEW_MODE_BASE = 1;
+    VIEW_MODE_TILED = 2;
+  }
+  ViewMode view_mode = 1;
+  // Zero uses the server default for each limit.
+  uint32 page_window = 2;
+  uint32 max_tokens_per_page = 3;
+  bool abort_on_error = 4;
+}
+
+// How the MediaWiki backend renders <ref> footnotes (Docling
+// MediaWikiBackendOptions.reference_mode). Unset is Docling's default, OMIT.
+enum MediaWikiReferenceMode {
+  MEDIAWIKI_REFERENCE_MODE_UNSPECIFIED = 0;
+  // "omit": references are dropped.
+  MEDIAWIKI_REFERENCE_MODE_OMIT = 1;
+  // "inline": each reference is rendered where it is cited.
+  MEDIAWIKI_REFERENCE_MODE_INLINE = 2;
+  // "list": references are rendered as a numbered list.
+  MEDIAWIKI_REFERENCE_MODE_LIST = 3;
+}
+
+// Docling's MediaWikiBackendOptions (docling #5536, v2.157.0). Every field
+// is optional; an unset one is Docling's default, given beside it. The
+// limits are positive byte, character or work-unit counts.
+message MediaWikiBackendOptions {
+  // Docling default OMIT.
+  optional MediaWikiReferenceMode reference_mode = 1;
+  // Keep bold inline formatting. Docling default true.
+  optional bool preserve_bold = 2;
+  // Keep italic inline formatting. Docling default true.
+  optional bool preserve_italic = 3;
+  // Largest input after decompression, in bytes. Docling default 512 MiB.
+  optional uint64 max_total_bytes = 4;
+  // Largest standalone wikitext file, in bytes. Docling default 16 MiB.
+  optional uint64 max_file_bytes = 5;
+  // Most wikitext characters in one page revision. Docling default 4 MiB
+  // (4194304 characters).
+  optional uint64 max_page_chars = 6;
+  // Most tokenizer work units over one input file. Docling default 32 MiB
+  // (33554432 units).
+  optional uint64 max_total_tokenizer_work = 7;
+  // Most rendered inline reference bytes over one input file. Docling
+  // default 16 MiB.
+  optional uint64 max_inline_reference_bytes = 8;
+  // BaseBackendOptions.enable_remote_fetch. Docling default false.
+  optional bool enable_remote_fetch = 9;
+  // BaseBackendOptions.enable_local_fetch. Docling default false.
+  optional bool enable_local_fetch = 10;
 }
 
 // Extra keyword markers for one heading-numbering family (Docling
@@ -2463,6 +2724,13 @@ message RenderOmissions {
   int32 items_not_serialized = 8;
   // The self_refs of those items.
   repeated string not_serialized_refs = 9;
+  // WebVTT only: track cues that carry text, in their own text or in the
+  // runs of an inline group (a formatted turn), and have no timing. WebVTT
+  // cannot hold a cue without times, so the export leaves them out and
+  // counts them here (docling-core #1127).
+  int32 untimed_cues = 10;
+  // The self_refs of those cues, in walk order.
+  repeated string untimed_cue_refs = 11;
 }
 
 // What one export format left out (DocumentExports.omissions).
@@ -2892,4 +3160,267 @@ message TaskResultRequest {
 // ClearResponse mirrors the REST clear response body.
 message ClearResponse {
   optional string status = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Extraction (docling #4218 service models, docling-serve #695). Typed
+// mirror of docling's pydantic models at docling main 180f9de7
+// (docling/datamodel/extraction.py, extraction_options.py,
+// service/options.py ExtractDocumentsOptions, service/requests.py
+// ExtractSourcesRequest, service/responses.py ExtractionDocumentResult and
+// ExtractDocumentResponse). gRParse has no extraction collector yet, so
+// ParseService.ExtractSource answers UNIMPLEMENTED; the contract is typed on
+// the wire so a client can be written against it now. Extraction is its own
+// task and never rides ConvertDocumentOptions.
+
+// JsonValue is one JSON value, typed: docling's pydantic JsonValue. Used
+// wherever docling carries nested JSON (a JSON Schema, a native template,
+// extracted data, provider usage), so no JSON travels as a string and no
+// google.protobuf.Struct (whose numbers are all double) is used. An integer
+// is int64; a JSON number with a fraction or exponent is double.
+message JsonValue {
+  oneof kind {
+    JsonNull null_value = 1;
+    bool bool_value = 2;
+    int64 int_value = 3;
+    double double_value = 4;
+    string string_value = 5;
+    JsonArray array_value = 6;
+    JsonObject object_value = 7;
+  }
+}
+
+// The single value of JSON null (JsonValue.null_value).
+enum JsonNull {
+  JSON_NULL_VALUE = 0;
+}
+
+// A JSON array, in order.
+message JsonArray {
+  repeated JsonValue values = 1;
+}
+
+// A JSON object: docling's dict[str, JsonValue].
+message JsonObject {
+  map<string, JsonValue> fields = 1;
+}
+
+// docling ExtractionSpec: what to extract. At least one of json_schema and
+// native_template is set (docling rejects a spec with neither).
+message ExtractionSpec {
+  // The contract: a JSON Schema (Draft 2020-12) that always defines output
+  // validation.
+  optional JsonObject json_schema = 1;
+  // The model-input override in the selected preset's native template
+  // format; sent as is, never used for validation.
+  optional JsonObject native_template = 2;
+  // Free-text guidance added to the prompt.
+  optional string instructions = 3;
+}
+
+// docling extraction_output_mode / ExtractionVlmOptions.output_mode.
+enum ExtractionOutputMode {
+  EXTRACTION_OUTPUT_MODE_UNSPECIFIED = 0;
+  // "prompt_only" (docling's default).
+  EXTRACTION_OUTPUT_MODE_PROMPT_ONLY = 1;
+  // "schema_constrained": the decoder is also constrained by json_schema;
+  // requires json_schema and the vLLM API engine.
+  EXTRACTION_OUTPUT_MODE_SCHEMA_CONSTRAINED = 2;
+}
+
+// The preset ids docling registers on ExtractionVlmOptions, plus the
+// request registry's "default" (the operator's choice). An id this enum
+// lacks goes in ExtractDocumentsOptions.extraction_preset_raw.
+enum ExtractionPreset {
+  EXTRACTION_PRESET_UNSPECIFIED = 0;
+  EXTRACTION_PRESET_DEFAULT = 1;
+  EXTRACTION_PRESET_LIFT = 2;
+  EXTRACTION_PRESET_NUEXTRACT_3 = 3;
+  EXTRACTION_PRESET_NUEXTRACT_2B = 4;
+  EXTRACTION_PRESET_GRANITE_VISION_4_1 = 5;
+}
+
+// docling ChannelSelection: which payload channel(s) go to the model.
+enum ExtractionChannelSelection {
+  EXTRACTION_CHANNEL_SELECTION_UNSPECIFIED = 0;
+  // "auto": the page image when the format has one, otherwise text.
+  EXTRACTION_CHANNEL_SELECTION_AUTO = 1;
+  EXTRACTION_CHANNEL_SELECTION_IMAGE = 2;
+  EXTRACTION_CHANNEL_SELECTION_TEXT = 3;
+  // "image_and_text": explicit opt-in, never chosen by auto.
+  EXTRACTION_CHANNEL_SELECTION_IMAGE_AND_TEXT = 4;
+}
+
+// docling extraction_raw_text: when an item carries the raw model answer.
+enum ExtractionRawText {
+  EXTRACTION_RAW_TEXT_UNSPECIFIED = 0;
+  // "on_failure" (docling's default): only for failed items.
+  EXTRACTION_RAW_TEXT_ON_FAILURE = 1;
+  // "always".
+  EXTRACTION_RAW_TEXT_ALWAYS = 2;
+}
+
+// docling ExtractionPromptStyle.
+enum ExtractionPromptStyle {
+  EXTRACTION_PROMPT_STYLE_UNSPECIFIED = 0;
+  EXTRACTION_PROMPT_STYLE_NUEXTRACT = 1;
+  EXTRACTION_PROMPT_STYLE_GRANITE_VISION = 2;
+}
+
+// docling ExtractionVlmModelSpec.preparation.
+enum ExtractionPreparation {
+  EXTRACTION_PREPARATION_UNSPECIFIED = 0;
+  EXTRACTION_PREPARATION_NUEXTRACT = 1;
+  EXTRACTION_PREPARATION_GENERIC_CHAT = 2;
+}
+
+// docling ExtractionVlmModelSpec.local_preprocessing.
+enum ExtractionLocalPreprocessing {
+  EXTRACTION_LOCAL_PREPROCESSING_UNSPECIFIED = 0;
+  EXTRACTION_LOCAL_PREPROCESSING_PROCESSOR = 1;
+  EXTRACTION_LOCAL_PREPROCESSING_TOKENIZER_QWEN = 2;
+}
+
+// docling AcceleratorDevice.
+enum AcceleratorDevice {
+  ACCELERATOR_DEVICE_UNSPECIFIED = 0;
+  ACCELERATOR_DEVICE_AUTO = 1;
+  ACCELERATOR_DEVICE_CPU = 2;
+  ACCELERATOR_DEVICE_CUDA = 3;
+  ACCELERATOR_DEVICE_MPS = 4;
+  ACCELERATOR_DEVICE_XPU = 5;
+}
+
+// docling ExtractionVlmModelSpec: VlmModelSpec plus the extraction fields.
+// Unset optional fields take docling's defaults server-side.
+message ExtractionVlmModelSpec {
+  // The inherited VlmModelSpec fields.
+  VlmModelSpec base = 1;
+  optional ExtractionPromptStyle prompt_style = 2;
+  optional ExtractionPreparation preparation = 3;
+  optional ExtractionLocalPreprocessing local_preprocessing = 4;
+  optional bool accepts_image = 5;
+  optional bool accepts_text = 6;
+  optional bool requires_output_schema = 7;
+  // A known torch dtype; an unknown one goes in torch_dtype_raw.
+  optional TorchDtype torch_dtype = 8;
+  optional TransformersModelType transformers_model_type = 9;
+  // Empty means docling's default list (cpu, cuda, mps, xpu).
+  repeated AcceleratorDevice supported_devices = 10;
+  // docling's open dicts, kept typed and nested.
+  map<string, JsonValue> extra_processor_kwargs = 11;
+  map<string, JsonValue> extra_chat_template_kwargs = 12;
+  // gt 0; unset disables the input-length check.
+  optional int32 max_input_tokens = 13;
+  // A torch dtype string TorchDtype lacks.
+  optional string torch_dtype_raw = 14;
+}
+
+// docling ExtractionVlmOptions: an extraction model spec with its engine.
+message ExtractionVlmOptions {
+  BaseVlmEngineOptions engine_options = 1;
+  ExtractionVlmModelSpec model_spec = 2;
+  optional ExtractionOutputMode output_mode = 3;
+  // Image scale for the image channel; gt 0, docling default 2.0.
+  optional double scale = 4;
+  // Maximum image dimension; gt 0.
+  optional int32 max_size = 5;
+}
+
+// docling ExtractDocumentsOptions: operator-gated model configuration.
+// Every field unset means server defaults. extraction_preset (or its raw
+// form) and extraction_custom_config are exclusive.
+message ExtractDocumentsOptions {
+  optional ExtractionOutputMode extraction_output_mode = 1;
+  optional ExtractionPreset extraction_preset = 2;
+  optional string extraction_preset_raw = 3;
+  optional ExtractionVlmOptions extraction_custom_config = 4;
+  optional ExtractionChannelSelection extraction_input_channels = 5;
+  // 1-based, inclusive; unset is docling's DEFAULT_PAGE_RANGE (all pages).
+  optional ai.pipestream.document.v1.IntSpan page_range = 6;
+  optional ExtractionRawText extraction_raw_text = 7;
+}
+
+// docling ExtractSourcesRequest. docling's callbacks list has no gRParse
+// counterpart: no gRParse request delivers callbacks.
+message ExtractSourcesRequest {
+  ExtractionSpec extraction_spec = 1;
+  repeated Source sources = 2;
+  ExtractDocumentsOptions options = 3;
+  // Unset is docling's InBodyTarget.
+  optional Target target = 4;
+}
+
+// docling ExtractionValidationStatus.
+enum ExtractionValidationStatus {
+  EXTRACTION_VALIDATION_STATUS_UNSPECIFIED = 0;
+  // No json_schema was supplied.
+  EXTRACTION_VALIDATION_STATUS_NOT_REQUESTED = 1;
+  // A schema was supplied but inference or parsing failed first.
+  EXTRACTION_VALIDATION_STATUS_NOT_RUN = 2;
+  EXTRACTION_VALIDATION_STATUS_PASSED = 3;
+  EXTRACTION_VALIDATION_STATUS_FAILED = 4;
+}
+
+// docling DocumentScope (kind "document").
+message ExtractionDocumentScope {}
+
+// docling PageScope (kind "page").
+message ExtractionPageScope {
+  // 1-based.
+  int32 page_no = 1;
+}
+
+// docling ExtractionScope, discriminated on kind.
+message ExtractionScope {
+  oneof kind {
+    ExtractionDocumentScope document = 1;
+    ExtractionPageScope page = 2;
+  }
+}
+
+// docling VlmInferenceMetadata: backend inference telemetry of one item.
+message VlmInferenceMetadata {
+  // Seconds; docling's default is -1 (not measured).
+  optional double generation_time = 1;
+  optional int64 num_tokens = 2;
+  optional int64 input_tokens = 3;
+  optional int64 output_tokens = 4;
+  // The provider usage mapping, nested JSON.
+  optional JsonObject usage = 5;
+  ai.pipestream.document.v1.VlmStopReason stop_reason = 6;
+}
+
+// docling ExtractionItem: one durable outcome.
+message ExtractionItem {
+  ExtractionScope scope = 1;
+  optional JsonObject extracted_data = 2;
+  optional string raw_text = 3;
+  repeated ErrorItem errors = 4;
+  ExtractionValidationStatus validation_status = 5;
+  optional VlmInferenceMetadata inference_metadata = 6;
+}
+
+// docling ExtractionDocumentResult: the envelope of one source document.
+message ExtractionDocumentResult {
+  // Extraction result schema version ("1.0.0").
+  string version = 1;
+  int32 source_index = 2;
+  string source_uri = 3;
+  string filename = 4;
+  ConversionStatus status = 5;
+  repeated ErrorItem errors = 6;
+  repeated ExtractionItem items = 7;
+}
+
+// docling ExtractDocumentResponse (with ConvertedOutcomeCountsMixin).
+message ExtractDocumentResponse {
+  string version = 1;
+  repeated ExtractionDocumentResult documents = 2;
+  int32 num_converted = 3;
+  int32 num_succeeded = 4;
+  int32 num_partially_succeeded = 5;
+  int32 num_failed = 6;
+  // Seconds.
+  double processing_time = 7;
 }

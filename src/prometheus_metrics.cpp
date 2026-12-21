@@ -455,6 +455,8 @@ std::string_view metric_collector_name(ai::pipestream::parse::v1::Collector coll
       return "email";
     case Collector::COLLECTOR_XML:
       return "xml";
+    case Collector::COLLECTOR_UNLIMITED_OCR:
+      return "unlimited-ocr";
     case Collector::COLLECTOR_EBCDIC:
       return "ebcdic";
     case Collector::COLLECTOR_EPUB:
@@ -594,6 +596,12 @@ std::string render_prometheus_metrics(const PageScheduler::Metrics& metrics,
           "Pages whose image areas were read from the page raster because the sharper render "
           "at the OCR image DPI failed.",
           metrics.pages_picture_ocr_at_page_resolution);
+  counter(out, "grparse_pages_waited_for_host_memory_total",
+          "Pages that waited for host memory and then ran (GRPARSE_PAGE_MEMORY_MIB).",
+          metrics.pages_waited_for_host_memory);
+  counter(out, "grparse_pages_without_host_memory_total",
+          "Pages that failed because no host memory came back in time.",
+          metrics.pages_without_host_memory);
   counter(out, "grparse_tables_structured_total",
           "Table regions that went through structure recognition.", metrics.tables_structured);
   counter(out, "grparse_figures_classified_total",

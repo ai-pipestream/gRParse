@@ -401,6 +401,11 @@ class ConsensusPdfPageSource final : public PageSource {
     // in both directions, with deviations marked. Wire slot:
     // PageData.reconciliation.
     OcrPage page = std::move(candidates[winner]);
+    // The printed rules are the page's own, whichever backend read them: a
+    // winner whose engine reads no paths takes them from a leg that does.
+    for (size_t i = 0; i < candidates.size() && page.printed_rules.rules.empty(); ++i) {
+      if (i != winner) page.printed_rules = candidates[i].printed_rules;
+    }
     const double tolerance_px = 3.0 * render_dpi_ / 72.0;
     for (size_t i = 0; i < candidates.size(); ++i) {
       if (i == winner) continue;
@@ -455,6 +460,17 @@ class ConsensusPdfPageSource final : public PageSource {
       }
     }
     return warnings;
+  }
+
+  // The largest any backend states: which one renders is not known yet.
+  uint64_t page_pixels(int page_number) const override {
+    open();
+    uint64_t largest = 0;
+    for (const auto& entry : sources_) {
+      if (page_number > entry.pages || leg_disabled(entry)) continue;
+      largest = std::max(largest, entry.source->page_pixels(page_number));
+    }
+    return largest;
   }
 
   cv::Mat render_page(int page_number) const override {

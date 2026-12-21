@@ -32,14 +32,14 @@ if(NOT BUILD_TESTING)
 endif()
 
 set(GRPARSE_TIER_LOOPBACK
-  streaming-service-test document-collectors-test vlm-convert-test
-  chart-derender-test remote-pdf-source-test pdf-source-test
+  streaming-service-test unlimited-ocr-test document-collectors-test vlm-convert-test
+  chart-derender-test enrich-failures-test remote-pdf-source-test pdf-source-test pdf-source-unmapped-test
   remote-sources-test storage-connectors-test consensus-page-source-test
-  prometheus-metrics-test page-scheduler-test page-previews-test
+  prometheus-metrics-test page-scheduler-test page-previews-test time-limits-test
   ort-session-ep-test service-health-test repository-target-test
   table-cell-offsets-test webvtt-parity-test dclx-archive-parity-test
   iwork-cell-values-test renderer-parity-518-test track-schema-112-test
-  preset-enums-test selector-enums-test asr-keep-media-test asr-mlx-audio-test)
+  preset-enums-test selector-enums-test asr-keep-media-test asr-mlx-audio-test asr-preset-test)
 set(GRPARSE_TIER_MODELS
   layout-engine-test table-structure-engine-test figure-classifier-test
   chunk-hf-model-test tensorrt-model-test)

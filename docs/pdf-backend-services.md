@@ -256,28 +256,28 @@ order, which already scores 1.000 there.
 
 ## Content-addressed handshake (added 2026-09-04)
 
-`PdfDocument.sha256` makes the document content-addressed. gRParse hashes
-the bytes once per opened document and sends every Probe/Parse/Render with
-`sha256` set and `data` empty, a cache lookup; a
-`LOAD_STATUS_BYTES_REQUIRED` verdict (Probe capabilities, Parse header,
-Render head) is a cache miss and earns exactly one retry with the bytes
-attached. A second miss, or a `LOAD_STATUS_HASH_MISMATCH` (the client
-computed the hash itself, so a mismatch is corruption or a bug), is a hard
-`InvalidDocument`. The first upload caches the bytes server-side and every
-later page and render goes by hash, which is the consensus mode win: the
-per-page fan-out no longer re-ships the document to each leg.
-`GRPARSE_PDF_BACKEND_HANDSHAKE=off` pins the old always-send-bytes
-behavior.
+`PdfDocument.sha256` makes the document content-addressed. The page source
+used to send every Probe/Parse/Render with `sha256` set and `data` empty,
+a cache lookup, and upload the bytes once on a
+`LOAD_STATUS_BYTES_REQUIRED` miss. Since gRParse#530 page sources speak
+only ParseStream (below), whose open carries the bytes and their `sha256`
+together, so the lookup and its retry are gone from that path. The unary
+handshake survives on the AcroForm read (its one Parse goes by hash, on
+the bytes the stream's open cached). A `LOAD_STATUS_HASH_MISMATCH` (the
+client computed the hash itself, so a mismatch is corruption or a bug) or
+a `BYTES_REQUIRED` for bytes that were sent is a hard `InvalidDocument`.
+`GRPARSE_PDF_BACKEND_HANDSHAKE=off` leaves the hash out of the open and
+sends the bytes with the AcroForm read.
 
-Each Probe/Parse/Render call's deadline is the sooner of its own budget
-(30 s / 300 s / 600 s) and the inbound request's deadline (with
-`document_timeout` applied), and cancelling the request, or a page failing
-the document, aborts the page calls in flight (`TryCancel`) and fails later
-ones without dialing. That includes the opening Probe: the page scheduler
-opens a document on one of its opener threads (`open_workers`, default 4),
-never on the thread that schedules pages, and the source it opens makes no
-backend call until it is tied to the request, so a hung backend holds one
-opener, cancel aborts its Probe, and the request deadline caps it. In
+Each page call's deadline is the sooner of its own budget (300 s parse,
+600 s render) and the inbound request's deadline (with `document_timeout`
+applied), and cancelling the request, or a page failing the document,
+aborts the calls in flight (`TryCancel`) and fails later ones without
+dialing. That includes the open: the page scheduler opens a document on
+one of its opener threads (`open_workers`, default 4), never on the thread
+that schedules pages, and the source it opens makes no backend call until
+it is tied to the request, so a hung backend holds one opener, cancel
+aborts its open, and the request deadline caps it. In
 consensus mode, when every leg fails, a cancel fails as `CANCELLED` and
 legs that all failed for a transport reason as that reason (`UNAVAILABLE`
 for an outage); only a leg that refused the document makes the failure
@@ -307,11 +307,10 @@ Each page request waits no longer than its old unary budget (300 s parse,
 the stream, which stays open. `cancel()` cancels the whole stream. A
 stream that ends early is reopened (one more upload) by the next page
 call. A backend that answers `UNIMPLEMENTED` (released before the RPC)
-gets the unary Probe/Parse/Render calls and the handshake above, and the
-source records `PdfBackendProtocol::kLegacyFallback`
-(`pdf_backend_protocol()`) and says so on stderr once per target.
-`GRPARSE_PDF_BACKEND_STREAM=off` pins the unary calls
-(`kLegacyByConfig`).
+is refused (gRParse#530): the document fails with `PdfBackendUnavailable`
+(`UNAVAILABLE`) naming the backend, and there is no per-page Probe, Parse
+and Render fallback and no switch to pin one; until there is a release
+gRParse keeps no backward compatibility with older backends.
 
 ## AcroForm widgets (added 2026-10-02)
 
@@ -418,9 +417,8 @@ alignment so line-granularity sources reconcile too.
 
 Still open, tracked here:
 
-- Consensus wire cost: fixed by the content-addressed handshake above.
-  Pages after the first go by hash; `GRPARSE_PDF_BACKEND_HANDSHAKE=off`
-  keeps the old behavior if a backend predates the verdicts.
+- Consensus wire cost: fixed by the content-addressed handshake above,
+  then by ParseStream, which uploads each leg's document once.
 - Fleet housekeeping on the three services: landed 2026-09-06. Each owns
   a fleet port (50069 pdfium, 50070 qparse, 50071 poppler, in the
   workspace table), answers `GetServiceInfo` with a `UiInfo` block, has a

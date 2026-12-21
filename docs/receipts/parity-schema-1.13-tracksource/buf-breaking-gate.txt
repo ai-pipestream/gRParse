@@ -1,0 +1,7 @@
+$ python3 scripts/buf-breaking-gate.py --self-test
+buf-breaking-gate self-test: 6 checks passed
+$ python3 scripts/buf-breaking-gate.py buf <head> <origin/main 98a937ca>
+ai/pipestream/document/v1/document.proto:618 FIELD_SAME_CARDINALITY: Field "1" with name "start_time" on message "TrackSource" changed cardinality from "optional with implicit presence" to "optional with explicit presence". (accepted, #551)
+ai/pipestream/document/v1/document.proto:619 FIELD_SAME_CARDINALITY: Field "2" with name "end_time" on message "TrackSource" changed cardinality from "optional with implicit presence" to "optional with explicit presence". (accepted, #551)
+buf breaking: 0 findings outside the accepted list (2 accepted)
+rc=0

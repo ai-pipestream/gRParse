@@ -12,6 +12,7 @@
 
 #include "ai/pipestream/email/v1/email_service.grpc.pb.h"
 #include "collector_support.h"
+#include "grparse/arena_ref.h"
 #include "grparse/document_merge.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -32,10 +33,9 @@ int body_insertion_point(const docv1::Document& document) {
   const auto& children = document.body().children();
   for (int index = 0; index < children.size(); ++index) {
     const std::string& ref = children.Get(index).ref();
-    if (!ref.starts_with(kGroupsPrefix)) continue;
-    const int group = std::atoi(ref.c_str() + kGroupsPrefix.size());
-    if (group >= 0 && group < document.groups_size() &&
-        document.groups(group).name() == "attachments") {
+    const auto group = arena_index(ref, kGroupsPrefix);
+    if (group.has_value() && *group < document.groups_size() &&
+        document.groups(*group).name() == "attachments") {
       return index;
     }
   }
@@ -53,6 +53,8 @@ void fold_html_bodies(const std::shared_ptr<grpc::Channel>& markup,
   if (html_bodies.empty()) return;
   const CollectorDeadline bodies_deadline =
       capped_collector_deadline(inbound_deadline, kDeadline);
+
+  const auto limit = [&] { return time_limit_name(inbound_deadline, bodies_deadline, kDeadline); };
 
   struct BodySlot {
     bool skipped_for_deadline = false;
@@ -92,9 +94,13 @@ void fold_html_bodies(const std::shared_ptr<grpc::Channel>& markup,
     const emailv1::BodyPart& body = html_bodies[idx];
     BodySlot& slot = slots[idx];
     if (slot.skipped_for_deadline) {
-      outcome->warnings.push_back("HTML body part " + body.part_id() +
-                                  " and the ones after it were not parsed: the deadline "
-                                  "passed or the call was cancelled");
+      const std::string cut =
+          "HTML body part " + body.part_id() + " and the ones after it were not parsed: ";
+      if (cancelled && cancelled()) {
+        outcome->warnings.push_back(cut + "the call was cancelled");
+      } else {
+        outcome->warnings.push_back(Warning(cut + limit() + " ran out").out_of_time());
+      }
       break;
     }
     // The markup leg's warning keeps whatever it typed; only its words gain
@@ -104,9 +110,13 @@ void fold_html_bodies(const std::shared_ptr<grpc::Channel>& markup,
       outcome->warnings.push_back(std::move(warning));
     }
     if (!slot.parsed.success) {
-      outcome->warnings.push_back("HTML body part " + body.part_id() +
-                                  " could not be parsed by the markup collector: " +
-                                  slot.parsed.error);
+      Warning unread("HTML body part " + body.part_id() +
+                     " could not be parsed by the markup collector: " + slot.parsed.error);
+      if (slot.parsed.code == grpc::StatusCode::DEADLINE_EXCEEDED) {
+        unread.message += " (" + limit() + " ran out)";
+        unread = std::move(unread).out_of_time();
+      }
+      outcome->warnings.push_back(std::move(unread));
       continue;
     }
     strip_document_identity(&slot.parsed.document);

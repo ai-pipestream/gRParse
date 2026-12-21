@@ -128,6 +128,8 @@ message DocumentChunk {
   // check them, so with either the server still keeps the fold; false then
   // only drops the repair event.
   optional bool repair_delta = 16;
+  // First chunk setting this wins. Requires explicit collector selection to run.
+  optional UnlimitedOcrOptions unlimited_ocr_options = 17;
 }
 
 // DocumentStreamEvent is the page-batched incremental conversion result.
@@ -350,7 +352,9 @@ message DocumentComplete {
   // The unary Document's origin, and the account its "grparse" claim holds.
   ai.pipestream.document.v1.DocumentOrigin origin = 1;
   // Collectors that failed during this parse; empty when every selected
-  // collector contributed. A PDF inspector that failed while the CV path
+  // collector contributed all it was asked for. One that contributed but lost
+  // work to a time limit is here too, as FAILURE_CATEGORY_TIMEOUT with an
+  // error that names the limit. A PDF inspector that failed while the CV path
   // read the document is named here and in `typed_warnings`, as
   // WARNING_CODE_COLLECTOR_FALLBACK, the warning the unary Document carries.
   repeated CollectorFailure collector_failures = 2;

@@ -11,6 +11,16 @@
 
 namespace grparse {
 
+namespace {
+
+// A form and a key-value area are drawn around the blocks they hold (the
+// labels, check boxes and paragraphs of a form), not instead of them.
+bool wraps_blocks(const LayoutRegion& region) {
+  return region.label == "form" || region.label == "key_value_region";
+}
+
+}  // namespace
+
 const LayoutRegion* region_for_line(const OcrPage& page, const OcrLine& line) {
   if (page.regions.empty() || line.polygon.empty()) return nullptr;
   const cv::Point center = bounding_box(line).center();
@@ -18,9 +28,14 @@ const LayoutRegion* region_for_line(const OcrPage& page, const OcrLine& line) {
   for (const auto& region : page.regions) {
     const bool contains = center.x >= region.left && center.x <= region.right &&
                           center.y >= region.top && center.y <= region.bottom;
-    if (contains && (best == nullptr || region.confidence > best->confidence)) {
-      best = &region;
-    }
+    if (!contains) continue;
+    // A block takes the line from the area around it whatever the two
+    // score; between two blocks, or two areas, the higher score does.
+    const bool better =
+        best == nullptr ||
+        (wraps_blocks(*best) != wraps_blocks(region) ? wraps_blocks(*best)
+                                                     : region.confidence > best->confidence);
+    if (better) best = &region;
   }
   if (best == nullptr || best->label != "picture") return best;
   // Inside a picture, a panel's own caption takes its line, and otherwise
@@ -79,6 +94,12 @@ bool same_detection(const LayoutRegion& a, const LayoutRegion& b) {
   const double either = area(a) + area(b) - shared;
   return shared / either > kSameDetection || inside_share(a, b) > kSameDetection ||
          inside_share(b, a) > kSameDetection;
+}
+
+double box_iou(const LayoutRegion& a, const LayoutRegion& b) {
+  const double shared = intersection(a, b);
+  if (shared <= 0) return 0.0;
+  return shared / (area(a) + area(b) - shared);
 }
 
 bool holds_a_line(const LayoutRegion& region, const std::vector<OcrLine>& lines) {
@@ -210,6 +231,21 @@ void resolve_region_overlaps(std::vector<LayoutRegion>& regions, const std::vect
     for (const size_t table : tables) {
       if (!dropped[table] && inside_share(regions[index], regions[table]) > kNestedShare) {
         dropped[index] = true;
+        break;
+      }
+    }
+  }
+
+  // A picture the detector also boxed as a table, the same box twice (a
+  // court caption block read both ways), is one object: the table stays so
+  // its cells take the lines, and the picture goes. Left in, the picture
+  // claims every line as its own text and the table follows it empty.
+  for (size_t index = 0; index < regions.size(); ++index) {
+    if (dropped[index] || regions[index].label != "picture") continue;
+    for (const size_t table : tables) {
+      if (!dropped[table] && box_iou(regions[index], regions[table]) > kSameDetection) {
+        dropped[index] = true;
+        regions[table].picture_twin = true;
         break;
       }
     }

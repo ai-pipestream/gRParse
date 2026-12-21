@@ -1297,10 +1297,13 @@ OffsetTable derive_offsets(const docv1::Document& document) {
   for (int index = 0; index < document.texts_size(); ++index) {
     const auto& item = document.texts(index);
     const std::string* text = nullptr;
+    const google::protobuf::RepeatedPtrField<docv1::SourceType>* sources = nullptr;
     if (item.item_case() == docv1::BaseTextItem::kCode) {
       text = &item.code().text();
+      sources = &item.code().source();
     } else if (const auto* base = text_base(item)) {
       text = &base->text();
+      sources = &base->source();
     }
     if (text == nullptr) continue;
     // The plain-text export separates on what it has written so far, so a
@@ -1309,8 +1312,18 @@ OffsetTable derive_offsets(const docv1::Document& document) {
     const std::uint64_t start = cursor;
     cursor += codepoint_length(*text);
     if (!text->empty()) has_text = true;
-    table.emplace(std::format("#/texts/{}", index),
-                  OffsetEntry{start, cursor, parsev1::TEXT_SOURCE_UNSPECIFIED});
+    // Attribute each final item independently. A second leg or a repair
+    // can add items that were never read by Unlimited OCR.
+    auto source = parsev1::TEXT_SOURCE_UNSPECIFIED;
+    for (const auto& origin : *sources) {
+      if (!origin.has_collector()) continue;
+      if (origin.collector().collector() != "unlimited-ocr") {
+        source = parsev1::TEXT_SOURCE_UNSPECIFIED;
+        break;
+      }
+      source = parsev1::TEXT_SOURCE_OCR;
+    }
+    table.emplace(std::format("#/texts/{}", index), OffsetEntry{start, cursor, source});
   }
   return table;
 }

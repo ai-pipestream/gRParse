@@ -3,7 +3,8 @@
 // The native TensorRT backend of grparse::InferenceModel
 // (compat/grparse_inference_model.h): one engine per model file for the
 // whole process, built at startup or loaded from the engine cache, run
-// through execution contexts that are pooled per engine.
+// through execution contexts on the device memory of a lease shared by every
+// engine on the device (run_leases.h).
 
 #include <cstdint>
 #include <filesystem>
@@ -27,11 +28,15 @@ struct TensorRtModelSpec {
 // A handle on the process's engine for this model, building or loading the
 // engine on first use.  Every handle of one (model, profiles, device, tf32)
 // shares the engine and its weights on the GPU; calls from several handles
-// run concurrently, each on its own execution context.
+// run concurrently, up to GRPARSE_TENSORRT_RUNS at once per device, each on
+// its own execution context.  A run short of device memory waits for it
+// (run_leases.h) and fails with InferenceMemoryExhausted only after
+// GRPARSE_TENSORRT_MEMORY_WAIT_SECONDS.
 //
 // Throws std::runtime_error with TensorRT's or CUDA's own message when the
 // device is missing, the model does not import, or the engine does not
-// build.  No other runtime is tried.
+// build, and InferenceMemoryExhausted when the device cannot hold one run of
+// the engine.  No other runtime is tried.
 std::unique_ptr<InferenceModel> make_tensorrt_model(const TensorRtModelSpec& spec);
 
 // Whether CUDA device `cuda_device` exists and initializes; `detail` gets

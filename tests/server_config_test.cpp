@@ -120,6 +120,14 @@ void verify_remote_fetch_concurrency_setting() {
   ::unsetenv("GRPARSE_REMOTE_FETCH_CONCURRENCY");
 }
 
+void verify_unlimited_ocr_target() {
+  ::unsetenv("GRPARSE_UNLIMITED_OCR_TARGET");
+  require(grparse::read_collector_targets().unlimited_ocr.empty(), "Unlimited OCR defaults off");
+  ::setenv("GRPARSE_UNLIMITED_OCR_TARGET", "ocr:50073", 1);
+  require(grparse::read_collector_targets().unlimited_ocr == "ocr:50073", "Unlimited OCR target");
+  ::unsetenv("GRPARSE_UNLIMITED_OCR_TARGET");
+}
+
 // GRPARSE_COLLECTOR_CHANNELS (issue #250) defaults to a pool of two per
 // collector, takes a count up to 64, refuses anything else naming the
 // variable, and the startup report says what the pools are.
@@ -276,6 +284,51 @@ void verify_vlm_convert_timeout_settings() {
   ::unsetenv("GRPARSE_VLM_CONVERT_TARGET");
 }
 
+// The enrich leg's time: unset, two minutes a model call and one hour a
+// document; set, up to one hour and one day, both in the startup report;
+// anything else refuses startup naming the variable.
+void verify_enrich_timeout_settings() {
+  constexpr const char* kItem = "GRPARSE_ENRICH_ITEM_TIMEOUT_MS";
+  constexpr const char* kLeg = "GRPARSE_ENRICH_TIMEOUT_MS";
+  ::unsetenv(kItem);
+  ::unsetenv(kLeg);
+  ::setenv("GRPARSE_ENRICH_TARGET", "enrich:50056", 1);
+  const grparse::CollectorTargets defaults = grparse::read_collector_targets();
+  require(defaults.derender.item_timeout == std::chrono::milliseconds{120000},
+          "unset, a model call gets 120 s");
+  require(defaults.derender.timeout == std::chrono::milliseconds{3600000},
+          "unset, the whole leg gets at most one hour");
+
+  ::setenv(kItem, "300000", 1);
+  ::setenv(kLeg, "7200000", 1);
+  const grparse::CollectorTargets set = grparse::read_collector_targets();
+  require(set.derender.item_timeout == std::chrono::milliseconds{300000} &&
+              set.derender.timeout == std::chrono::milliseconds{7200000},
+          "the settings are the leg's item limit and ceiling");
+  const std::string out =
+      captured_stdout([&] { grparse::report_collector_targets(set, false, false); });
+  require(out.contains("enrich:50056 (300000 ms a model call (GRPARSE_ENRICH_ITEM_TIMEOUT_MS), "
+                       "at most 7200000 ms a document (GRPARSE_ENRICH_TIMEOUT_MS)"),
+          "the startup report shows both settings:\n" + out);
+
+  const auto refused = [](const char* name, const char* value) {
+    ::setenv(name, value, 1);
+    bool threw = false;
+    try {
+      grparse::read_collector_targets();
+    } catch (const std::invalid_argument& error) {
+      threw = std::string(error.what()).contains(name);
+    }
+    require(threw, std::string(name) + "='" + value + "' is refused, naming the variable");
+  };
+  ::unsetenv(kLeg);
+  for (const char* value : {"0", "-1", "120s", "", "3600001"}) refused(kItem, value);
+  ::unsetenv(kItem);
+  for (const char* value : {"0", "-1", "1h", "", "86400001"}) refused(kLeg, value);
+  ::unsetenv(kLeg);
+  ::unsetenv("GRPARSE_ENRICH_TARGET");
+}
+
 // One device, never a list that lets OpenVINO move work to its CPU plugin.
 void verify_openvino_device_setting() {
   ::unsetenv("GRPARSE_OPENVINO_DEVICE");
@@ -286,7 +339,9 @@ void verify_openvino_device_setting() {
             std::string("a single device is accepted: ") + accepted);
   }
   for (const char* refused : {"AUTO:GPU,CPU", "AUTO", "HETERO:GPU,CPU", "MULTI:GPU,CPU",
-                              "BATCH:GPU", "GPU.", "GPU.x", "GPUX", "gpu", "GPU;rm"}) {
+                              "BATCH:GPU", "GPU.", "GPU.x", "GPUX", "gpu", "GPU;rm",
+                              "GPU.999999999999999", "NPU.999999999999999", "GPU.-0",
+                              "GPU.-1", "GPU.+0", "GPU.0x1", "GPU.1x"}) {
     ::setenv("GRPARSE_OPENVINO_DEVICE", refused, 1);
     bool threw = false;
     try {
@@ -603,9 +658,11 @@ int main() {
       verify_retired_poi_target_is_reported,
       verify_remote_fetch_concurrency_setting,
       verify_collector_channels_setting,
+      verify_unlimited_ocr_target,
       verify_collector_keepalive_settings,
       verify_chart_extraction_default,
       verify_vlm_convert_timeout_settings,
+      verify_enrich_timeout_settings,
       verify_openvino_device_setting,
       verify_model_placements_are_reported,
       verify_placement_line_names_the_card,

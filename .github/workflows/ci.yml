@@ -141,6 +141,59 @@ jobs:
         # gate makes that impossible to miss.
         run: ./scripts/smoke-test.sh grparse-ci-cuda
 
+  # The same image for a Jetson, on GitHub's ARM runner. Forgejo has no ARM
+  # runner that can build it. The seed is missing until publish-deps.yml has
+  # run on main with the same inputs; the build then compiles everything,
+  # which is why this leg gets more time than the amd64 one.
+  cuda-image-arm64:
+    needs: changes
+    if: >-
+      github.server_url == 'https://github.com' &&
+      needs.changes.result == 'success' && (
+      needs.changes.outputs.ep == 'true' ||
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'ci:full'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free runner disk for the seeded build
+        run: sh scripts/free-runner-disk.sh start
+      - name: Log in to Docker Hub (docker.io)
+        uses: docker/login-action@v4
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKER_USER }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+      - name: Find the deps seed for this build
+        id: seed
+        run: sh scripts/find-seed.sh Dockerfile cuda arm64 >> "$GITHUB_OUTPUT"
+      - name: Restore the compile cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-cuda-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-cuda-arm64-
+      - name: Load the compile cache into the build's ccache mount
+        run: sh scripts/ccache-mount.sh load cuda arm64 "$RUNNER_TEMP/ccache"
+      - name: Wait for the freed runner disk
+        run: sh scripts/free-runner-disk.sh wait
+      - name: Build full image and run non-GPU tests
+        run: |
+          docker build --progress=plain \
+            --build-arg GRPARSE_BUILD_JOBS="$(scripts/build-jobs.sh)" \
+            --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
+            --build-arg GRPARSE_REVISION="${{ github.sha }}" -t grparse-ci-cuda .
+      - name: Copy the compile cache out of the ccache mount
+        run: sh scripts/ccache-mount.sh save cuda arm64 "$RUNNER_TEMP/ccache"
+      - name: Save the compile cache
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-cuda-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Boot-proof the runtime image
+        run: ./scripts/smoke-test.sh grparse-ci-cuda
+
   openvino-image:
     needs: changes
     if: >-
@@ -493,73 +546,123 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      # libopencv-dev pulls ~470 packages (~450 MB, VTK and Qt included; the
+      # CMake config the fuzz build needs ships only in that meta-package).
+      # When the Azure Ubuntu mirror slows to a trickle that download alone
+      # overran the 5-minute step timeout (runs 47860667372, 47860882673,
+      # 48630023228), so no fuzzer ran. The .debs are cached, keyed on the
+      # runner image, so a warm run downloads only the package indexes; a new
+      # image restores the last set and fetches only what changed. Bump the
+      # -v1 suffix when the package list below changes.
+      # ImageOS and ImageVersion are runner process variables, not part of the
+      # env context, so the key is built in a shell step. The self-hosted
+      # runner sets neither; its key is then fuzz-smoke-apt-v1-<os>--.
+      - name: Key the fuzz-smoke apt packages on the runner image
+        id: apt-key
+        # RUNNER_OS is Linux on one runner version and linux on another, and
+        # the cache lookup of runner v12.13.2 did not find the key saved as
+        # fuzz-smoke-apt-v1-linux-ubuntu20- when asked for
+        # fuzz-smoke-apt-v1-Linux-ubuntu20- (PR #114, job 45813: cold install,
+        # 5-minute step timeout). Lowercase the OS so every runner asks for
+        # the saved key. scripts/test/fuzz-smoke-apt-key-test.sh pins it.
+        run: |
+          os=$(printf '%s' "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+          echo "key=fuzz-smoke-apt-v1-${os}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+      - name: Restore the fuzz-smoke apt packages
+        uses: actions/cache@v6
+        with:
+          path: ~/fuzz-smoke-apt-archives
+          key: ${{ steps.apt-key.outputs.key }}
+          restore-keys: |
+            fuzz-smoke-apt-v1-linux-
+            fuzz-smoke-apt-v1-Linux-
       - name: Install Clang and the in-process door dependencies
         # The self-hosted runner image runs jobs as root and ships no sudo;
         # GitHub-hosted runners need it. Use sudo only when it exists.
-        # The install takes 34-38 s; it once hung 36 min on a mirror (run
-        # 42319435370), so retries plus a step timeout end that early (#242).
+        # The install takes 26-84 s from the mirror; it once hung 36 min on a
+        # mirror (run 42319435370), so retries plus a step timeout end that
+        # early (#242). apt reads and writes the cached .debs in
+        # ~/fuzz-smoke-apt-archives; autoclean drops ones no longer
+        # downloadable so the cache does not grow across image updates.
         timeout-minutes: 5
         run: |
           SUDO=$(command -v sudo || true)
-          $SUDO apt-get -o Acquire::Retries=3 update
-          $SUDO apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+          ARCHIVES="$HOME/fuzz-smoke-apt-archives"
+          mkdir -p "$ARCHIVES/partial"
+          APT_OPTS="-o Acquire::Retries=3 -o Dir::Cache::Archives=$ARCHIVES"
+          $SUDO apt-get $APT_OPTS update
+          $SUDO apt-get $APT_OPTS install -y --no-install-recommends \
             clang libclang-rt-dev ninja-build cmake pkg-config git ca-certificates \
             libopencv-dev libprotobuf-dev protobuf-compiler
+          $SUDO apt-get $APT_OPTS autoclean
+          $SUDO chown -R "$(id -u):$(id -g)" "$ARCHIVES"
       - name: Build the fuzzers
         id: build
         run: |
           cmake -S fuzz -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++
           cmake --build build-fuzz
+      # Each fuzz step runs through scripts/fuzz-smoke-run.sh: a hard cap
+      # outside libFuzzer, a state dump and one retry when a fuzzer outlives
+      # -max_total_time + -timeout, and libpng's per-input noise kept out of
+      # the log (run 1504 lost a 30 s step for 13 min 35 s and its log).
+      # scripts/test/fuzz-smoke-run-test.sh pins it, and pins that every fuzz
+      # step here uses it with both caps and a step timeout.
       - name: Fuzz the raster ingest door
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-raster
-          ./build-fuzz/raster-source-fuzzer corpus-raster tests/data \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/raster-source-fuzzer corpus-raster tests/data \
             -max_total_time=30 -max_len=1048576 -rss_limit_mb=4096 -timeout=25 -print_final_stats=1
       - name: Fuzz the compound-file walker
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-cfb
-          ./build-fuzz/cfb-fuzzer corpus-cfb fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/cfb-fuzzer corpus-cfb fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
             -max_total_time=30 -max_len=1048576 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz the content sniff
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-content-sniff
-          ./build-fuzz/content-sniff-fuzzer corpus-content-sniff tests/golden/corpus \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/content-sniff-fuzzer corpus-content-sniff tests/golden/corpus \
             fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
             -max_total_time=30 -max_len=1048576 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz the wiki storage parser
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-confluence-storage
-          ./build-fuzz/confluence-storage-fuzzer corpus-confluence-storage \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/confluence-storage-fuzzer corpus-confluence-storage \
             fuzz/corpus/confluence-storage fuzz/regressions/confluence-storage-fuzzer \
             -max_total_time=30 -max_len=65536 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz base64 against its scalar oracle
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-base64
-          ./build-fuzz/base64-differential-fuzzer corpus-base64 \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/base64-differential-fuzzer corpus-base64 \
             fuzz/corpus/base64 fuzz/regressions/base64-differential-fuzzer \
             -max_total_time=30 -max_len=16384 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz the JSON-LD reader and fold
+        timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-json-ld
-          ./build-fuzz/json-ld-fuzzer corpus-json-ld \
+          scripts/fuzz-smoke-run.sh ./build-fuzz/json-ld-fuzzer corpus-json-ld \
             fuzz/corpus/json-ld \
             -max_total_time=30 -max_len=65536 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Keep any crash input
@@ -576,7 +679,8 @@ jobs:
           if-no-files-found: ignore
 
   # The fleet contracts (#246). buf breaking (FILE category; a field may
-  # leave only with its number and name reserved) fails a
+  # leave only with its number and name reserved; scripts/buf-breaking-gate.py
+  # lets through only the exact accepted breaks it lists) fails a
   # pull request that renumbers, removes or retypes anything in the protos
   # gRParse stages (document.proto, parse*.proto, office_service.proto,
   # collectors/, backends/) against its base; buf lint only reports, since
@@ -644,8 +748,13 @@ jobs:
         run: |
           "$RUNNER_TEMP/buf" build "$RUNNER_TEMP/proto-head"
           "$RUNNER_TEMP/buf" lint "$RUNNER_TEMP/proto-head" || echo "buf lint: findings above are reported, not gating"
-      - name: buf breaking against the base (additive only)
-        run: '"$RUNNER_TEMP/buf" breaking "$RUNNER_TEMP/proto-head" --against "$RUNNER_TEMP/proto-base"'
+      # Every finding fails except the exact field-level breaks listed in
+      # scripts/buf-breaking-gate.py ACCEPTED, each tied to the issue that
+      # decided it (buf has no per-field ignore for breaking rules).
+      - name: buf breaking against the base (additive only, accepted breaks listed)
+        run: |
+          python3 scripts/buf-breaking-gate.py --self-test
+          python3 scripts/buf-breaking-gate.py "$RUNNER_TEMP/buf" "$RUNNER_TEMP/proto-head" "$RUNNER_TEMP/proto-base"
       - name: Vendored copies match their pinned owners
         run: |
           sh scripts/test/vendored-protos-test.sh --self-test
@@ -675,6 +784,8 @@ jobs:
         run: python3 eval/s3/tests/run_tests.py
       - name: eval/scorecard tests
         run: python3 eval/scorecard/tests/run_tests.py
+      - name: eval/preview tests
+        run: python3 eval/preview/tests/run_tests.py
       - name: eval/suites tests
         run: python3 eval/suites/tests/run_tests.py
       - name: ruff over eval/
@@ -687,3 +798,9 @@ jobs:
         run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh
+      - name: The fuzz-smoke apt cache key ignores RUNNER_OS casing
+        run: sh scripts/test/fuzz-smoke-apt-key-test.sh
+      - name: The hard cap around every fuzz-smoke target
+        run: sh scripts/test/fuzz-smoke-run-test.sh
+      - name: Publish Image survives a registry that does not answer
+        run: sh scripts/test/setup-buildkit-test.sh

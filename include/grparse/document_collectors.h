@@ -82,6 +82,13 @@ CollectorOutcome collect_xml_document(const std::shared_ptr<grpc::Channel>& chan
                                           kNoCollectorDeadline,
                                       CollectorCancelled cancelled = {});
 
+// grpc-unlimited-ocr takes rendered pages, then returns tokens and the folded document.
+CollectorOutcome collect_unlimited_ocr_document(
+    const std::shared_ptr<grpc::Channel>& channel,
+    const ai::pipestream::parse::v1::UnlimitedOcrOptions& options,
+    const std::shared_ptr<const std::string>& bytes, bool pdf, double render_scale,
+    CollectorDeadline inbound_deadline, CollectorCancelled cancelled);
+
 // grpc-ebcdic. `options` carries the request's layout in the collector's
 // own typed form (or the deprecated JSON form, forwarded verbatim); this
 // client asks for the Document event on top. Options with no layout are a
@@ -234,6 +241,15 @@ struct PdfClassification {
   // inspector knows the layer is garbled without knowing which pages), so
   // the routing consults it independently.
   bool encoding_issues = false;
+  // The pages whose layer is in doubt: every page the inspector judged, once
+  // one page's own event reports encoding issues or a garbled layer. They are
+  // in pages_needing_ocr too. Empty beside a set encoding_issues means nobody
+  // said which pages, and the whole layer is in doubt.
+  std::vector<int> encoding_pages;
+  // The encoding_pages whose letters still fall where a language puts them
+  // (garble_score) and which need OCR for nothing else: some characters have
+  // no text and the words are right.
+  std::vector<int> readable_encoding_pages;
   // The info event's ocr_recommended flag: detection judged that OCR reads
   // this document better than its text layer does (images carry essential
   // context, or a dense newspaper layout whose reading order the layer
@@ -266,8 +282,11 @@ struct PdfClassification {
 struct PdfRouteDecision {
   bool fast_path = false;
   std::vector<int> ocr_pages;
-  // True when the classification carried encoding issues or recommended
-  // OCR: the embedded text layer is not to be read document-wide, so the CV
+  // PageScheduler::OcrTuning's sets of the same names.
+  std::vector<int> distrusted_layers;
+  std::vector<int> layers_to_check;
+  // True when the classification carried encoding issues on pages it does
+  // not name, or recommended OCR: the embedded text layer is not to be read document-wide, so the CV
   // path should recognize every page and let the recognized text replace
   // that layer (kForce) instead of reading it. Reading a layer the contract
   // says to distrust at best folds mojibake into the result, and reading one
@@ -281,6 +300,13 @@ struct PdfRouteDecision {
 };
 
 PdfRouteDecision route_pdf_by_classification(const PdfClassification& classification);
+
+// The route for a request: route_pdf_by_classification, except that a request whose
+// enrichment needs layout items the collector's Document lacks (formula enrichment with
+// no formula item, code enrichment with no code item) never takes the fast path: without
+// them the enrichment asked for would find nothing to rewrite.
+PdfRouteDecision route_pdf_for_request(const PdfClassification& classification,
+                                       bool needs_layout_items);
 
 // Whether the info event alone already settles force_ocr: `info` is the
 // classification as the info event left it, before any page or the

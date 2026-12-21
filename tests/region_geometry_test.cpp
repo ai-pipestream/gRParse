@@ -1,5 +1,6 @@
 // Exercises the single region-binding rule (highest-confidence region
-// containing the line's box center) and the raster clipping/cropping helpers
+// containing the line's box center, a form or key-value area only when no
+// block does) and the raster clipping/cropping helpers
 // that table structure, figure classification, and barcode decode all rely on.
 #include <cstdio>
 #include <cstdlib>
@@ -73,6 +74,33 @@ void verify_region_binding() {
   grparse::OcrPage bare;
   require(grparse::region_for_line(bare, make_line(0, 0, 10, 10)) == nullptr,
           "a page without regions binds nothing");
+}
+
+// A form region around a check box label and a paragraph (a tax form's
+// first page): the blocks keep their lines although the form scores higher,
+// and the form takes only the text between them.
+void verify_a_form_wraps_its_blocks() {
+  grparse::OcrPage page;
+  page.width = 1700;
+  page.height = 2200;
+  page.regions = {make_region("form", 0.95F, 100, 100, 1600, 2000),
+                  make_region("checkbox_unselected", 0.55F, 200, 200, 600, 240),
+                  make_region("text", 0.60F, 200, 400, 1500, 600),
+                  make_region("key_value_region", 0.97F, 150, 380, 1550, 620),
+                  make_region("table", 0.70F, 200, 1000, 1500, 1400)};
+  const auto bound = [&page](int left, int top, int right, int bottom) {
+    const auto* region = grparse::region_for_line(page, make_line(left, top, right, bottom));
+    return region == nullptr ? std::string("none") : region->label;
+  };
+  require(bound(220, 205, 500, 235) == "checkbox_unselected",
+          "a check box label inside a form keeps its line");
+  require(bound(220, 420, 900, 450) == "text",
+          "a paragraph inside a form and a key-value area keeps its line");
+  require(bound(220, 1100, 900, 1130) == "table", "a table inside a form keeps its line");
+  require(bound(160, 500, 190, 520) == "key_value_region",
+          "of two areas around a line the higher score takes it");
+  require(bound(220, 700, 900, 730) == "form", "text between a form's blocks is the form's");
+  require(bound(220, 2050, 900, 2080) == "none", "text outside every region binds to nothing");
 }
 
 void verify_clip_region() {
@@ -242,11 +270,27 @@ void verify_column_box_inside_a_figure_is_dropped() {
           "the column box goes; the figure and its four panels stay");
 }
 
+// A court caption block detected twice with the same box (court 4206084):
+// as a table and as a picture. The table stays and the picture goes; a
+// picture that only touches a table, or holds a small one, stays.
+void verify_picture_twin_of_a_table_is_dropped() {
+  std::vector<grparse::LayoutRegion> twins = {make_region("picture", 0.9F, 198, 343, 1334, 803),
+                                              make_region("table", 0.7F, 198, 343, 1334, 803)};
+  grparse::resolve_region_overlaps(twins, {make_line(200, 380, 740, 420)}, 1700, 2200);
+  require(twins.size() == 1 && twins[0].label == "table" && twins[0].picture_twin, "the table twin stays, the picture goes");
+
+  std::vector<grparse::LayoutRegion> holder = {make_region("picture", 0.9F, 100, 100, 1500, 1500),
+                                               make_region("table", 0.8F, 400, 400, 800, 800)};
+  grparse::resolve_region_overlaps(holder, {}, 1700, 2200);
+  require(holder.size() == 2, "a picture holding a small table is not its twin");
+}
+
 }  // namespace
 
 int main() {
   return grparse_test::run_test_main({.on_failure = "region_geometry_test failed", .on_success = "region_geometry_test passed"}, {
       verify_region_binding,
+      verify_a_form_wraps_its_blocks,
       verify_clip_region,
       verify_crop_region,
       verify_full_page_picture_with_text_is_dropped,
@@ -255,5 +299,6 @@ int main() {
       verify_picture_around_pictures_is_dropped,
       verify_figure_keeps_its_panels,
       verify_column_box_inside_a_figure_is_dropped,
+      verify_picture_twin_of_a_table_is_dropped,
   });
 }

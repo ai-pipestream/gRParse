@@ -341,6 +341,12 @@ and per class, where a class is the directory holding the document
 ignores `warnings_typed` and `custom_field_keys` the way the realdata ledger of
 2026-10-07 did (1,565 of 1,810 on c8ff4ce), and lists every failure class:
 non-SUCCESS statuses grouped by cause, then documents per failed check. A
+parse that any time limit cut short counts as failed even when its status is
+SUCCESS (the `no_timeouts` check), and every latency number, in `report.md`,
+`analysis.md`, the drift report and the metrics, is over the documents whose
+parse succeeded: failed, partial and timed-out ones are left out and counted
+beside it as "not timed", so a run that gives up early cannot read as a fast
+one. A
 drift report opens with what changed between the runs (gRParse commit, each
 service's image, corpus hash, config, gRParse env), refuses runs over
 different corpus hashes unless `--allow-corpus-mismatch`, and gates on

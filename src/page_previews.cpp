@@ -47,6 +47,10 @@ PagePreviewSession::~PagePreviewSession() = default;
 
 bool PagePreviewSession::stopped() const { return stop_ && stop_(); }
 
+bool PagePreviewSession::deadline_passed() const {
+  return std::chrono::system_clock::now() >= deadline_;
+}
+
 bool PagePreviewSession::ensure_open() {
   if (open_attempted_) return open_succeeded_;
   open_attempted_ = true;
@@ -67,7 +71,14 @@ bool PagePreviewSession::ensure_open() {
   } catch (const std::exception& error) {
     // An open the request's own end cut short is not a preview failure:
     // the request's status says what happened to it.
-    if (!stopped()) open_failure_ = error.what();
+    // Its deadline is the exception: document_timeout ends this step and
+    // not the request, whose answer then lacks the images.
+    open_timed_out_ = deadline_passed() || backend_timed_out(error);
+    if (deadline_passed()) {
+      open_failure_ = "the request's deadline ran out";
+    } else if (!stopped()) {
+      open_failure_ = error.what();
+    }
     return false;
   }
   open_succeeded_ = page_count_ > 0;
@@ -88,6 +99,7 @@ std::vector<Warning> PagePreviewSession::attach(
       warnings.push_back(Warning(docv1::WARNING_CODE_PAGE_PREVIEW_FAILED,
                                  "no page image could be rendered, the document did not open "
                                  "for rendering: " + *open_failure_));
+      warnings.back().ran_out_of_time = open_timed_out_;
       open_failure_.reset();
     }
     return warnings;
@@ -104,16 +116,33 @@ std::vector<Warning> PagePreviewSession::attach(
                                    " has no page image: " + why)
                            .on_page(page_no));
   };
+  // The request's deadline ends the pages from here on, said once.
+  const auto cut_at = [&](int page_no) {
+    if (!deadline_passed()) return;
+    warnings.push_back(Warning(docv1::WARNING_CODE_PAGE_PREVIEW_FAILED,
+                               "pages " + std::to_string(page_no) + " to " +
+                                   std::to_string(last) +
+                                   " have no page image: the request's deadline ran out")
+                           .on_page(page_no)
+                           .out_of_time());
+  };
   for (int page_no = first; page_no <= last; ++page_no) {
-    if (stopped()) return warnings;
+    if (stopped()) {
+      cut_at(page_no);
+      return warnings;
+    }
     cv::Mat raster;
     try {
       raster = source_->render_page(page_no);
     } catch (const std::exception& error) {
       // A render the request's own end cut short is not a preview failure,
       // and neither are the pages after it.
-      if (stopped()) return warnings;
+      if (stopped()) {
+        cut_at(page_no);
+        return warnings;
+      }
       failed(page_no, error.what());
+      warnings.back().ran_out_of_time = backend_timed_out(error);
       continue;
     }
     if (raster.empty()) {

@@ -73,7 +73,7 @@ class FakeVlmConvertService final : public vlmv1::VlmConvertService::Service {
       // reason only, the way a producer older than VlmStopReason does.
       auto* generation = text->mutable_base()->add_source()->mutable_generation();
       generation->set_model("granite-docling");
-      generation->set_finish_reason("length");
+      generation->set_finish_reason(finish_reason());
       if (const int level = heading_level_.load(); level != 0) {
         auto* header = page->mutable_document()->add_texts()->mutable_section_header();
         header->mutable_base()->set_self_ref("#/texts/" + std::to_string(page_no));
@@ -86,6 +86,12 @@ class FakeVlmConvertService final : public vlmv1::VlmConvertService::Service {
       warning->set_message("kept 500 of 90000 rows");
       warning->set_ref("#/tables/0");
       page->add_warnings()->set_code(static_cast<vlmv1::PageWarningCode>(77));
+      if (finish_reason() == "repetition") {
+        // grpc-vlm-convert counts a repetition stop as a short page.
+        auto* cut = page->add_warnings();
+        cut->set_code(vlmv1::PAGE_WARNING_CODE_GENERATION_TRUNCATED);
+        cut->set_message("the model's answer ended early (finish reason repetition)");
+      }
       stream->Write(event);
     }
     vlmv1::ConvertPagesResponse done;
@@ -110,9 +116,20 @@ class FakeVlmConvertService final : public vlmv1::VlmConvertService::Service {
   // Non-zero: every page document also carries one section header at this
   // raw depth, the way a raw-heading-depth peer format answers.
   void set_heading_level(int level) { heading_level_.store(level); }
+  // The verbatim finish_reason every page's generation carries ("length"
+  // unless set).
+  void set_finish_reason(std::string reason) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    finish_reason_ = std::move(reason);
+  }
+  std::string finish_reason() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return finish_reason_;
+  }
 
  private:
   mutable std::mutex mutex_;
+  std::string finish_reason_ = "length";
   Seen seen_;
   std::atomic<int> calls_{0};
   std::atomic<int> heading_level_{0};
@@ -526,6 +543,8 @@ void verify_vlm_stop_reason_classifies_like_docling() {
       {"end_of_sequence", docv1::VLM_STOP_REASON_END_OF_SEQUENCE},
       {"stop", docv1::VLM_STOP_REASON_END_OF_SEQUENCE},
       {"content_filter", docv1::VLM_STOP_REASON_CONTENT_FILTERED},
+      {"repetition", docv1::VLM_STOP_REASON_REPETITION},
+      {"REPETITION", docv1::VLM_STOP_REASON_UNSPECIFIED},
       {"inference_error", docv1::VLM_STOP_REASON_INFERENCE_ERROR},
       {"unspecified", docv1::VLM_STOP_REASON_UNSPECIFIED},
       {"tool_calls", docv1::VLM_STOP_REASON_UNSPECIFIED},
@@ -594,6 +613,46 @@ void verify_type_generation_stop_reasons_walks_the_document() {
   require(wire.tables(0).source(0).generation().stop_reason() ==
               docv1::VLM_STOP_REASON_END_OF_SEQUENCE,
           "stop_reason survives the wire");
+}
+
+// docling #5621: vLLM finish_reason "repetition" is VlmStopReason.REPETITION,
+// tag 6 on the wire. It is the endpoint's own stop, so it never sets the
+// separate streaming flag GenerationTruncation.REPETITION, and a streaming
+// cut that set that flag keeps its own finish_reason classification.
+void verify_repetition_stop_reason_is_apart_from_the_streaming_flag() {
+  const auto* value = docv1::VlmStopReason_descriptor()->FindValueByNumber(6);
+  require(value != nullptr && value->name() == "VLM_STOP_REASON_REPETITION",
+          "VlmStopReason tag 6 is VLM_STOP_REASON_REPETITION");
+  require(docv1::VlmStopReason_descriptor()->FindValueByNumber(5)->name() ==
+              "VLM_STOP_REASON_INFERENCE_ERROR",
+          "INFERENCE_ERROR keeps tag 5");
+  require(docv1::GenerationTruncation_descriptor()->FindValueByNumber(1)->name() ==
+              "GENERATION_TRUNCATION_REPETITION",
+          "the streaming flag keeps its own enum and tag");
+
+  docv1::Document document;
+  auto* endpoint =
+      document.add_texts()->mutable_text()->mutable_base()->add_source()->mutable_generation();
+  endpoint->set_finish_reason("repetition");
+  auto* streamed =
+      document.add_texts()->mutable_text()->mutable_base()->add_source()->mutable_generation();
+  streamed->set_finish_reason("stop");
+  streamed->set_truncation(docv1::GENERATION_TRUNCATION_REPETITION);
+
+  grparse::type_generation_stop_reasons(&document);
+
+  docv1::Document wire;
+  require(wire.ParseFromString(document.SerializeAsString()), "parse serialized document");
+  const auto& endpoint_out = wire.texts(0).text().base().source(0).generation();
+  require(endpoint_out.stop_reason() == docv1::VLM_STOP_REASON_REPETITION,
+          "finish_reason repetition is typed REPETITION and survives the wire");
+  require(endpoint_out.finish_reason() == "repetition", "finish_reason is kept verbatim");
+  require(!endpoint_out.has_truncation(),
+          "an endpoint repetition stop does not set GenerationTruncation");
+  const auto& streamed_out = wire.texts(1).text().base().source(0).generation();
+  require(streamed_out.stop_reason() == docv1::VLM_STOP_REASON_END_OF_SEQUENCE &&
+              streamed_out.truncation() == docv1::GENERATION_TRUNCATION_REPETITION,
+          "a streaming repetition cut keeps its flag and its own stop reason");
 }
 
 // True when `message`, or any message reachable from it through its fields
@@ -878,6 +937,16 @@ vlmv1::PageRaw raw_of(uint32_t page_no, const std::string& text, const std::stri
   return raw;
 }
 
+// A page the peer refused for its size: no text, the typed code, and the
+// words grpc-vlm-convert sends with it.
+vlmv1::PageRaw too_large_raw_of(uint32_t page_no) {
+  vlmv1::PageRaw raw = raw_of(page_no, "",
+                              "page PNG of 40000000 bytes is above the 33554432 byte cap "
+                              "(GRPC_VLM_MAX_PAGE_BYTES); send a smaller raster");
+  raw.set_error_code(vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE);
+  return raw;
+}
+
 // A multi-page TIFF of `count` small pages.
 std::shared_ptr<const std::string> pages_tiff(int count) {
   std::vector<cv::Mat> pages;
@@ -1023,6 +1092,64 @@ void verify_raw_page_text_is_kept_and_typed() {
               std::to_string(convert.document.generation_traces_size()) + " traces");
 }
 
+// A page over the peer's byte cap comes back as a PageRaw with
+// PAGE_ERROR_CODE_PAGE_TOO_LARGE while the stream goes on (grpc-vlm-convert
+// #55). It fails alone: the pages around it merge, its outcome carries the
+// peer's code, and its warning says by its own code (PAGE_TOO_LARGE) that the
+// page was refused for its size, not that a model call failed. Under
+// abort_on_error it is the leg's failure.
+void verify_an_oversized_page_fails_alone_and_typed() {
+  const ScriptedVlmConvertService::Script script{
+      .documents = {1, 3}, .raws = {too_large_raw_of(2)}, .trailer = trailer_of(3, 2, 1)};
+  const ScriptedConvert convert = convert_against(script, 3);
+  const grparse::VlmConvertReport& report = convert.report;
+  require(report.success && report.code == grpc::StatusCode::OK && report.pages_sent == 3 &&
+              report.pages_ok == 2 && report.pages_failed == 1,
+          "the oversized page fails beside two that convert: " + report.error);
+  require(report.pages.size() == 3 && report.pages[0].status == grparse::VlmPageStatus::kOk &&
+              report.pages[0].error_code == vlmv1::PAGE_ERROR_CODE_UNSPECIFIED &&
+              report.pages[1].status == grparse::VlmPageStatus::kFailed &&
+              report.pages[1].error_code == vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE &&
+              report.pages[1].raw_text.empty() &&
+              report.pages[1].error.contains("above the 33554432 byte cap") &&
+              report.pages[2].status == grparse::VlmPageStatus::kOk,
+          "page 2's outcome carries the peer's typed code: " +
+              vlmv1::PageErrorCode_Name(report.pages[1].error_code));
+  require(report.warnings.size() == 1 &&
+              report.warnings[0].code == docv1::WARNING_CODE_PAGE_TOO_LARGE &&
+              report.warnings[0].page_no == 2 &&
+              report.warnings[0].message ==
+                  "vlm convert: page 2 is over the peer's page size cap and was not read: "
+                  "page PNG of 40000000 bytes is above the 33554432 byte cap "
+                  "(GRPC_VLM_MAX_PAGE_BYTES); send a smaller raster",
+          "the oversized page is one typed warning on its page, not a failed model call: " +
+              (report.warnings.empty() ? std::string("no warning")
+                                       : docv1::WarningCode_Name(report.warnings[0].code) + " " +
+                                             report.warnings[0].message));
+  require(convert.document.texts_size() == 2 &&
+              convert.document.texts(0).text().base().text() == "page-1" &&
+              convert.document.texts(1).text().base().text() == "page-3" &&
+              convert.document.generation_traces_size() == 0,
+          "the pages around it merge in order and the refused page leaves no trace: " +
+              std::to_string(convert.document.texts_size()) + " texts");
+
+  // Only PAGE_TOO_LARGE reads as a refused page: another typed failure
+  // with no model output stays a failed model call.
+  vlmv1::PageRaw timed_out = raw_of(2, "", "endpoint timed out");
+  timed_out.set_error_code(vlmv1::PAGE_ERROR_CODE_TIMEOUT);
+  const ScriptedConvert other = convert_against(
+      {.documents = {1, 3}, .raws = {timed_out}, .trailer = trailer_of(3, 2, 1)}, 3);
+  require(other.report.success && other.report.warnings.size() == 1 &&
+              other.report.warnings[0].code == docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED &&
+              other.report.pages[1].error_code == vlmv1::PAGE_ERROR_CODE_TIMEOUT,
+          "a timed-out page keeps its own code and stays a failed model call");
+
+  const ScriptedConvert aborted = convert_against(script, 3, /*abort_on_error=*/true);
+  require(!aborted.report.success && aborted.report.code == grpc::StatusCode::INTERNAL &&
+              aborted.report.error.contains("page 2 is over the peer's page size cap"),
+          "under abort_on_error the oversized page fails the leg: " + aborted.report.error);
+}
+
 // Each sent page is answered once. A second answer would merge the page
 // twice and an answer for a page that never went out belongs to no page of
 // this document, so either ends the leg.
@@ -1067,13 +1194,13 @@ void verify_cancel_reaches_a_stalled_render() {
           "the convert ends cancelled: " + report.error);
 }
 
-// The opening Probe runs after the source is tied to the request: a PDF
+// The open runs after the source is tied to the request: a PDF
 // backend that hangs while loading the document ends with the caller.
 void verify_cancel_reaches_a_hung_open() {
   grparse_test::ScopedPdfBackend pdf_backend;
   const std::string pdf = "%PDF-vlm-hung-open";
   pdf_backend.backend().add_document(pdf, {grparse_test::text_page({"one"})});
-  pdf_backend.backend().block_probe(pdf);
+  pdf_backend.backend().block_open(pdf);
   FakeVlmConvertService fake;
   ServerFixture server(&fake);
   grparse::VlmConvertOptions options;
@@ -1088,9 +1215,50 @@ void verify_cancel_reaches_a_hung_open() {
         return std::chrono::steady_clock::now() - started > std::chrono::milliseconds(300);
       });
   require(std::chrono::steady_clock::now() - started < std::chrono::seconds(5),
-          "the hung Probe is cancelled, not waited out");
+          "the hung open is cancelled, not waited out");
   require(!report.success && report.code == grpc::StatusCode::CANCELLED,
           "the convert ends cancelled: " + report.error);
+}
+
+// A page the peer answered with finish_reason "repetition" merges with a
+// typed REPETITION stop reason, and the peer's truncated-generation warning
+// reaches the report by page: the page is partial, as docling reports it.
+void verify_a_repetition_stop_merges_typed_and_reported() {
+  FakeVlmConvertService fake;
+  fake.set_finish_reason("repetition");
+  ServerFixture server(&fake);
+  cv::Mat image(16, 12, CV_8UC3, cv::Scalar(1, 2, 3));
+  std::vector<unsigned char> png;
+  require(cv::imencode(".png", image, png, grparse::kPngEncodeParams), "encode fixture");
+  auto bytes = std::make_shared<const std::string>(reinterpret_cast<const char*>(png.data()),
+                                                   png.size());
+  grparse::VlmConvertOptions options;
+  options.target = server.target();
+  options.timeout = std::chrono::milliseconds(5000);
+  options.preset = vlmv1::VLM_PRESET_GRANITE_DOCLING;
+  options.endpoint = "http://vlm.test:9";
+  docv1::Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  const grparse::VlmConvertReport report =
+      grparse::convert_vlm_pages(server.channel(), options, bytes, /*pdf=*/false, &document);
+  require(report.success && report.pages_ok == 1, "the page converts: " + report.error);
+  const docv1::GenerationSource* generation = nullptr;
+  for (const auto& source : document.texts(0).text().base().source()) {
+    if (source.has_generation()) generation = &source.generation();
+  }
+  require(generation != nullptr &&
+              generation->stop_reason() == docv1::VLM_STOP_REASON_REPETITION &&
+              generation->finish_reason() == "repetition" && !generation->has_truncation(),
+          "the merged fragment carries REPETITION, the verbatim reason, and no streaming flag");
+  bool reported = false;
+  for (const auto& warning : report.warnings) {
+    if (warning.page_no == 1 &&
+        warning.message.contains("PAGE_WARNING_CODE_GENERATION_TRUNCATED") &&
+        warning.message.contains("repetition")) {
+      reported = true;
+    }
+  }
+  require(reported, "the repetition stop is reported for its page");
 }
 
 void verify_missing_target_is_failed_precondition() {
@@ -1447,8 +1615,10 @@ int main() {
       verify_raw_heading_formats_normalize_the_converted_document,
       verify_vlm_stop_reason_classifies_like_docling,
       verify_type_generation_stop_reasons_walks_the_document,
+      verify_repetition_stop_reason_is_apart_from_the_streaming_flag,
       verify_no_map_in_document_reaches_a_generation_source,
       verify_convert_rasters_dials_and_merges,
+      verify_a_repetition_stop_merges_typed_and_reported,
       verify_missing_target_is_failed_precondition,
       verify_abort_cancels_the_stream,
       verify_cancel_and_deadline_stop_before_rendering,
@@ -1458,6 +1628,7 @@ int main() {
       verify_sent_pages_without_an_answer_are_reported_by_page,
       verify_trailer_counts_are_reconciled_with_what_arrived,
       verify_raw_page_text_is_kept_and_typed,
+      verify_an_oversized_page_fails_alone_and_typed,
       verify_an_answer_for_no_sent_page_is_refused,
       verify_cancel_reaches_a_stalled_render,
       verify_cancel_reaches_a_hung_open,

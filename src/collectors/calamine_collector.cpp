@@ -519,7 +519,9 @@ CollectorOutcome collect_via_handle(calaminev1::CalamineService::Stub* stub,
   int sheet_index = 0;
   for (const calaminev1::Sheet& sheet : opened.metadata().sheets()) {
     grpc::ClientContext sheet_context;
-    sheet_context.set_deadline(capped_collector_deadline(inbound_deadline, kDeadline));
+    const CollectorDeadline sheet_deadline =
+        capped_collector_deadline(inbound_deadline, kDeadline);
+    sheet_context.set_deadline(sheet_deadline);
     const CancelWatch sheet_watch(sheet_context, cancelled);
     calaminev1::StreamWorksheetRangeRequest request;
     request.set_workbook_id(opened.workbook_id());
@@ -544,7 +546,12 @@ CollectorOutcome collect_via_handle(calaminev1::CalamineService::Stub* stub,
     const grpc::Status status = stream->Finish();
     ++sheet_index;
     if (status.ok() && !terminal_error) continue;
-    const std::string why = terminal_error ? sheet_error : status.error_message();
+    const bool timed_out =
+        !terminal_error && status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED;
+    std::string why = terminal_error ? sheet_error : status.error_message();
+    if (timed_out) {
+      why += " (" + time_limit_name(inbound_deadline, sheet_deadline, kDeadline) + " ran out)";
+    }
     if (fold.cells_folded() == 0) {
       // Nothing folded at all: the failure is the outcome, not an empty
       // workbook that happens to report success.
@@ -557,8 +564,10 @@ CollectorOutcome collect_via_handle(calaminev1::CalamineService::Stub* stub,
     // read workbook is a partial success, not a failed parse. The read stops
     // here, so this sheet and every sheet after it are named as not read to
     // the end: what the fold holds of them is a part, or nothing.
-    outcome.warnings.push_back(Warning(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
-                                       "sheet " + sheet.name() + " failed: " + why));
+    Warning unread(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
+                   "sheet " + sheet.name() + " failed: " + why);
+    if (timed_out) unread = std::move(unread).out_of_time();
+    outcome.warnings.push_back(std::move(unread));
     for (int unread = sheet_index - 1; unread < opened.metadata().sheets_size(); ++unread) {
       outcome.incomplete_sheets.push_back({opened.metadata().sheets(unread).name(), why});
     }
@@ -579,7 +588,8 @@ CollectorOutcome collect_via_parse_workbook(calaminev1::CalamineService::Stub* s
                                             bool* unimplemented) {
   CollectorOutcome outcome;
   grpc::ClientContext context;
-  context.set_deadline(capped_collector_deadline(inbound_deadline, kDeadline));
+  const CollectorDeadline leg_deadline = capped_collector_deadline(inbound_deadline, kDeadline);
+  context.set_deadline(leg_deadline);
   const CancelWatch watch(context, cancelled);
   auto stream = stub->ParseWorkbook(&context);
 
@@ -687,6 +697,9 @@ CollectorOutcome collect_via_parse_workbook(calaminev1::CalamineService::Stub* s
   } else if (!status.ok()) {
     why = status.error_message();
     code = map_code(status.error_code());
+    if (code == grpc::StatusCode::DEADLINE_EXCEEDED) {
+      why += " (" + time_limit_name(inbound_deadline, leg_deadline, kDeadline) + " ran out)";
+    }
   } else if (!done_seen) {
     why = "the stream ended without its done event";
     code = grpc::StatusCode::UNAVAILABLE;
@@ -708,10 +721,11 @@ CollectorOutcome collect_via_parse_workbook(calaminev1::CalamineService::Stub* s
     }
     // Sheets already folded survive a later failure: a partially read
     // workbook is a partial success, not a failed parse.
-    outcome.warnings.push_back(Warning(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
-                                       "calamine stream failed after "
-                                           + std::to_string(fold.sheets_folded())
-                                           + " sheet(s): " + why));
+    Warning unread(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
+                   "calamine stream failed after " + std::to_string(fold.sheets_folded())
+                       + " sheet(s): " + why);
+    if (code == grpc::StatusCode::DEADLINE_EXCEEDED) unread = std::move(unread).out_of_time();
+    outcome.warnings.push_back(std::move(unread));
     // Nothing ends a sheet's part but the next sheet's first event or the
     // done event, so the sheet the stream stopped in cannot be told from a
     // whole one by its cells, and a sheet whose part never started was not

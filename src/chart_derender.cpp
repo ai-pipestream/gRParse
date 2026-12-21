@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <format>
+#include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -18,6 +20,7 @@
 #include "ai/pipestream/enrich/v1/enrich_service.grpc.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
 #include "collectors/collector_support.h"
+#include "grparse/arena_ref.h"
 #include "grparse/image_ref.h"
 #include "grparse/data_totals.h"
 #include "grparse/prometheus_metrics.h"
@@ -99,15 +102,9 @@ docv1::PictureItem* picture_for(const std::string& self_ref, docv1::Document* do
   for (docv1::PictureItem& picture : *document->mutable_pictures()) {
     if (!picture.self_ref().empty() && picture.self_ref() == self_ref) return &picture;
   }
-  constexpr std::string_view kPrefix = "#/pictures/";
-  if (!self_ref.starts_with(kPrefix)) return nullptr;
-  const std::string_view digits(self_ref.data() + kPrefix.size(),
-                                self_ref.size() - kPrefix.size());
-  int index = 0;
-  const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
-  if (error != std::errc() || end != digits.data() + digits.size()) return nullptr;
-  if (index < 0 || index >= document->pictures_size()) return nullptr;
-  docv1::PictureItem* picture = document->mutable_pictures(index);
+  const auto index = arena_index(self_ref, "#/pictures/");
+  if (!index.has_value() || *index >= document->pictures_size()) return nullptr;
+  docv1::PictureItem* picture = document->mutable_pictures(*index);
   return picture->self_ref().empty() ? picture : nullptr;
 }
 
@@ -210,6 +207,14 @@ std::string skip_reason_text(const enrichv1::ItemSkipped& skipped) {
   }
   if (!skipped.detail().empty()) text += ": " + skipped.detail();
   return text;
+}
+
+// A millisecond length as seconds for an error message: "120 s", "0.25 s".
+std::string seconds_text(std::chrono::milliseconds length) {
+  std::string text = std::format("{:.3f}", static_cast<double>(length.count()) / 1000.0);
+  while (text.back() == '0') text.pop_back();
+  if (text.back() == '.') text.pop_back();
+  return text + " s";
 }
 
 // One GenerationSource per (model, endpoint) on a picture: a chart whose
@@ -369,15 +374,9 @@ docv1::BaseTextItem* text_item_for(const std::string& self_ref, docv1::Document*
       return &item;
     }
   }
-  constexpr std::string_view kPrefix = "#/texts/";
-  if (!self_ref.starts_with(kPrefix)) return nullptr;
-  const std::string_view digits(self_ref.data() + kPrefix.size(),
-                                self_ref.size() - kPrefix.size());
-  int index = 0;
-  const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
-  if (error != std::errc() || end != digits.data() + digits.size()) return nullptr;
-  if (index < 0 || index >= document->texts_size()) return nullptr;
-  return document->mutable_texts(index);
+  const auto index = arena_index(self_ref, "#/texts/");
+  if (!index.has_value() || *index >= document->texts_size()) return nullptr;
+  return document->mutable_texts(*index);
 }
 
 namespace {
@@ -455,6 +454,49 @@ std::vector<ChartCandidate> picture_description_candidates(
   return candidates;
 }
 
+grpc::Status enrich_leg_status(const ChartDerenderReport& report) {
+  if (report.timeout_error.empty()) return grpc::Status::OK;
+  return grpc::Status(grpc::StatusCode::DEADLINE_EXCEEDED, report.timeout_error);
+}
+
+std::map<std::string, int> enrichable_items(const docv1::Document& document,
+                                            const ChartDerenderOptions& options) {
+  std::map<std::string, int> items;
+  std::vector<std::string> undecodable;
+  if (options.do_chart_extraction) {
+    int outputs = 1;
+    if (options.chart_extraction.has_value()) {
+      outputs = static_cast<int>(options.chart_extraction->chart2csv) +
+                static_cast<int>(options.chart_extraction->chart2summary) +
+                static_cast<int>(options.chart_extraction->chart2code);
+    }
+    for (const ChartCandidate& chart : select_chart_candidates(document, &undecodable)) {
+      items[chart.self_ref] += outputs;
+    }
+  }
+  if (options.do_picture_description) {
+    for (const ChartCandidate& picture :
+         picture_description_candidates(document, options, &undecodable)) {
+      ++items[picture.self_ref];
+    }
+  }
+  for (int index = 0; index < document.texts_size(); index++) {
+    const docv1::BaseTextItem& item = document.texts(index);
+    const bool code = options.do_code_enrichment && item.has_code();
+    const bool formula = options.do_formula_enrichment && item.has_formula();
+    if (!code && !formula) continue;
+    const std::string& self_ref =
+        code ? item.code().self_ref() : item.formula().base().self_ref();
+    ++items[self_ref.empty() ? "#/texts/" + std::to_string(index) : self_ref];
+  }
+  return items;
+}
+
+EnrichFailure enrich_not_run(grpc::StatusCode code, size_t items, const std::string& why) {
+  return {code, "document enrich: " + std::to_string(items) +
+                    " item(s) not enriched as asked because " + why};
+}
+
 ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channel,
                                     const ChartDerenderOptions& options,
                                     docv1::Document* document,
@@ -517,6 +559,11 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
     report.warnings.push_back("document enrich: enrich service is not configured "
                               "(GRPARSE_ENRICH_TARGET)");
     count_skipped(std::max(1, report.candidates));
+    if (const auto items = enrichable_items(*document, options); !items.empty()) {
+      report.failures.push_back(
+          enrich_not_run(grpc::StatusCode::FAILED_PRECONDITION, items.size(),
+                         "the enrich service is not configured (GRPARSE_ENRICH_TARGET)"));
+    }
     record_collector_call("enrich", CollectorCallStatus::kUnavailable, 0,
                           report.warnings.size());
     return report;
@@ -527,8 +574,11 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
   grpc::ClientContext context;
   // The leg ends with the inbound call that asked for it, like every
   // collector leg, instead of running out its own cap.
+  const CollectorCancelled caller_gone = cancelled;
   const CancelWatch watch(context, std::move(cancelled));
-  context.set_deadline(capped_collector_deadline(inbound_deadline, options.timeout));
+  const CollectorDeadline leg_deadline =
+      capped_collector_deadline(inbound_deadline, options.timeout);
+  context.set_deadline(leg_deadline);
   context.set_wait_for_ready(false);
   auto stream = stub->EnrichDocument(&context);
 
@@ -582,8 +632,10 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
                         static_cast<int>(preset.chart2summary) +
                         static_cast<int>(preset.chart2code);
   }
-  const auto seconds = std::chrono::ceil<std::chrono::seconds>(options.timeout).count();
-  request_options->set_timeout_seconds(static_cast<uint32_t>(std::max<long long>(1, seconds)));
+  const auto item_seconds =
+      std::chrono::ceil<std::chrono::seconds>(options.item_timeout).count();
+  request_options->set_timeout_seconds(static_cast<uint32_t>(std::clamp<long long>(
+      item_seconds, 1, std::numeric_limits<uint32_t>::max())));
   if (!options.vlm_endpoint.empty()) request_options->set_vlm_endpoint(options.vlm_endpoint);
   if (options.concurrency != 0) request_options->set_concurrency(options.concurrency);
   // The document chunk is serialized before the writer starts: the read loop
@@ -644,6 +696,15 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
   // Chart events that folded nothing: a chart annotation that could not be
   // applied, or a skip that is a chart's.
   int chart_unfolded = 0;
+  // Taken before anything is folded: the events still due for each item, so
+  // a call that ends early says how many items it left undone.
+  std::map<std::string, int> due = enrichable_items(*document, options);
+  const auto heard = [&due](const std::string& self_ref) {
+    const auto item = due.find(self_ref);
+    if (item != due.end() && --item->second <= 0) due.erase(item);
+  };
+  LostItems lost_items;
+  int internal_errors = 0;
   std::set<std::string> answered;
   // Charts that received at least one chart output.
   std::set<std::string> charts_answered;
@@ -724,6 +785,7 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
     } else if (event.has_annotation()) {
       ++report.annotations_received;
       const enrichv1::ItemAnnotation& annotation = event.annotation();
+      heard(annotation.self_ref());
       if (annotation.has_chart_table()) {
         if (answered.contains(annotation.self_ref() + "#chart")) {
           not_applied(annotation.self_ref(), "chart derender: " + annotation.self_ref() +
@@ -806,17 +868,56 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
     } else if (event.has_skipped()) {
       ++report.skips_received;
       count_skip(event.skipped());
+      heard(event.skipped().self_ref());
+      lost_items.add(event.skipped());
+      if (event.skipped().reason() == enrichv1::SKIP_REASON_INTERNAL_ERROR) ++internal_errors;
       report.warnings.push_back("document enrich: " + event.skipped().self_ref() +
                                 " skipped (" + skip_reason_text(event.skipped()) + ")");
+      if (event.skipped().reason() == enrichv1::SKIP_REASON_VLM_TIMEOUT) {
+        // The request has failed: the rest of a long document is not worth
+        // waiting for, least of all from a model that stopped answering.
+        report.timeout_error =
+            "document enrich: the VLM did not answer " + event.skipped().self_ref() +
+            " within the limit on one call, " + seconds_text(options.item_timeout) + " (" +
+            options.item_timeout_setting + "): " + event.skipped().detail();
+        context.TryCancel();
+        while (stream->Read(&event)) {
+        }
+        break;
+      }
     }
     event.Clear();
   }
+  const bool item_timed_out = !report.timeout_error.empty();
   writer.join();
   const grpc::Status status = stream->Finish();
-  if (!status.ok()) {
+  // After an item timeout the status is this side's own cancel, not news.
+  if (!status.ok() && !item_timed_out) {
     report.warnings.push_back("document enrich: enrich service " +
                               status_code_name(status.error_code()) +
                               (status.error_message().empty() ? "" : ": " + status.error_message()));
+  }
+  if (!item_timed_out && status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED) {
+    report.timeout_error =
+        "document enrich: the whole leg did not finish, " +
+        time_limit_name(inbound_deadline, leg_deadline,
+                        "its " + seconds_text(options.timeout) +
+                            " limit (GRPARSE_ENRICH_TIMEOUT_MS)") +
+        " ran out";
+  }
+  report.failures = lost_items.failures();
+  // Items no event was about when the call ended early. A call its caller
+  // gave up on lost nothing anyone waits for, and one that ran out of time
+  // fails the request.
+  const bool ended_early = !status.ok() || !report.trailer_seen;
+  if (ended_early && !due.empty() && report.timeout_error.empty() &&
+      !(caller_gone && caller_gone())) {
+    report.failures.push_back(enrich_not_run(
+        status.ok() ? grpc::StatusCode::INTERNAL : status.error_code(), due.size(),
+        status.ok() ? std::string("the enrich service ended its stream early")
+                    : "the enrich service call failed, " +
+                          status_code_name(status.error_code()) +
+                          (status.error_message().empty() ? "" : ": " + status.error_message())));
   }
   report.derendered = static_cast<int>(charts_answered.size());
   data_counters().charts_derendered.fetch_add(static_cast<uint64_t>(report.derendered),
@@ -831,6 +932,7 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
         Warning(docv1::WARNING_CODE_COLLECTOR_COUNT_MISMATCH, std::move(text))
             .times(static_cast<uint64_t>(count)));
   };
+  int64_t no_event = 0;
   if (options.chart_extraction.has_value()) {
     // One event per enabled output per chart: name the outputs that never
     // came back at all (not even as a skip).
@@ -838,10 +940,12 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
         report.chart_tables + report.chart_summaries + report.chart_codes + chart_unfolded;
     const int missing = report.candidates * outputs_per_chart - delivered;
     if (missing > 0 && status.ok() && options.do_chart_extraction) {
+      no_event += missing;
       mismatch(missing, "chart derender: " + std::to_string(missing) +
                             " chart output(s) received no event before the stream ended");
     }
   } else if (unanswered > chart_unfolded && status.ok() && options.do_chart_extraction) {
+    no_event += unanswered - chart_unfolded;
     mismatch(unanswered - chart_unfolded,
              "chart derender: " + std::to_string(unanswered - chart_unfolded) +
                  " chart(s) received no event before the stream ended");
@@ -900,9 +1004,10 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
     }
     if (selected.has_value()) {
       // Charts are reconciled above, against the candidates this side sent.
-      const auto unanswered_of = [&mismatch](uint32_t chosen, int events, const char* what) {
+      const auto unanswered_of = [&](uint32_t chosen, int events, const char* what) {
         const int64_t missing = static_cast<int64_t>(chosen) - events;
         if (missing <= 0) return;
+        no_event += missing;
         mismatch(static_cast<int>(missing),
                  "document enrich: " + std::to_string(missing) + " " + what +
                      "(s) the enrich service selected received no event before the stream "
@@ -911,6 +1016,15 @@ ChartDerenderReport derender_charts(const std::shared_ptr<grpc::Channel>& channe
       unanswered_of(selected->picture_descriptions(), description_events, "picture description");
       unanswered_of(selected->code_enrichments(), code_events, "code item");
       unanswered_of(selected->formula_enrichments(), formula_events, "formula item");
+    }
+    // What a finished stream never answered: items without an event, or the
+    // ones the peer counts as failed and did not name. The second are among
+    // the first when the peer said what it selected, so the larger is told.
+    const int64_t unnamed = static_cast<int64_t>(report.items_failed) - internal_errors;
+    if (const int64_t lost = std::max(no_event, unnamed); report.trailer_seen && lost > 0) {
+      report.failures.push_back(enrich_not_run(grpc::StatusCode::INTERNAL,
+                                               static_cast<size_t>(lost),
+                                               "the enrich service gave no answer for them"));
     }
   }
   const auto enrich_elapsed_ns = static_cast<uint64_t>(

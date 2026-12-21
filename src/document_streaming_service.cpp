@@ -36,6 +36,8 @@
 #include "grparse/document_passwords.h"
 #include "grparse/document_repair.h"
 #include "grparse/image_ref.h"
+#include "grparse/input_format.h"
+#include "grparse/page_layer_route.h"
 #include "grparse/page_previews.h"
 #include "grparse/page_projection.h"
 #include "grparse/pdf_form_widgets.h"
@@ -146,6 +148,10 @@ struct PreparedOutcome {
   // The enrichment leg ran on the Document; `warnings` is what it said.
   bool enriched = false;
   std::vector<Warning> warnings;
+  // DEADLINE_EXCEEDED when that leg ran out of time, which fails the stream.
+  grpc::Status enrich_status;
+  // Enrichment that was asked for and not done: the stream's parse is partial.
+  std::vector<EnrichFailure> enrich_failures;
 };
 
 class DocumentStreamReactor final
@@ -445,6 +451,9 @@ class DocumentStreamReactor final
         requested_collectors_.push_back(static_cast<pipestream::parse::v1::Collector>(value));
       }
     }
+    if (!unlimited_ocr_ && incoming_.has_unlimited_ocr_options()) {
+      unlimited_ocr_ = incoming_.unlimited_ocr_options();
+    }
     if (!do_ocr_.has_value() && incoming_.has_do_ocr()) do_ocr_ = incoming_.do_ocr();
     if (!force_ocr_.has_value() && incoming_.has_force_ocr()) {
       force_ocr_ = incoming_.force_ocr();
@@ -486,6 +495,9 @@ class DocumentStreamReactor final
     bool want_cv = false;
     bool pdf_routing = false;
     bool started = false;
+    // The upload's resolved type, decided once: the format refusal reads it
+    // and the terminal event's origin stamps it (read_origin).
+    MimetypeResolution mimetype;
   };
 
   // The request's content hash and sniffed mimetype, stamped on the
@@ -543,21 +555,20 @@ class DocumentStreamReactor final
     }
   }
 
-  // The plan resolves under the gate; the linear passes over the bytes run
-  // outside it, so OnDone on a gRPC event thread never waits behind a hash
-  // of the whole upload; the gate is taken again only to stamp and spawn.
+  // The plan resolves under the gate. No pass over the whole upload runs
+  // there: the digests were fed chunk by chunk, and the plan's byte checks
+  // (the sniff, the format probe, the PDF and encryption checks) read
+  // bounded parts of it, so OnDone on a gRPC event thread never waits behind a
+  // hash of the whole upload. The gate is taken again only to stamp and spawn.
   static void process(const std::weak_ptr<CallbackGate>& weak_gate) {
     std::optional<StreamPlan> plan;
-    std::string content_type;
     fs::path filename;
     with_reactor(weak_gate, [&](DocumentStreamReactor& reactor) {
       plan = reactor.resolve_plan();
-      content_type = reactor.content_type_;
       filename = reactor.filename_;
     });
     if (!plan.has_value() || !plan->started) return;
-    const DocumentOrigin origin =
-        read_origin(plan->content_hash, *plan->bytes, content_type, filename);
+    const DocumentOrigin origin = read_origin(plan->content_hash, plan->mimetype, filename);
     with_reactor(weak_gate, [&](DocumentStreamReactor& reactor) {
       reactor.launch(*plan, origin);
     });
@@ -675,6 +686,19 @@ class DocumentStreamReactor final
           "(it maps to PROCESSING_PIPELINE_VLM on ConvertSource)"));
       return plan;
     }
+    // The sniff reads bounded parts of the upload (the text probe, the zip
+    // tail, the compound-file directory), so it runs here with the plan's
+    // other byte checks.
+    plan.mimetype = resolve_mimetype(content_type_, *plan.bytes, filename_);
+    // The format refusal ConvertSource gives (source_parse.cpp), before any
+    // route: no leg starts on a document no collector reads, and a stack
+    // without the collector its bytes would route to says the same.
+    if (const auto detected =
+            detect_input_format(plan.mimetype.mimetype, filename_, *plan.bytes);
+        detected.has_value() && input_format_unparsed(*detected)) {
+      request_finish_locked(unparsed_input_rejected("data", *detected, kStreamSurface));
+      return plan;
+    }
     auto routed = route_document(filename_.string(), content_type_, *plan.bytes);
     if (requested_collectors_.empty() && plan.pdf &&
         routed == pipestream::parse::v1::COLLECTOR_GRPARSE_CV && endpoints_ != nullptr &&
@@ -730,15 +754,14 @@ class DocumentStreamReactor final
     }
   }
 
-  // Stamps the request's hash, which the chunks already fed, and sniffs the
-  // mimetype once, before the legs start and outside every lock: the bytes
-  // are gone by the time the completion event is built.
-  static DocumentOrigin read_origin(uint64_t hash, const std::string& bytes,
-                                    const std::string& content_type,
+  // Stamps the request's hash, which the chunks already fed, and the
+  // mimetype the plan resolved, before the legs start: the bytes are gone by
+  // the time the completion event is built.
+  static DocumentOrigin read_origin(uint64_t hash, const MimetypeResolution& mimetype,
                                     const fs::path& filename) {
     DocumentOrigin origin;
     origin.hash = hash;
-    origin.mimetype = resolve_mimetype(content_type, bytes, filename);
+    origin.mimetype = mimetype;
     if (origin.mimetype.evidence == "magic") {
       data_counters().mimetypes_sniffed.fetch_add(1, std::memory_order_relaxed);
       data_log("origin " + filename.string() + " mimetype " + origin.mimetype.mimetype +
@@ -863,6 +886,8 @@ class DocumentStreamReactor final
           derender_charts(prep.enrich->enrich_channel(), prep.enrich->derender(),
                           &outcome->document, prep.deadline, leg_cancelled(weak_gate));
       prepared.enriched = true;
+      prepared.enrich_status = enrich_leg_status(report);
+      prepared.enrich_failures = std::move(report.failures);
       prepared.warnings = std::move(report.warnings);
     }
     return prepared;
@@ -932,6 +957,10 @@ class DocumentStreamReactor final
     // when the leg was not asked for it.
     std::optional<PreparedFold> fold;
     std::vector<Warning> enrichment_warnings;
+    // DEADLINE_EXCEEDED when the enrichment leg ran out of time.
+    grpc::Status enrich_status;
+    // Enrichment work that was not done.
+    std::vector<EnrichFailure> enrich_failures;
     // The PDF backend's answer for the AcroForm widgets; absent when the
     // leg was not asked for them.
     std::optional<PdfFormWidgetAnswer> form_widgets;
@@ -1011,6 +1040,7 @@ class DocumentStreamReactor final
     const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
     const std::chrono::system_clock::time_point deadline = context_->deadline();
     std::string refused;
+    grpc::StatusCode refused_code = grpc::StatusCode::RESOURCE_EXHAUSTED;
     try {
       const bool queued =
           executor_.submit([weak_gate, bytes, fold, endpoints = endpoints_, deadline] {
@@ -1022,10 +1052,12 @@ class DocumentStreamReactor final
                 ChartDerenderReport report =
                     derender_charts(endpoints->enrich_channel(), endpoints->derender(),
                                     &fold->after, deadline, leg_cancelled(weak_gate));
+                answer.enrich_status = enrich_leg_status(report);
+                answer.enrich_failures = std::move(report.failures);
                 answer.enrichment_warnings = std::move(report.warnings);
               } catch (const std::exception& error) {
-                answer.enrichment_warnings.emplace_back(
-                    std::string("document enrich: not run: ") + error.what());
+                say_enrichment_not_run(fold->after, endpoints->derender(),
+                                       grpc::StatusCode::INTERNAL, error.what(), &answer);
               }
               answer.fold = std::move(*fold);
             }
@@ -1053,18 +1085,31 @@ class DocumentStreamReactor final
       refused = "the stream worker queue is full (GRPARSE_STREAM_QUEUE)";
     } catch (const std::exception& error) {
       refused = error.what();
+      refused_code = grpc::StatusCode::INTERNAL;
     }
-    keep_cv_post_locked(unrun_cv_post(bytes != nullptr, fold, refused));
+    keep_cv_post_locked(unrun_cv_post(bytes != nullptr, fold, refused_code, refused));
+  }
+
+  // An enrichment leg that never ran is a warning, and a failure when the
+  // pages held something for it to do.
+  static void say_enrichment_not_run(const pipestream::document::v1::Document& document,
+                                     const ChartDerenderOptions& options, grpc::StatusCode code,
+                                     const std::string& why, CvPostAnswer* answer) {
+    answer->enrichment_warnings.emplace_back("document enrich: not run: " + why);
+    if (const auto items = enrichable_items(document, options); !items.empty()) {
+      answer->enrich_failures.push_back(
+          enrich_not_run(code, items.size(), "the leg was not run: " + why));
+    }
   }
 
   // The answer of a post leg that could not run: each step it was asked for
   // is stated as failed, and the prepared fold comes back as it went.
-  static CvPostAnswer unrun_cv_post(bool widgets, const std::shared_ptr<PreparedFold>& fold,
-                                    const std::string& why) {
+  CvPostAnswer unrun_cv_post(bool widgets, const std::shared_ptr<PreparedFold>& fold,
+                             grpc::StatusCode code, const std::string& why) const {
     CvPostAnswer answer;
     if (fold != nullptr) {
+      say_enrichment_not_run(fold->after, endpoints_->derender(), code, why, &answer);
       answer.fold = std::move(*fold);
-      answer.enrichment_warnings.emplace_back("document enrich: not run: " + why);
     }
     if (widgets) {
       answer.form_widgets.emplace();
@@ -1078,11 +1123,19 @@ class DocumentStreamReactor final
   void keep_cv_post_locked(CvPostAnswer answer) {
     prepared_fold_ = std::move(answer.fold);
     fold_enrichment_warnings_ = std::move(answer.enrichment_warnings);
+    report_enrich_failures_locked(answer.enrich_failures);
     form_widgets_ = std::move(answer.form_widgets);
   }
 
   void on_cv_post_done(CvPostAnswer answer) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (client_cancelled_ || finish_requested_) return;
+    if (!answer.enrich_status.ok()) {
+      // An enrichment cut short fails the stream as it fails the request:
+      // no complete event passes the pages for the enriched document.
+      request_finish_locked(answer.enrich_status);
+      return;
+    }
     keep_cv_post_locked(std::move(answer));
     part_done_locked();
     pump_locked();
@@ -1352,7 +1405,7 @@ class DocumentStreamReactor final
         collector_call_status_for(parsed.outcome.success, parsed.outcome.code),
         pdf_elapsed_ns, parsed.outcome.warnings.size());
     if (parsed.outcome.success) {
-      leg.tuning.ocr_pages.insert(route.ocr_pages.begin(), route.ocr_pages.end());
+      apply_route_pages(route, &leg.tuning);
       if (forced) leg.tuning.mode = PageScheduler::OcrTuning::Mode::kForce;
       with_reactor(weak_gate, [&parsed, &route, forced](DocumentStreamReactor& reactor) {
         reactor.note_cv_route(parsed, route, forced);
@@ -1491,13 +1544,15 @@ class DocumentStreamReactor final
       filename = filename_.string();
       content_type = content_type_;
       rules.passwords = passwords_;
+      if (unlimited_ocr_) rules.unlimited_ocr = *unlimited_ocr_;
+      rules.render_scale = render_scale_.value_or(0.0);
     }
     start_leg(id, [endpoints = endpoints_, id, bytes, document_id, filename, content_type,
                    rules = std::move(rules), inbound_deadline = context_->deadline()](
                       const std::weak_ptr<CallbackGate>& weak_gate) {
       const auto started = std::chrono::steady_clock::now();
       CollectorOutcome outcome =
-          run_remote_collector(id, endpoints, document_id, filename, content_type, *bytes,
+          run_remote_collector(id, endpoints, document_id, filename, content_type, bytes,
                                rules, inbound_deadline, leg_cancelled(weak_gate));
       const auto elapsed_ns = static_cast<uint64_t>(
           std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1655,6 +1710,11 @@ class DocumentStreamReactor final
                         : grpc::Status::OK;
     std::lock_guard<std::mutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) return;
+    if (!prepared.enrich_status.ok()) {
+      // An enrichment cut short fails the stream, as it fails the request.
+      request_finish_locked(prepared.enrich_status);
+      return;
+    }
     if (!structure_status.ok()) {
       // ENFORCE: the first collector Document that breaks a rule fails the
       // stream, the way the unary surfaces fail the request.
@@ -1666,6 +1726,7 @@ class DocumentStreamReactor final
       // widgets.
       if (prepared.enriched) {
         take_enrichment_warnings_locked(std::move(prepared.warnings));
+        report_enrich_failures_locked(prepared.enrich_failures);
       } else if (enrichment_configured()) {
         enrichment_left_out_ = true;
       }
@@ -1677,15 +1738,13 @@ class DocumentStreamReactor final
       // consumer that renders pages sees an inspector-routed text PDF
       // exactly as it sees a rasterized one. The whole document follows
       // as the collector-document event for consumers that want it intact.
-      // The pdf collector's text is the document's own text layer; other
-      // collectors' text has no OCR-or-digital story to tell.
       PageEvents pages;
       if (!pages_streamed) {
-        project_page_data_into(outcome.document,
-                               collector == pipestream::parse::v1::COLLECTOR_PDF
-                                   ? pipestream::parse::v1::TEXT_SOURCE_DIGITAL_PDF
-                                   : pipestream::parse::v1::TEXT_SOURCE_UNSPECIFIED,
-                               page_in(&pages));
+        namespace parse = pipestream::parse::v1;
+        auto source = parse::TEXT_SOURCE_UNSPECIFIED;
+        if (collector == parse::COLLECTOR_PDF) source = parse::TEXT_SOURCE_DIGITAL_PDF;
+        if (collector == parse::COLLECTOR_UNLIMITED_OCR) source = parse::TEXT_SOURCE_OCR;
+        project_page_data_into(outcome.document, source, page_in(&pages));
       }
       // What a client folding these pages still lacks to hold the
       // collector's Document: the repair pass's changes for pages that
@@ -1701,14 +1760,16 @@ class DocumentStreamReactor final
           // is settled even when it was kept only for that check.
           fold_settled_ = true;
           if (repair_delta_wanted()) {
-            delta = repair_delta(stream_fold_.document(), outcome.document, renamed, collector);
+            delta = repair_delta(stream_fold_.document(), outcome.document, renamed, collector,
+                                 &stream_fold_.preview_digests());
           }
         }
       } else if (repair_delta_wanted() && !pages.empty()) {
         PageFold fold;
         for (const auto& [_, event] : pages) fold.fold(event->message.page());
         count_folded_pages(pages.size());
-        delta = repair_delta(fold.document(), outcome.document, {}, collector);
+        delta = repair_delta(fold.document(), outcome.document, {}, collector,
+                             &fold.preview_digests());
       }
       const bool paged = pages_streamed || !pages.empty();
       if (!pages.empty()) {
@@ -1749,6 +1810,7 @@ class DocumentStreamReactor final
         transfer_observer_->after_transfer();
       }
       for (const Warning& warning : outcome.warnings) {
+        report_time_limit_locked(collector, warning);
         collector_document->add_warnings(warning.message);
         stamp_warning(warning, collector_name(collector),
                       collector_document->add_typed_warnings());
@@ -1769,6 +1831,26 @@ class DocumentStreamReactor final
     report_collector_failure(collector, status.error_code(), status.error_message(),
                              collector_failures_.Add());
     if (first_failure_status_.ok()) first_failure_status_ = std::move(status);
+  }
+
+  // Work a time limit cut short is a failure beside its warning, as the
+  // unary surface reports it (report_time_limits): the part still counts as
+  // delivered, and the stream's parse is partial.
+  void report_time_limit_locked(pipestream::parse::v1::Collector collector,
+                                const Warning& warning) {
+    if (!warning.ran_out_of_time) return;
+    report_collector_failure(collector, grpc::StatusCode::DEADLINE_EXCEEDED, warning.message,
+                             collector_failures_.Add());
+  }
+
+  // Enrichment that was asked for and not done is a failure of the CV
+  // collector, as on the unary surface: the pages are delivered and the
+  // stream's parse is partial.
+  void report_enrich_failures_locked(const std::vector<EnrichFailure>& failures) {
+    for (const EnrichFailure& failure : failures) {
+      report_collector_failure(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, failure.code,
+                               failure.error, collector_failures_.Add());
+    }
   }
 
   // One collector part finished. When the last one lands, either every part
@@ -1804,11 +1886,11 @@ class DocumentStreamReactor final
     origin->set_mimetype(origin_mimetype_.mimetype);
     origin->set_mimetype_evidence(origin_mimetype_.evidence);
     origin->set_binary_hash(document_bytes_hash_);
-    *complete->mutable_collector_failures() = collector_failures_;
     complete->mutable_section_header_levels()->insert(levels.begin(), levels.end());
     if (!repair_delta_wanted()) complete->set_repair_delta_omitted(true);
     complete->mutable_structure_findings()->Swap(&findings);
     for (const Warning& warning : assembly_warnings_) {
+      report_time_limit_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
       complete->add_warnings(warning.message);
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
                     complete->add_typed_warnings());
@@ -1821,6 +1903,7 @@ class DocumentStreamReactor final
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
                     complete->add_typed_warnings());
     }
+    *complete->mutable_collector_failures() = collector_failures_;
     if (inspector_source_meta_.has_value()) {
       *complete->mutable_source_meta() = std::move(*inspector_source_meta_);
     }
@@ -1938,7 +2021,8 @@ class DocumentStreamReactor final
     try {
       auto delta = repair_delta(before, after, renamed,
                                 fold_has_cv_ ? pipestream::parse::v1::COLLECTOR_GRPARSE_CV
-                                             : pipestream::parse::v1::COLLECTOR_PDF);
+                                             : pipestream::parse::v1::COLLECTOR_PDF,
+                                &stream_fold_.preview_digests());
       if (!delta.has_value()) return grpc::Status::OK;
       auto event = std::make_unique<Event>();
       event->message.set_document_id(document_id_);
@@ -2165,6 +2249,7 @@ class DocumentStreamReactor final
   std::optional<bool> do_ocr_;
   std::optional<bool> force_ocr_;
   std::optional<double> render_scale_;
+  std::optional<pipestream::parse::v1::UnlimitedOcrOptions> unlimited_ocr_;
   google::protobuf::RepeatedPtrField<pipestream::parse::v1::CollectorFailure>
       collector_failures_;
   grpc::Status first_failure_status_ = grpc::Status::OK;

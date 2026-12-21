@@ -262,7 +262,23 @@ set(GRPARSE_ORT_MIRROR
   "https://github.com/ai-pipestream/gRParse/releases/download/ort-archives-1")
 set(GRPARSE_ORT_PACKAGE "cuda" CACHE STRING
   "ONNX Runtime package to link: cuda, openvino, or cpu")
-if(GRPARSE_ORT_PACKAGE STREQUAL "cuda")
+if(GRPARSE_ORT_PACKAGE STREQUAL "cuda" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  # There is no aarch64 GPU release of ONNX Runtime, and none is needed: with
+  # native TensorRT a CUDA selection creates no ONNX Runtime session for an
+  # image model (cmake/TensorRt.cmake). The library is linked for its API and
+  # for the CPU reference of tensorrt-model-test.
+  if(NOT GRPARSE_NATIVE_TENSORRT)
+    message(FATAL_ERROR "GRPARSE_ORT_PACKAGE=cuda on ${CMAKE_SYSTEM_PROCESSOR} needs "
+      "-DGRPARSE_NATIVE_TENSORRT=ON: ONNX Runtime has no CUDA provider for it")
+  endif()
+  FetchContent_Declare(onnxruntime
+    URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-aarch64-1.30.0.tgz"
+        https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-aarch64-1.30.0.tgz
+    URL_HASH SHA256=e16a27a8ed330bbc698df7330b0cf56e722f354e3bcc92118682c74ef3c3e3da
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(onnxruntime)
+  set(GRPARSE_ORT_LIBRARY "${onnxruntime_SOURCE_DIR}/lib/libonnxruntime.so")
+elseif(GRPARSE_ORT_PACKAGE STREQUAL "cuda")
   FetchContent_Declare(onnxruntime
     URL "${GRPARSE_ORT_MIRROR}/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz"
         https://github.com/microsoft/onnxruntime/releases/download/v1.30.0/onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz
@@ -333,7 +349,7 @@ set(ZXING_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zxing
   GIT_REPOSITORY https://github.com/zxing-cpp/zxing-cpp.git
   # 3.x needs C++20 in its public headers, which the project now builds as.
-  GIT_TAG v3.1.1
+  GIT_TAG v3.2.2
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(zxing)
 
@@ -469,7 +485,8 @@ target_link_options(grparse_curl INTERFACE "LINKER:--exclude-libs,ALL")
 # The execution-provider hook the patched RapidOcrOnnx nets call into.
 # src/inference_model.cpp is the one typed model interface behind it; the
 # src/tensorrt/ files listed here hold no TensorRT type (profile choice, the
-# engine cache's naming, the OCR profiles) and build in every flavor, and
+# engine cache's naming, the OCR profiles, the run lease policy) and build in
+# every flavor, and
 # cmake/TensorRt.cmake adds the ones that do under GRPARSE_NATIVE_TENSORRT.
 add_library(grparse_ort_ep STATIC src/ort_session_ep.cpp src/ocr_shape_buckets.cpp
   src/model_placement.cpp
@@ -477,6 +494,7 @@ add_library(grparse_ort_ep STATIC src/ort_session_ep.cpp src/ocr_shape_buckets.c
   src/tensorrt/engine_cache.cpp
   src/tensorrt/ocr_profiles.cpp
   src/tensorrt/onnx_dim_names.cpp
+  src/tensorrt/run_leases.cpp
   src/tensorrt/shape_profiles.cpp
   src/targets/sha256.cpp)
 target_include_directories(grparse_ort_ep PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/compat")
@@ -527,6 +545,7 @@ file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/office/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/asr/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/email/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1")
+file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/unlimitedocr/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/ebcdic/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/epub/v1")
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/markup/v1")
@@ -556,6 +575,8 @@ configure_file(collectors/xml.proto
   "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1/xml.proto" COPYONLY)
 configure_file(collectors/xml_service.proto
   "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1/xml_service.proto" COPYONLY)
+configure_file(collectors/unlimited_ocr.proto
+  "${STAGED_PROTO_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.proto" COPYONLY)
 configure_file(collectors/ebcdic.proto
   "${STAGED_PROTO_DIR}/ai/pipestream/ebcdic/v1/ebcdic.proto" COPYONLY)
 configure_file(collectors/ebcdic_service.proto
@@ -610,6 +631,7 @@ set(COLLECTOR_PROTOS
   "${STAGED_PROTO_DIR}/ai/pipestream/email/v1/email_service.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1/xml.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/xml/v1/xml_service.proto"
+  "${STAGED_PROTO_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/ebcdic/v1/ebcdic.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/ebcdic/v1/ebcdic_service.proto"
   "${STAGED_PROTO_DIR}/ai/pipestream/epub/v1/types.proto"
@@ -645,6 +667,10 @@ set(COLLECTOR_GENERATED
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.pb.h"
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.grpc.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.grpc.pb.h"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.pb.h"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.grpc.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.grpc.pb.h"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.pb.h"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.grpc.pb.cc"
@@ -746,6 +772,7 @@ add_custom_command(
   DEPENDS document.proto parse_types.proto parse.proto parse_stream.proto office_service.proto
           collectors/asr_service.proto collectors/email_service.proto
           collectors/xml.proto collectors/xml_service.proto
+          collectors/unlimited_ocr.proto
           collectors/ebcdic.proto collectors/ebcdic_service.proto
           collectors/epub_types.proto collectors/epub_service.proto
           collectors/markup.proto collectors/markup_service.proto
@@ -790,6 +817,8 @@ add_library(grparse_proto STATIC
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml.grpc.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/xml/v1/xml_service.grpc.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.pb.cc"
+  "${GENERATED_DIR}/ai/pipestream/unlimitedocr/v1/unlimited_ocr.grpc.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic.grpc.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/ebcdic/v1/ebcdic_service.pb.cc"
@@ -903,10 +932,12 @@ add_library(grparse_core STATIC
   src/chunking/sentence_rules.cpp
   src/chunking/heading_content.cpp
   src/chunking/chunker.cpp
+  src/collectors/asr_audio_fold.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
   src/collectors/collector_support.cpp
   src/collectors/ebcdic_collector.cpp
+  src/collectors/unlimited_ocr_collector.cpp
   src/collectors/email_collector.cpp
   src/collectors/epub_collector.cpp
   src/collectors/fastwarc_collector.cpp
@@ -917,14 +948,19 @@ add_library(grparse_core STATIC
   src/collector_endpoints.cpp
   src/parse_support.cpp
   src/input_format.cpp
+  src/gzip_head.cpp
+  src/mediawiki_input.cpp
   src/source_parse.cpp
   src/conversion_outputs.cpp
   src/task_registry.cpp
   src/vlm_custom_options.cpp
   src/preset_options.cpp
+  src/form_field_keying.cpp
+  src/asr_preset.cpp
   src/selector_types.cpp
   src/embedding_model_validation.cpp
   src/table_cell_offsets.cpp
+  src/table_grid_shape.cpp
   src/track_validation.cpp
   src/iwork/cell_format.cpp
   src/iwork/iwa_stream.cpp
@@ -958,6 +994,9 @@ add_library(grparse_core STATIC
   src/pdf_form_widgets.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
+  src/ocr_lone_glyph.cpp
+  src/check_box_mark.cpp
+  src/unmapped_characters.cpp
   src/layout_decode.cpp
   src/layout_engine.cpp
   src/code_formula_crops.cpp
@@ -967,11 +1006,18 @@ add_library(grparse_core STATIC
   src/page_source_watch.cpp
   src/page_projection.cpp
   src/stream_delta.cpp
+  src/host_memory_gate.cpp
+  src/page_layer_route.cpp
   src/page_scheduler.cpp
   src/prometheus_metrics.cpp
   src/placement_metrics.cpp
   src/reading_order.cpp
   src/region_geometry.cpp
+  src/pdf_printed_rules.cpp
+  src/printed_rules.cpp
+  src/ruled_table.cpp
+  src/ruled_table_guards.cpp
+  src/ruled_table_lattice.cpp
   src/table_column_anchor.cpp
   src/table_structure.cpp
   src/table_structure_engine.cpp
@@ -1041,8 +1087,12 @@ if(BUILD_TESTING)
     preset-enums-test
     selector-enums-test
     slim-2155-options-test
+    form-field-keying-test
+    asr-preset-test
     table-cell-offsets-test
+    table-grid-shape-test
     track-schema-112-test
+    track-schema-113-test
     webvtt-parity-test
     dclx-archive-parity-test
     iwork-cell-values-test
@@ -1050,11 +1100,13 @@ if(BUILD_TESTING)
     engine-model-config-wire-test
     docling-parity-golden-test
     document-collectors-test
+    unlimited-ocr-test
     document-merge-test
     document-render-test
     document-repair-test
     structure-rules-test
     structure-repair-test
+    arena-ref-test
     epub-book-test
     figure-classifier-test
     gdocs-renderer-test
@@ -1064,18 +1116,22 @@ if(BUILD_TESTING)
     office-fallback-test
     image-bytes-e2e-test
     office-cv-enrichment-test
+    office-page-memory-test
     ocr-shape-buckets-test
     ort-session-ep-test
     inference-model-test
     tensorrt-profiles-test
     tensorrt-engine-cache-test
+    tensorrt-run-leases-test
     onnx-dim-names-test
     code-formula-crops-test
     ocr-image-regions-test
     ocr-rect-render-test
     page-previews-test
+    time-limits-test
     page-projection-test
     stream-delta-test
+    host-memory-gate-test
     page-scheduler-test
     pdf-source-test
     remote-pdf-source-test
@@ -1084,6 +1140,11 @@ if(BUILD_TESTING)
     prometheus-metrics-test
     raster-source-test
     reading-order-test
+    ocr-lone-glyph-test
+    check-box-mark-test
+    unmapped-characters-test
+    page-layer-route-test
+    pdf-source-unmapped-test
     assembly-blocks-test
     region-geometry-test
     resource-pool-test
@@ -1091,6 +1152,9 @@ if(BUILD_TESTING)
     table-structure-engine-test
     table-structure-test
     table-column-anchor-test
+    ruled-table-test
+    ruled-table-pass-test
+    pdf-printed-rules-test
     targets-test
     text-geometry-test
     warc-stub-wire-test
@@ -1099,8 +1163,10 @@ if(BUILD_TESTING)
     heading-numbering-keywords-test
     asr-keep-media-test
     asr-mlx-audio-test
+    asr-audio-analysis-test
     list-marker-test
     input-format-test
+    unparsed-input-test
     paragraph-split-test
     service-identity-test
     service-health-test
@@ -1145,6 +1211,8 @@ if(BUILD_TESTING)
   # The YAML export test loads its output back to check the scalar tags.
   target_link_libraries(document-render-test PRIVATE yaml-cpp::yaml-cpp)
   target_link_libraries(iwork-cell-values-test PRIVATE miniz)
+  # The unparsed-input cases gzip their MediaWiki exports with miniz.
+  target_link_libraries(unparsed-input-test PRIVATE miniz)
   # The image builds stage the runtime library closure with
   # scripts/stage-runtime-closure.sh (the runtime bases carry nothing but
   # glibc). Its own check runs with the suite, so a build stage whose ldd
@@ -1338,11 +1406,12 @@ add_custom_command(
 target_sources(grparse_proto PRIVATE
   "${GENERATED_DIR}/ai/pipestream/enrich/v1/enrich_service.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/enrich/v1/enrich_service.grpc.pb.cc")
-target_sources(grparse_core PRIVATE src/chart_derender.cpp src/chart_extraction_policy.cpp
+target_sources(grparse_core PRIVATE src/chart_derender.cpp src/enrich_failures.cpp
+  src/chart_extraction_policy.cpp
   src/ocr_preset_policy.cpp)
 if(BUILD_TESTING)
   set(GRPARSE_CHART_TESTS chart-composite-test chart-derender-test chart-extraction-policy-test
-    chart-outputs-e2e-test ocr-preset-policy-test)
+    enrich-failures-test chart-outputs-e2e-test ocr-preset-policy-test)
   foreach(test_name IN LISTS GRPARSE_CHART_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")
@@ -1451,7 +1520,7 @@ target_sources(grparse_proto PRIVATE
   "${GENERATED_DIR}/ai/pipestream/vlm/v1/vlm_convert.grpc.pb.cc")
 target_sources(grparse_core PRIVATE src/vlm_convert.cpp)
 if(BUILD_TESTING)
-  set(GRPARSE_VLM_TESTS vlm-convert-test)
+  set(GRPARSE_VLM_TESTS vlm-convert-test vlm-page-order-test)
   foreach(test_name IN LISTS GRPARSE_VLM_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")
@@ -1583,6 +1652,7 @@ if(BUILD_TESTING)
     json-reader-test
     latex-renderer-test
     markdown-renderer-test
+    mediawiki-input-test
     load-normalization-test
     pdf-form-widgets-test
     render-determinism-test
@@ -1592,6 +1662,7 @@ if(BUILD_TESTING)
     structured-data-test
     target-step-test
     vtt-renderer-test
+    extraction-contract-test
     warning-test)
   foreach(test_name IN LISTS GRPARSE_UNIT_TESTS)
     string(REPLACE "-" "_" test_source "${test_name}")
@@ -1605,6 +1676,8 @@ if(BUILD_TESTING)
   # The DocLang archive cases read the packed members back with miniz's
   # ZIP reader.
   target_link_libraries(doclang-renderer-test PRIVATE miniz)
+  # The MediaWiki probe cases compress their gzip inputs with miniz.
+  target_link_libraries(mediawiki-input-test PRIVATE miniz)
   # The startup report lives in the server's own source, not the library.
   target_sources(server-config-test PRIVATE src/server_config.cpp)
   target_include_directories(server-config-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -1665,6 +1738,8 @@ endif()
 include(cmake/Embeddings.cmake)
 include(cmake/LevelZero.cmake)
 include(cmake/TensorRt.cmake)
+include(cmake/FormKeying.cmake)
+include(cmake/FormKeyingFold.cmake)
 # ---- golden corpus: every InputFormat has a fixture, read directly --------
 # Appended as one block. The corpus manifest (tests/golden/
 # corpus_manifest.textproto) is typed by a test-only proto that imports the

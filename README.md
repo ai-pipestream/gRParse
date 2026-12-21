@@ -99,7 +99,7 @@ The rest of the accepted `ConvertDocumentOptions` mirror the reference converter
 
 A CV conversion reports its read quality on `ConvertDocumentResponse.confidence` (and `DocumentComplete.confidence` on the live stream) as the reference's `ConfidenceReport`: per axis, `ocr_score` is the mean recognizer line score over recognized lines, `layout_score` the mean layout-region score, `table_score` the mean table-structure score, and `parse_score` the consensus vote's winner score, each absent when nothing measured it; `mean_score` averages the per-page means and `low_score` the per-page minima, and both are bucketed into `QualityGrade` (`POOR < 0.5 <= FAIR < 0.8 <= GOOD < 0.9 <= EXCELLENT`). Collector failures on `errors[]` and `collector_failures[]` carry a `FailureCategory` derived from the leg's gRPC status (`TIMEOUT` for a deadline, `CAPACITY` for `RESOURCE_EXHAUSTED`, `BACKEND_FAILURE` for a collector that was unavailable or refused the input, `INTERNAL` for the rest; target delivery reports `TARGET_UNAVAILABLE`) beside the message. Each `Chunk` carries its metadata typed, in `typed_metadata` (`map<string, ScalarValue>`): `min_confidence` as a double, `text_source`, and the source document's `binary_hash` (uint64) and `mimetype`; `Chunk.text_source` names the same source as the `ChunkTextSource` enum (`DIGITAL`, `OCR`, `MIXED`). The stringified `Chunk.metadata` map was removed; its number and name are reserved.
 
-Options Docling clients populate that no leg here reads pass only at their Docling defaults, and any other value is rejected by name with `INVALID_ARGUMENT` rather than silently ignored: `ocr_lang` may name only the languages the installed PP-OCRv3 models read (`en`, `english`, `ch`, `chinese`, `zh`); `table_cell_matching = false`; `abort_on_error = true` outside the VLM pipeline (the standard path always degrades to a partial result); `table_structure_preset`, `layout_preset`, and `picture_classification_preset` other than `default` (`ocr_preset` resolves through the OCR preset policy below); a `chunking_preset` other than `default` or `hierarchical` (there is no preset catalog, and every chunking preset falls back to the hierarchical defaults); a non-empty `table_structure_custom_config` or `layout_custom_config`; any `ocr_custom_config` key other than a `lang` naming one of those languages; any `picture_classification_custom_config` key other than `threshold`; `vlm_pipeline_model_api` `headers` or `params`, which the VLM convert dial does not forward; and a `picture_description_api.params` name the enrich service has no typed field for. The `picture_description_api` `prompt`, `params`, and `headers` travel to grpc-enrich typed: the prompt as `EnrichOptions.picture_description_prompt`; the params `model`, `max_tokens` (or its alias `max_completion_tokens`, not both), `temperature`, `top_p`, and `seed` as `VlmGenerationParams`, each checked for its type and range; and each header as a `VlmHeader`, sent only to the request's own endpoint. A header name HTTP does not allow, one the HTTP client sets itself (`Host`, `Content-Type`, `Content-Length`, `Expect`, the hop-by-hop names), two names differing only in case, or a value holding a control character is `INVALID_ARGUMENT` naming the header; header values are never logged or put in an error. grpc-enrich sends the headers to every per-request endpoint of the job, so headers beside a chart-extraction preset that names a different endpoint, with the chart leg on, are `INVALID_ARGUMENT` naming the preset rather than sent there. `table_mode` and `pdf_backend` are accepted at every value: one table model and the deployment's own PDF backend serve them all. An option that is accepted and not applied as named is never silent: the response lists each one as a typed `OptionNotice` (option path, `OptionNoticeReason`, and the same in words) in `option_notices`, on `ConvertDocumentResponse`, on `StreamDocument`'s `source_outputs`, on the chunk responses and on `StreamChunks`' summary. The reasons are `IGNORED_SINGLE_IMPLEMENTATION` (`table_mode`, `pdf_backend`, and an `ocr_preset` whose preset names languages), `IGNORED_NOT_FORWARDED` (`picture_description_local.prompt` and `.generation_config`, which the enrich dial does not carry) and `READ_BY_ANOTHER_STAGE` (`picture_classification_custom_config.threshold`, which is read as the picture-description confidence gate and never by the figure classifier). `document_timeout` (seconds) caps every leg of the parse, the in-process CV pipeline included, which cancels its remaining pages and fails with `DEADLINE_EXCEEDED` once it passes. A `FileSource` without a filename is named `document`, with no extension, so its bytes rather than an assumed `.pdf` decide its type and route; likewise a PDF is recognized by a `%PDF-` header in its first kilobyte before its name is consulted.
+Options Docling clients populate that no leg here reads pass only at their Docling defaults, and any other value is rejected by name with `INVALID_ARGUMENT` rather than silently ignored: `ocr_lang` may name only the languages the installed PP-OCRv3 models read (`en`, `english`, `ch`, `chinese`, `zh`); `table_cell_matching = false`; `abort_on_error = true` outside the VLM pipeline (the standard path always degrades to a partial result); `table_structure_preset`, `layout_preset`, and `picture_classification_preset` other than `default` (`ocr_preset` resolves through the OCR preset policy below); a `chunking_preset` other than `default` or `hierarchical` (there is no preset catalog, and every chunking preset falls back to the hierarchical defaults); a non-empty `table_structure_custom_config` or `layout_custom_config`; any `ocr_custom_config` key other than a `lang` naming one of those languages; any `picture_classification_custom_config` key other than `threshold`; `vlm_pipeline_model_api` `headers` or `params`, which the VLM convert dial does not forward; and a `picture_description_api.params` name the enrich service has no typed field for. The `picture_description_api` `prompt`, `params`, and `headers` travel to grpc-enrich typed: the prompt as `EnrichOptions.picture_description_prompt`; the params `model`, `max_tokens` (or its alias `max_completion_tokens`, not both), `temperature`, `top_p`, and `seed` as `VlmGenerationParams`, each checked for its type and range; and each header as a `VlmHeader`, sent only to the request's own endpoint. `picture_description_api.timeout` (seconds) is the limit on one model call, not on the document: it replaces `GRPARSE_ENRICH_ITEM_TIMEOUT_MS` for every enrichment call of the request, and a call that runs out of it fails the whole request with `DEADLINE_EXCEEDED` naming the option, where it used to leave a warning on a successful response. A caller that sends a short one should raise it or leave it unset. A header name HTTP does not allow, one the HTTP client sets itself (`Host`, `Content-Type`, `Content-Length`, `Expect`, the hop-by-hop names), two names differing only in case, or a value holding a control character is `INVALID_ARGUMENT` naming the header; header values are never logged or put in an error. grpc-enrich sends the headers to every per-request endpoint of the job, so headers beside a chart-extraction preset that names a different endpoint, with the chart leg on, are `INVALID_ARGUMENT` naming the preset rather than sent there. `table_mode` and `pdf_backend` are accepted at every value: one table model and the deployment's own PDF backend serve them all. An option that is accepted and not applied as named is never silent: the response lists each one as a typed `OptionNotice` (option path, `OptionNoticeReason`, and the same in words) in `option_notices`, on `ConvertDocumentResponse`, on `StreamDocument`'s `source_outputs`, on the chunk responses and on `StreamChunks`' summary. The reasons are `IGNORED_SINGLE_IMPLEMENTATION` (`table_mode`, `pdf_backend`, and an `ocr_preset` whose preset names languages), `IGNORED_NOT_FORWARDED` (`picture_description_local.prompt` and `.generation_config`, which the enrich dial does not carry) and `READ_BY_ANOTHER_STAGE` (`picture_classification_custom_config.threshold`, which is read as the picture-description confidence gate and never by the figure classifier). `document_timeout` (seconds) caps every leg of the parse, the in-process CV pipeline included, which cancels its remaining pages and fails with `DEADLINE_EXCEEDED` once it passes. A `FileSource` without a filename is named `document`, with no extension, so its bytes rather than an assumed `.pdf` decide its type and route; likewise a PDF is recognized by a `%PDF-` header in its first kilobyte before its name is consulted.
 
 A request may not name its own remote model endpoint unless the operator
 allows it, which matches docling-serve's
@@ -562,6 +562,13 @@ state until the client's credits return or the stream ends. The reactor's
 in-flight write buffer is sized from `GRPARSE_PAGE_WINDOW`, so raising the page
 window raises both bounds together.
 
+**Memory.** The images set `MALLOC_ARENA_MAX=2`. By default glibc opens
+up to eight heaps per core for its threads, and each heap retains what its
+largest document needed, so the server's memory climbs for thousands of documents.
+Over the same 1,810 documents the peak was 8.1 GB with the default and
+3.4 GB with this limit, at the same output and CPU time. Set it when you run
+the binary outside the images.
+
 The server has two CUDA RapidOCR sessions by default. Tune concurrency and
 queue memory with `GRPARSE_PAGE_WORKERS`, `GRPARSE_RENDER_WORKERS`,
 `GRPARSE_ASSEMBLY_WORKERS`, `GRPARSE_DOCUMENT_QUEUE`, `GRPARSE_RENDER_QUEUE`,
@@ -569,7 +576,13 @@ queue memory with `GRPARSE_PAGE_WORKERS`, `GRPARSE_RENDER_WORKERS`,
 and `GRPARSE_MAX_ACTIVE_DOCUMENTS`. `GRPARSE_MAX_IMAGE_PIXELS` (default
 200000000) caps one PNG, JPEG, or TIFF page's pixel count, checked against
 the image header before decode; a multi-page TIFF reads as one page per
-image. `GRPARSE_INTRA_OP_THREADS` caps how many threads
+image. `GRPARSE_FORM_KEYING_MAX_PAGE_WIDGETS` (default 10000, max `INT_MAX`),
+`GRPARSE_FORM_KEYING_MAX_PAGE_WORDS` (default 100000, max `INT_MAX`),
+`GRPARSE_FORM_KEYING_MAX_PAGE_PAIRS` (widgets x words, 100000000) and
+`GRPARSE_FORM_KEYING_MAX_PAGE_SEGMENTS` (painted path segments, default 2000000,
+max `INT_MAX / 2`) bound the PDF pages the `GEOMETRIC` form field keying reads:
+a page past one keeps its fields without keys and says so in a warning
+(`src/form_keying_limits.h`; a malformed or out-of-range value stops startup). `GRPARSE_INTRA_OP_THREADS` caps how many threads
 one pooled ONNX Runtime session uses inside a single operator; it defaults to
 cores divided by `GRPARSE_PAGE_WORKERS`, because ONNX Runtime's own default is
 every core per session and a pool of those is oversubscribed by exactly the
@@ -607,7 +620,15 @@ staying in the pool poisoned. Optional RapidOCR detect knobs:
 (default 0.9): a box scoring under `GRPARSE_OCR_BOX_SCORE` (0.6) but at least the
 rescue score is kept when its mean character score reaches the rescue confidence,
 which brings back underlined lines without the noise a lower box score lets in.
-These are read and range-checked
+A PDF's text layer can draw characters that have no Unicode text. When the PDF
+backend lists them, gRParse reads only those places from the page's pixels and
+keeps the rest of the text layer. `GRPARSE_UNMAPPED_PAGE_OCR_SHARE` (default 0.1)
+is the share of a page's characters above which the whole page is recognized
+instead, and `GRPARSE_UNMAPPED_MIN_CONFIDENCE` (default 0.9) is the mean character
+confidence a read needs. A character that stays unread is counted in a warning on
+its page. When the pdf inspector finds a broken font encoding, a page of that
+document keeps its text layer only if its words still read as language and it is
+under that share; the other pages are recognized. These are read and range-checked
 once at startup: a malformed or out-of-range value fails the server immediately
 rather than being silently ignored per page. gRPC memory, thread,
 and stream limits use `GRPARSE_GRPC_MEMORY_MIB`, `GRPARSE_GRPC_MAX_THREADS`,
@@ -739,7 +760,19 @@ structure on (`GRPARSE_TABLE_STRUCTURE=on|off`, same contract as layout:
 `on` is the default and needs `models/slanet_plus.onnx`), SLANet-plus runs on
 each detected table crop and
 supplies the real grid: cell spans, `<thead>` rows as `column_header`, and
-model cell boxes, with text lines bound to cells by box center. With it off
+model cell boxes, with text lines bound to cells by box center. A table
+that a PDF draws with rules is read from the rules instead
+(`include/grparse/ruled_table.h`): the page source asks the PDF backend for
+the page's painted paths with its text, and where the straight rules inside
+a table region form a grid, the cells are the printed ones, a rule that
+stops short leaving a spanning cell and a side without a rule closing at
+the region's box. Rules that only frame groups of rows or columns (a table
+ruled around its header and frame, with the rows set apart by white space)
+do not draw the grid: when the model's cells show several rows or columns
+with text across them inside one ruled band, or a ruled column keeps a clear
+gutter between text on both sides, the model's cells stay. Rasters, scans
+and backends that read no paths have no rules, and nothing changes for
+them. With it off
 (or for a request that sets `do_table_structure` to `false`), a geometry
 fallback clusters the table's text lines into row bands by
 vertical overlap and columns by merging horizontal spans (a gap wider than
@@ -817,7 +850,9 @@ produced nothing for it. A source whose outputs fail to render, or whose
 whole. Every `source_result` types how its source ended in `status`, with
 the `ConversionStatus` the unary response uses: `SUCCESS`,
 `PARTIAL_SUCCESS` when a collector failed while another produced the
-Document, or `FAILURE`. A partial conversion lists each failed collector in
+Document, or when a time limit cut part of the work short (a form read, an
+email's HTML bodies, an EPUB's chapters, a workbook's sheets, page images or
+crops: what finished is kept and the error names the limit), or `FAILURE`. A partial conversion lists each failed collector in
 `collector_failures` (its `Collector`, error and `FailureCategory`, the
 classification the unary `ErrorItem` carries). `success` says only that a
 Document was produced, so it is true for a partial conversion too, and
@@ -848,9 +883,10 @@ unconfigured otherwise:
 |---|---|---|
 | `COLLECTOR_LIBREOFFICE` | `GRPARSE_LIBREOFFICE_TARGET` | office formats (doc/x, xls/x, ppt/x, odf, rtf, csv, ...). The only collector for word processing and presentation formats: when its leg fails, the request fails with that leg's status (unary) or ends the stream with it (streaming), the message naming `libreoffice` and the cause. On workbooks libreoffice gives the document its shape (sheet groups, charts, pictures, metadata) and the calamine leg below gives the sheet tables their cells; with libreoffice down, calamine's reading is the whole body |
 | `COLLECTOR_CALAMINE` | `GRPARSE_CALAMINE_TARGET` | the cell reader for workbooks: a routed workbook plan (xls/xlsx/xlsm/xlsb/ods, never CSV) runs a calamine leg beside libreoffice when configured, and calamine's cells replace libreoffice's in every sheet table (`src/workbook_cells.cpp`). One bidirectional `ParseWorkbook` stream uploads the bytes and streams every sheet back with no handle left on the server; each sheet folds client-side into a sheet group holding one `TableItem` cut to the sheet's used range (`TableData.origin` says where grid cell (0, 0) sits in the sheet, unset at A1), with the merged areas the range header lists (XLS, XLSX) spanned and the header band marked. A server that answers `UNIMPLEMENTED` gets the older handle path (`OpenWorkbook`/`StreamWorksheetRange`/`CloseWorkbook`, the handle closed on every path), recorded as `CollectorProtocol::kLegacyFallback` on the outcome and as a warning |
-| `COLLECTOR_ASR` | `GRPARSE_ASR_TARGET` (+ optional `GRPARSE_ASR_MODEL` fallback) | audio and video; a request-level ASR model or preset takes precedence over the deployment fallback. Unsupported selectors return an explicit error from grpc-asr |
+| `COLLECTOR_ASR` | `GRPARSE_ASR_TARGET` (+ optional `GRPARSE_ASR_MODEL` fallback) | audio and video; a request-level ASR model or preset takes precedence over the deployment fallback. Unsupported selectors return an explicit error from grpc-asr. `AsrPipelineOptions.audio_events`, `speaker_embeddings`, `language_id`, `audio_embeddings` and `audio_captions` (grpc-asr's own option messages, forwarded as they are) each ask for one of the audio models grpc-asr runs beside the transcript; what the model heard arrives on grpc-asr's typed stream and gRParse folds it onto the Document as `media.sound_events`, `media.speaker_embeddings`, `media.spoken_languages`, `media.audio_embeddings` and `media.audio_captions` (`src/collectors/asr_audio_fold.cpp`), one entry per model with its summary and every window. A model the server has not loaded fails the leg with grpc-asr's message, and a trailer whose window count is not the number of windows that arrived is a `WARNING_CODE_COLLECTOR_COUNT_MISMATCH` |
 | `COLLECTOR_EMAIL` | `GRPARSE_EMAIL_TARGET` (+ `GRPARSE_MARKUP_TARGET` for HTML bodies) | `.eml`, `.msg`, `message/rfc822`. The email fold maps `text/plain` bodies only; for a message with no plain body gRParse dials the markup collector with each HTML body part and folds its items into the message body ahead of the attachment list. Without a markup target such a message has no body text and a warning names the variable. Attachments are listed by name; their content is not parsed |
 | `COLLECTOR_XML` | `GRPARSE_XML_TARGET` | `.xml`, `.nxml`, `.xbrl`, `application/xml`, `text/xml` (never the `+xml` suffix family), plus the archive forms `.dclx` and `.tar.gz` (METS/GBS) |
+| `COLLECTOR_UNLIMITED_OCR` | `GRPARSE_UNLIMITED_OCR_TARGET` | explicit selection only for whole PDFs and raster images. Requires grpc-unlimited-ocr (default port 50073) and, for PDFs, the usual PDF backend |
 | `COLLECTOR_EBCDIC` | `GRPARSE_EBCDIC_TARGET` | never routed; explicit selection with `ConvertDocumentOptions.ebcdic_layout` (the collector's typed `ai.pipestream.ebcdic.v1.EbcdicLayout`) only. The retired JSON spelling (tag 45, once `ebcdic_layout_json`) is reserved; a request that still sends it is `INVALID_ARGUMENT` naming `ebcdic_layout` |
 | `COLLECTOR_EPUB` | `GRPARSE_EPUB_TARGET` (+ `GRPARSE_MARKUP_TARGET` for the chapters) | `.epub`. The epub collector returns the book's skeleton by contract (metadata, outline, one empty chapter group per spine item, pictures by `epub:<href>` reference); gRParse keeps the chapter XHTML and image bytes its stream carries, dials the markup collector once per XHTML chapter, plugs each chapter's items under its group in spine order, and inlines the images as `data:` URIs (manifest media type wins; above 16 MiB an image keeps its reference). Without a markup target the skeleton is the result and a warning names the variable |
 | `COLLECTOR_MARKUP` | `GRPARSE_MARKUP_TARGET` | text markup: `.md`, `.html`/`.htm`/`.xhtml`, `.adoc`, `.tex`, `.vtt`, `.boxnote`, and `.json` (Docling JSON re-ingest); the dial carries a format hint from the filename, and the collector sniffs when none resolves |
@@ -863,6 +899,29 @@ A request selects collectors explicitly (`ConvertDocumentOptions.collectors`,
 or `DocumentChunk.collectors` on the streaming RPC); an empty selection
 routes by format as above, with PDF and raster inputs staying on the CV
 path. No code path converts office bytes to PDF in order to parse them.
+
+To run Unlimited OCR, set `GRPARSE_UNLIMITED_OCR_TARGET` to the gRPC
+address of a running service and include `COLLECTOR_UNLIMITED_OCR` in
+`collectors`. On either `ConvertDocumentOptions` or `DocumentChunk`, the
+optional `unlimited_ocr_options` message selects `view_mode` (BASE or
+TILED), `page_window`, `max_tokens_per_page` and `abort_on_error`.
+Unset mode means BASE and zero limits use the service defaults. Setting
+options alone leaves routing unchanged. This leg needs the whole document,
+so an explicit `page_range` returns `UNIMPLEMENTED`. Combining it with the
+model-free NATIVE pipeline or the separate VLM pipeline returns
+`INVALID_ARGUMENT` before any collector runs. The stream labels its page
+text as OCR. Unary offsets use the collector tags on each item, so text
+from other legs keeps its own attribution.
+
+gRParse renders one full page at a time in memory, sends PNGs in page
+order and merges the service's folded Document. Each page contributes one
+`generation_traces` record, including every EOS step and any empty decode
+on a failed page. Each page failure adds a warning under `unlimited-ocr`.
+An incomplete or inconsistent decode fails the leg with `DATA_LOSS` on an
+otherwise successful stream. A gRPC error keeps the peer's status. The
+demo shell knows the `unlimited-ocr` peer through `GetServiceInfo` (UI
+path `/ui/unlimited-ocr`). The stack does not start that service.
+
 `GRPARSE_POI_TARGET` is no longer read; a deployment that still sets it gets
 a one-line startup warning saying grPOIc is not used.
 
@@ -943,7 +1002,18 @@ decodes one page at a time, so a fixed leg time would either fail long
 documents or wait out a dead peer on short ones. When that time runs out
 the request fails `DEADLINE_EXCEEDED` with an error naming the setting that
 ran out and how many sent pages were answered; no partial document is
-returned. A request
+returned. grpc-vlm-convert may work on several pages at once and answer them
+as they finish; the page documents still merge in page order, so the body,
+every export, the generation traces of unmapped pages and the page warnings
+read by page whatever order the answers came in. A page the peer answers
+as failed fails alone, as a typed warning on that page in
+`Document.warnings`, while the other pages still merge:
+`WARNING_CODE_PAGE_TOO_LARGE` for a page whose PNG is over the peer's
+byte cap (`PAGE_ERROR_CODE_PAGE_TOO_LARGE`, the peer's
+`GRPC_VLM_MAX_PAGE_BYTES`; the model never saw it),
+`WARNING_CODE_PAGE_MODEL_CALL_FAILED` for a failed model call and
+`WARNING_CODE_PAGE_OUTPUT_UNMAPPED` for an answer that could not be mapped.
+Under `abort_on_error` any of them is the leg's failure. A request
 whose selection resolves to the LightOnOCR model (`VLM_MODEL_TYPE_LIGHTONOCR`)
 goes to grpc-lighton-ocr when `GRPARSE_LIGHTON_TARGET` names it
 (`GRPARSE_LIGHTON_TIMEOUT_MS`, default `300000`, caps the leg;
@@ -987,7 +1057,7 @@ parsing when libreoffice fails on it (a partial success with the
 libreoffice failure listed under `collector:libreoffice`). fastwarc is
 both: gRParse dials it as a collector (`GRPARSE_FASTWARC_TARGET`) and the
 shell keeps its native tab. Both speak the contract of the fastwarc-grpc
-crate the stack pins (2.0.1 on crates.io).
+crate the stack pins (2.1.0 on crates.io).
 
 The libreoffice leg is a hybrid: office text, tables, and typed content are
 exact from the office core, so gRParse does not OCR office documents — but
@@ -1163,8 +1233,14 @@ gRParse has no VLM client of its own. The opt-in chart derender leg hands
 that to grpc-enrich, the fleet's VLM face: set `GRPARSE_ENRICH_TARGET`
 (unset means the leg does not exist; `GRPARSE_CHART_EXTRACTION` = `on`
 (default) or `off` is what a request that does not set `do_chart_extraction`
-gets, and the compose stack sets `off`; `GRPARSE_ENRICH_TIMEOUT_MS`, default
-5000, bounds the whole leg per parse; `GRPARSE_ENRICH_VLM_ENDPOINT`
+gets, and the compose stack sets `off`; `GRPARSE_ENRICH_ITEM_TIMEOUT_MS`,
+default `120000`, up to `3600000`, bounds each model call, and grpc-enrich
+caps it at its own `ENRICH_VLM_TIMEOUT_SECONDS`, default 300, so a longer
+limit needs both; a request's `picture_description_api.timeout` replaces it;
+`GRPARSE_ENRICH_TIMEOUT_MS`, default `3600000`, up to `86400000`, bounds the
+whole leg of one document, and the request's own deadline wins when it is
+sooner; whichever runs out first fails the request `DEADLINE_EXCEEDED` with
+an error naming it; `GRPARSE_ENRICH_VLM_ENDPOINT`
 optionally overrides the enrich service's VLM per request;
 `GRPARSE_ENRICH_FORMULA_PROMPT` = `auto` (default: grpc-enrich picks the
 `<formula>` token for a CodeFormula model and a LaTeX prompt with the text
@@ -1176,9 +1252,21 @@ through `EnrichService.EnrichDocument` with `do_chart_extraction`. Each
 `ChartTable` that comes back is folded onto that picture as a
 `tabular_chart` annotation and `meta.tabular_chart` (`created_by` = the
 model) with a `GenerationSource` naming the model and endpoint; no items are
-added, office charts (already bound from their live model) are never sent,
-and a skip, an empty table, a timeout or an unreachable peer is a warning
-on the document, never a failure. `grparse_data_changes_total` gains
+added, and office charts (already bound from their live model) are never
+sent. Every skip is a warning on the document, and enrichment that was asked
+for and not done is an error too: the rest of the document is delivered as
+`PARTIAL_SUCCESS` (on the stream, a `collector_failures` entry of the CV
+collector) with how many items it cost and why. That is a model server that
+failed (`SKIP_REASON_VLM_ERROR`: unreachable, a non-200 answer), a refused
+endpoint, a reply cut at the model's token limit, a fault in grpc-enrich, a
+reason this build does not know, an enrich service that cannot be reached or
+leaves items unanswered, and a request that asks for enrichment by name where
+`GRPARSE_ENRICH_TARGET` is unset. It is only a warning when nothing was
+lost: the item has no image, is below the caller's area threshold, or the
+model answered with nothing usable (no text, no table). A timeout fails the
+request: the leg's, the request's, or a VLM call grpc-enrich gave up on
+(`SKIP_REASON_VLM_TIMEOUT`); the first such call ends the leg instead of
+waiting for the rest. `grparse_data_changes_total` gains
 `charts_derendered` and `chart_derender_skipped`. The contract is vendored
 as `collectors/enrich_service.proto`; `eval/chart_derender/compare.py`
 measures the derender per VLM endpoint against the chart fixtures' truth.
@@ -1351,6 +1439,27 @@ docker run --rm --gpus all -v /path/to/models:/models:ro -p 50051:50051 \
   pipestreamai/grparse:latest
 ```
 
+**Jetson.** The same image is published for linux/arm64 and runs on a Jetson
+with JetPack 7, whose GPU takes ordinary CUDA 13 programs. Start it with
+`--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all` in place of `--gpus all`. The
+GPU shares the memory of the system, so set `GRPARSE_TENSORRT_RUNS=1` on an
+8 GB board. A shortage there does not fail a GPU allocation: the kernel kills
+a process. So this image holds work back instead: a page starts when the
+system has 768 MiB free for it and for each page under way
+(`GRPARSE_PAGE_MEMORY_MIB`), and the models load when 1536 MiB are free
+(`GRPARSE_STARTUP_MEMORY_MIB`). Either waits up to
+`GRPARSE_MEMORY_WAIT_SECONDS` (default 300); then the request fails with
+`RESOURCE_EXHAUSTED`, or the start with a message, each naming what was free
+and needed. A container memory limit counts too. Other images leave both
+settings at 0, off. The page renders of an office document, where gRParse looks
+for pictures, wait the same way, `GRPARSE_OFFICE_PAGE_WINDOW` pages (default 8)
+at a time. A large page asks for more, by its size in pixels
+(`GRPARSE_PDF_PAGE_BYTES_PER_PIXEL`, default 44, and
+`GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL`, default 16), and fails at once when it
+needs more than the system has in all. `scripts/test/gpu-shared-memory-test.sh` checks this on the board. The engines take 17 minutes or more to build there on the first
+start, so give the cache a volume. CI builds the image on an ARM runner; do
+not build it on the Jetson, which runs out of memory.
+
 **Engines and startup.** One engine per model file, shared by every worker,
 built at startup from the ONNX file with explicit optimization profiles.
 On an RTX 4080 SUPER the seven engines take about five minutes to build (30
@@ -1370,6 +1479,21 @@ named volume mounted there is writable on first use (a bind mount needs
 `chown 65532`); `compose.yaml` and `compose.stack.yaml` mount one. Treat the
 directory like the models directory: an engine file is code the server
 loads.
+
+**Device memory.** Every engine on a card runs on one shared set of
+leases: `GRPARSE_TENSORRT_RUNS` (default `GRPARSE_PAGE_WORKERS`, else 2)
+runs at once, each with one block of activation memory that grows to the
+widest run it has served. Startup reserves the first lease for the widest
+engine (the OCR detector, about 390 MiB) and keeps it, so one run can
+always proceed; a card that cannot hold it fails startup with what was asked
+for and what was free. A run that finds the card full gives its lease back
+and runs on that first lease; a run there that still finds no memory frees
+every idle lease and waits for memory to come back, for up to
+`GRPARSE_TENSORRT_MEMORY_WAIT_SECONDS` (default 300). Only then does the
+request fail, with `RESOURCE_EXHAUSTED` and the bytes it needed. Nothing
+runs on the CPU in its place. On an RTX 4080 SUPER a 100-document scanned
+court set at four concurrent documents peaks at about 1.75 GiB for the
+server (it was 2.7 GiB when every engine kept its own memory per caller).
 
 **Precision.** TensorRT 11 networks are strongly typed: an engine computes
 in the types its ONNX file declares, and the builder has no flag that lowers
@@ -1726,7 +1850,7 @@ stage with `scripts/smoke-test.sh`: library closure of the shipped binaries
 (asked of the dynamic loader itself, so no shell is needed in the image), a
 boot-to-main check that needs no GPU and no models, and the image's user
 being the non-root 65532. The publish workflow runs the same gate on every
-leg (CUDA, CPU amd64, CPU arm64, OpenVINO) against the exact digest it
+leg (CUDA amd64 and arm64, CPU amd64 and arm64, OpenVINO) against the exact digest it
 pushed, before any tag exists; how a release is cut, which tags appear on
 Docker Hub and the Forgejo registry, and how the compose stack pins one are
 in [docs/RELEASING.md](docs/RELEASING.md). With models present locally (or

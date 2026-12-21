@@ -43,6 +43,12 @@ class PdfBackendUnavailable final : public InvalidDocument {
   PdfBackendFailure reason_;
 };
 
+// Whether `error` is a PDF backend call that ran out of time.
+inline bool backend_timed_out(const std::exception& error) {
+  const auto* unavailable = dynamic_cast<const PdfBackendUnavailable*>(&error);
+  return unavailable != nullptr && unavailable->reason() == PdfBackendFailure::kDeadlineExceeded;
+}
+
 // A PDF arrived and GRPARSE_PDF_BACKEND names no PdfBackendService. gRParse
 // links no PDF engine of its own (the engines run as separate services, so
 // their licenses stay with their containers), so this is a deployment gap,
@@ -59,6 +65,10 @@ class PageSource {
   virtual int page_count() const = 0;
   virtual std::optional<OcrPage> extract_digital_page(int page_number) const;
   virtual cv::Mat render_page(int page_number) const = 0;
+  // The pixels render_page() answers with, known before any of them exist:
+  // from an image's header, or the page size a PDF backend states when the
+  // document opens. 0 when the source does not know.
+  virtual uint64_t page_pixels(int) const { return 0; }
   // The engine name a PDF backend reported through Probe; empty for
   // rasters. Consensus mode names its vote legs with it.
   virtual std::string backend_name() const { return {}; }
@@ -103,6 +113,10 @@ uint64_t max_image_pixels();
 // the header cannot be read, so a caller decoding embedded or collector
 // images refuses what it cannot bound before cv::imdecode allocates.
 bool encoded_image_within_pixel_cap(const std::string& bytes);
+
+// The pixels of the largest page such an image states; 0 when its header
+// cannot be read.
+uint64_t encoded_image_pixels(const std::string& bytes);
 
 // The rasterization DPI a source uses when no per-document value arrives.
 inline constexpr double kDefaultRenderDpi = 200.0;

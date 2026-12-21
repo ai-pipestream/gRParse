@@ -5,6 +5,8 @@
 #include <print>
 #include <stdexcept>
 
+#include "grparse_inference_model.h"
+
 namespace grparse::trt {
 
 void check_cuda(cudaError_t status, std::string_view what) {
@@ -61,9 +63,35 @@ void* DeviceBuffer::reserve(size_t bytes) {
   if (data_ != nullptr) cudaFree(data_);
   data_ = nullptr;
   size_ = 0;
-  check_cuda(cudaMalloc(&data_, bytes == 0 ? 1 : bytes), "device allocation");
-  size_ = bytes == 0 ? 1 : bytes;
+  const size_t wanted = bytes == 0 ? 1 : bytes;
+  const cudaError_t status = cudaMalloc(&data_, wanted);
+  if (status == cudaErrorMemoryAllocation) {
+    // Not a sticky error: clear it so the next CUDA call does not report it.
+    (void)cudaGetLastError();
+    data_ = nullptr;
+    throw InferenceMemoryExhausted(std::format("TensorRT device allocation of {}", memory_text(wanted)));
+  }
+  check_cuda(status, "device allocation");
+  size_ = wanted;
   return data_;
+}
+
+void DeviceBuffer::release() {
+  if (data_ != nullptr) cudaFree(data_);
+  data_ = nullptr;
+  size_ = 0;
+}
+
+std::string memory_text(size_t bytes) {
+  constexpr double kMib = 1024.0 * 1024.0;
+  size_t free_bytes = 0;
+  size_t total_bytes = 0;
+  if (cudaMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) {
+    (void)cudaGetLastError();
+    return std::format("{:.1f} MiB (free memory unknown)", static_cast<double>(bytes) / kMib);
+  }
+  return std::format("{:.1f} MiB, {:.0f} of {:.0f} MiB free", static_cast<double>(bytes) / kMib,
+                     static_cast<double>(free_bytes) / kMib, static_cast<double>(total_bytes) / kMib);
 }
 
 Stream::Stream() { check_cuda(cudaStreamCreateWithFlags(&stream_, cudaStreamNonBlocking), "stream"); }

@@ -1,0 +1,7 @@
+vendored-protos at 2026-12-14 19:29:09 EST, gRParse 4289dd5d347eb265ce23f0b9a7865981f0b6452a + PINS.tsv (11 document.proto rows at the sweep merge commits)
+$ bash scripts/test/vendored-protos-test.sh --self-test
+vendored-protos self-test: ok
+rc=0
+$ bash scripts/test/vendored-protos-test.sh
+vendored-protos: 57 pinned copies match
+rc=0

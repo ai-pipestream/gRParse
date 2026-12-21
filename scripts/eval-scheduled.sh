@@ -137,7 +137,6 @@ for suite in $suites; do
   if [ "$suite" = acm-formula ]; then
     args+=(--env "grparse:GRPARSE_ENRICH_VLM_ENDPOINT=$EVAL_FORMULA_VLM"
            --env "grparse:GRPARSE_ENRICH_FORMULA_PROMPT=$EVAL_FORMULA_PROMPT"
-           --env "grparse:GRPARSE_ENRICH_TIMEOUT_MS=120000"
            --env "enrich:ENRICH_VLM_URL=$EVAL_FORMULA_VLM"
            --env "enrich:ENRICH_VLM_ENDPOINT_ALLOWLIST=$EVAL_FORMULA_VLM"
            --env "enrich:ENRICH_VLM_MODEL=$EVAL_FORMULA_MODEL")

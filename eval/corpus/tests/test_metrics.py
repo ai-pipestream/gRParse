@@ -85,3 +85,14 @@ def test_metrics_http_server_and_prom_snapshot() -> None:
             raise AssertionError("expected 404")
         except urllib.error.HTTPError as err:
             assert err.code == 404
+
+
+def test_a_failed_parse_is_counted_and_not_timed() -> None:
+    collector = MetricsCollector("run")
+    for status, failed in (("success", ()), ("success", ("integrity",)), ("success", ("no_timeouts",)),
+                           ("partial_success", ("parse_succeeds",)), ("rpc_error", ("parse_succeeds",))):
+        collector.record_document(doctype="pdf", parser_type="pdf", status=status, elapsed_ms=500.0,
+                                  failed_checks=failed)
+    text = collector.render()
+    assert 'grparse_eval_duration_seconds_count{run_label="run",doctype="pdf"} 2' in text
+    assert 'grparse_eval_not_timed_total{run_label="run",doctype="pdf"} 3' in text

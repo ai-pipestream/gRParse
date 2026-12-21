@@ -113,12 +113,15 @@ CodeFormulaCrops crop_pending(const docv1::Document& document, const PendingCrop
                               const CodeFormulaPageRenderer& render,
                               const std::function<bool()>& stop) {
   CodeFormulaCrops result;
-  const auto missing = [&result](int page_no, const PendingCrop& one, const std::string& why) {
-    result.warnings.push_back(Warning(docv1::WARNING_CODE_ENRICHMENT_CROP_MISSING,
+  const auto missing = [&result](int page_no, const PendingCrop& one, const std::string& why,
+                                 bool timed_out = false) {
+    Warning warning = Warning(docv1::WARNING_CODE_ENRICHMENT_CROP_MISSING,
                                       "no crop of " + one.self_ref + " on page " +
                                           std::to_string(page_no) + " for enrichment: " + why)
                                   .on_page(page_no)
-                                  .on_item(one.self_ref));
+                                  .on_item(one.self_ref);
+    warning.ran_out_of_time = timed_out;
+    result.warnings.push_back(std::move(warning));
   };
   for (const auto& [page_no, pending] : by_page) {
     // A request that is over leaves its remaining items unwarned: its
@@ -126,14 +129,16 @@ CodeFormulaCrops crop_pending(const docv1::Document& document, const PendingCrop
     if (stop && stop()) return result;
     cv::Mat raster;
     std::string failure = "the page render came back empty";
+    bool timed_out = false;
     try {
       raster = render(page_no);
     } catch (const std::exception& error) {
       if (stop && stop()) return result;
       failure = std::string("the page did not render: ") + error.what();
+      timed_out = backend_timed_out(error);
     }
     if (raster.empty()) {
-      for (const PendingCrop& one : pending) missing(page_no, one, failure);
+      for (const PendingCrop& one : pending) missing(page_no, one, failure, timed_out);
       continue;
     }
     const docv1::Size& size = document.pages().at(page_no).size();
@@ -172,13 +177,18 @@ CodeFormulaCrops render_code_formula_crops(
     const std::shared_ptr<const std::string>& bytes, const docv1::Document& document, bool code,
     bool formula, double expansion, const std::function<bool()>& stop,
     std::chrono::system_clock::time_point deadline) {
-  if ((!code && !formula) || bytes == nullptr || !bytes->starts_with("%PDF-")) return {};
+  if ((!code && !formula) || bytes == nullptr) return {};
+  // A PDF is rendered through the backend; an image input (a page photo or scan, whose
+  // Document says image/*) is cut from its own decoded raster. Other inputs carry no
+  // page to cut from.
+  const bool pdf = bytes->starts_with("%PDF-");
+  if (!pdf && !document.origin().mimetype().starts_with("image/")) return {};
   const PendingCrops pending = pending_crops(document, code, formula, expansion);
   if (pending.empty()) return {};
   std::shared_ptr<PageSource> source;
   std::unique_ptr<PageSourceWatch> watch;
   try {
-    source = open_in_memory_document(bytes, /*pdf=*/true, kCodeFormulaRenderDpi,
+    source = open_in_memory_document(bytes, pdf, kCodeFormulaRenderDpi,
                                      SourceOpening::kOnFirstUse);
     watch = std::make_unique<PageSourceWatch>(source, deadline, stop);
     // The opening Probe, made here under the watch so a document that does
@@ -199,6 +209,7 @@ CodeFormulaCrops render_code_formula_crops(
                 "rendering: " + std::string(error.what()) + "; " + std::to_string(items) +
                     " item(s) go to enrichment with their text alone")
             .times(items));
+    none.warnings.back().ran_out_of_time = backend_timed_out(error);
     return none;
   }
   return crop_pending(

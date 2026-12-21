@@ -3182,7 +3182,8 @@ struct UnaryPdfRun {
 UnaryPdfRun run_unary_pdf(const std::string& pdf_target, bool page_images = false,
                           const std::string& bytes = "%PDF-in-memory",
                           const std::string& password = {},
-                          const std::string& enrich_target = {}, bool chart_passes = false) {
+                          const std::string& enrich_target = {}, bool chart_passes = false,
+                          bool formula_enrichment = false) {
   FakeRecognizer recognizer;
   ChartRegionDetector detector;
   BarChartClassifier classifier;
@@ -3217,6 +3218,9 @@ UnaryPdfRun run_unary_pdf(const std::string& pdf_target, bool page_images = fals
   source->set_filename("routing.pdf");
   source->set_base64_string(grparse::encode_base64(bytes.data(), bytes.size()));
   if (page_images) request.mutable_request()->mutable_options()->set_include_page_images(true);
+  if (formula_enrichment) {
+    request.mutable_request()->mutable_options()->set_do_formula_enrichment(true);
+  }
   UnaryPdfRun run;
   run.status = client->ConvertSource(&context, request, &run.response);
   server->Shutdown(std::chrono::system_clock::now() + 2s);
@@ -4009,6 +4013,28 @@ void verify_convert_task_matches_the_unary_conversion(TestServer* server) {
   require(client->ClearResults(&clear_context, clear, &cleared).ok() &&
               cleared.response().status() == "ok",
           "ClearResults acknowledges");
+  {
+    // Extraction is typed on the wire and UNIMPLEMENTED until a collector
+    // exists, for a full request as for an empty one.
+    pipestream::parse::v1::ExtractSourceRequest extract;
+    auto* spec = extract.mutable_request()->mutable_extraction_spec();
+    (*spec->mutable_json_schema()->mutable_fields())["type"].set_string_value("object");
+    spec->set_instructions("totals only");
+    extract.mutable_request()->mutable_options()->set_extraction_preset(
+        pipestream::parse::v1::EXTRACTION_PRESET_NUEXTRACT_2B);
+    extract.set_accept_extraction_version("1.0.0");
+    const pipestream::parse::v1::ExtractSourceRequest empty;
+    const pipestream::parse::v1::ExtractSourceRequest& full = extract;
+    for (const pipestream::parse::v1::ExtractSourceRequest* request : {&full, &empty}) {
+      grpc::ClientContext extract_context;
+      pipestream::parse::v1::ExtractSourceResponse extracted;
+      const grpc::Status status = client->ExtractSource(&extract_context, *request, &extracted);
+      require(status.error_code() == grpc::StatusCode::UNIMPLEMENTED &&
+                  status.error_message().contains("no extraction collector") &&
+                  !extracted.has_response(),
+              "ExtractSource is UNIMPLEMENTED: " + status.error_message());
+    }
+  }
   grpc::Status gone;
   poll_task(*client, accepted.task_id(), 0, &gone);
   require(gone.error_code() == grpc::StatusCode::NOT_FOUND,
@@ -5175,6 +5201,23 @@ void verify_pdf_fast_path_skips_the_cv_pipeline() {
           "the fast path keeps the /Lang the inspector read from the file's catalog");
 }
 
+// Formula enrichment rewrites formula items, and the inspector's text-layer
+// Document has none: a request for it takes the text-based document through
+// layout instead of handing back the fold unchanged.
+void verify_pdf_formula_enrichment_leaves_a_fold_without_formulas() {
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun run = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                        {}, false, /*formula_enrichment=*/true);
+  require(run.status.ok(), "formula-enrichment parse failed: " + run.status.error_message());
+  const auto& document = run.response.response().document().doc();
+  require(document.texts_size() > 0, "the layout path produced the document");
+  for (const auto& item : document.texts()) {
+    require(item.text().base().text() != "from pdf inspector",
+            "a fold without formula items is not the parse result of a formula-enrichment request");
+  }
+}
+
 // True when the document carries a warning from `collector` whose message
 // contains `fragment`.
 bool warned(const docv1::Document& document, const std::string& collector,
@@ -5236,6 +5279,34 @@ class FormulaPdfInspector final : public pdfv1::PdfParseService::Service {
     return grpc::Status::OK;
   }
 };
+
+// The status and errors of a conversion, for a failed check's message.
+std::string said_errors(const pipestream::parse::v1::ConvertDocumentResponse& converted) {
+  std::string text = pipestream::parse::v1::ConversionStatus_Name(converted.status());
+  for (const auto& error : converted.errors()) text += "; " + error.ShortDebugString();
+  return text;
+}
+
+// A request that asks for formula enrichment where no enrich service is
+// configured gets its document, as a partial conversion that says what was
+// not done; a request that does not ask gets a plain success.
+void verify_enrichment_without_a_service_is_partial() {
+  FormulaPdfInspector inspector;
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun asked = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory", {},
+                                          {}, false, /*formula_enrichment=*/true);
+  require(asked.status.ok(), "the document is delivered: " + asked.status.error_message());
+  const auto& converted = asked.response.response();
+  require(converted.status() == pipestream::parse::v1::CONVERSION_STATUS_PARTIAL_SUCCESS &&
+              converted.errors_size() == 1 &&
+              converted.errors(0).error_message().contains("GRPARSE_ENRICH_TARGET"),
+          "the enrichment that could not run is an error naming the setting: " +
+              said_errors(converted));
+  const UnaryPdfRun plain = run_unary_pdf(inspector_server.target());
+  require(plain.status.ok() && plain.response.response().status() ==
+                                   pipestream::parse::v1::CONVERSION_STATUS_SUCCESS,
+          "nothing asked for, nothing lost");
+}
 
 // Formula enrichment reads each formula from a crop of the rendered page.
 // When the PDF cannot be opened for that render the formula still goes to
@@ -6144,7 +6215,7 @@ void verify_streaming_pdf_fast_path_renders_previews() {
   }
   const auto& document = run.events.at(2).collector_document().document();
   require(document.pages().at(2).has_image(), "the whole document carries the previews too");
-  require(pdf_backend.backend().probe_calls() == 2,
+  require(pdf_backend.backend().opens() == 1,
           "both streamed pages share one preview session open");
 }
 
@@ -7808,6 +7879,14 @@ void verify_streamed_enrichment_failure_is_stated() {
     }
   }
   require(!expected.empty(), "the unary Document says the enrichment leg failed");
+  const auto& converted = unary.response.response();
+  require(converted.status() == pipestream::parse::v1::CONVERSION_STATUS_PARTIAL_SUCCESS &&
+              converted.errors_size() == 1 &&
+              converted.errors(0).error_message().contains("3 item(s) not enriched as asked") &&
+              converted.errors(0).category() ==
+                  pipestream::parse::v1::FAILURE_CATEGORY_BACKEND_FAILURE,
+          "enrichment that did not happen is a partial conversion with its error: " +
+              said_errors(converted));
 
   const StreamPdfRun stream =
       run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
@@ -7828,9 +7907,72 @@ void verify_streamed_enrichment_failure_is_stated() {
           "the complete event states the failed enrichment leg as the unary Document does, "
           "got " + std::to_string(said.size()) + " statements for " +
               std::to_string(expected.size()));
+  require(complete.collector_failures_size() == 1 &&
+              complete.collector_failures(0).collector() ==
+                  pipestream::parse::v1::COLLECTOR_GRPARSE_CV &&
+              converted.errors(0).error_message().contains(complete.collector_failures(0).error()),
+          "the stream reports the same failure, so its parse is partial too");
   require(derendered_chart(rebuild_streamed_pdf(stream, "failed enrichment")).empty(),
           "a failed leg leaves the chart without a table");
   require(omitted_steps(complete).empty(), "a leg that ran and failed is not named as left out");
+}
+
+// An enrichment peer whose VLM never answers in time: every picture comes
+// back as a timeout skip on a stream that ends OK, as grpc-enrich sends it.
+class TimedOutEnrichService final : public ai::pipestream::enrich::v1::EnrichService::Service {
+ public:
+  grpc::Status EnrichDocument(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::enrich::v1::EnrichDocumentResponse,
+                               ai::pipestream::enrich::v1::EnrichDocumentRequest>* stream)
+      override {
+    uint32_t skips = 0;
+    ai::pipestream::enrich::v1::EnrichDocumentRequest request;
+    ai::pipestream::enrich::v1::EnrichDocumentResponse event;
+    while (stream->Read(&request)) {
+      if (!request.has_image()) continue;
+      event.Clear();
+      event.mutable_skipped()->set_self_ref(request.image().self_ref());
+      event.mutable_skipped()->set_reason(
+          ai::pipestream::enrich::v1::SKIP_REASON_VLM_TIMEOUT);
+      event.mutable_skipped()->set_detail("the per-call timeout was 300 s");
+      stream->Write(event);
+      ++skips;
+    }
+    event.Clear();
+    event.mutable_complete()->set_skipped(skips);
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
+// An enrichment that ran out of time fails the request and the stream
+// alike, on the inspector's fast path and on the CV route: no response and
+// no complete event passes the document off as enriched.
+void verify_enrichment_timeout_fails_request_and_stream() {
+  TimedOutEnrichService enrich;
+  EnrichServer enrich_server(&enrich);
+  for (const bool cv_route : {false, true}) {
+    FakePdfInspector inspector(cv_route ? pdfv1::PDF_TYPE_MIXED : pdfv1::PDF_TYPE_TEXT_BASED,
+                               cv_route ? std::vector<uint32_t>{2} : std::vector<uint32_t>{});
+    if (!cv_route) inspector.set_chart_picture(chart_png());
+    PdfInspectorServer inspector_server(&inspector);
+    const std::string route = cv_route ? "CV route: " : "fast path: ";
+    const UnaryPdfRun unary = run_unary_pdf(inspector_server.target(), false, "%PDF-in-memory",
+                                            {}, enrich_server.target(), cv_route);
+    require(unary.status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED &&
+                unary.status.error_message().contains("the per-call timeout was 300 s"),
+            route + "the request fails DEADLINE_EXCEEDED naming the limit: " +
+                unary.status.error_message());
+    const StreamPdfRun stream =
+        run_stream_pdf(inspector_server.target(), false, "%PDF-in-memory", {}, false,
+                       std::nullopt, enrich_server.target(), cv_route);
+    require(stream.status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED,
+            route + "the stream fails DEADLINE_EXCEEDED: " + stream.status.error_message());
+    for (const auto& event : stream.events) {
+      require(!event.has_complete(), route + "no complete event follows a timed-out enrichment");
+    }
+  }
 }
 
 // omitted_steps names a step ConvertSource would have run for the same
@@ -8394,6 +8536,117 @@ void verify_vlm_pipeline_losses_reach_the_caller_typed() {
   require(counts != nullptr && counts->source().collector() == "vlm-convert" &&
               !counts->has_page_no() && !counts->message().empty(),
           "a trailer that miscounts the stream arrives as a typed count mismatch");
+}
+
+// Converts page 1 and refuses page 2 for its size the way grpc-vlm-convert
+// does since its #55: a PageRaw with PAGE_ERROR_CODE_PAGE_TOO_LARGE, and the
+// stream goes on to its trailer.
+class OversizedPageVlmConvertService final
+    : public ai::pipestream::vlm::v1::VlmConvertService::Service {
+ public:
+  grpc::Status ConvertPages(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<ai::pipestream::vlm::v1::ConvertPagesResponse,
+                               ai::pipestream::vlm::v1::ConvertPagesRequest>* stream) override {
+    ai::pipestream::vlm::v1::ConvertPagesRequest request;
+    while (stream->Read(&request)) {
+    }
+    ai::pipestream::vlm::v1::ConvertPagesResponse event;
+    auto* page = event.mutable_page_document();
+    page->set_page_no(1);
+    auto* text = page->mutable_document()->add_texts()->mutable_text();
+    text->mutable_base()->set_self_ref("#/texts/0");
+    text->mutable_base()->set_text("vlm page");
+    (*page->mutable_document()->mutable_pages())[1].set_page_no(1);
+    stream->Write(event);
+    ai::pipestream::vlm::v1::ConvertPagesResponse refused;
+    auto* raw = refused.mutable_page_raw();
+    raw->set_page_no(2);
+    raw->set_error_code(ai::pipestream::vlm::v1::PAGE_ERROR_CODE_PAGE_TOO_LARGE);
+    raw->set_error("page PNG of 40000000 bytes is above the 33554432 byte cap");
+    stream->Write(refused);
+    ai::pipestream::vlm::v1::ConvertPagesResponse done;
+    done.mutable_complete()->set_pages_started(2);
+    done.mutable_complete()->set_pages_ok(1);
+    done.mutable_complete()->set_pages_failed(1);
+    stream->Write(done);
+    return grpc::Status::OK;
+  }
+};
+
+// A page grpc-vlm-convert refuses for its size does not fail the parse: the
+// request answers OK with the page that converted, and the refused page is
+// on Document.warnings with its page, the collector's name and the code that
+// means only this (PAGE_TOO_LARGE), where a failed model call has another.
+void verify_vlm_pipeline_oversized_page_fails_alone_typed() {
+  OversizedPageVlmConvertService vlm;
+  grpc::ServerBuilder vlm_builder;
+  int vlm_port = 0;
+  vlm_builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &vlm_port);
+  vlm_builder.RegisterService(&vlm);
+  auto vlm_server = vlm_builder.BuildAndStart();
+  require(vlm_server && vlm_port != 0, "fake VLM convert peer failed to start");
+
+  FakeRecognizer recognizer;
+  grparse::PageScheduler scheduler(recognizer, {2, 3, 2, 3, 2, 2, 2},
+                                   [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                                     return std::make_shared<FakeSource>();
+                                   });
+  grparse::CollectorTargets targets;
+  targets.vlm.target = "127.0.0.1:" + std::to_string(vlm_port);
+  grparse::DocumentParserService parser_service(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  int port = 0;
+  grpc::ServerBuilder builder;
+  builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+  builder.RegisterService(&parser_service);
+  auto server = builder.BuildAndStart();
+  require(server && port != 0, "VLM pipeline test server failed to start");
+  auto client = pipestream::parse::v1::ParseService::NewStub(
+      grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+
+  // Two pages, so one can convert beside the one that is refused.
+  std::vector<unsigned char> tiff;
+  require(cv::imencodemulti(".tiff",
+                            std::vector<cv::Mat>{cv::Mat(16, 12, CV_8UC3, cv::Scalar(1, 2, 3)),
+                                                 cv::Mat(16, 12, CV_8UC3, cv::Scalar(2, 2, 3))},
+                            tiff),
+          "encode the two-page fixture");
+  pipestream::parse::v1::ConvertSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("pages.tiff");
+  source->set_base64_string(grparse::encode_base64(tiff.data(), tiff.size()));
+  request.mutable_request()->mutable_options()->set_pipeline(
+      pipestream::parse::v1::PROCESSING_PIPELINE_VLM);
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ConvertSourceResponse response;
+  const grpc::Status status = client->ConvertSource(&context, request, &response);
+  server->Shutdown(std::chrono::system_clock::now() + 2s);
+  server->Wait();
+  vlm_server->Shutdown(std::chrono::system_clock::now() + 2s);
+  vlm_server->Wait();
+  require(status.ok(), "an oversized page must not fail the conversion: " +
+                           status.error_message());
+
+  const docv1::Document& document = response.response().document().doc();
+  require(document.texts_size() == 1 && document.texts(0).text().base().text() == "vlm page",
+          "the page that converted is in the document: " +
+              std::to_string(document.texts_size()) + " texts");
+  const docv1::CollectorWarning* refused = nullptr;
+  for (const auto& warning : document.warnings()) {
+    require(warning.code() != docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED,
+            "no model was called for the refused page: " + warning.message());
+    require(warning.code() != docv1::WARNING_CODE_PAGE_RENDER_UNREADABLE,
+            "the refused page has its own code, not the in-process models': " +
+                warning.message());
+    if (warning.code() == docv1::WARNING_CODE_PAGE_TOO_LARGE) refused = &warning;
+  }
+  require(refused != nullptr && refused->source().collector() == "vlm-convert" &&
+              refused->has_page_no() && refused->page_no() == 2 &&
+              refused->message().contains("above the 33554432 byte cap"),
+          "the refused page arrives typed, on its page, with the peer's words: " +
+              std::to_string(document.warnings_size()) + " warnings");
 }
 
 // The offset table is derived from the final Document, so a VLM-pipeline
@@ -9035,8 +9288,8 @@ void verify_stream_hands_the_chunk_digest_to_the_source() {
     require(seen.size() == 1 && seen.front() == grparse::targets::sha256_hex(streamed),
             "the source factory gets the streamed upload's SHA-256, once");
   }
-  require(backend.probes_with_bytes() == 1 &&
-              backend.probe_upload_hashes().front() == grparse::targets::sha256_hex(streamed),
+  require(backend.uploads() == 1 &&
+              backend.upload_hashes().front() == grparse::targets::sha256_hex(streamed),
           "the backend sees exactly one upload of the streamed PDF, addressed by its digest");
 
   auto unary_client = pipestream::parse::v1::ParseService::NewStub(channel);
@@ -9054,8 +9307,8 @@ void verify_stream_hands_the_chunk_digest_to_the_source() {
     require(seen.size() == 2 && seen.back() == grparse::targets::sha256_hex(unary),
             "the unary CV leg hands its source the request's SHA-256");
   }
-  require(backend.probes_with_bytes() == 2 &&
-              backend.probe_upload_hashes().back() == grparse::targets::sha256_hex(unary),
+  require(backend.uploads() == 2 &&
+              backend.upload_hashes().back() == grparse::targets::sha256_hex(unary),
           "the backend sees exactly one upload of the unary PDF");
   server->Shutdown(std::chrono::system_clock::now() + 2s);
   server->Wait();
@@ -9232,6 +9485,8 @@ int main() {
         verify_unary_cancellation_finishes_without_wedging();
         verify_pdf_fast_path_skips_the_cv_pipeline();
         verify_unary_parse_says_when_enrichment_crops_are_missing();
+        verify_enrichment_without_a_service_is_partial();
+        verify_pdf_formula_enrichment_leaves_a_fold_without_formulas();
         verify_stream_holds_a_collectors_data_uri_image_as_bytes();
         verify_pdf_searchable_scan_takes_the_cv_path();
         verify_pdf_classification_restricts_recognition();
@@ -9248,6 +9503,7 @@ int main() {
         verify_stream_carries_what_the_unary_claims_hold();
         verify_streamed_fast_path_carries_the_form_fields();
         verify_streamed_fast_path_runs_the_enrichment_leg();
+        verify_enrichment_timeout_fails_request_and_stream();
         verify_streamed_cv_route_runs_the_enrichment_leg();
         verify_streamed_enrichment_failure_is_stated();
         verify_stream_names_the_unary_steps_it_does_not_run();
@@ -9307,6 +9563,7 @@ int main() {
         verify_the_retired_chunk_maps_are_off_the_wire();
         verify_vlm_pipeline_document_carries_the_parse_identity();
         verify_vlm_pipeline_losses_reach_the_caller_typed();
+        verify_vlm_pipeline_oversized_page_fails_alone_typed();
         verify_vlm_pipeline_response_carries_text_offsets();
         verify_chunk_rpcs_refuse_targets_and_surface_failures(&server);
         verify_chunk_embeddings_rpc();

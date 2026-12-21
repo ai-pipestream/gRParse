@@ -1,0 +1,39 @@
+# grpc-asr scripts/smoke-test.sh grpc-asr:cuda-1211  2026-12-11 22:00:46 EST
+# image sha256:9eae3749808f7663ee10ba2aca4d58a71a592c5f7b58c49484113b5d004dcccd
+# checkout 6e00fe7ecf14227c1488810b53fc8478d68b76e3 (merge commit of #18)
+== smoke: library closure of the shipped server
+== smoke: image runs as the non-root user 65532
+== smoke: server reaches model loading (expects its own no-models failure)
+Startup failed: no ggml-*.bin model files in /models and GRPC_ASR_MODELS is unset
+== smoke: ffmpeg and ffprobe resolve their libraries
+== smoke: ffmpeg is an LGPL build
+
+  configuration:
+    --prefix=/opt/ffmpeg
+    --cc=gcc-14
+    --enable-shared
+    --disable-static
+    --enable-rpath
+    --disable-autodetect
+    --enable-pthreads
+    --enable-zlib
+    --enable-libopenh264
+    --disable-iconv
+    --disable-everything
+    --disable-doc
+    --disable-ffplay
+    --disable-avdevice
+    --disable-network
+    --disable-debug
+    --enable-protocol='file,pipe'
+    --enable-demuxer='ogg,mov,matroska,wav,mp3,flac,aac,avi,asf,amr,amrnb,amrwb,mpegps,mpegts,nut'
+    --enable-decoder='aac,aac_fixed,aac_latm,mp3,mp3float,mp2,mp2float,flac,alac,vorbis,opus,ac3,eac3,wmav1,wmav2,wmapro,wmalossless,amrnb,amrwb,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw'
+    --enable-decoder='h264,hevc,vp8,vp9,mpeg4,mpeg1video,mpeg2video,mjpeg,h263,theora,prores,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1'
+    --enable-parser='aac,aac_latm,mpegaudio,flac,vorbis,opus,ac3,h264,hevc,vp8,vp9,mpeg4video,mpegvideo,mjpeg,h263,vc1'
+    --enable-encoder='pcm_f32le,png,mjpeg,aac,libopenh264'
+    --enable-muxer='pcm_f32le,image2pipe,nut,matroska,mp4'
+    --enable-filter='aresample,aformat,pan,channelsplit,format,scale,fps,null,anull'
+
+Exiting with exit code 0
+smoke-test: OK (grpc-asr:cuda-1211)
+exit=0

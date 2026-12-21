@@ -122,6 +122,12 @@ struct CoordinatorResult {
   int succeeded = 0;
 };
 
+// Adds a DEADLINE_EXCEEDED failure for every warning of the run that is about
+// work a time limit cut short (Warning::ran_out_of_time), so the conversion
+// reads as partial and its error names the limit. Called once, when the
+// run's warnings are complete.
+void report_time_limits(CoordinatorResult* result);
+
 // Runs every planned collector concurrently and merges the successful
 // outputs additively into `base` in plan order, so the merged document is
 // deterministic regardless of finish order. A collector that fails becomes

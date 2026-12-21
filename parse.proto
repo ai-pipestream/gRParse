@@ -86,6 +86,11 @@ service ParseService {
 
   // Watch hybrid chunk task - submit and stream status updates until done.
   rpc WatchChunkHybridSource(WatchChunkHybridSourceRequest) returns (stream WatchChunkHybridSourceResponse);
+
+  // Extract structured data from sources (docling #4218, docling-serve
+  // #695). Typed contract only: UNIMPLEMENTED until an extraction collector
+  // exists.
+  rpc ExtractSource(ExtractSourceRequest) returns (ExtractSourceResponse);
 }
 
 // ============================================================================
@@ -394,4 +399,16 @@ message WatchChunkHybridSourceRequest {
 
 message WatchChunkHybridSourceResponse {
   TaskStatusPollResponse response = 1;
+}
+
+// ParseService.ExtractSource: docling-serve's POST /v1/extract (#695) on
+// gRParse's own package. UNIMPLEMENTED until an extraction collector exists.
+message ExtractSourceRequest {
+  ExtractSourcesRequest request = 1;
+  // docling-serve's Accept-Docling-Extraction-Version header.
+  optional string accept_extraction_version = 2;
+}
+
+message ExtractSourceResponse {
+  ExtractDocumentResponse response = 1;
 }

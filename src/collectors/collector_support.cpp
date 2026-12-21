@@ -42,6 +42,22 @@ CancelWatch::~CancelWatch() {
   thread_.join();
 }
 
+std::string time_limit_name(CollectorDeadline inbound_deadline, CollectorDeadline leg_deadline,
+                            const std::string& own_limit) {
+  // A call can report its deadline a moment before the wall clock shows it.
+  constexpr std::chrono::milliseconds kClockSlack{50};
+  if (std::chrono::system_clock::now() + kClockSlack < leg_deadline) {
+    return "the service's own limit";
+  }
+  return leg_deadline < inbound_deadline ? own_limit : "the request's deadline";
+}
+
+std::string time_limit_name(CollectorDeadline inbound_deadline, CollectorDeadline leg_deadline,
+                            std::chrono::seconds cap) {
+  return time_limit_name(inbound_deadline, leg_deadline,
+                         "the collector's " + std::to_string(cap.count()) + " s limit");
+}
+
 grpc::StatusCode map_code(grpc::StatusCode code) {
   switch (code) {
     case grpc::StatusCode::INVALID_ARGUMENT:

@@ -15,7 +15,9 @@
 // published from chatnoir-resiliparse). The contract gRParse vendored before
 // that carried record_index at field 1 of three messages, a HeaderBlock
 // encoding at 3, and digest verdicts on RecordEnd; 1.1.0 dropped all of
-// them and renumbered what followed.
+// them and renumbered what followed. 2.1.0 kept those field numbers and
+// added AUTO_DECODE_NONE = 4; unset decode_http_payload now means transfer
+// decoding rather than stored bytes.
 
 #include <cstdint>
 #include <cstdio>
@@ -251,6 +253,15 @@ void verify_contract_shape() {
               config->FindFieldByName("response_batch_size")->number() == 15 &&
               config->FindFieldByName("archive_path")->number() == 16,
           "the 1.1.0 config knobs sit at 13 through 16");
+  require(config->FindFieldByName("decode_http_payload")->number() == 2,
+          "decode_http_payload stays field 2 of ParseWarcConfig");
+  const auto* decode = warcv1::AutoDecode_descriptor();
+  require(decode->FindValueByName("AUTO_DECODE_UNSPECIFIED")->number() == 0 &&
+              decode->FindValueByName("AUTO_DECODE_TRANSFER_ENCODING")->number() == 1 &&
+              decode->FindValueByName("AUTO_DECODE_CONTENT_ENCODING")->number() == 2 &&
+              decode->FindValueByName("AUTO_DECODE_ALL")->number() == 3 &&
+              decode->FindValueByName("AUTO_DECODE_NONE")->number() == 4,
+          "2.1.0 AutoDecode runs UNSPECIFIED = 0 through NONE = 4");
   require(warcv1::ParseWarcResponse::descriptor()->FindFieldByName("batch")->number() == 5,
           "the response stream has its batch arm at 5");
   const auto* service =

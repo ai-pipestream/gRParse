@@ -12,6 +12,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <google/protobuf/descriptor.h>
@@ -22,6 +23,7 @@
 #include "collectors/collector_support.h"
 #include "grparse/document_merge.h"
 #include "grparse/in_memory_document.h"
+#include "grparse/in_page_order.h"
 #include "grparse/page_previews.h"
 #include "grparse/page_source_watch.h"
 #include "grparse/table_cell_offsets.h"
@@ -124,6 +126,21 @@ docv1::WarningCode warning_code_for(vlmv1::PageWarningCode code) {
   }
 }
 
+// What a page the peer answered with PageRaw is reported as. A page the peer
+// refused for its size was never sent to the model: no model call failed,
+// and the caller is told so by a code of its own. Every other PageRaw is
+// told apart by what it carries: the model's output that could not be
+// mapped, or no output at all.
+docv1::WarningCode warning_code_for(const vlmv1::PageRaw& raw) {
+  switch (raw.error_code()) {
+    case vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE:
+      return docv1::WARNING_CODE_PAGE_TOO_LARGE;
+    default:
+      return raw.text().empty() ? docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED
+                                : docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED;
+  }
+}
+
 docv1::CollectorSource vlm_claimant() {
   docv1::CollectorSource source;
   source.set_collector("vlm-convert");
@@ -139,6 +156,8 @@ docv1::VlmStopReason vlm_stop_reason(std::string_view finish_reason) {
     return docv1::VLM_STOP_REASON_END_OF_SEQUENCE;
   }
   if (finish_reason == "content_filter") return docv1::VLM_STOP_REASON_CONTENT_FILTERED;
+  // vLLM's repetition detection (docling #5621); a partial conversion.
+  if (finish_reason == "repetition") return docv1::VLM_STOP_REASON_REPETITION;
   if (finish_reason == "inference_error") return docv1::VLM_STOP_REASON_INFERENCE_ERROR;
   return docv1::VLM_STOP_REASON_UNSPECIFIED;
 }
@@ -524,10 +543,28 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
     // An answer the contract does not allow; it ends the leg.
     std::optional<std::string> protocol_error;
   } answers;
+  // What an answered page adds to the document: its fragment, or, for a page
+  // the peer could not map, the model's output as a generation trace. A peer
+  // that converts several pages at once answers them as they finish, so the
+  // pages go through `page_order` and reach the document in page order, not
+  // in the order they completed. The reader settles pages as they arrive;
+  // join_reader hands out what is still held behind a page that never was
+  // answered.
+  using PageYield = std::variant<docv1::Document, docv1::GenerationTrace>;
+  InPageOrder<PageYield> page_order(first);
+  const docv1::CollectorSource claimant = vlm_claimant();
+  const auto add_to_document = [&](int, PageYield yield) {
+    if (auto* fragment = std::get_if<docv1::Document>(&yield)) {
+      merge_documents(std::move(*fragment), document, claimant);
+    } else {
+      *document->add_generation_traces() = std::move(std::get<docv1::GenerationTrace>(yield));
+    }
+  };
   std::atomic<bool> reader_aborted{false};
   std::thread reader;
   const auto join_reader = [&] {
     if (reader.joinable()) reader.join();
+    page_order.flush(add_to_document);
   };
   // A return that leaves the reader running cancels the call first, so the
   // reader cannot stay blocked.
@@ -542,7 +579,6 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
   } reader_guard{context, reader};
   const auto start_reader = [&] {
     reader = std::thread([&] {
-      const auto claimant = vlm_claimant();
       // Each sent page is answered once. A second answer would merge the
       // page twice, and an answer for a page outside the span sent belongs
       // to no page of this document, so either ends the call.
@@ -588,7 +624,9 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
             answers.outcomes[page_no] = {.page_no = page_no,
                                          .status = VlmPageStatus::kFailed,
                                          .error = "invalid TableCell: " + *invalid,
-                                         .raw_text = {}};
+                                         .raw_text = {},
+                                         .error_code = vlmv1::PAGE_ERROR_CODE_UNSPECIFIED};
+            page_order.settle(page_no, std::nullopt, add_to_document);
             if (options.abort_on_error && !answers.abort_error.has_value()) {
               answers.abort_error = answers.warnings.back().message;
               reader_aborted.store(true);
@@ -607,7 +645,9 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
             answers.outcomes[page_no] = {.page_no = page_no,
                                          .status = VlmPageStatus::kFailed,
                                          .error = "invalid track: " + *invalid,
-                                         .raw_text = {}};
+                                         .raw_text = {},
+                                         .error_code = vlmv1::PAGE_ERROR_CODE_UNSPECIFIED};
+            page_order.settle(page_no, std::nullopt, add_to_document);
             if (options.abort_on_error && !answers.abort_error.has_value()) {
               answers.abort_error = answers.warnings.back().message;
               reader_aborted.store(true);
@@ -617,40 +657,49 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
           }
           docv1::Document fragment = take_page_fragment(event.mutable_page_document());
           type_generation_stop_reasons(&fragment);
-          merge_documents(std::move(fragment), document, claimant);
+          page_order.settle(page_no, PageYield(std::move(fragment)), add_to_document);
           ++answers.pages_ok;
-          answers.outcomes[page_no] = {
-              .page_no = page_no, .status = VlmPageStatus::kOk, .error = {}, .raw_text = {}};
+          answers.outcomes[page_no] = {.page_no = page_no,
+                                       .status = VlmPageStatus::kOk,
+                                       .error = {},
+                                       .raw_text = {},
+                                       .error_code = vlmv1::PAGE_ERROR_CODE_UNSPECIFIED};
         } else if (event.has_page_raw()) {
           vlmv1::PageRaw* raw = event.mutable_page_raw();
           if (!claim_page(raw->page_no())) return;
           const int page_no = static_cast<int>(raw->page_no());
           ++answers.pages_failed;
-          std::string detail = "vlm convert: page " + std::to_string(page_no) + " raw";
+          const vlmv1::PageErrorCode error_code = raw->error_code();
+          std::string detail = "vlm convert: page " + std::to_string(page_no) +
+                               (error_code == vlmv1::PAGE_ERROR_CODE_PAGE_TOO_LARGE
+                                    ? " is over the peer's page size cap and was not read"
+                                    : " raw");
           if (!raw->error().empty()) detail += ": " + raw->error();
           else if (!raw->text().empty()) detail += " (unmapped text)";
+          // The peer's typed reason picks the code: an oversized page is
+          // one the model never saw, any other failure is a model call that
+          // failed or an answer that could not be mapped.
+          answers.warnings.push_back(
+              Warning(warning_code_for(*raw), std::move(detail)).on_page(page_no));
           if (raw->text().empty()) {
-            // A failed model call: there is no model output for the page,
-            // and the peer's own words are all there is to pass on.
-            answers.warnings.push_back(
-                Warning(docv1::WARNING_CODE_PAGE_MODEL_CALL_FAILED, std::move(detail))
-                    .on_page(page_no));
+            // There is no model output for the page, and the peer's own
+            // words are all there is to pass on.
+            page_order.settle(page_no, std::nullopt, add_to_document);
           } else {
             // The model answered and the peer could not map it. Its output
             // is still the model's reading of the page, so it is kept
             // whole as the page's generation trace instead of dropped.
-            answers.warnings.push_back(
-                Warning(docv1::WARNING_CODE_PAGE_OUTPUT_UNMAPPED, std::move(detail))
-                    .on_page(page_no));
-            docv1::GenerationTrace* trace = document->add_generation_traces();
-            trace->set_page_no(page_no);
-            trace->set_text(raw->text());
-            *trace->mutable_source() = claimant;
+            docv1::GenerationTrace trace;
+            trace.set_page_no(page_no);
+            trace.set_text(raw->text());
+            *trace.mutable_source() = claimant;
+            page_order.settle(page_no, PageYield(std::move(trace)), add_to_document);
           }
           answers.outcomes[page_no] = {.page_no = page_no,
                                        .status = VlmPageStatus::kFailed,
                                        .error = std::move(*raw->mutable_error()),
-                                       .raw_text = std::move(*raw->mutable_text())};
+                                       .raw_text = std::move(*raw->mutable_text()),
+                                       .error_code = error_code};
           if (options.abort_on_error && !answers.abort_error.has_value()) {
             answers.abort_error = answers.warnings.back().message;
             reader_aborted.store(true);
@@ -776,6 +825,10 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
   const grpc::Status status = stream->Finish();
   report.pages_ok = answers.pages_ok;
   report.pages_failed = answers.pages_failed;
+  // The reader raised its warnings as the answers arrived; like the pages,
+  // they are reported by page, not by the order the peer finished in.
+  std::ranges::stable_sort(answers.warnings, {},
+                           [](const Warning& warning) { return warning.page_no.value_or(0); });
   for (Warning& warning : answers.warnings) report.warnings.push_back(std::move(warning));
   // Every sent page gets its outcome. What is left in answers.outcomes
   // afterwards was answered without having been sent.
@@ -786,7 +839,8 @@ VlmConvertReport convert_vlm_pages(const std::shared_ptr<grpc::Channel>& channel
       report.pages.push_back({.page_no = page_no,
                               .status = VlmPageStatus::kUnanswered,
                               .error = {},
-                              .raw_text = {}});
+                              .raw_text = {},
+                              .error_code = vlmv1::PAGE_ERROR_CODE_UNSPECIFIED});
     }
   }
   const auto fail = [&report](grpc::StatusCode code, std::string error) {

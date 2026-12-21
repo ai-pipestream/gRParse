@@ -158,6 +158,29 @@ message PageChunk {
   optional EncodedImage thumbnail = 8;
   // The page's typed graphics resources.
   optional DeepResources resources = 9;
+  // Every character of the text layer the engine could not map to Unicode,
+  // in the engine's character order. A client can read these places from
+  // the page's pixels and keep the rest of the text layer. Filled with
+  // text_cells, by a backend that also sets text_character_count.
+  repeated UnmappedCharacter unmapped_characters = 10;
+  // Characters the page's text layer draws, unmapped ones included, without
+  // the spaces and line breaks the engine made up itself: what a share of
+  // unmapped characters is a share of. Unset when the backend does not
+  // report unmapped characters, so an empty list alone claims nothing.
+  optional uint32 text_character_count = 11;
+}
+
+// One character of the text layer with no known Unicode text.
+message UnmappedCharacter {
+  // Where the character is drawn, in page space. Unset when the engine has
+  // no box for it.
+  optional BoundingBox bbox = 1;
+  // The index in this chunk's text_cells of the cell whose text holds the
+  // raw character code in place of real text. Unset when the character is
+  // in no cell.
+  optional uint32 text_cell_index = 2;
+  // The raw character code the engine read.
+  uint32 raw_code = 3;
 }
 
 // A slice of the document font table. May arrive more than once as fonts
@@ -201,6 +224,18 @@ message ParseWarning {
   optional PdfFamily family = 2;
   // The engine's message.
   string message = 3;
+  // What kind of finding this is, when the contract names it.
+  ParseWarningCode code = 4;
+}
+
+// The findings a client may act on, so that it never reads the message.
+enum ParseWarningCode {
+  // No named kind; only the message says what happened.
+  PARSE_WARNING_CODE_UNSPECIFIED = 0;
+  // Characters had no Unicode text. Each is listed in the page's
+  // unmapped_characters; nothing else of the page is missing on this
+  // account.
+  PARSE_WARNING_CODE_UNMAPPED_CHARACTERS = 1;
 }
 
 // How many items of one family the stream carried.

@@ -452,13 +452,12 @@ CollectorOutcome collect_fastwarc_document(const std::shared_ptr<grpc::Channel>&
   // their defaults (on), which enables magic-byte sniffing of gzip/zstd/lz4
   // streams.
   config->set_parse_http(true);
-  // decode_http_payload stays unset, so a body arrives as it was stored. The
-  // service can decode content encodings, but the contract makes a payload
-  // that fails to read a non-recoverable error that ends the stream, and
-  // fastwarc-grpc 2.0.1 ends it the same way at a record whose coding it has
-  // no decoder for: asking would let one damaged or oddly labelled body cost
-  // every record after it. The fold leaves a still-encoded body out instead,
-  // under WARNING_CODE_PAYLOAD_NOT_DECODED.
+  // decode_http_payload stays unset. Since fastwarc-grpc 2.1.0 that default
+  // decodes HTTP transfer encodings and leaves content encodings applied.
+  // Content decoding stays off: asking the service to inflate gzip/br/zstd
+  // would still let one damaged or oddly labelled body cost later records
+  // if a decoder setup failed, and the fold already leaves a body stored
+  // under Content-Encoding out under WARNING_CODE_PAYLOAD_NOT_DECODED.
   config->set_response_batch_size(kResponseBatchSize);
   ConcurrentUpload upload(
       context, *stream, request, bytes, /*always_send_chunk=*/false,

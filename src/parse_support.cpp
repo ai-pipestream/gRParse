@@ -15,6 +15,7 @@
 #include "grparse/document_collectors.h"
 #include "grparse/in_memory_document.h"
 #include "grparse/data_totals.h"
+#include "grparse/host_memory_gate.h"
 #include "grparse/office_collector.h"
 
 namespace fs = std::filesystem;
@@ -46,6 +47,7 @@ const char* collector_target_env(pipestream::parse::v1::Collector collector) {
     case pipestream::parse::v1::COLLECTOR_EMAIL: return "GRPARSE_EMAIL_TARGET";
     case pipestream::parse::v1::COLLECTOR_XML: return "GRPARSE_XML_TARGET";
     case pipestream::parse::v1::COLLECTOR_EBCDIC: return "GRPARSE_EBCDIC_TARGET";
+    case pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR: return "GRPARSE_UNLIMITED_OCR_TARGET";
     case pipestream::parse::v1::COLLECTOR_EPUB: return "GRPARSE_EPUB_TARGET";
     case pipestream::parse::v1::COLLECTOR_MARKUP: return "GRPARSE_MARKUP_TARGET";
     case pipestream::parse::v1::COLLECTOR_LOL_HTML: return "GRPARSE_LOL_HTML_TARGET";
@@ -103,9 +105,11 @@ CollectorOutcome run_remote_collector(
     pipestream::parse::v1::Collector id,
     const std::shared_ptr<CollectorEndpoints>& endpoints,
     const std::string& document_id, const std::string& filename,
-    const std::string& content_type, const std::string& bytes, const CollectorRules& rules,
+    const std::string& content_type, const std::shared_ptr<const std::string>& input,
+    const CollectorRules& rules,
     CollectorDeadline inbound_deadline, CollectorCancelled cancelled) {
   CollectorOutcome outcome;
+  const auto& bytes = *input;
   if (!remote_collector(id)) {
     outcome.error = std::string("collector '") + collector_name(id) +
                     "' is not wired in yet";
@@ -155,6 +159,10 @@ CollectorOutcome run_remote_collector(
           document_id, filename, content_type, bytes, inbound_deadline, cancelled);
     case pipestream::parse::v1::COLLECTOR_XML:
       return collect_xml_document(endpoints->channel(id), bytes, inbound_deadline, cancelled);
+    case pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR:
+      return collect_unlimited_ocr_document(endpoints->channel(id), rules.unlimited_ocr,
+                                            input, is_pdf(bytes, filename), rules.render_scale,
+                                            inbound_deadline, cancelled);
     case pipestream::parse::v1::COLLECTOR_EBCDIC:
       return collect_ebcdic_document(endpoints->channel(id), rules.ebcdic, bytes,
                                      inbound_deadline, cancelled);
@@ -410,6 +418,11 @@ grpc::Status status_from_exception(std::exception_ptr failure) {
     return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, error.what());
   } catch (const SchedulerShuttingDown& error) {
     return grpc::Status(grpc::StatusCode::UNAVAILABLE, error.what());
+  } catch (const InferenceMemoryExhausted& error) {
+    // The GPU stayed full for the whole wait (another process holds it).
+    return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, error.what());
+  } catch (const HostMemoryExhausted& error) {
+    return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, error.what());
   } catch (const InferenceDeviceError& error) {
     // The accelerator failed an inference (a lost CUDA context): retryable
     // once the service is back on its device.

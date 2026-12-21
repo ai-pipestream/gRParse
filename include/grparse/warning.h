@@ -39,6 +39,12 @@ struct Warning {
   // document and how long the media says it is, in milliseconds.
   std::optional<uint64_t> duration_kept_ms;
   std::optional<uint64_t> duration_total_ms;
+  // The warning is about work a time limit cut short, named in the message.
+  // What finished is kept, but such a parse is never a plain success: every
+  // surface also reports the warning as a DEADLINE_EXCEEDED failure of the
+  // collector, which makes the conversion PARTIAL_SUCCESS. In-process only;
+  // the failure is its wire form.
+  bool ran_out_of_time = false;
 
   Warning() = default;
   // Implicit on purpose: a free-text warning is still a warning, and every
@@ -71,6 +77,12 @@ struct Warning {
                         std::optional<uint64_t> total_ms = std::nullopt) && {
     duration_kept_ms = kept_ms;
     duration_total_ms = total_ms;
+    return std::move(*this);
+  }
+
+  // The same warning, about work a time limit cut short.
+  Warning out_of_time() && {
+    ran_out_of_time = true;
     return std::move(*this);
   }
 

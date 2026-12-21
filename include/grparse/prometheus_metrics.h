@@ -36,10 +36,10 @@ enum class DocumentCompletionStatus : size_t {
 inline constexpr std::array<std::string_view, 4> kDocumentCompletionStatuses = {
     "success", "partial_success", "failure", "rejected"};
 
-inline constexpr std::array<std::string_view, 15> kMetricCollectors = {
+inline constexpr std::array<std::string_view, 16> kMetricCollectors = {
     "libreoffice", "poi",      "calamine",      "epub",       "markup",
     "email",       "xml",      "ebcdic",        "asr",        "lol-html",
-    "fastwarc",    "pdf-inspector", "grparse-cv", "confluence", "enrich"};
+    "fastwarc",    "pdf-inspector", "grparse-cv", "confluence", "enrich", "unlimited-ocr"};
 
 enum class CollectorCallStatus : size_t {
   kOk = 0,

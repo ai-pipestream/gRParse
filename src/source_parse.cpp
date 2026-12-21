@@ -44,6 +44,7 @@
 #include "grparse/heading_hierarchy.h"
 #include "grparse/input_format.h"
 #include "grparse/lighton_ocr.h"
+#include "grparse/page_layer_route.h"
 #include "grparse/page_previews.h"
 #include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
@@ -52,6 +53,8 @@
 #include "grparse/vlm_convert.h"
 #include "heading_numbering_lexicon.h"
 #include "model_pass_report.h"
+#include "asr_preset.h"
+#include "form_field_keying.h"
 #include "parse_support.h"
 #include "preset_options.h"
 #include "structure_validation.h"
@@ -148,6 +151,7 @@ bool implemented_option(std::string_view name) {
       "to_formats",
       "collectors",
       "ebcdic_layout",
+      "unlimited_ocr_options",
       "lol_html_options",
       "do_ocr",
       "force_ocr",
@@ -221,6 +225,10 @@ bool implemented_option(std::string_view name) {
       "structure_repairs",
       "structure_table_cell_limits",
       "extract_form_fields",
+      "form_field_keying",
+      "form_field_keying_raw",
+      "asr_preset",
+      "asr_preset_raw",
       "ocr_options",
       "ocr_auto",
       "easyocr",
@@ -975,15 +983,20 @@ grpc::Status validate_heading_options(
 // The typed fields are the only form: the JSON spellings that once sat at
 // tags 45 and 46 are retired and refused up front (retired_option_status).
 grpc::Status resolve_collector_rules(const pipestream::parse::v1::ConvertDocumentOptions& options,
-                                     const std::string& /*surface*/, CollectorRules* rules) {
+                                     const std::string& surface, CollectorRules* rules) {
+  rules->unlimited_ocr = options.unlimited_ocr_options();
+  rules->render_scale = options.render_scale();
   if (options.has_ebcdic_layout()) {
     *rules->ebcdic.mutable_layout() = options.ebcdic_layout();
   }
   if (options.has_lol_html_options()) {
     rules->lol_html = options.lol_html_options();
   }
-  if (options.has_asr_options()) {
-    rules->asr_options = options.asr_options();
+  // asr_options with the asr_preset applied, or the refusal of a preset that
+  // conflicts with them (asr_preset.h).
+  if (const grpc::Status asr_status = resolve_asr_options(options, surface, &rules->asr_options);
+      !asr_status.ok()) {
+    return asr_status;
   }
   return grpc::Status::OK;
 }
@@ -1397,6 +1410,8 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
   }
   const grpc::Status heading_status = validate_heading_options(options, surface);
   if (!heading_status.ok()) return heading_status;
+  const grpc::Status keying_status = validate_form_field_keying(options, surface);
+  if (!keying_status.ok()) return keying_status;
   if (auto preset = resolve_code_formula_preset(options, surface); !preset.has_value()) {
     return preset.error();
   }
@@ -1414,6 +1429,13 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
       if (name.empty()) name = std::to_string(raw);
       return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                           surface + " collectors contains invalid value '" + name + "'");
+    }
+    if (raw == pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR &&
+        (options.pipeline() == pipestream::parse::v1::PROCESSING_PIPELINE_NATIVE ||
+         options.pipeline() == pipestream::parse::v1::PROCESSING_PIPELINE_VLM)) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          surface + ": COLLECTOR_UNLIMITED_OCR conflicts with pipeline " +
+                              pipestream::parse::v1::ProcessingPipeline_Name(options.pipeline()));
     }
     if (raw == pipestream::parse::v1::COLLECTOR_VLM) wants_vlm_collector = true;
   }
@@ -1485,6 +1507,11 @@ grpc::Status validate_options(const pipestream::parse::v1::ConvertDocumentOption
     if (end < start) {
       return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                           surface + " page_range must be a 1-indexed inclusive span");
+    }
+    if (std::ranges::find(options.collectors(), pipestream::parse::v1::COLLECTOR_UNLIMITED_OCR) !=
+        options.collectors().end()) {
+      return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
+                          surface + " page_range is unsupported by COLLECTOR_UNLIMITED_OCR");
     }
   }
   if (options.has_images_scale() && !(options.images_scale() > 0.0)) {
@@ -2240,6 +2267,20 @@ CollectorOutcome take_inspector_extraction(const ParseInputs& inputs,
   return fast.outcome;
 }
 
+// Whether the enrichment the request asked for needs layout items the inspector's own
+// Document does not carry: formula enrichment with no formula item in it, or code
+// enrichment with no code item. The inspector labels neither today, so such a request
+// goes through layout; an extraction that already has them keeps the fast path.
+bool enrichment_needs_layout(const ParseInputs& inputs,
+                             const pipestream::document::v1::Document& extraction) {
+  using pipestream::document::v1::BaseTextItem;
+  const bool has_formula = std::ranges::any_of(
+      extraction.texts(), [](const BaseTextItem& item) { return item.has_formula(); });
+  const bool has_code = std::ranges::any_of(
+      extraction.texts(), [](const BaseTextItem& item) { return item.has_code(); });
+  return (inputs.do_formula_enrichment && !has_formula) || (inputs.do_code_enrichment && !has_code);
+}
+
 // The pdf routing leg: the inspector's classification decides between the
 // collector's own fast-path Document and a CV run restricted to the pages it
 // named as needing OCR. A failed classification degrades to the unrouted CV
@@ -2252,7 +2293,8 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
       collect_pdf(inputs.endpoints->channel(pipestream::parse::v1::COLLECTOR_PDF),
                   *inputs.bytes, inputs.inbound_deadline, inputs.tuning.page_range,
                   [call = inputs.call] { return call.cancelled(); });
-  const PdfRouteDecision route = route_pdf_by_classification(parsed.classification);
+  const PdfRouteDecision route = route_pdf_for_request(
+      parsed.classification, enrichment_needs_layout(inputs, parsed.outcome.document));
   if (parsed.outcome.success && (route.fast_path || inputs.native_pipeline)) {
     return take_inspector_extraction(inputs, parsed, route);
   }
@@ -2280,7 +2322,7 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
     return outcome;
   }
   PageScheduler::OcrTuning routed_tuning = inputs.tuning;
-  routed_tuning.ocr_pages.insert(route.ocr_pages.begin(), route.ocr_pages.end());
+  apply_route_pages(route, &routed_tuning);
   const bool forced =
       route.force_ocr && routed_tuning.mode == PageScheduler::OcrTuning::Mode::kSelective;
   if (forced) routed_tuning.mode = PageScheduler::OcrTuning::Mode::kForce;
@@ -2373,7 +2415,7 @@ std::vector<PlannedCollector> build_plan(
         // mid-leg leaves no collector working for nobody.
         return run_remote_collector(id, inputs.endpoints, inputs.document_id,
                                     inputs.filename.string(), inputs.content_type,
-                                    *inputs.bytes, *inputs.collector_rules,
+                                    inputs.bytes, *inputs.collector_rules,
                                     inputs.inbound_deadline,
                                     [call = inputs.call] { return call.cancelled(); });
       };
@@ -2398,14 +2440,24 @@ grpc::Status all_failed_status(const CoordinatorResult& result) {
 // The chart derender leg runs on the finished document, after the merge and
 // the repair pass, so it sees every raster chart the CV path classified and
 // none of the office charts (those carry their typed table already).
-// Advisory and bounded: it edits picture annotations only, never the text or
-// the arenas, and its failures are warnings.
-void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& collectors,
+// Bounded: running out of time is the returned status (DEADLINE_EXCEEDED) and
+// fails the request. Any other way to lose work that was asked for is a
+// failure of the result beside its warnings, so the conversion is partial;
+// that includes a request that asks for enrichment by name where no enrich
+// service is configured.
+grpc::Status derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& collectors,
                                    const ParseCall& call,
                                    CollectorDeadline inbound_deadline,
                                    const ParseInputs& inputs, CoordinatorResult* result) {
-  if (collectors == nullptr || !collectors->has_derender() || call.cancelled()) return;
-  ChartDerenderOptions enrich = collectors->derender();
+  if (call.cancelled()) return grpc::Status::OK;
+  const bool configured = collectors != nullptr && collectors->has_derender();
+  ChartDerenderOptions enrich;
+  if (configured) {
+    enrich = collectors->derender();
+  } else {
+    // The deployment's default asks for nothing of a service it has not got.
+    enrich.do_chart_extraction = false;
+  }
   // The request decides when it says; unset takes the server's default
   // (GRPARSE_CHART_EXTRACTION, on unless the deployment turned it off).
   if (inputs.do_chart_extraction.has_value()) {
@@ -2428,12 +2480,28 @@ void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& co
     enrich.concurrency = *inputs.enrich_concurrency;
   }
   if (inputs.enrich_timeout.has_value()) {
-    enrich.timeout = *inputs.enrich_timeout;
+    // Docling's timeout is one API call's, so it is the item limit here.
+    enrich.item_timeout = *inputs.enrich_timeout;
+    enrich.item_timeout_setting = "picture_description_api.timeout";
   }
   enrich.picture_description_allow = inputs.picture_description_allow;
   enrich.picture_description_deny = inputs.picture_description_deny;
   enrich.picture_description_min_confidence = inputs.picture_description_min_confidence;
-  if (!enrich.any_job()) return;
+  if (!enrich.any_job()) return grpc::Status::OK;
+  const auto keep = [result](const ChartDerenderReport& report) {
+    for (const Warning& warning : report.warnings) {
+      result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
+    }
+    for (const EnrichFailure& failure : report.failures) {
+      result->failures.push_back(
+          {pipestream::parse::v1::COLLECTOR_GRPARSE_CV, failure.error, failure.code});
+    }
+    return enrich_leg_status(report);
+  };
+  if (!configured) {
+    if (enrichable_items(result->document, enrich).empty()) return grpc::Status::OK;
+    return keep(derender_charts(nullptr, enrich, &result->document, inbound_deadline));
+  }
   CodeFormulaCrops item_crops = enrich_item_crops(
       enrich, inputs.bytes, result->document,
       [call, inbound_deadline] {
@@ -2445,12 +2513,9 @@ void derender_charts_if_configured(const std::shared_ptr<CollectorEndpoints>& co
   for (Warning& missing : item_crops.warnings) {
     result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, std::move(missing));
   }
-  const ChartDerenderReport derendered =
-      derender_charts(collectors->enrich_channel(), enrich, &result->document, inbound_deadline,
-                      [call] { return call.cancelled(); }, std::move(item_crops.crops));
-  for (const Warning& warning : derendered.warnings) {
-    result->warnings.emplace_back(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, warning);
-  }
+  return keep(derender_charts(collectors->enrich_channel(), enrich, &result->document,
+                              inbound_deadline, [call] { return call.cancelled(); },
+                              std::move(item_crops.crops)));
 }
 
 // The AcroForm step's warnings join the parse under the CV collector, the
@@ -2472,8 +2537,10 @@ void add_form_widget_warnings(std::vector<Warning> warnings, CoordinatorResult* 
 
 // Collector warnings are not failures; they stay on the document, each
 // under the collector that raised it, so nothing the collectors reported is
-// dropped.
+// dropped. The exception is work a time limit cut short, which is an error
+// beside its warning.
 void stamp_collector_warnings(CoordinatorResult* result) {
+  report_time_limits(result);
   for (const auto& [collector, warning] : result->warnings) {
     stamp_warning(warning, collector_name(collector), result->document.add_warnings());
   }
@@ -2627,12 +2694,10 @@ grpc::Status parse_source(const ParseCall& call,
     // collector merge alike), so no path can return a document without it.
     *base.mutable_parse() = parse_identity(request.options());
 
-    const auto detected = input_format_for(base.origin().mimetype(), requested_name);
-    if (detected == pipestream::parse::v1::INPUT_FORMAT_CALENDAR) {
-      return option_rejected(
-          "sources[0]", pipestream::parse::v1::OPTION_REJECTION_REASON_NOT_IMPLEMENTED,
-          "INPUT_FORMAT_CALENDAR",
-          surface + ": INPUT_FORMAT_CALENDAR has no collector");
+    const auto detected =
+        detect_input_format(base.origin().mimetype(), requested_name, *bytes);
+    if (detected.has_value() && input_format_unparsed(*detected)) {
+      return unparsed_input_rejected("sources[0]", *detected, surface);
     }
     if (!request.options().from_formats().empty()) {
       if (!detected.has_value()) {
@@ -2670,6 +2735,19 @@ grpc::Status parse_source(const ParseCall& call,
                              "true",
                              surface + ": extract_form_fields needs a PDF backend that reads "
                                        "AcroForm widgets (GRPARSE_PDF_BACKEND names none)");
+    }
+    // How the widgets get their keys: from the widget itself, or from the
+    // text printed around it when the request asks for the geometric keying.
+    const PdfFormKeying form_keying = requested_form_keying(form_options);
+    // The widgets join the VLM body only on request, any other body unless
+    // the request turns them off.
+    const bool widgets_folded = inputs.vlm_pipeline ? form_fields_requested : !form_fields_off;
+    // A request that names a keying when no widget is keyed for it is told.
+    const std::optional<Warning> keying_unused =
+        form_field_keying_unused(form_options, pdf, widgets_folded);
+    if (pdf && widgets_folded && form_keying == PdfFormKeying::kGeometric &&
+        !pdf_form_widget_backend_configured()) {
+      return form_field_keying_needs_backend(form_options, surface);
     }
     if (inputs.vlm_pipeline) {
       // A request that names the LightOnOCR model goes to grpc-lighton-ocr
@@ -2725,13 +2803,17 @@ grpc::Status parse_source(const ParseCall& call,
         return grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled");
       }
       if (repair.has_value()) run_repair_pass(&result.document, *repair);
-      derender_charts_if_configured(collectors, call, inputs.inbound_deadline, inputs,
-                                    &result);
+      if (grpc::Status enriched = derender_charts_if_configured(
+              collectors, call, inputs.inbound_deadline, inputs, &result);
+          !enriched.ok()) {
+        return enriched;
+      }
       // The VLM body gets AcroForm widgets only when the request asks:
       // unset keeps this path's output as it was.
       if (pdf && form_fields_requested && !call.cancelled()) {
         add_form_widget_warnings(
-            fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document),
+            fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document,
+                                               {}, form_keying),
             &result);
       }
       if (!pdf && form_fields_requested) {
@@ -2742,6 +2824,7 @@ grpc::Status parse_source(const ParseCall& call,
                     "widgets to read"));
         record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
       }
+      if (keying_unused.has_value()) add_form_widget_warnings({*keying_unused}, &result);
       const grpc::Status structure_status = check_structure(
           result.document, structure, surface, &parsed->structure_findings);
       if (!structure_status.ok()) return structure_status;
@@ -2805,11 +2888,16 @@ grpc::Status parse_source(const ParseCall& call,
     const bool repaired_text =
         repair.has_value() &&
         run_repair_pass(&result.document, *repair).changed_text_or_arenas();
-    derender_charts_if_configured(collectors, call, inputs.inbound_deadline, inputs, &result);
+    if (grpc::Status enriched = derender_charts_if_configured(
+            collectors, call, inputs.inbound_deadline, inputs, &result);
+        !enriched.ok()) {
+      return enriched;
+    }
     // AcroForm widgets join the finished body as field items, whichever
     // path produced it; the backend that owns the PDF layer supplies them
-    // (pdf_form_widgets.h). Appending to the arenas leaves the offset table
-    // below describing the same items.
+    // (pdf_form_widgets.h). The offset table below is derived after this
+    // step, so it describes the items the fold leaves: the geometric keying
+    // takes the text that became a key out of the body.
     if (!pdf && form_fields_requested) {
       result.warnings.emplace_back(
           pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
@@ -2818,10 +2906,11 @@ grpc::Status parse_source(const ParseCall& call,
                   "widgets to read"));
       record_collector_warnings(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, 1);
     }
+    if (keying_unused.has_value()) add_form_widget_warnings({*keying_unused}, &result);
     if (pdf && !form_fields_off && !call.cancelled()) {
       add_form_widget_warnings(
           fold_pdf_form_widgets_from_backend(*bytes, inputs.inbound_deadline, &result.document,
-                                             run_cv.computed_sha256()),
+                                             run_cv.computed_sha256(), form_keying),
           &result);
     }
     // The document is final here: every surface renders, chunks or delivers
@@ -2873,6 +2962,10 @@ constexpr std::string_view kIdentitySettings[] = {
     "GRPARSE_EPUB_TARGET",
     "GRPARSE_FASTWARC_TARGET",
     "GRPARSE_FIGURE_CLASSES",
+    "GRPARSE_FORM_KEYING_MAX_PAGE_PAIRS",
+    "GRPARSE_FORM_KEYING_MAX_PAGE_SEGMENTS",
+    "GRPARSE_FORM_KEYING_MAX_PAGE_WIDGETS",
+    "GRPARSE_FORM_KEYING_MAX_PAGE_WORDS",
     "GRPARSE_LAYOUT",
     "GRPARSE_LAYOUT_MODEL",
     "GRPARSE_LIBREOFFICE_TARGET",
@@ -2899,6 +2992,9 @@ constexpr std::string_view kIdentitySettings[] = {
     "GRPARSE_POI_TARGET",
     "GRPARSE_REPAIR",
     "GRPARSE_TABLE_STRUCTURE",
+    "GRPARSE_UNLIMITED_OCR_TARGET",
+    "GRPARSE_UNMAPPED_MIN_CONFIDENCE",
+    "GRPARSE_UNMAPPED_PAGE_OCR_SHARE",
     "GRPARSE_VLM_CONVERT_ENDPOINT",
     "GRPARSE_VLM_CONVERT_TARGET",
     "GRPARSE_XML_TARGET",

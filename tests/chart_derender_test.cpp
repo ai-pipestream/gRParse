@@ -115,6 +115,8 @@ enum class FakeMode {
   kAnswer,
   kSkip,
   kRefused,
+  kItemTimeout,
+  kItemTimeoutThenSlow,
   kEmptyTable,
   kSlow,
   kDuplicate,
@@ -209,6 +211,11 @@ class FakeEnrichService final : public enrichv1::EnrichService::Service {
         event.mutable_skipped()->set_self_ref(picture.self_ref());
         event.mutable_skipped()->set_reason(enrichv1::SKIP_REASON_VLM_ERROR);
         event.mutable_skipped()->set_detail("endpoint answered 503");
+      } else if (mode_ == FakeMode::kItemTimeout || mode_ == FakeMode::kItemTimeoutThenSlow) {
+        // grpc-enrich gave up on this item's VLM call; its stream ends OK.
+        event.mutable_skipped()->set_self_ref(picture.self_ref());
+        event.mutable_skipped()->set_reason(enrichv1::SKIP_REASON_VLM_TIMEOUT);
+        event.mutable_skipped()->set_detail("the per-call timeout was 300 s");
       } else if (mode_ == FakeMode::kRefused) {
         // grpc-enrich's endpoint policy refused the request's endpoint.
         event.mutable_skipped()->set_self_ref(picture.self_ref());
@@ -225,6 +232,12 @@ class FakeEnrichService final : public enrichv1::EnrichService::Service {
       // A peer that answers the same picture twice (a retry that also
       // delivered the first answer): the second table must not count.
       if (mode_ == FakeMode::kDuplicate) write(event);
+      // Still at work on the next item when the client has heard enough.
+      if (mode_ == FakeMode::kItemTimeoutThenSlow) {
+        for (int tick = 0; tick < 300 && !context->IsCancelled(); tick++) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+      }
     }
     event.Clear();
     event.mutable_complete()->set_succeeded(annotations);
@@ -288,6 +301,7 @@ grparse::ChartDerenderOptions options_for(const std::string& target,
   grparse::ChartDerenderOptions options;
   options.target = target;
   options.timeout = timeout;
+  options.item_timeout = std::chrono::milliseconds(4500);
   options.vlm_endpoint = "http://vlm.test:8085";
   return options;
 }
@@ -453,7 +467,7 @@ void verify_picture_description_engine_fields_reach_enrich() {
   options.picture_description_preset_raw = "ibm-granite/granite-vision";
   options.vlm_endpoint = "http://api.vlm:9000/v1";
   options.concurrency = 3;
-  options.timeout = std::chrono::milliseconds(2500);
+  options.item_timeout = std::chrono::milliseconds(2500);
   const grparse::ChartDerenderReport report =
       grparse::derender_charts(server.channel(), options, &document);
   require(report.warnings.size() <= 1, "description-only dial may warn on empty describe set");
@@ -628,11 +642,61 @@ void verify_skip_events_and_empty_tables_count_as_skipped() {
     }
     require(grparse::data_totals().chart_derender_skipped == skipped_before + 1,
             "the skipped counter moves by one");
+    require(report.timeout_error.empty() && grparse::enrich_leg_status(report).ok(),
+            "a skip that is not a timeout fails nothing");
     require(document.SerializeAsString() == before, "the document is byte-identical");
   }
 }
 
-void verify_deadline_bounds_the_leg_and_never_fails_the_document() {
+// A VLM call the peer gave up on comes back as a skip on a stream that ends
+// OK, so the stream's status alone would pass it off as enriched.
+void verify_an_item_the_peer_timed_out_is_an_error() {
+  FakeEnrichService fake(FakeMode::kItemTimeout);
+  ServerFixture server(&fake);
+  docv1::Document document = sample_document();
+  const grparse::ChartDerenderReport report =
+      grparse::derender_charts(server.channel(), options_for(server.target()), &document);
+  const grpc::Status status = grparse::enrich_leg_status(report);
+  require(status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED,
+          "an item the peer timed out fails the leg DEADLINE_EXCEEDED");
+  require(status.error_message().contains("#/pictures/0 within the limit on one call, 4.5 s "
+                                           "(GRPARSE_ENRICH_ITEM_TIMEOUT_MS)") &&
+              status.error_message().contains("the per-call timeout was 300 s"),
+          "the error names the item, the limit, its setting and the peer's words: " +
+              status.error_message());
+  // A limit the request set is named as the request's.
+  docv1::Document asked = sample_document();
+  grparse::ChartDerenderOptions from_request = options_for(server.target());
+  from_request.item_timeout_setting = "picture_description_api.timeout";
+  require(grparse::enrich_leg_status(
+              grparse::derender_charts(server.channel(), from_request, &asked))
+              .error_message()
+              .contains("4.5 s (picture_description_api.timeout)"),
+          "the request's own limit is the one named");
+}
+
+// The first timed-out item has failed the request, so the leg does not wait
+// for a peer that is still working through the rest.
+void verify_the_first_item_timeout_ends_the_leg() {
+  FakeEnrichService fake(FakeMode::kItemTimeoutThenSlow);
+  ServerFixture server(&fake);
+  docv1::Document document = sample_document();
+  const auto started = std::chrono::steady_clock::now();
+  const grparse::ChartDerenderReport report =
+      grparse::derender_charts(server.channel(), options_for(server.target()), &document);
+  require(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(1200),
+          "the leg ends at the first item timeout, not at the peer's pace");
+  const grpc::Status status = grparse::enrich_leg_status(report);
+  require(status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED &&
+              status.error_message().contains("GRPARSE_ENRICH_ITEM_TIMEOUT_MS"),
+          "the item limit stays the reason after the cancel: " + status.error_message());
+  for (const grparse::Warning& warning : report.warnings) {
+    require(!warning.message.contains("CANCELLED"),
+            "the leg's own cancel is not reported as the peer's failure: " + warning.message);
+  }
+}
+
+void verify_deadline_bounds_the_leg_and_is_an_error() {
   FakeEnrichService fake(FakeMode::kSlow);
   ServerFixture server(&fake);
   docv1::Document document = sample_document();
@@ -649,14 +713,26 @@ void verify_deadline_bounds_the_leg_and_never_fails_the_document() {
           "the timeout is reported as such: " +
               (report.warnings.empty() ? std::string("no warning") : report.warnings[0].message));
   require(document.SerializeAsString() == before, "a timeout leaves the document untouched");
+  const grpc::Status status = grparse::enrich_leg_status(report);
+  require(status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED &&
+              status.error_message().contains("0.3 s limit (GRPARSE_ENRICH_TIMEOUT_MS)"),
+          "a timeout is an error that names the setting that ran out: " +
+              status.error_message());
   // The inbound call's own deadline caps the leg even when the configured
   // timeout is generous.
   docv1::Document again = sample_document();
   const auto started_again = std::chrono::steady_clock::now();
-  grparse::derender_charts(server.channel(), options_for(server.target()), &again,
-                           std::chrono::system_clock::now() + std::chrono::milliseconds(200));
+  const grpc::Status inbound = grparse::enrich_leg_status(
+      grparse::derender_charts(server.channel(), options_for(server.target()), &again,
+                               std::chrono::system_clock::now() + std::chrono::milliseconds(200)));
   require(std::chrono::steady_clock::now() - started_again < std::chrono::milliseconds(1200),
           "the inbound deadline wins over the leg's own timeout");
+  require(inbound.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED &&
+              inbound.error_message().contains("the request's deadline ran out"),
+          "the request's deadline is named, not the setting: " + inbound.error_message());
+  require(grparse::ChartDerenderOptions().timeout == std::chrono::hours(1) &&
+              grparse::ChartDerenderOptions().item_timeout == std::chrono::seconds(120),
+          "by default a model call gets 120 s and the whole leg one hour");
 }
 
 // The leg ends with the inbound call: a cancelled caller cancels the enrich
@@ -1428,7 +1504,9 @@ int main() {
       verify_cancel_hook_ends_the_leg,
       verify_answers_are_read_while_images_go_out,
       verify_skip_events_and_empty_tables_count_as_skipped,
-      verify_deadline_bounds_the_leg_and_never_fails_the_document,
+      verify_deadline_bounds_the_leg_and_is_an_error,
+      verify_an_item_the_peer_timed_out_is_an_error,
+      verify_the_first_item_timeout_ends_the_leg,
       verify_unreachable_peer_is_a_warning,
       verify_duplicate_tables_fold_once_and_never_go_negative,
       verify_fold_lands_on_a_picture_without_self_ref,

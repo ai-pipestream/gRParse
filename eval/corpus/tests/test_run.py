@@ -73,7 +73,7 @@ def test_run_writes_results_jsonl_sharded_outputs_and_reports() -> None:
         assert rows["docx"]["documents"] == rows["docx"]["passed"] == 1 and rows["docx"]["failed"] == 0
         assert rows["docx"]["collectors"] == ["libreoffice"] and rows["docx"]["ms_p50"] == 12.0
         assert rows["png"]["collectors"] == ["grparse"]
-        assert "| docx | 1 | 1 | 0 | 0 | 12.0 | 12.0 | 12.0 | libreoffice | - |" in (
+        assert "| docx | 1 | 1 | 0 | 0 | 12.0 | 12.0 | 12.0 | 0 | libreoffice | - |" in (
             run_out / "report.md").read_text(encoding="utf-8")
 
         _, records = load_resume_journal(run_out / "results.jsonl")
@@ -251,3 +251,21 @@ def test_formula_enrichment_reaches_every_conversion() -> None:
             assert sent and all(value is expected for value in sent), sent
             manifest = json.loads((base / f"out{expected}" / "corpus" / "f" / "run.json").read_text())
             assert manifest["config"]["formula_enrichment"] is expected
+
+
+def test_a_document_that_timed_out_fails_the_run_and_is_not_timed() -> None:
+    late = word_document()
+    late["warnings"] = [{"message": "document enrich: enrich service DEADLINE_EXCEEDED: Deadline Exceeded"}]
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        _write_files(base / "corpus", {"a.docx": b"PK-a"})
+        code = main(["--corpus-dir", str(base / "corpus"), "--out", str(base / "out"), "--label", "late",
+                     "--metrics-port", "-1"], env={},
+                    client_factory=lambda target: FakeClient(target, {"docx": result(late)}))
+        assert code == 1, "a timeout fails the run even though the parse said SUCCESS"
+        run_out = base / "out" / "corpus" / "late"
+        record = json.loads((run_out / "results.jsonl").read_text(encoding="utf-8"))
+        assert record["status"] == "success" and record["failed_checks"] == ["no_timeouts"]
+        assert "DEADLINE_EXCEEDED" in json.dumps(record["failures"]), "the journal keeps the words"
+        row = json.loads((run_out / "report.json").read_text(encoding="utf-8"))["by_type"][0]
+        assert (row["failed"], row["not_timed"], row["ms_p50"]) == (1, 1, None)

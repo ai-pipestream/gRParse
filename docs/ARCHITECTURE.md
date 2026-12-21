@@ -122,6 +122,31 @@ Env knobs:
 - `GRPARSE_TENSORRT_CACHE_DIR=<dir>` — where built TensorRT engines are kept
   between starts; unset (the default) builds them at every start. Requesting a provider the linked
   ONNX Runtime does not offer fails with the list that is available.
+- `GRPARSE_TENSORRT_RUNS=<1..64>` — TensorRT runs at once per card, sharing
+  one activation arena across every engine (default `GRPARSE_PAGE_WORKERS`,
+  else 2; src/tensorrt/run_leases.h).
+- `GRPARSE_TENSORRT_MEMORY_WAIT_SECONDS=<0..86400>` — how long a TensorRT
+  run waits for device memory held by other processes before the request
+  fails with RESOURCE_EXHAUSTED (default 300).
+- `GRPARSE_LEVEL_ZERO_MEMORY_WAIT_SECONDS=<0..86400>` — the same wait for
+  the models that run on an Intel GPU through Level Zero (default 300;
+  src/levelzero/memory_wait.h).
+- `GRPARSE_PAGE_MEMORY_MIB`, `GRPARSE_STARTUP_MEMORY_MIB=<0..1048576>` —
+  host memory that must be free before a page or the model load starts
+  (default 0, off; the arm64 CUDA image sets 768 and 1536).
+  `GRPARSE_MEMORY_WAIT_SECONDS=<0..86400>` is how long they wait for it
+  before failing (default 300; include/grparse/host_memory_gate.h).
+- `GRPARSE_PDF_PAGE_BYTES_PER_PIXEL`, `GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL=<0..4096>`
+  — a page larger than `GRPARSE_PAGE_MEMORY_MIB` covers asks for its pixels
+  times this instead (default 44 and 16; 0 ignores the size). On an Orin Nano
+  a PDF page with text and a picture took up to 36 bytes per pixel, with the
+  PDF service's share, and an image up to 15. A page that needs more than the
+  host has in all fails at once. Raise the PDF figure with
+  `GRPARSE_OCR_IMAGE_DPI`. All of this is off while
+  `GRPARSE_PAGE_MEMORY_MIB` is 0.
+- `GRPARSE_OFFICE_PAGE_WINDOW=<1..64>` — page renders of one office document
+  held as pixels at once while figures are looked for on them (default 8).
+  Each such window waits for `GRPARSE_PAGE_MEMORY_MIB` as a page does.
 - `GRPARSE_OPENVINO_DEVICE=GPU|GPU.<n>|NPU|NPU.<n>|CPU` — one OpenVINO
   device; `AUTO:`/`HETERO:`/`MULTI:`/`BATCH:` lists are refused because they
   let OpenVINO move work to CPU on its own. Placement is strict: a model the
@@ -268,7 +293,7 @@ gRParse stays **PDF/image only**. Do not embed LibreOffice here.
 |---|---|---|
 | OCR | RapidOcrOnnx (have) | done |
 | Layout OD | 17-label detector (default), 5-label legacy | done |
-| Table structure | SLANet-plus (have); geometry word→cell v0 fallback | done |
+| Table structure | SLANet-plus (have); the printed rules for a ruled PDF table; geometry word→cell v0 fallback | done |
 | Picture class | 26-class EfficientNet-B0 classifier (have) | done |
 | Barcode | ZXing, class-triggered or forced, no model | done |
 
