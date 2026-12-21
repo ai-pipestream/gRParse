@@ -404,6 +404,8 @@ HostMemoryOptions read_host_memory_options() {
   return memory;
 }
 
+size_t read_office_page_window() { return configured_size("GRPARSE_OFFICE_PAGE_WINDOW", 8, 64); }
+
 PageScheduler::Options read_scheduler_options(const WorkerConfig& workers, bool layout_active,
                                               bool classifier_active) {
   // Named assignment on purpose: a positional brace list of nine same-typed

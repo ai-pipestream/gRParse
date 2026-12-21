@@ -402,6 +402,8 @@ class PageScheduler::Impl final {
     return Ticket(state);
   }
 
+  HostMemoryGate& host_memory() { return host_memory_; }
+
   Metrics metrics() const {
     Metrics snapshot{documents_submitted_.load(),    documents_rejected_.load(),
                      pages_rendered_.load(),         pages_read_digitally_.load(),
@@ -1209,6 +1211,8 @@ PageScheduler::Ticket PageScheduler::submit(std::shared_ptr<const std::string> b
 }
 
 PageScheduler::Metrics PageScheduler::metrics() const { return impl_->metrics(); }
+
+HostMemoryGate& PageScheduler::host_memory_gate() { return impl_->host_memory(); }
 
 size_t PageScheduler::page_window() const { return impl_->page_window(); }
 bool PageScheduler::captures_page_images() const { return impl_->captures_page_images(); }

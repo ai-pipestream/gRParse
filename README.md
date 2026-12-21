@@ -1444,8 +1444,9 @@ system has 768 MiB free for it and for each page under way
 `GRPARSE_MEMORY_WAIT_SECONDS` (default 300); then the request fails with
 `RESOURCE_EXHAUSTED`, or the start with a message, each naming what was free
 and needed. A container memory limit counts too. Other images leave both
-settings at 0, off. Pages of office documents that gRParse renders to find
-pictures and layout are not held back. `scripts/test/gpu-shared-memory-test.sh` checks this on the board. The engines take 17 minutes or more to build there on the first
+settings at 0, off. The page renders of an office document, where gRParse looks
+for pictures, wait the same way, `GRPARSE_OFFICE_PAGE_WINDOW` pages (default 8)
+at a time. `scripts/test/gpu-shared-memory-test.sh` checks this on the board. The engines take 17 minutes or more to build there on the first
 start, so give the cache a volume. CI builds the image on an ARM runner; do
 not build it on the Jetson, which runs out of memory.
 

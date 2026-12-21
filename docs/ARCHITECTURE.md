@@ -133,6 +133,9 @@ Env knobs:
   (default 0, off; the arm64 CUDA image sets 768 and 1536).
   `GRPARSE_MEMORY_WAIT_SECONDS=<0..86400>` is how long they wait for it
   before failing (default 300; include/grparse/host_memory_gate.h).
+- `GRPARSE_OFFICE_PAGE_WINDOW=<1..64>` — page renders of one office document
+  held as pixels at once while figures are looked for on them (default 8).
+  Each such window waits for `GRPARSE_PAGE_MEMORY_MIB` as a page does.
 - `GRPARSE_OPENVINO_DEVICE=GPU|GPU.<n>|NPU|NPU.<n>|CPU` — one OpenVINO
   device; `AUTO:`/`HETERO:`/`MULTI:`/`BATCH:` lists are refused because they
   let OpenVINO move work to CPU on its own. Placement is strict: a model the

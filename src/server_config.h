@@ -91,6 +91,10 @@ MetricsConfig read_metrics_config();
 // GRPARSE_MEMORY_WAIT_SECONDS (default 300): how long they wait for it.
 HostMemoryOptions read_host_memory_options();
 
+// GRPARSE_OFFICE_PAGE_WINDOW (default 8): how many page renders of an office
+// document are held as pixels at once while figures are looked for.
+size_t read_office_page_window();
+
 // The queue capacities, worker counts and page options the scheduler runs
 // with, plus the recognition switches whose answer depends on which engines
 // actually came up. Prints the lines that say which optional features are
