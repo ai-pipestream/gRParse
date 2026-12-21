@@ -459,6 +459,12 @@ with `INVALID_ARGUMENT` naming it. The chunk fields
 rasterization scale as the unary options, each resolved from the first chunk
 that sets it (the same doctrine as `collectors`); an invalid value fails the
 stream with `INVALID_ARGUMENT` naming the offender.
+`DocumentChunk.options` carries the same `ConvertDocumentOptions` the unary
+`ConvertSource` accepts, taken from the first chunk that sets it. Fields the
+stream has no surface for (`to_formats`, the chunking options) fail with
+`INVALID_ARGUMENT` naming the field. Setting an option both as a chunk
+scalar and inside `options` on any chunk fails naming both fields. The
+scalars stay for existing clients.
 
 A client that knows the upload's size sets `total_bytes` on the first chunk
 (at the latest on a chunk before any data; later chunks may repeat it

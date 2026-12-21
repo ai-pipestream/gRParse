@@ -130,6 +130,14 @@ message DocumentChunk {
   optional bool repair_delta = 16;
   // First chunk setting this wins. Requires explicit collector selection to run.
   optional UnlimitedOcrOptions unlimited_ocr_options = 17;
+  // The conversion options the unary ConvertSource accepts, taken from the
+  // first chunk that sets this field. Fields the stream has no surface for
+  // (to_formats, the chunking options) are INVALID_ARGUMENT naming the
+  // field. Setting an option both here and as the scalar of the same name
+  // on any chunk is INVALID_ARGUMENT naming both. The scalars stay for
+  // existing clients. StreamProcessDocument has no delivery target: that
+  // field lives on ConvertDocumentRequest, which this RPC does not carry.
+  optional ConvertDocumentOptions options = 18;
 }
 
 // DocumentStreamEvent is the page-batched incremental conversion result.

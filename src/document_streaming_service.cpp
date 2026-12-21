@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,7 @@
 #include "grparse/document_merge.h"
 #include "grparse/document_passwords.h"
 #include "grparse/document_repair.h"
+#include "grparse/heading_hierarchy.h"
 #include "grparse/image_ref.h"
 #include "grparse/input_format.h"
 #include "grparse/page_layer_route.h"
@@ -265,6 +267,10 @@ class DocumentStreamReactor final
   // stream slot went back when the call was finished (pump_locked); the
   // call here only covers a reactor torn down without ever finishing.
   ~DocumentStreamReactor() override {
+    // Join the deadline watcher here, not in OnDone: OnDone may run while a
+    // pin is still outstanding, and the last unpin can destroy this reactor
+    // on another thread. Joining from both places races the jthread.
+    stop_cv_deadline_watch();
     record_stream_completion_locked();
     if (inflight_ != nullptr) inflight_->release(charged_bytes_);
     return_slot();
@@ -345,6 +351,10 @@ class DocumentStreamReactor final
       if (gate->pins == 0) dying = this;
       else gate->orphaned = this;
     }
+    // Wake the watcher without joining it on this gRPC thread. The join
+    // happens in the destructor, after the last pin drops, so OnDone never
+    // waits on the watcher and never races the unpin that deletes us.
+    if (cv_deadline_watch_.joinable()) cv_deadline_watch_.request_stop();
     // A leg still running has nobody left to deliver to.
     cancel_registry_->cancel();
     if (dying != nullptr) delete dying;
@@ -572,6 +582,80 @@ class DocumentStreamReactor final
     if (!repair_delta_.has_value() && incoming_.has_repair_delta()) {
       repair_delta_ = incoming_.repair_delta();
     }
+    if (!convert_options_.has_value() && incoming_.has_options()) {
+      convert_options_ = incoming_.options();
+    }
+  }
+
+  // Setting a mirrored option both as a DocumentChunk scalar and inside
+  // options, on any chunk, is INVALID_ARGUMENT naming both fields.
+  grpc::Status scalar_options_conflict_locked() const {
+    if (!convert_options_.has_value()) return grpc::Status::OK;
+    const auto& options = *convert_options_;
+    const auto conflict = [](const char* scalar, const char* nested) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          std::string("option '") + nested + "' is set both as DocumentChunk." +
+                              scalar + " and as options." + nested);
+    };
+    if (!requested_collectors_.empty() && options.collectors_size() > 0) {
+      return conflict("collectors", "collectors");
+    }
+    if (do_ocr_.has_value() && options.has_do_ocr()) return conflict("do_ocr", "do_ocr");
+    if (force_ocr_.has_value() && options.has_force_ocr()) {
+      return conflict("force_ocr", "force_ocr");
+    }
+    if (render_scale_.has_value() && options.has_render_scale()) {
+      return conflict("render_scale", "render_scale");
+    }
+    if (structure_validation_.has_value() && options.has_structure_validation()) {
+      return conflict("structure_validation", "structure_validation");
+    }
+    if (!structure_.rules.empty() && options.structure_validation_rules_size() > 0) {
+      return conflict("structure_validation_rules", "structure_validation_rules");
+    }
+    if (structure_.repairs.has_value() && options.has_structure_repairs()) {
+      return conflict("structure_repairs", "structure_repairs");
+    }
+    if (structure_.cell_limits.has_value() && options.has_structure_table_cell_limits()) {
+      return conflict("structure_table_cell_limits", "structure_table_cell_limits");
+    }
+    if (unlimited_ocr_.has_value() && options.has_unlimited_ocr_options()) {
+      return conflict("unlimited_ocr_options", "unlimited_ocr_options");
+    }
+    return grpc::Status::OK;
+  }
+
+  // ConvertDocumentOptions built from the stream's resolved options and
+  // any mirrored scalars options left unset, so one mapper sees both.
+  pipestream::parse::v1::ConvertDocumentOptions effective_options_locked() const {
+    pipestream::parse::v1::ConvertDocumentOptions effective =
+        convert_options_.value_or(pipestream::parse::v1::ConvertDocumentOptions{});
+    if (!effective.has_do_ocr() && do_ocr_.has_value()) effective.set_do_ocr(*do_ocr_);
+    if (!effective.has_force_ocr() && force_ocr_.has_value()) {
+      effective.set_force_ocr(*force_ocr_);
+    }
+    if (!effective.has_render_scale() && render_scale_.has_value()) {
+      effective.set_render_scale(*render_scale_);
+    }
+    if (effective.collectors().empty()) {
+      for (const auto id : requested_collectors_) effective.add_collectors(id);
+    }
+    if (!effective.has_structure_validation() && structure_validation_.has_value()) {
+      effective.set_structure_validation(*structure_validation_);
+    }
+    if (effective.structure_validation_rules().empty()) {
+      effective.mutable_structure_validation_rules()->CopyFrom(structure_.rules);
+    }
+    if (!effective.has_structure_repairs() && structure_.repairs.has_value()) {
+      *effective.mutable_structure_repairs() = *structure_.repairs;
+    }
+    if (!effective.has_structure_table_cell_limits() && structure_.cell_limits.has_value()) {
+      *effective.mutable_structure_table_cell_limits() = *structure_.cell_limits;
+    }
+    if (!effective.has_unlimited_ocr_options() && unlimited_ocr_.has_value()) {
+      *effective.mutable_unlimited_ocr_options() = *unlimited_ocr_;
+    }
+    return effective;
   }
 
   // The plan one stream resolves to: the legs that will run and what the CV
@@ -728,19 +812,38 @@ class DocumentStreamReactor final
   StreamPlan resolve_plan() {
     StreamPlan plan;
     std::lock_guard<ReactorMutex> lock(mutex_);
+    if (const grpc::Status conflict = scalar_options_conflict_locked(); !conflict.ok()) {
+      request_finish_locked(conflict);
+      return plan;
+    }
+    const pipestream::parse::v1::ConvertDocumentOptions effective = effective_options_locked();
+    if (convert_options_.has_value()) {
+      // Stream-only refusals run first so to_formats and the chunking
+      // options fail naming those fields, not a unary chunking rule.
+      const grpc::Status unsupported =
+          reject_stream_unsupported_options(*convert_options_, kStreamSurface);
+      if (!unsupported.ok()) {
+        request_finish_locked(unsupported);
+        return plan;
+      }
+      const grpc::Status option_status = validate_options(*convert_options_, kStreamSurface);
+      if (!option_status.ok()) {
+        request_finish_locked(option_status);
+        return plan;
+      }
+    }
     // The resolved recognition fields validate exactly like the unary
     // options; an invalid value fails the stream naming the offender.
     const grpc::Status tuning_status = validate_ocr_tuning(
-        do_ocr_.has_value(), do_ocr_.value_or(true), force_ocr_.value_or(false),
-        render_scale_.has_value(), render_scale_.value_or(0.0));
+        effective.has_do_ocr(), effective.do_ocr(), effective.force_ocr(),
+        effective.has_render_scale(), effective.render_scale());
     if (!tuning_status.ok()) {
       request_finish_locked(tuning_status);
       return plan;
     }
     // The structural options validate like the unary ones; once the plan
     // starts they are fixed, so the collector callbacks read them unlocked.
-    structure_.validation = structure_validation_.value_or(
-        pipestream::parse::v1::STRUCTURE_VALIDATION_UNSPECIFIED);
+    structure_ = StructureRequest::from(effective);
     const grpc::Status structure_status =
         validate_structure_request(structure_, kStreamSurface);
     if (!structure_status.ok()) {
@@ -748,6 +851,17 @@ class DocumentStreamReactor final
       return plan;
     }
     repair_ = repair_for_request(server_repair_, structure_);
+    heading_ = heading_options_from(effective);
+    collector_rules_ = CollectorRules{};
+    static_cast<void>(resolve_collector_rules(effective, kStreamSurface, &collector_rules_));
+    if (requested_collectors_.empty() && effective.collectors_size() > 0) {
+      for (const int value : effective.collectors()) {
+        requested_collectors_.push_back(static_cast<pipestream::parse::v1::Collector>(value));
+      }
+    }
+    if (!unlimited_ocr_.has_value() && effective.has_unlimited_ocr_options()) {
+      unlimited_ocr_ = effective.unlimited_ocr_options();
+    }
     // Candidate passwords ride the call's initial metadata, the one place a
     // streaming call has before its chunks (see document_passwords.h).
     if (const grpc::Status read = read_document_passwords(*context_, &passwords_);
@@ -756,11 +870,12 @@ class DocumentStreamReactor final
           grpc::Status(read.error_code(), "StreamProcessDocument: " + read.error_message()));
       return plan;
     }
-    plan.tuning = ocr_tuning(do_ocr_.has_value(), do_ocr_.value_or(true),
-                             force_ocr_.value_or(false), render_scale_.has_value(),
-                             render_scale_.value_or(0.0));
-    plan.tuning.deadline = context_->deadline();
+    plan.tuning = ocr_tuning_from_options(effective);
+    inbound_deadline_ = deadline_with_document_timeout(
+        context_->deadline(), effective.has_document_timeout(), effective.document_timeout());
+    plan.tuning.deadline = inbound_deadline_;
     plan.tuning.passwords = passwords_;
+    previews_ = plan.tuning.capture_page_images.value_or(scheduler_.captures_page_images());
     plan.content_hash = upload_hash_.value();
     plan.bytes = take_bytes_locked();
     doctype_ = classify_doctype(pipestream::parse::v1::INPUT_FORMAT_UNSPECIFIED,
@@ -917,6 +1032,11 @@ class DocumentStreamReactor final
       cv_started_ = std::chrono::steady_clock::now();
       cv_active_ = true;
       cv_tuning_ = tuning;
+      // page_range keeps original page numbers, so the in-order emitter
+      // starts at the span's first page rather than at 1.
+      if (tuning.page_range.has_value() && next_page_ < tuning.page_range->first) {
+        next_page_ = tuning.page_range->first;
+      }
       // The CV pages of a PDF get its AcroForm widgets on their repair
       // event. The bytes are kept for that read, which starts once the
       // pages are recognized (on_scheduler_finish).
@@ -948,6 +1068,7 @@ class DocumentStreamReactor final
       std::lock_guard<ReactorMutex> lock(mutex_);
       ticket_ = std::move(ticket);
       if (finish_requested_) cancel_ticket_locked();
+      start_cv_deadline_watch_locked();
     } catch (...) {
       std::unique_lock<ReactorMutex> lock(mutex_);
       const grpc::Status status = status_from_exception(std::current_exception());
@@ -962,7 +1083,7 @@ class DocumentStreamReactor final
     OutcomePrep prep;
     prep.repair = repair_;
     if (enrichment_deliverable(true)) prep.enrich = endpoints_;
-    prep.deadline = context_->deadline();
+    prep.deadline = inbound_deadline_;
     return prep;
   }
 
@@ -1106,7 +1227,15 @@ class DocumentStreamReactor final
   const std::map<std::string, int32_t>& levels_locked() {
     if (!levels_.has_value()) {
       levels_.emplace();
-      if (!header_heights_.empty()) *levels_ = section_header_levels(std::move(header_heights_));
+      if (!header_heights_.empty()) {
+        if (!heading_.enabled) {
+          for (const HeaderHeight& header : header_heights_) {
+            (*levels_)[header.self_ref] = 1;
+          }
+        } else {
+          *levels_ = infer_heading_levels(std::move(header_heights_), heading_);
+        }
+      }
     }
     return *levels_;
   }
@@ -1193,7 +1322,7 @@ class DocumentStreamReactor final
     }
     if (bytes == nullptr && fold == nullptr) return;
     const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
-    const std::chrono::system_clock::time_point deadline = context_->deadline();
+    const std::chrono::system_clock::time_point deadline = inbound_deadline_;
     std::string refused;
     grpc::StatusCode refused_code = grpc::StatusCode::RESOURCE_EXHAUSTED;
     {
@@ -1360,10 +1489,14 @@ class DocumentStreamReactor final
     std::weak_ptr<CancelRegistry> registry;
     if (const auto gate = weak_gate.lock()) registry = gate->cancel;
     return CollectorCancelled(std::move(registry), [weak_gate = std::move(weak_gate)] {
-      const auto gate = weak_gate.lock();
-      if (gate == nullptr) return true;
-      std::lock_guard<std::mutex> lock(gate->mutex);
-      return gate->reactor == nullptr || gate->reactor->client_gone();
+      // Pin like every other off-reactor callback: holding the gate mutex
+      // while client_gone() takes mutex_ deadlocks with a pin that holds
+      // mutex_ and then needs the gate to unpin.
+      bool gone = true;
+      with_reactor(weak_gate, [&gone](DocumentStreamReactor& reactor) {
+        gone = reactor.client_gone();
+      });
+      return gone;
     });
   }
 
@@ -1396,8 +1529,8 @@ class DocumentStreamReactor final
   // still the fast path, the CV pipeline over just those pages otherwise.
   void spawn_pdf_router(std::shared_ptr<const std::string> bytes, bool pdf,
                         PageScheduler::OcrTuning tuning) {
-    PdfLeg leg{endpoints_, std::move(bytes), pdf, context_->deadline(), std::move(tuning),
-               scheduler_.captures_page_images(), pdf && form_widgets_deliverable(true)};
+    PdfLeg leg{endpoints_, std::move(bytes), pdf, inbound_deadline_, std::move(tuning),
+               previews_, pdf && form_widgets_deliverable(true)};
     start_leg(pipestream::parse::v1::COLLECTOR_PDF,
               [leg = std::move(leg)](const std::weak_ptr<CallbackGate>& weak_gate) mutable {
                 run_pdf_route(weak_gate, std::move(leg));
@@ -1687,9 +1820,9 @@ class DocumentStreamReactor final
   // abandons the result and cancels the leg's own call (pushed through the
   // stream's cancel registry, and a torn-down reactor reads as gone); the
   // leg's deadline, the sooner of this call's own and the collector's cap,
-  // still bounds it. The streaming wire carries no ebcdic layout and no lol-html rules, so
-  // selecting either collector here degrades to that collector's own
-  // INVALID_ARGUMENT.
+  // still bounds it. ConvertDocumentOptions.ebcdic_layout,
+  // lol_html_options, and render_scale fill CollectorRules, which
+  // run_remote_collector already forwards.
   void spawn_remote_collector(pipestream::parse::v1::Collector id,
                               std::shared_ptr<const std::string> bytes) {
     std::string document_id;
@@ -1701,12 +1834,14 @@ class DocumentStreamReactor final
       document_id = document_id_;
       filename = filename_.string();
       content_type = content_type_;
+      rules = collector_rules_;
       rules.passwords = passwords_;
       if (unlimited_ocr_) rules.unlimited_ocr = *unlimited_ocr_;
-      rules.render_scale = render_scale_.value_or(0.0);
+      const pipestream::parse::v1::ConvertDocumentOptions effective = effective_options_locked();
+      if (effective.has_render_scale()) rules.render_scale = effective.render_scale();
     }
     start_leg(id, [endpoints = endpoints_, id, bytes, document_id, filename, content_type,
-                   rules = std::move(rules), inbound_deadline = context_->deadline()](
+                   rules = std::move(rules), inbound_deadline = inbound_deadline_](
                       const std::weak_ptr<CallbackGate>& weak_gate) {
       const auto started = std::chrono::steady_clock::now();
       CollectorOutcome outcome =
@@ -1844,7 +1979,14 @@ class DocumentStreamReactor final
         return;
       }
       grpc::Status status = status_from_exception(std::move(failure));
-      if (status.ok() && (next_page != total_pages_ + 1 || leftover_pages)) {
+      // Unary CvCollector fails the CV leg when document_timeout (or the
+      // call deadline) passes, even if the scheduler later finishes. Raster
+      // sources ignore tuning.deadline, so the stream applies the same cut.
+      if (inbound_deadline_ != kNoCollectorDeadline &&
+          std::chrono::system_clock::now() >= inbound_deadline_) {
+        status = grpc::Status(grpc::StatusCode::DEADLINE_EXCEEDED,
+                              "document deadline exceeded before every page was read");
+      } else if (status.ok() && (next_page != total_pages_ + 1 || leftover_pages)) {
         status = grpc::Status(grpc::StatusCode::INTERNAL,
                               "scheduler completed before every page was assembled");
       }
@@ -2380,6 +2522,39 @@ class DocumentStreamReactor final
     ticket_.cancel();
   }
 
+  // Raster CV ignores OcrTuning.deadline, so a watcher cancels the ticket
+  // when document_timeout (or the call deadline) passes, the same cut
+  // unary CvCollector applies while it waits for pages.
+  void start_cv_deadline_watch_locked() {
+    if (inbound_deadline_ == kNoCollectorDeadline || cv_deadline_watch_.joinable()) return;
+    const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
+    const CollectorDeadline deadline = inbound_deadline_;
+    cv_deadline_watch_ = std::jthread([weak_gate, deadline](std::stop_token stop) {
+      while (!stop.stop_requested()) {
+        if (std::chrono::system_clock::now() >= deadline) {
+          with_reactor(weak_gate, [](DocumentStreamReactor& reactor) {
+            std::lock_guard<ReactorMutex> lock(reactor.mutex_);
+            if (reactor.cv_active_) reactor.cancel_ticket_locked();
+          });
+          return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+      }
+    });
+  }
+
+  void stop_cv_deadline_watch() {
+    if (!cv_deadline_watch_.joinable()) return;
+    cv_deadline_watch_.request_stop();
+    // The watcher can be the thread that drops the last pin and destroys
+    // this reactor; joining ourselves would deadlock.
+    if (cv_deadline_watch_.get_id() == std::this_thread::get_id()) {
+      cv_deadline_watch_.detach();
+      return;
+    }
+    cv_deadline_watch_.join();
+  }
+
   void pump_locked() {
     if (!write_in_flight_ && !events_.empty()) {
       write_in_flight_ = true;
@@ -2525,6 +2700,13 @@ class DocumentStreamReactor final
   std::optional<bool> force_ocr_;
   std::optional<double> render_scale_;
   std::optional<pipestream::parse::v1::UnlimitedOcrOptions> unlimited_ocr_;
+  // ConvertDocumentOptions from the first chunk that set DocumentChunk.options.
+  std::optional<pipestream::parse::v1::ConvertDocumentOptions> convert_options_;
+  CollectorRules collector_rules_;
+  HeadingOptions heading_;
+  CollectorDeadline inbound_deadline_ = kNoCollectorDeadline;
+  std::jthread cv_deadline_watch_;
+  bool previews_ = false;
   google::protobuf::RepeatedPtrField<pipestream::parse::v1::CollectorFailure>
       collector_failures_;
   grpc::Status first_failure_status_ = grpc::Status::OK;
