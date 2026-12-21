@@ -7,12 +7,15 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 #include <opencv2/imgproc.hpp>
@@ -46,7 +49,20 @@ int parse_span(const std::string& token) {
   const size_t open = token.find('"');
   const size_t close = token.rfind('"');
   if (open == std::string::npos || close <= open + 1) return 1;
-  const int value = std::atoi(token.substr(open + 1, close - open - 1).c_str());
+  const std::string_view digits =
+      std::string_view(token).substr(open + 1, close - open - 1);
+  if (digits.front() == '-') return 1;
+  int value = 1;
+  const char* const begin = digits.data();
+  const char* const end = begin + digits.size();
+  const auto [ptr, ec] = std::from_chars(begin, end, value);
+  if (ec == std::errc::result_out_of_range) {
+    const bool all_digits = std::all_of(digits.begin(), digits.end(), [](char letter) {
+      return letter >= '0' && letter <= '9';
+    });
+    return all_digits ? 20 : 1;
+  }
+  if (ec != std::errc{} || ptr != end) return 1;
   // The vocabulary tops out at 20; anything else is a decode artifact.
   return std::clamp(value, 1, 20);
 }
@@ -207,9 +223,7 @@ class TableStructureEngine::Impl {
   static levelzero::TableStructureGpu* level_zero_model(const std::filesystem::path& directory,
                                                         std::vector<PlacementHandle>* placements) {
     const std::string device = ort_ep_selection().openvino_device;
-    int index = -1;
-    if (device == "GPU") index = 0;
-    if (device.starts_with("GPU.")) index = std::atoi(device.c_str() + 4);
+    const int index = openvino_gpu_index(device);
     if (index < 0) {
       throw ep_refusal("table structure", directory,
                        "it runs natively on an Intel GPU; GRPARSE_OPENVINO_DEVICE is " + device);

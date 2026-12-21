@@ -70,6 +70,10 @@ jobs:
             dockerfile: Dockerfile
             arch: amd64
             runner: ubuntu-latest
+          - flavor: cuda
+            dockerfile: Dockerfile
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - flavor: cpu
             dockerfile: Dockerfile.cpu
             arch: amd64

@@ -1440,6 +1440,27 @@ docker run --rm --gpus all -v /path/to/models:/models:ro -p 50051:50051 \
   pipestreamai/grparse:latest
 ```
 
+**Jetson.** The same image is published for linux/arm64 and runs on a Jetson
+with JetPack 7, whose GPU takes ordinary CUDA 13 programs. Start it with
+`--runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all` in place of `--gpus all`. The
+GPU shares the memory of the system, so set `GRPARSE_TENSORRT_RUNS=1` on an
+8 GB board. A shortage there does not fail a GPU allocation: the kernel kills
+a process. So this image holds work back instead: a page starts when the
+system has 768 MiB free for it and for each page under way
+(`GRPARSE_PAGE_MEMORY_MIB`), and the models load when 1536 MiB are free
+(`GRPARSE_STARTUP_MEMORY_MIB`). Either waits up to
+`GRPARSE_MEMORY_WAIT_SECONDS` (default 300); then the request fails with
+`RESOURCE_EXHAUSTED`, or the start with a message, each naming what was free
+and needed. A container memory limit counts too. Other images leave both
+settings at 0, off. The page renders of an office document, where gRParse looks
+for pictures, wait the same way, `GRPARSE_OFFICE_PAGE_WINDOW` pages (default 8)
+at a time. A large page asks for more, by its size in pixels
+(`GRPARSE_PDF_PAGE_BYTES_PER_PIXEL`, default 44, and
+`GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL`, default 16), and fails at once when it
+needs more than the system has in all. `scripts/test/gpu-shared-memory-test.sh` checks this on the board. The engines take 17 minutes or more to build there on the first
+start, so give the cache a volume. CI builds the image on an ARM runner; do
+not build it on the Jetson, which runs out of memory.
+
 **Engines and startup.** One engine per model file, shared by every worker,
 built at startup from the ONNX file with explicit optimization profiles.
 On an RTX 4080 SUPER the seven engines take about five minutes to build (30
@@ -1831,7 +1852,7 @@ stage with `scripts/smoke-test.sh`: library closure of the shipped binaries
 (asked of the dynamic loader itself, so no shell is needed in the image), a
 boot-to-main check that needs no GPU and no models, and the image's user
 being the non-root 65532. The publish workflow runs the same gate on every
-leg (CUDA, CPU amd64, CPU arm64, OpenVINO) against the exact digest it
+leg (CUDA amd64 and arm64, CPU amd64 and arm64, OpenVINO) against the exact digest it
 pushed, before any tag exists; how a release is cut, which tags appear on
 Docker Hub and the Forgejo registry, and how the compose stack pins one are
 in [docs/RELEASING.md](docs/RELEASING.md). With models present locally (or
