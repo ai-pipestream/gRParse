@@ -8,6 +8,13 @@
 #include <vector>
 
 namespace grparse::levelzero {
+namespace {
+
+bool out_of_memory(ze_result_t result) {
+  return result == ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY || result == ZE_RESULT_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+}  // namespace
 
 std::string ze_name(ze_result_t result) { return std::format("0x{:08x}", static_cast<uint32_t>(result)); }
 
@@ -106,12 +113,33 @@ ze_kernel_handle_t Device::kernel(ze_module_handle_t module, const char* name, u
   return kernel;
 }
 
-void* Device::allocate(size_t bytes) {
+Device::Block Device::allocate(size_t least, size_t most, const void* asking) {
   auto desc = ze_desc<ze_device_mem_alloc_desc_t>(ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC);
-  void* memory = nullptr;
-  ze_check(zeMemAllocDevice(context_, &desc, bytes, 64, device_, &memory),
-           std::format("device allocation of {} bytes", bytes));
-  return memory;
+  Block block;
+  const auto take = [&](size_t bytes) {
+    const ze_result_t result = zeMemAllocDevice(context_, &desc, bytes, 64, device_, &block.memory);
+    if (out_of_memory(result)) return false;
+    ze_check(result, std::format("device allocation of {} bytes", bytes));
+    block.bytes = bytes;
+    return true;
+  };
+  wait_for_device_memory(
+      memory_wait_, std::format("allocation of {} bytes on {}", least, description_),
+      [&] { return take(most) || (least < most && take(least)); }, [&] { reclaimers_.reclaim(asking); });
+  return block;
+}
+
+ze_result_t Device::submit(ze_command_queue_handle_t queue, ze_command_list_handle_t list, ze_fence_handle_t fence,
+                           const void* asking) {
+  ze_result_t result = ZE_RESULT_SUCCESS;
+  wait_for_device_memory(
+      memory_wait_, std::format("run on {}", description_),
+      [&] {
+        result = zeCommandQueueExecuteCommandLists(queue, 1, &list, fence);
+        return !out_of_memory(result);
+      },
+      [&] { reclaimers_.reclaim(asking); });
+  return result;
 }
 
 void Device::upload(void* device_memory, const void* host, size_t bytes) {
@@ -131,7 +159,15 @@ void Device::upload(void* device_memory, const void* host, size_t bytes) {
 void* Device::allocate_host(size_t bytes) {
   auto desc = ze_desc<ze_host_mem_alloc_desc_t>(ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC);
   void* memory = nullptr;
-  ze_check(zeMemAllocHost(context_, &desc, bytes, 64, &memory), std::format("host allocation of {} bytes", bytes));
+  wait_for_device_memory(
+      memory_wait_, std::format("allocation of {} bytes of host memory", bytes),
+      [&] {
+        const ze_result_t result = zeMemAllocHost(context_, &desc, bytes, 64, &memory);
+        if (out_of_memory(result)) return false;
+        ze_check(result, std::format("host allocation of {} bytes", bytes));
+        return true;
+      },
+      [] {});
   return memory;
 }
 

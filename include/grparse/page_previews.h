@@ -27,10 +27,9 @@ class CancelRegistry;
 inline constexpr int kPagePreviewMaxSide = 1100;
 
 // The PNG encoder setting every page and picture image is written with:
-// zlib level 6, the level PIL writes at and the level docling-core pins its
-// own OpenCV encodes to (2.96), so a preview's bytes match the reference
-// pipeline's for the same raster.
-inline const std::vector<int> kPngEncodeParams = {cv::IMWRITE_PNG_COMPRESSION, 6};
+// zlib level 1. The bytes are base64-embedded in a protobuf, and the
+// level-6 search costs several times the encode for a few percent of size.
+inline const std::vector<int> kPngEncodeParams = {cv::IMWRITE_PNG_COMPRESSION, 1};
 
 // Downscaled copy of the raster for the page preview; the raster itself when
 // it is already within bounds. Never aliases past the encode that follows.

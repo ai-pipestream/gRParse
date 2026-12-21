@@ -264,7 +264,7 @@ class TableStructureGpu::Impl {
       throw std::runtime_error("table structure: the encoder's output is not [tables][256][96]");
     }
     std::memcpy(features_host_, encoded[0].floats(), encoded[0].count() * sizeof(float));
-    device_step(zeCommandQueueExecuteCommandLists(queue_, 1, &lists_[tables], fence_), "submission");
+    device_step(device_.submit(queue_, lists_[tables], fence_, encoder_.get()), "submission");
     device_step(zeFenceHostSynchronize(fence_, UINT64_MAX), "run");
     device_step(zeFenceReset(fence_), "fence reset");
     for (uint32_t index = 0; index < tables; ++index) {

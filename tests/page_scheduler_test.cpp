@@ -2071,6 +2071,211 @@ void verify_request_orientation_overrides_server_default() {
 
 // Docling page_range: only the inclusive span is scheduled; original page
 // numbers are preserved on the delivered pages.
+class BatchStructurer final : public grparse::TableStructurer {
+ public:
+  grparse::TableStructure recognize(const cv::Mat& crop) override {
+    calls.fetch_add(1);
+    grparse::TableStructure structure;
+    structure.rows = 1;
+    structure.cols = 1;
+    structure.cells = {grparse::StructuredCell{0, 0, 1, 1, false, 0, 0, crop.cols, crop.rows}};
+    return structure;
+  }
+  std::vector<grparse::TableStructure> recognize(const std::vector<cv::Mat>& crops) override {
+    {
+      const std::lock_guard<std::mutex> lock(mutex);
+      batches.push_back(crops.size());
+    }
+    std::vector<grparse::TableStructure> out;
+    out.reserve(crops.size());
+    for (const cv::Mat& crop : crops) out.push_back(recognize(crop));
+    return out;
+  }
+  std::atomic<int> calls{0};
+  std::mutex mutex;
+  std::vector<size_t> batches;
+};
+
+class BatchClassifier final : public grparse::FigureClassifierBase {
+ public:
+  std::vector<grparse::FigureClass> classify(const cv::Mat&) override {
+    calls.fetch_add(1);
+    return {{"bar_chart", 0.9F}, {"other", 0.1F}};
+  }
+  std::vector<std::vector<grparse::FigureClass>> classify(
+      const std::vector<cv::Mat>& crops) override {
+    {
+      const std::lock_guard<std::mutex> lock(mutex);
+      batches.push_back(crops.size());
+    }
+    std::vector<std::vector<grparse::FigureClass>> out;
+    out.reserve(crops.size());
+    for (const cv::Mat& crop : crops) out.push_back(classify(crop));
+    return out;
+  }
+  std::atomic<int> calls{0};
+  std::mutex mutex;
+  std::vector<size_t> batches;
+};
+
+class ThreeRegionSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+  std::optional<grparse::OcrPage> extract_digital_page(int) const override {
+    grparse::OcrPage page{40, 40,
+                          {{"digital", {{0, 0}, {20, 0}, {20, 8}, {0, 8}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    page.skip_ocr = true;
+    return page;
+  }
+  cv::Mat render_page(int) const override { return cv::Mat(40, 40, CV_8UC3, cv::Scalar(255)); }
+};
+
+void verify_table_and_figure_crops_run_as_one_batch() {
+  FakeRecognizer recognizer;
+  FakeDetector detector;
+  detector.regions = {
+      grparse::LayoutRegion{"table", 0.9F, 0, 0, 10, 10},
+      grparse::LayoutRegion{"table", 0.9F, 12, 0, 22, 10},
+      grparse::LayoutRegion{"table", 0.9F, 24, 0, 34, 10},
+      grparse::LayoutRegion{"picture", 0.9F, 0, 12, 10, 22},
+      grparse::LayoutRegion{"picture", 0.9F, 12, 12, 22, 22},
+  };
+  BatchStructurer structurer;
+  BatchClassifier classifier;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 2, 2, 2, 1, 1, 1},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<ThreeRegionSource>();
+      },
+      &detector, &structurer, &classifier);
+  Result result;
+  scheduler.submit(std::make_shared<const std::string>("memory"), true, callbacks_for(&result));
+  wait_until_finished(&result);
+  require(!result.failure, "batched table/figure document failed");
+  require(structurer.batches == std::vector<size_t>{3},
+          "three table regions make one recognize call of size 3");
+  require(classifier.batches == std::vector<size_t>{2},
+          "two pictures make one classify call of size 2");
+}
+
+class IncompleteDigitalSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return 1; }
+  std::optional<grparse::OcrPage> extract_digital_page(int) const override {
+    grparse::OcrPage page{32, 32,
+                          {{"digital", {{0, 0}, {16, 0}, {16, 8}, {0, 8}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    page.skip_ocr = false;
+    return page;
+  }
+  cv::Mat render_page(int) const override { return cv::Mat(32, 32, CV_8UC3, cv::Scalar(200)); }
+};
+
+class SleepingRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    std::this_thread::sleep_for(100ms);
+    return grparse::OcrPage{image.cols, image.rows,
+                            {{"ocr", {{0, 0}, {8, 0}, {8, 8}, {0, 8}}}}};
+  }
+};
+
+class SleepingDetector final : public grparse::RegionDetector {
+ public:
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    std::this_thread::sleep_for(100ms);
+    return {grparse::LayoutRegion{"title", 0.9F, 0, 0, 16, 8}};
+  }
+};
+
+void verify_digital_layer_overlaps_layout_with_ocr() {
+  SleepingRecognizer recognizer;
+  SleepingDetector detector;
+  grparse::PageScheduler scheduler(
+      recognizer, {2, 2, 2, 2, 1, 1, 1},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<IncompleteDigitalSource>();
+      },
+      &detector);
+  Result result;
+  const auto started = std::chrono::steady_clock::now();
+  scheduler.submit(std::make_shared<const std::string>("memory"), true, callbacks_for(&result));
+  wait_until_finished(&result);
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  require(!result.failure, "overlapped digital-layer page failed");
+  require(result.completed_pages.size() == 1, "the overlapped page is delivered");
+  require(elapsed < 150ms, "layout and OCR overlap on a digital-layer page");
+}
+
+class SharedRasterSource final : public grparse::PageSource {
+ public:
+  explicit SharedRasterSource(cv::Mat raster) : raster_(std::move(raster)) {}
+  int page_count() const override { return 1; }
+  std::optional<grparse::OcrPage> extract_digital_page(int) const override {
+    grparse::OcrPage page{raster_.cols, raster_.rows,
+                          {{"digital", {{0, 0}, {12, 0}, {12, 6}, {0, 6}}, std::nullopt,
+                            grparse::TextOrigin::kDigitalPdf}}};
+    page.source = grparse::OcrPage::Source::kDigitalPdf;
+    page.skip_ocr = true;
+    return page;
+  }
+  cv::Mat render_page(int) const override { return raster_; }
+  int raster_refcount() const { return raster_.u ? raster_.u->refcount : 0; }
+
+ private:
+  mutable cv::Mat raster_;
+};
+
+void verify_raster_released_before_png_encode() {
+  grparse::LayoutRegion qr_region;
+  FakeRecognizer recognizer;
+  FakeDetector detector;
+  FakeClassifier classifier;
+  classifier.classes = {{"qr_code", 0.95F}, {"other", 0.05F}};
+  // The source is the only remaining holder of the raster once inference
+  // releases job.image; a local Mat would keep a second header alive.
+  auto source = std::make_shared<SharedRasterSource>(qr_page(&qr_region));
+  detector.regions = {qr_region};
+  std::atomic<int> encode_refcount{-1};
+  std::atomic<bool> raster_empty_before_encode{false};
+  grparse::PageScheduler::Options options{2, 2, 2, 2, 1, 1, 1};
+  options.capture_picture_images = true;
+  options.capture_page_images = true;
+  options.barcode_mode = grparse::PageScheduler::BarcodeMode::kAll;
+  options.before_assembly_encode = [&] {
+    encode_refcount.store(source->raster_refcount());
+    raster_empty_before_encode.store(source->raster_refcount() == 1);
+  };
+  grparse::PageScheduler scheduler(
+      recognizer, options,
+      [source](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return source;
+      },
+      &detector, nullptr, &classifier);
+  Result result;
+  DeliveredPage delivered;
+  scheduler.submit(std::make_shared<const std::string>("memory"), true,
+                   capturing_callbacks(&result, &delivered));
+  wait_until_finished(&result);
+  require(!result.failure, "encode-after-release document failed");
+  require(raster_empty_before_encode.load(),
+          "the full raster is released before PNG encoding starts");
+  require(encode_refcount.load() == 1, "only the source still holds the raster at encode");
+  std::lock_guard<std::mutex> lock(delivered.mutex);
+  require(delivered.page != nullptr, "the page is delivered");
+  require(!delivered.page->preview_png.empty(), "the preview PNG arrives on the delivered page");
+  require(delivered.page->regions.size() == 1 && !delivered.page->regions[0].image_png.empty(),
+          "the picture PNG arrives on the delivered page");
+  require(delivered.page->regions[0].barcodes.size() == 1 &&
+              delivered.page->regions[0].barcodes[0].text == kQrPayload,
+          "the barcode payload arrives on the delivered page");
+  require(delivered.page->regions[0].pending_crop.empty(),
+          "assembly releases the cloned crop after encode");
+}
+
 void verify_page_range_restricts_scheduled_pages() {
   FakeRecognizer recognizer;
   grparse::PageScheduler scheduler(
@@ -2134,5 +2339,8 @@ int main() {
       verify_request_orientation_overrides_server_default,
       verify_digital_layer_and_disabled_recovery_never_rerecognize,
       verify_page_range_restricts_scheduled_pages,
+      verify_table_and_figure_crops_run_as_one_batch,
+      verify_digital_layer_overlaps_layout_with_ocr,
+      verify_raster_released_before_png_encode,
   });
 }

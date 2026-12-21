@@ -128,6 +128,9 @@ Env knobs:
 - `GRPARSE_TENSORRT_MEMORY_WAIT_SECONDS=<0..86400>` — how long a TensorRT
   run waits for device memory held by other processes before the request
   fails with RESOURCE_EXHAUSTED (default 300).
+- `GRPARSE_LEVEL_ZERO_MEMORY_WAIT_SECONDS=<0..86400>` — the same wait for
+  the models that run on an Intel GPU through Level Zero (default 300;
+  src/levelzero/memory_wait.h).
 - `GRPARSE_PAGE_MEMORY_MIB`, `GRPARSE_STARTUP_MEMORY_MIB=<0..1048576>` —
   host memory that must be free before a page or the model load starts
   (default 0, off; the arm64 CUDA image sets 768 and 1536).
@@ -297,10 +300,10 @@ gRParse stays **PDF/image only**. Do not embed LibreOffice here.
 Layout is parent: table/picture crops come from layout regions.
 `crop_region` returns clipped zero-copy views of the page raster, so a
 structure or classifier net only ever sees its region, never the full page;
-crops must be consumed (or cloned) inside the inference stage, before the
-raster is released. The geometry word→cell pass needs no pixels at all: it
-runs on the already-extracted line boxes during assembly, on the CPU,
-overlapping the next page's device inference.
+inference clones any crop that assembly still needs (PNG encode, barcode
+decode) and then releases the raster. The geometry word→cell pass needs no
+pixels at all: it runs on the already-extracted line boxes during assembly,
+on the CPU, overlapping the next page's device inference.
 
 ## C++ ownership (this repo)
 

@@ -13,6 +13,8 @@
 #include <string>
 #include <string_view>
 
+#include "levelzero/memory_wait.h"
+
 namespace grparse::levelzero {
 
 // A descriptor with its structure type set and every other field zero.
@@ -58,11 +60,26 @@ class Device {
   ze_module_handle_t module(const unsigned char* spirv, size_t size, std::string_view what);
   // A kernel of `module` with its group size set.
   ze_kernel_handle_t kernel(ze_module_handle_t module, const char* name, uint32_t x, uint32_t y, uint32_t z);
+  struct Block {
+    void* memory = nullptr;
+    size_t bytes = 0;
+  };
   // Device memory, freed with the device or sooner by its owner (zeMemFree).
-  void* allocate(size_t bytes);
+  // A device without room for it is waited for (memory_wait.h), and
+  // InferenceMemoryExhausted thrown when the wait is over.
+  void* allocate(size_t bytes) { return allocate(bytes, bytes, nullptr).memory; }
+  // The same for `most` bytes, or `least` when there is no room for that.
+  // `asking` is the model this is for, whose own memory is in use.
+  Block allocate(size_t least, size_t most, const void* asking);
+  // Submits `list` and returns the driver's answer; a submission the device
+  // has no memory for is waited for likewise.
+  ze_result_t submit(ze_command_queue_handle_t queue, ze_command_list_handle_t list, ze_fence_handle_t fence,
+                     const void* asking);
+  MemoryReclaimers& reclaimers() { return reclaimers_; }
   // Copies `bytes` from host memory to device memory and waits for it.
   void upload(void* device_memory, const void* host, size_t bytes);
-  // Host memory the device reads and writes directly, freed with the device or sooner by its owner.
+  // Host memory the device reads and writes directly, freed with the device
+  // or sooner by its owner; waited for like device memory.
   void* allocate_host(size_t bytes);
 
  private:
@@ -72,6 +89,8 @@ class Device {
   std::string description_;
   std::string name_;
   std::string pci_address_;
+  const MemoryWaitOptions memory_wait_ = memory_wait_options_from_env();
+  MemoryReclaimers reclaimers_;
   std::mutex modules_mutex_;
   std::map<const unsigned char*, ze_module_handle_t> modules_;  // by SPIR-V blob
 };

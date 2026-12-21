@@ -8,6 +8,7 @@
 #include "grparse/unmapped_characters.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <condition_variable>
@@ -15,11 +16,13 @@
 #include <deque>
 #include <format>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <print>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -170,6 +173,74 @@ double ms_between(Clock::time_point from, Clock::time_point to) {
   return std::chrono::duration<double, std::milli>(to - from).count();
 }
 
+// A bounded pool the inference workers submit layout onto when a digital
+// page can run layout beside OCR. Sized by the inference worker count so
+// device concurrency stays within what the session pools already allow.
+class HelperPool final {
+ public:
+  explicit HelperPool(size_t workers) {
+    if (workers == 0) throw std::invalid_argument("Helper pool worker count must be positive");
+    try {
+      for (size_t index = 0; index < workers; ++index) {
+        workers_.emplace_back([this] { run(); });
+      }
+    } catch (...) {
+      stop();
+      throw;
+    }
+  }
+  HelperPool(const HelperPool&) = delete;
+  HelperPool& operator=(const HelperPool&) = delete;
+  ~HelperPool() { stop(); }
+
+  template <typename Fn>
+  auto submit(Fn&& fn) -> std::future<std::invoke_result_t<Fn>> {
+    using Result = std::invoke_result_t<Fn>;
+    auto task = std::make_shared<std::packaged_task<Result()>>(std::forward<Fn>(fn));
+    std::future<Result> future = task->get_future();
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (stopped_) throw std::runtime_error("Helper pool is stopped");
+      tasks_.emplace_back([task] { (*task)(); });
+    }
+    ready_.notify_one();
+    return future;
+  }
+
+  void stop() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stopped_ = true;
+    }
+    ready_.notify_all();
+    for (auto& worker : workers_) {
+      if (worker.joinable()) worker.join();
+    }
+    workers_.clear();
+  }
+
+ private:
+  void run() {
+    while (true) {
+      std::function<void()> task;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        ready_.wait(lock, [&] { return stopped_ || !tasks_.empty(); });
+        if (tasks_.empty()) return;
+        task = std::move(tasks_.front());
+        tasks_.pop_front();
+      }
+      task();
+    }
+  }
+
+  std::mutex mutex_;
+  std::condition_variable ready_;
+  std::deque<std::function<void()>> tasks_;
+  std::vector<std::thread> workers_;
+  bool stopped_ = false;
+};
+
 // Adds the wall time of its scope to one stage of one page's timings.
 class StageTimer final {
  public:
@@ -308,7 +379,7 @@ class PageScheduler::Impl final {
 
   struct AssemblyJob {
     std::shared_ptr<PageJob> page;
-    std::shared_ptr<const OcrPage> result;
+    std::shared_ptr<OcrPage> result;
   };
 
   Impl(PageRecognizer& recognizer, Options options, PageSourceFactory source_factory,
@@ -324,7 +395,8 @@ class PageScheduler::Impl final {
         documents_(options.document_queue_capacity),
         render_(options.render_queue_capacity),
         inference_(options.inference_queue_capacity),
-        assembly_(options.assembly_queue_capacity) {
+        assembly_(options.assembly_queue_capacity),
+        layout_helpers_(options.inference_workers == 0 ? 1 : options.inference_workers) {
     if (options_.open_workers == 0 || options_.render_workers == 0 ||
         options_.inference_workers == 0 || options_.assembly_workers == 0 ||
         options_.page_window == 0 ||
@@ -431,6 +503,10 @@ class PageScheduler::Impl final {
     for (size_t turn = 0; turn < rotations_applied_.size(); ++turn) {
       snapshot.rotations_applied[turn] = rotations_applied_[turn].load();
     }
+    snapshot.layout_duration = snapshot_stage(layout_duration_);
+    snapshot.tables_duration = snapshot_stage(tables_duration_);
+    snapshot.figures_duration = snapshot_stage(figures_duration_);
+    snapshot.encode_duration = snapshot_stage(encode_duration_);
     return snapshot;
   }
 
@@ -496,6 +572,7 @@ class PageScheduler::Impl final {
     for (auto& worker : inference_workers_) {
       if (worker.joinable()) worker.join();
     }
+    layout_helpers_.stop();
     for (auto& worker : assembly_workers_) {
       if (worker.joinable()) worker.join();
     }
@@ -601,6 +678,40 @@ class PageScheduler::Impl final {
     latency_buckets_[bucket].fetch_add(1);
   }
 
+  struct AtomicStageHistogram {
+    std::array<std::atomic<uint64_t>, kStageDurationBoundsMs.size() + 1> buckets{};
+    std::atomic<uint64_t> sum_ns{0};
+  };
+
+  static StageHistogram snapshot_stage(const AtomicStageHistogram& source) {
+    StageHistogram out;
+    for (size_t bucket = 0; bucket < source.buckets.size(); ++bucket) {
+      out.buckets[bucket] = source.buckets[bucket].load();
+    }
+    out.sum_ns = source.sum_ns.load();
+    return out;
+  }
+
+  static void observe_stage(AtomicStageHistogram& sink, double duration_ms) {
+    const uint64_t duration_ns =
+        duration_ms <= 0.0 ? 0 : static_cast<uint64_t>(duration_ms * 1'000'000.0);
+    sink.sum_ns.fetch_add(duration_ns);
+    size_t bucket = 0;
+    const uint64_t duration_ms_u =
+        duration_ms <= 0.0 ? 0 : static_cast<uint64_t>(duration_ms);
+    while (bucket < kStageDurationBoundsMs.size() && duration_ms_u > kStageDurationBoundsMs[bucket]) {
+      ++bucket;
+    }
+    sink.buckets[bucket].fetch_add(1);
+  }
+
+  void record_stage_timings(const PageJob::Timings& timings) {
+    observe_stage(layout_duration_, timings.layout_ms);
+    observe_stage(tables_duration_, timings.tables_ms);
+    observe_stage(figures_duration_, timings.figures_ms);
+    observe_stage(encode_duration_, timings.encode_ms);
+  }
+
   // Counts one page's orientation recovery and, under GRPARSE_DATA_LOG=on,
   // prints what it tried and kept.
   void record_orientation(int page_number, const OrientationOutcome& outcome) {
@@ -645,7 +756,7 @@ class PageScheduler::Impl final {
         t.regions, t.tables, t.figures);
   }
 
-  void enqueue_assembly(const std::shared_ptr<PageJob>& page, std::shared_ptr<const OcrPage> result) {
+  void enqueue_assembly(const std::shared_ptr<PageJob>& page, std::shared_ptr<OcrPage> result) {
     page->timings.assembly_queued = Clock::now();
     page->timings.lines = result->lines.size();
     if (!assembly_.push(AssemblyJob{page, std::move(result)})) {
@@ -782,7 +893,7 @@ class PageScheduler::Impl final {
               !captures_page_images(page->request->tuning)) {
             // The text layer was this page's last read from its source.
             digital->source_warnings = page->source->page_warnings(page->page_number);
-            enqueue_assembly(page, std::make_shared<const OcrPage>(std::move(*digital)));
+            enqueue_assembly(page, std::make_shared<OcrPage>(std::move(*digital)));
             page.reset();
             continue;
           }
@@ -843,14 +954,18 @@ class PageScheduler::Impl final {
         continue;
       }
       try {
-        std::shared_ptr<const OcrPage> result;
+        std::shared_ptr<OcrPage> result;
         {
           const BusyTimer timer(inference_busy_ns_);
           // Recognition runs first: its read decides whether the raster was
           // fed in turned, and every device call after it (layout, table
           // crops, figure crops, the preview) must see the upright raster.
+          // A page with a digital text layer is upright by construction, so
+          // layout can start beside OCR.
           OcrPage assembled;
           const bool settled_by_text_layer = !job.run_ocr && job.digital_seed.has_value();
+          const bool digital_layer =
+              job.digital_seed.has_value() && !job.digital_seed->lines.empty();
           // The page's printed rules outlive the text layer they came with:
           // a layer that recognition replaces or completes leaves the rules
           // where the page prints them.
@@ -858,6 +973,18 @@ class PageScheduler::Impl final {
           if (job.digital_seed.has_value()) {
             printed_rules = std::move(job.digital_seed->printed_rules);
           }
+          std::future<std::pair<std::vector<LayoutRegion>, double>> layout_future;
+          const bool overlap_layout =
+              job.run_ocr && digital_layer && region_detector_ != nullptr;
+          if (overlap_layout) {
+            layout_future = layout_helpers_.submit([this, image = job.image] {
+              const auto started = Clock::now();
+              auto regions = region_detector_->detect_regions(image);
+              return std::pair<std::vector<LayoutRegion>, double>{
+                  std::move(regions), ms_between(started, Clock::now())};
+            });
+          }
+          try {
           if (job.run_ocr) {
             OcrPage ocr;
             {
@@ -865,8 +992,6 @@ class PageScheduler::Impl final {
               ocr = recognizer_.extract_page(job.image);
             }
             pages_recognized_.fetch_add(1);
-            const bool digital_layer =
-                job.digital_seed.has_value() && !job.digital_seed->lines.empty();
             // A page with a digital layer is upright by construction (the
             // source applied its own rotation), so only layerless pages are
             // candidates for a turn.
@@ -918,8 +1043,14 @@ class PageScheduler::Impl final {
           std::vector<LayoutRegion> regions;
           std::string layout_model;
           if (region_detector_ != nullptr) {
-            const StageTimer stage(timings.layout_ms);
-            regions = region_detector_->detect_regions(job.image);
+            if (layout_future.valid()) {
+              auto detected = layout_future.get();
+              regions = std::move(detected.first);
+              timings.layout_ms = detected.second;
+            } else {
+              const StageTimer stage(timings.layout_ms);
+              regions = region_detector_->detect_regions(job.image);
+            }
             layout_model = region_detector_->model_name();
             // Settle overlapping detections before the table and figure
             // passes, so a duplicate table or a page-sized picture costs no
@@ -998,34 +1129,50 @@ class PageScheduler::Impl final {
           timings.regions = regions.size();
           if (run_tables) {
             const StageTimer stage(timings.tables_ms);
+            std::vector<cv::Mat> crops;
+            std::vector<cv::Rect> rois;
+            std::vector<LayoutRegion*> tables;
             for (auto& region : regions) {
               if (region.label != "table") continue;
               const cv::Rect roi = clip_region(region, job.image.cols, job.image.rows);
               if (roi.empty()) continue;
-              TableStructure structure = table_structurer_->recognize(job.image(roi));
-              tables_structured_.fetch_add(1);
-              region.structured_cells = std::move(structure.cells);
-              if (!region.structured_cells.empty()) region.structure_score = structure.score;
-              for (auto& cell : region.structured_cells) {
-                cell.left += roi.x;
-                cell.right += roi.x;
-                cell.top += roi.y;
-                cell.bottom += roi.y;
+              crops.push_back(job.image(roi));
+              rois.push_back(roi);
+              tables.push_back(&region);
+            }
+            if (!crops.empty()) {
+              std::vector<TableStructure> structures = table_structurer_->recognize(crops);
+              if (structures.size() != tables.size()) {
+                throw std::runtime_error("Table structure batch size mismatch");
               }
-              if (structure.truncated) {
-                // The cut is kept on the region before the rows under it
-                // are built from the page's lines: assembly reports it, and
-                // the cells past it are not the model's.
-                region.structure_cut = region.structured_cells.size();
-                extend_truncated_table(region, assembled.lines);
-              }
-              // A table the page draws with rules reads through them: the
-              // printed grid replaces the model's cells, which stay only
-              // where the rules frame groups of rows or columns.
-              if (auto ruled = ruled_table_cells(assembled, region); ruled.has_value()) {
-                region.structured_cells = std::move(*ruled);
-                region.structure_score.reset();
-                region.structure_cut.reset();
+              for (size_t index = 0; index < tables.size(); ++index) {
+                LayoutRegion& region = *tables[index];
+                const cv::Rect& roi = rois[index];
+                TableStructure& structure = structures[index];
+                tables_structured_.fetch_add(1);
+                region.structured_cells = std::move(structure.cells);
+                if (!region.structured_cells.empty()) region.structure_score = structure.score;
+                for (auto& cell : region.structured_cells) {
+                  cell.left += roi.x;
+                  cell.right += roi.x;
+                  cell.top += roi.y;
+                  cell.bottom += roi.y;
+                }
+                if (structure.truncated) {
+                  // The cut is kept on the region before the rows under it
+                  // are built from the page's lines: assembly reports it, and
+                  // the cells past it are not the model's.
+                  region.structure_cut = region.structured_cells.size();
+                  extend_truncated_table(region, assembled.lines);
+                }
+                // A table the page draws with rules reads through them: the
+                // printed grid replaces the model's cells, which stay only
+                // where the rules frame groups of rows or columns.
+                if (auto ruled = ruled_table_cells(assembled, region); ruled.has_value()) {
+                  region.structured_cells = std::move(*ruled);
+                  region.structure_score.reset();
+                  region.structure_cut.reset();
+                }
               }
             }
           }
@@ -1036,58 +1183,55 @@ class PageScheduler::Impl final {
               job.page->request->tuning.do_picture_classification.value_or(true);
           if (run_figures) {
             const StageTimer stage(timings.figures_ms);
+            std::vector<cv::Mat> crops;
+            std::vector<LayoutRegion*> pictures;
             for (auto& region : regions) {
               if (region.label != "picture") continue;
               const cv::Mat crop = crop_region(job.image, region);
               if (crop.empty()) continue;
-              region.figure_classes = figure_classifier_->classify(crop);
-              figures_classified_.fetch_add(1);
+              crops.push_back(crop);
+              pictures.push_back(&region);
+            }
+            if (!crops.empty()) {
+              auto classes = figure_classifier_->classify(crops);
+              if (classes.size() != pictures.size()) {
+                throw std::runtime_error("Figure classification batch size mismatch");
+              }
+              for (size_t index = 0; index < pictures.size(); ++index) {
+                pictures[index]->figure_classes = std::move(classes[index]);
+                figures_classified_.fetch_add(1);
+              }
             }
           }
-          // Crops encode after OCR so the device work is never delayed, but
-          // before the raster drops; the crop is a view, the PNG is owned.
-          const auto encode_started = Clock::now();
-          if (captures_picture_images(job.page->request->tuning) && !job.image.empty()) {
-            const double scale = job.page->request->tuning.images_scale.value_or(1.0);
+          // Clone only the picture crops and the downscaled preview; the
+          // full raster drops here. PNG encode and barcode decode run in
+          // assembly, off the inference worker (B5: crops outlive the
+          // inference stage, the page raster does not).
+          const bool capture_pictures = captures_picture_images(job.page->request->tuning);
+          if (!job.image.empty()) {
             for (auto& region : regions) {
               if (region.label != "picture") continue;
-              cv::Mat crop = crop_region(job.image, region);
-              if (crop.empty()) continue;
-              if (scale > 0.0 && std::fabs(scale - 1.0) > 1e-9) {
-                cv::Mat resized;
-                cv::resize(crop, resized, cv::Size(), scale, scale, cv::INTER_AREA);
-                crop = std::move(resized);
-              }
-              cv::imencode(".png", crop, region.image_png, kPngEncodeParams);
-            }
-          }
-          // Barcode decode is pure CPU (ZXing), so like the PNG capture it
-          // runs after the device calls but before the raster drops.
-          if (options_.barcode_mode != BarcodeMode::kOff && !job.image.empty()) {
-            for (auto& region : regions) {
-              if (region.label != "picture") continue;
-              if (options_.barcode_mode == BarcodeMode::kClassTriggered &&
-                  !barcode_class(region)) {
-                continue;
-              }
+              const bool decode =
+                  options_.barcode_mode == BarcodeMode::kAll ||
+                  (options_.barcode_mode == BarcodeMode::kClassTriggered && barcode_class(region));
+              if (!capture_pictures && !decode) continue;
               const cv::Mat crop = crop_region(job.image, region);
               if (crop.empty()) continue;
-              region.barcodes = decode_barcodes(crop);
-              barcodes_decoded_.fetch_add(region.barcodes.size());
+              region.pending_crop = crop.clone();
             }
           }
-          // The page preview encodes last, like the crops: after every device
-          // call, before the raster drops.
           if (captures_page_images(job.page->request->tuning) && !job.image.empty()) {
-            cv::imencode(".png", preview_of(job.image), assembled.preview_png, kPngEncodeParams);
+            assembled.pending_preview = preview_of(job.image).clone();
           }
-          timings.encode_ms = ms_between(encode_started, Clock::now());
-          // Drop the raster the moment the device stage is done with it (B5).
           job.image.release();
           assembled.regions = std::move(regions);
           assembled.layout_model = std::move(layout_model);
           assembled.source_warnings = std::move(job.page->source_warnings);
-          result = std::make_shared<const OcrPage>(std::move(assembled));
+          result = std::make_shared<OcrPage>(std::move(assembled));
+          } catch (...) {
+            if (layout_future.valid()) layout_future.wait();
+            throw;
+          }
         }
         enqueue_assembly(job.page, std::move(result));
       } catch (...) {
@@ -1111,6 +1255,7 @@ class PageScheduler::Impl final {
         DeliveryResult delivery = DeliveryResult::kCancelled;
         {
           const BusyTimer timer(assembly_busy_ns_);
+          encode_assembled_page(*job.page, *job.result);
           const StageTimer stage(job.page->timings.deliver_ms);
           delivery =
               job.page->request->callbacks.on_page(job.page->page_number, std::move(job.result));
@@ -1123,6 +1268,7 @@ class PageScheduler::Impl final {
           complete_page(job.page, PageOutcome::kCancelled);
         } else {
           record_page_latency(job.page->scheduled_at);
+          record_stage_timings(job.page->timings);
           if (page_timings_enabled()) log_page_timings(*job.page, Clock::now());
           complete_page(job.page, PageOutcome::kCompleted);
         }
@@ -1131,6 +1277,39 @@ class PageScheduler::Impl final {
         complete_page(job.page, PageOutcome::kFailed);
       }
       job = AssemblyJob{};
+    }
+  }
+
+  void encode_assembled_page(PageJob& page, OcrPage& assembled) {
+    if (options_.before_assembly_encode) options_.before_assembly_encode();
+    const StageTimer stage(page.timings.encode_ms);
+    const bool capture_pictures = captures_picture_images(page.request->tuning);
+    const double scale = page.request->tuning.images_scale.value_or(1.0);
+    for (auto& region : assembled.regions) {
+      if (region.pending_crop.empty()) continue;
+      if (capture_pictures) {
+        cv::Mat crop = region.pending_crop;
+        if (scale > 0.0 && std::fabs(scale - 1.0) > 1e-9) {
+          cv::Mat resized;
+          cv::resize(crop, resized, cv::Size(), scale, scale, cv::INTER_AREA);
+          crop = std::move(resized);
+        }
+        cv::imencode(".png", crop, region.image_png, kPngEncodeParams);
+      }
+      if (options_.barcode_mode != BarcodeMode::kOff) {
+        const bool decode = options_.barcode_mode == BarcodeMode::kAll ||
+                            (options_.barcode_mode == BarcodeMode::kClassTriggered &&
+                             barcode_class(region));
+        if (decode) {
+          region.barcodes = decode_barcodes(region.pending_crop);
+          barcodes_decoded_.fetch_add(region.barcodes.size());
+        }
+      }
+      region.pending_crop.release();
+    }
+    if (!assembled.pending_preview.empty()) {
+      cv::imencode(".png", assembled.pending_preview, assembled.preview_png, kPngEncodeParams);
+      assembled.pending_preview.release();
     }
   }
 
@@ -1154,6 +1333,7 @@ class PageScheduler::Impl final {
   std::vector<std::thread> render_workers_;
   std::vector<std::thread> inference_workers_;
   std::vector<std::thread> assembly_workers_;
+  HelperPool layout_helpers_;
   std::mutex reschedule_mutex_;
   std::condition_variable reschedule_changed_;
   std::deque<std::shared_ptr<Ticket::State>> pending_reschedules_;
@@ -1181,6 +1361,10 @@ class PageScheduler::Impl final {
   std::atomic<uint64_t> rerecognition_passes_{0};
   std::array<std::atomic<uint64_t>, kRotationDegrees.size()> rotations_applied_{};
   std::atomic<uint64_t> pages_picture_ocr_at_page_resolution_{0};
+  AtomicStageHistogram layout_duration_;
+  AtomicStageHistogram tables_duration_;
+  AtomicStageHistogram figures_duration_;
+  AtomicStageHistogram encode_duration_;
 };
 
 PageScheduler::Ticket::Ticket(std::weak_ptr<State> state) : state_(std::move(state)) {}

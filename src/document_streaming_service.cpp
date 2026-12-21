@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
@@ -133,6 +134,60 @@ std::function<pipestream::parse::v1::PageData*(int)> page_in(PageEvents* events)
   };
 }
 
+// Debug lock-order counters. A thread that holds a reactor's mutex_ must
+// not then take that reactor's assembly_mutex_; the order is always
+// assembly_mutex_ then mutex_. gRPC callbacks take only mutex_.
+#ifndef NDEBUG
+struct StreamLockOrder {
+  static thread_local int assembly;
+  static thread_local int reactor;
+};
+thread_local int StreamLockOrder::assembly = 0;
+thread_local int StreamLockOrder::reactor = 0;
+#endif
+
+class AssemblyMutex {
+ public:
+  void lock() {
+#ifndef NDEBUG
+    assert(StreamLockOrder::reactor == 0 &&
+           "lock order is assembly_mutex_ then mutex_");
+#endif
+    mutex_.lock();
+#ifndef NDEBUG
+    ++StreamLockOrder::assembly;
+#endif
+  }
+  void unlock() {
+#ifndef NDEBUG
+    --StreamLockOrder::assembly;
+#endif
+    mutex_.unlock();
+  }
+
+ private:
+  std::mutex mutex_;
+};
+
+class ReactorMutex {
+ public:
+  void lock() {
+    mutex_.lock();
+#ifndef NDEBUG
+    ++StreamLockOrder::reactor;
+#endif
+  }
+  void unlock() {
+#ifndef NDEBUG
+    --StreamLockOrder::reactor;
+#endif
+    mutex_.unlock();
+  }
+
+ private:
+  std::mutex mutex_;
+};
+
 // What a leg needs to finish a collector's Document before the reactor
 // sees it, copied off the reactor so the work runs on the leg's thread.
 struct OutcomePrep {
@@ -154,6 +209,9 @@ struct PreparedOutcome {
   grpc::Status enrich_status;
   // Enrichment that was asked for and not done: the stream's parse is partial.
   std::vector<EnrichFailure> enrich_failures;
+  // Structural findings from check_structure, run off the gate.
+  google::protobuf::RepeatedPtrField<pipestream::parse::v1::StructureFinding> findings;
+  grpc::Status structure_status;
 };
 
 class DocumentStreamReactor final
@@ -167,10 +225,12 @@ class DocumentStreamReactor final
                         std::shared_ptr<const CollectorDocumentTransferObserver> transfer_observer,
                         std::shared_ptr<std::atomic<uint64_t>> folded_pages,
                         CallExecutor& executor, std::shared_ptr<std::atomic<size_t>> active_streams,
-                        size_t max_active_streams)
+                        size_t max_active_streams,
+                        std::shared_ptr<StreamLockProbe> lock_probe)
       : context_(context),
         scheduler_(scheduler),
         executor_(executor),
+        lock_probe_(std::move(lock_probe)),
         endpoints_(std::move(endpoints)),
         server_repair_(std::move(repair)),
         repair_(server_repair_),
@@ -217,12 +277,26 @@ class DocumentStreamReactor final
       if (ready_to_parse()) start_processing();
       return;
     }
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     accept_chunk_locked();
   }
 
   void OnWriteDone(bool ok) override {
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto wait_started = std::chrono::steady_clock::now();
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    if (lock_probe_ != nullptr &&
+        (lock_probe_->collector_delta_computing.load(std::memory_order_acquire) ||
+         lock_probe_->fold_delta_computing.load(std::memory_order_acquire))) {
+      const auto waited_ns = static_cast<uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - wait_started)
+              .count());
+      uint64_t previous = lock_probe_->max_write_done_wait_ns.load(std::memory_order_relaxed);
+      while (waited_ns > previous &&
+             !lock_probe_->max_write_done_wait_ns.compare_exchange_weak(
+                 previous, waited_ns, std::memory_order_relaxed)) {
+      }
+    }
     if (events_.empty()) {
       request_finish_locked(grpc::Status(grpc::StatusCode::INTERNAL, "write completed without an event"));
       return;
@@ -239,12 +313,18 @@ class DocumentStreamReactor final
       request_finish_locked(grpc::Status(grpc::StatusCode::CANCELLED, "client stopped reading"));
       return;
     }
-    if (page_written) ticket_.release();
+    if (page_written) {
+      ticket_.release();
+      if (lock_probe_ != nullptr &&
+          lock_probe_->collector_delta_computing.load(std::memory_order_acquire)) {
+        lock_probe_->cv_credit_during_collector_delta.store(true, std::memory_order_release);
+      }
+    }
     pump_locked();
   }
 
   void OnCancel() override {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     client_cancelled_ = true;
     // Pushed, not polled: every outbound call a leg has open is cancelled
     // here, on the thread that learned of the cancel.
@@ -253,25 +333,38 @@ class DocumentStreamReactor final
   }
 
   void OnDone() override {
-    // gRPC's callback API transfers ownership of the reactor; OnDone must delete
-    // it.  Scheduler threads are not gRPC reactions and hold no call reference,
-    // so the gate mutex, not just the null check, is what keeps this delete
-    // ordered after any in-progress on_page/on_scheduler_finish call.
+    // gRPC's callback API transfers ownership of the reactor; OnDone must
+    // delete it, but not on this event-manager thread if a pinned callback
+    // is still computing. The gate mutex is held only to null the pointer
+    // and, when no pin remains, to decide the delete. A pin outstanding
+    // defers the delete to the last unpin, so OnDone never waits on a
+    // document-sized repair or delta.
     const auto gate = callback_gate_;
+    DocumentStreamReactor* dying = nullptr;
     {
       std::lock_guard<std::mutex> lock(gate->mutex);
       gate->reactor = nullptr;
+      if (gate->pins == 0) dying = this;
+      else gate->orphaned = this;
     }
     stop_cv_deadline_watch();
     // A leg still running has nobody left to deliver to.
     cancel_registry_->cancel();
-    delete this;
+    if (dying != nullptr) delete dying;
   }
 
  private:
+  // Invariant: a callback may use `reactor` after reading a non-null
+  // pointer only while it holds a pin. OnDone nulls the pointer so new
+  // pins fail, then deletes the reactor only when `pins` is already 0;
+  // otherwise the last unpin deletes it. The gate mutex is held only to
+  // read or update the pointer and the pin count, never for the compute
+  // phase of a callback and never for document-sized work.
   struct CallbackGate {
     std::mutex mutex;
     DocumentStreamReactor* reactor = nullptr;
+    int pins = 0;
+    DocumentStreamReactor* orphaned = nullptr;
     // The stream's cancel registry, set before any leg starts and never
     // changed, so a leg reads it without the mutex.
     std::weak_ptr<CancelRegistry> cancel;
@@ -301,7 +394,7 @@ class DocumentStreamReactor final
   // The client half-closed. True when the stream ended with a document to
   // parse; a cancelled or truncated stream finishes the call instead.
   bool ready_to_parse() {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     if (client_cancelled_) {
       request_finish_locked(grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled"));
       return false;
@@ -596,26 +689,49 @@ class DocumentStreamReactor final
     try {
       queued = executor_.submit([weak_gate] { process_guarded(weak_gate); });
     } catch (const std::exception& error) {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::lock_guard<ReactorMutex> lock(mutex_);
       request_finish_locked(grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED,
                                          std::string("could not start the parse: ") +
                                              error.what()));
       return;
     }
     if (queued) return;
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     request_finish_locked(grpc::Status(
         grpc::StatusCode::RESOURCE_EXHAUSTED,
         "StreamProcessDocument: the stream worker queue is full (GRPARSE_STREAM_QUEUE)"));
   }
 
-  // Calls `fn` on the reactor under the gate, unless it is already gone.
+  // Pins the reactor, runs `fn`, then unpins. The gate mutex is held only
+  // to read the pointer and update the pin count, not for `fn`. Compute
+  // that does not need the reactor belongs before this call.
   template <typename Fn>
   static void with_reactor(const std::weak_ptr<CallbackGate>& weak_gate, Fn&& fn) {
-    if (const auto gate = weak_gate.lock()) {
+    const auto gate = weak_gate.lock();
+    if (gate == nullptr) return;
+    DocumentStreamReactor* reactor = nullptr;
+    {
       std::lock_guard<std::mutex> lock(gate->mutex);
-      if (gate->reactor != nullptr) std::forward<Fn>(fn)(*gate->reactor);
+      if (gate->reactor == nullptr) return;
+      reactor = gate->reactor;
+      ++gate->pins;
     }
+    struct Unpin {
+      std::shared_ptr<CallbackGate> gate;
+      ~Unpin() {
+        DocumentStreamReactor* dying = nullptr;
+        {
+          std::lock_guard<std::mutex> lock(gate->mutex);
+          --gate->pins;
+          if (gate->pins == 0 && gate->orphaned != nullptr) {
+            dying = gate->orphaned;
+            gate->orphaned = nullptr;
+          }
+        }
+        if (dying != nullptr) delete dying;
+      }
+    } unpin{gate};
+    std::forward<Fn>(fn)(*reactor);
   }
 
   // A throw on the processing thread finishes the call with its mapped
@@ -626,7 +742,7 @@ class DocumentStreamReactor final
     } catch (...) {
       const grpc::Status status = status_from_exception(std::current_exception());
       with_reactor(weak_gate, [&status](DocumentStreamReactor& reactor) {
-        std::lock_guard<std::mutex> lock(reactor.mutex_);
+        std::lock_guard<ReactorMutex> lock(reactor.mutex_);
         reactor.request_finish_locked(status);
       });
     }
@@ -688,7 +804,7 @@ class DocumentStreamReactor final
   // configured, exactly like the unary path.
   StreamPlan resolve_plan() {
     StreamPlan plan;
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     if (const grpc::Status conflict = scalar_options_conflict_locked(); !conflict.ok()) {
       request_finish_locked(conflict);
       return plan;
@@ -879,7 +995,7 @@ class DocumentStreamReactor final
   }
 
   void stamp_origin(const DocumentOrigin& origin) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     document_bytes_hash_ = origin.hash;
     origin_mimetype_ = origin.mimetype;
     doctype_ = classify_doctype(pipestream::parse::v1::INPUT_FORMAT_UNSPECIFIED,
@@ -905,7 +1021,7 @@ class DocumentStreamReactor final
   void submit_cv(std::shared_ptr<const std::string> bytes, bool pdf,
                  PageScheduler::OcrTuning tuning) {
     {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::lock_guard<ReactorMutex> lock(mutex_);
       cv_started_ = std::chrono::steady_clock::now();
       cv_active_ = true;
       cv_tuning_ = tuning;
@@ -925,47 +1041,48 @@ class DocumentStreamReactor final
           std::move(bytes), pdf, tuning,
           PageScheduler::Callbacks{
               [weak_gate](int total_pages) {
-                if (const auto gate = weak_gate.lock()) {
-                  std::lock_guard<std::mutex> lock(gate->mutex);
-                  if (gate->reactor != nullptr) gate->reactor->on_document(total_pages);
-                }
+                with_reactor(weak_gate, [total_pages](DocumentStreamReactor& reactor) {
+                  reactor.on_document(total_pages);
+                });
               },
               [weak_gate](int page_number, std::shared_ptr<const OcrPage> page) {
-                if (const auto gate = weak_gate.lock()) {
-                  std::lock_guard<std::mutex> lock(gate->mutex);
-                  if (gate->reactor != nullptr) {
-                    return gate->reactor->on_page(page_number, std::move(page));
-                  }
-                }
-                return PageScheduler::DeliveryResult::kCancelled;
+                PageScheduler::DeliveryResult result =
+                    PageScheduler::DeliveryResult::kCancelled;
+                with_reactor(weak_gate, [&](DocumentStreamReactor& reactor) {
+                  result = reactor.on_page(page_number, std::move(page));
+                });
+                return result;
               },
               [weak_gate](std::exception_ptr failure) {
-                if (const auto gate = weak_gate.lock()) {
-                  std::lock_guard<std::mutex> lock(gate->mutex);
-                  if (gate->reactor != nullptr) gate->reactor->on_scheduler_finish(std::move(failure));
-                }
+                with_reactor(weak_gate, [&failure](DocumentStreamReactor& reactor) {
+                  reactor.on_scheduler_finish(std::move(failure));
+                });
               }});
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::lock_guard<ReactorMutex> lock(mutex_);
       ticket_ = std::move(ticket);
       if (finish_requested_) cancel_ticket_locked();
       start_cv_deadline_watch_locked();
     } catch (...) {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::unique_lock<ReactorMutex> lock(mutex_);
       const grpc::Status status = status_from_exception(std::current_exception());
       record_collector_done_cv_locked(status);
       record_part_failure_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, status);
-      part_done_locked();
-      pump_locked();
+      settle_part(lock);
     }
   }
 
   OutcomePrep outcome_prep() {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     OutcomePrep prep;
     prep.repair = repair_;
     if (enrichment_deliverable(true)) prep.enrich = endpoints_;
     prep.deadline = inbound_deadline_;
     return prep;
+  }
+
+  StructureRequest structure_snapshot() {
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    return structure_;
   }
 
   // A collector's Document is complete the moment its leg has it, so the
@@ -1020,6 +1137,23 @@ class DocumentStreamReactor final
                    [&prep](DocumentStreamReactor& reactor) { prep = reactor.outcome_prep(); });
       if (!prep.has_value()) return;  // the call is gone
       prepared = prepare_outcome(*prep, weak_gate, &outcome);
+    }
+    // Repair already ran off the gate. Widgets and the structural check
+    // do too, so OnDone on a gRPC thread never waits on a document-sized
+    // pass; the gate is pinned only to enqueue.
+    if (outcome.success) {
+      if (form_widgets.has_value() && form_widgets->answered) {
+        fold_pdf_form_widgets(form_widgets->pages, form_widgets->engine, &outcome.document);
+      }
+      StructureRequest structure;
+      bool have_structure = false;
+      with_reactor(weak_gate, [&structure, &have_structure](DocumentStreamReactor& reactor) {
+        structure = reactor.structure_snapshot();
+        have_structure = true;
+      });
+      if (!have_structure) return;
+      prepared.structure_status =
+          check_structure(outcome.document, structure, kStreamSurface, &prepared.findings);
     }
     with_reactor(weak_gate, [id, &outcome, pages_streamed, duration_ns, &form_widgets,
                              &prepared](DocumentStreamReactor& reactor) {
@@ -1108,14 +1242,19 @@ class DocumentStreamReactor final
     apply_section_header_levels(levels_locked(), &fold.after);
     const ReferenceRenameLog log;
     if (fold_has_cv_) group_list_items(&fold.after);
-    if (repair_.has_value()) {
+    std::optional<RepairOptions> repair;
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      repair = repair_;
+    }
+    if (repair.has_value()) {
       // The CV pages' pass counts toward the server's repair totals as
       // the unary path's does; inspector pages already counted with
       // their collector's Document.
       if (fold_has_cv_) {
-        run_repair_pass(&fold.after, *repair_);
+        run_repair_pass(&fold.after, *repair);
       } else {
-        repair_document(&fold.after, *repair_);
+        repair_document(&fold.after, *repair);
       }
     }
     fold.renamed = log.renames();
@@ -1138,31 +1277,54 @@ class DocumentStreamReactor final
   // A worker the full queue refuses is a step that ran and failed, said on
   // the complete event in each step's own words; the pages are not failed
   // for it.
-  void start_cv_post_leg_locked() {
-    std::shared_ptr<const std::string> bytes = std::move(form_widget_bytes_);
-    form_widget_bytes_.reset();
+  void start_cv_post_leg() {
+    std::shared_ptr<const std::string> bytes;
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      bytes = std::move(form_widget_bytes_);
+      form_widget_bytes_.reset();
+    }
     std::shared_ptr<PreparedFold> fold;
     if (enrichment_configured()) {
-      if (enrichment_deliverable(false) && !stream_fold_.empty() && !fold_settled_) {
-        try {
-          fold = std::make_shared<PreparedFold>(prepare_fold_locked());
-        } catch (const std::exception&) {
-          // settle_fold_locked runs the same passes when the last part
-          // lands, meets the same failure and says it there; the
-          // enrichment leg has no document to read.
-          fold.reset();
+      bool want_fold = false;
+      {
+        std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+        {
+          std::lock_guard<ReactorMutex> lock(mutex_);
+          want_fold = enrichment_deliverable(false);
+        }
+        want_fold = want_fold && !stream_fold_.empty() && !fold_settled_;
+        if (want_fold) {
+          try {
+            fold = std::make_shared<PreparedFold>(prepare_fold_locked());
+          } catch (const std::exception&) {
+            // settle_fold_locked runs the same passes when the last part
+            // lands, meets the same failure and says it there; the
+            // enrichment leg has no document to read.
+            fold.reset();
+          }
         }
       }
       // No repair event to carry what the leg adds to these pages (the
       // client turned it off, so the stream kept no fold of them), or no
       // repaired document to read: the step is named as left out.
-      if (fold == nullptr) enrichment_left_out_ = true;
+      if (fold == nullptr) {
+        std::lock_guard<ReactorMutex> lock(mutex_);
+        enrichment_left_out_ = true;
+      }
     }
     if (bytes == nullptr && fold == nullptr) return;
     const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
     const std::chrono::system_clock::time_point deadline = inbound_deadline_;
     std::string refused;
     grpc::StatusCode refused_code = grpc::StatusCode::RESOURCE_EXHAUSTED;
+    {
+      // Count the part before the worker can finish it: the completion
+      // takes mutex_, so it cannot settle a part that is not yet pending.
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      if (client_cancelled_ || finish_requested_) return;
+      ++pending_parts_;
+    }
     try {
       const bool queued =
           executor_.submit([weak_gate, bytes, fold, endpoints = endpoints_, deadline] {
@@ -1198,18 +1360,15 @@ class DocumentStreamReactor final
               reactor.on_cv_post_done(std::move(answer));
             });
           });
-      if (queued) {
-        // The leg reports through the lock held here, so the part is
-        // counted before it can be settled.
-        ++pending_parts_;
-        return;
-      }
+      if (queued) return;
       refused = "the stream worker queue is full (GRPARSE_STREAM_QUEUE)";
     } catch (const std::exception& error) {
       refused = error.what();
       refused_code = grpc::StatusCode::INTERNAL;
     }
+    std::unique_lock<ReactorMutex> lock(mutex_);
     keep_cv_post_locked(unrun_cv_post(bytes != nullptr, fold, refused_code, refused));
+    settle_part(lock);
   }
 
   // An enrichment leg that never ran is a warning, and a failure when the
@@ -1250,7 +1409,7 @@ class DocumentStreamReactor final
   }
 
   void on_cv_post_done(CvPostAnswer answer) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock<ReactorMutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) return;
     if (!answer.enrich_status.ok()) {
       // An enrichment cut short fails the stream as it fails the request:
@@ -1259,8 +1418,7 @@ class DocumentStreamReactor final
       return;
     }
     keep_cv_post_locked(std::move(answer));
-    part_done_locked();
-    pump_locked();
+    settle_part(lock);
   }
 
   // The widget step's warnings join the complete event's, as they join the
@@ -1494,7 +1652,8 @@ class DocumentStreamReactor final
       int first_left = 0;
       int page_count = 0;
       with_reactor(weak_gate, [&first_left, &page_count](DocumentStreamReactor& reactor) {
-        std::lock_guard<std::mutex> lock(reactor.mutex_);
+        std::lock_guard<AssemblyMutex> assembly(reactor.assembly_mutex_);
+        std::lock_guard<ReactorMutex> lock(reactor.mutex_);
         first_left = reactor.next_page_;
         page_count = reactor.total_pages_;
       });
@@ -1550,7 +1709,7 @@ class DocumentStreamReactor final
   // arrived; the rest go to recognition. The complete event says so, since
   // one document now carries both readings.
   void note_streamed_prefix(int first_left) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     assembly_warnings_.push_back(
         "pages 1-" + std::to_string(first_left - 1) +
         " streamed from the pdf inspector's text layer as they were read; pages " +
@@ -1561,7 +1720,7 @@ class DocumentStreamReactor final
   // takes the rest of the document and the run's own outcome is never
   // delivered.
   void note_preview_failures(std::vector<Warning> warnings) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     std::ranges::move(warnings, std::back_inserter(assembly_warnings_));
   }
 
@@ -1573,7 +1732,7 @@ class DocumentStreamReactor final
   // warnings describe the extraction that was not taken, and stay behind on
   // both surfaces.
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     if (parsed.outcome.document.has_source_meta()) {
       inspector_source_meta_ = parsed.outcome.document.source_meta();
       // Each field names the collector that answered it, the record the
@@ -1589,7 +1748,7 @@ class DocumentStreamReactor final
   // streams: the terminal event waits for the inspector as one more part,
   // so a failure it ends with still rides the complete event.
   void hold_for_inspector() {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     ++pending_parts_;
   }
 
@@ -1598,7 +1757,7 @@ class DocumentStreamReactor final
   // unary Document): the pages were read without the inspector's result,
   // and a client learns how a document was read from its warnings.
   void release_inspector_hold(const CollectorOutcome& outcome) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock<ReactorMutex> lock(mutex_);
     if (!outcome.success) {
       static constexpr std::string_view kAlreadyReading =
           "the CV path was already reading the document on the inspector's OCR recommendation";
@@ -1610,12 +1769,11 @@ class DocumentStreamReactor final
                   "pdf collector failed (" + outcome.error + "); " +
                       std::string(kAlreadyReading)));
     }
-    part_done_locked();
-    pump_locked();
+    settle_part(lock);
   }
 
   void note_pdf_fallback(const CollectorOutcome& outcome) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     record_part_failure_locked(
         pipestream::parse::v1::COLLECTOR_PDF,
         grpc::Status(outcome.code, outcome.error + "; fell back to the in-process CV path"));
@@ -1641,7 +1799,7 @@ class DocumentStreamReactor final
 
   // True once the client is gone: it cancelled or stopped reading.
   bool client_gone() {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     return client_cancelled_ || context_->IsCancelled();
   }
 
@@ -1661,7 +1819,7 @@ class DocumentStreamReactor final
     std::string content_type;
     CollectorRules rules;
     {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::lock_guard<ReactorMutex> lock(mutex_);
       document_id = document_id_;
       filename = filename_.string();
       content_type = content_type_;
@@ -1688,7 +1846,8 @@ class DocumentStreamReactor final
   // The scheduler counts the pages it will deliver; pages the inspector
   // already streamed come before them.
   void on_document(int total_pages) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     total_pages_ = (next_page_ - 1) + total_pages;
   }
 
@@ -1698,61 +1857,70 @@ class DocumentStreamReactor final
   // after it neither reuses a ref nor restarts the offsets. False once the
   // call is gone or finishing, which stops the run.
   bool on_streamed_page(PdfPageSlice slice) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (client_cancelled_ || finish_requested_) return false;
-    total_pages_ = std::max({total_pages_, slice.page_count, slice.page_no});
     PageEvents pages;
-    project_page_data_into(slice.document, pipestream::parse::v1::TEXT_SOURCE_DIGITAL_PDF,
-                           page_in(&pages), &assembly_cursor_.utf_offset);
-    assembly_cursor_.text_index += static_cast<uint64_t>(slice.document.texts_size());
-    assembly_cursor_.table_index += static_cast<uint64_t>(slice.document.tables_size());
-    assembly_cursor_.picture_index += static_cast<uint64_t>(slice.document.pictures_size());
-    if (slice.document.texts_size() > 0) assembly_cursor_.has_text = true;
-    // A slice names its own page; a page with nothing on it still goes out
-    // as an empty page, so the client sees every page number once.
-    if (pages.empty()) {
-      auto* empty = page_in(&pages)(slice.page_no);
-      empty->set_page_number(slice.page_no);
-      empty->mutable_page_meta()->set_page_no(slice.page_no);
+    {
+      std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+      project_page_data_into(slice.document, pipestream::parse::v1::TEXT_SOURCE_DIGITAL_PDF,
+                             page_in(&pages), &assembly_cursor_.utf_offset);
+      assembly_cursor_.text_index += static_cast<uint64_t>(slice.document.texts_size());
+      assembly_cursor_.table_index += static_cast<uint64_t>(slice.document.tables_size());
+      assembly_cursor_.picture_index += static_cast<uint64_t>(slice.document.pictures_size());
+      if (slice.document.texts_size() > 0) assembly_cursor_.has_text = true;
+      // A slice names its own page; a page with nothing on it still goes out
+      // as an empty page, so the client sees every page number once.
+      if (pages.empty()) {
+        auto* empty = page_in(&pages)(slice.page_no);
+        empty->set_page_number(slice.page_no);
+        empty->mutable_page_meta()->set_page_no(slice.page_no);
+      }
+      for (auto& [_, event] : pages) fold_locked(event->message.page());
+      next_page_ = slice.page_no + 1;
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      if (client_cancelled_ || finish_requested_) return false;
+      total_pages_ = std::max({total_pages_, slice.page_count, slice.page_no});
+      for (auto& [_, event] : pages) {
+        event->message.set_document_id(document_id_);
+        event->message.set_total_pages(total_pages_);
+        events_.push_back(std::move(event));
+      }
+      pump_locked();
+      return true;
     }
-    for (auto& [_, event] : pages) {
-      fold_locked(event->message.page());
-      event->message.set_document_id(document_id_);
-      event->message.set_total_pages(total_pages_);
-      events_.push_back(std::move(event));
-    }
-    next_page_ = slice.page_no + 1;
-    pump_locked();
-    return true;
   }
 
   PageScheduler::DeliveryResult on_page(int page_number, std::shared_ptr<const OcrPage> page) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (client_cancelled_) return PageScheduler::DeliveryResult::kCancelled;
-    if (buffered_pages_ >= maximum_buffered_pages_) {
-      completed_pages_.clear();
-      if (write_in_flight_ && !events_.empty()) {
-        events_.erase(std::next(events_.begin()), events_.end());
-        buffered_pages_ = events_.front()->scheduler_credit ? 1 : 0;
-      } else {
-        events_.clear();
-        buffered_pages_ = 0;
+    std::vector<std::unique_ptr<Event>> ready;
+    std::vector<Warning> page_warnings;
+    // Drain and enqueue stay under assembly_mutex_ together: two assembly
+    // workers can finish pages out of order, and releasing the lock between
+    // the drain and the enqueue would let a later page reach events_ first.
+    std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      if (client_cancelled_) return PageScheduler::DeliveryResult::kCancelled;
+      if (buffered_pages_ >= maximum_buffered_pages_) {
+        completed_pages_.clear();
+        if (write_in_flight_ && !events_.empty()) {
+          events_.erase(std::next(events_.begin()), events_.end());
+          buffered_pages_ = events_.front()->scheduler_credit ? 1 : 0;
+        } else {
+          events_.clear();
+          buffered_pages_ = 0;
+        }
+        request_finish_locked(grpc::Status(
+            grpc::StatusCode::RESOURCE_EXHAUSTED,
+            "client did not consume page events within the bounded stream buffer"));
+        return PageScheduler::DeliveryResult::kCancelled;
       }
-      request_finish_locked(grpc::Status(
-          grpc::StatusCode::RESOURCE_EXHAUSTED,
-          "client did not consume page events within the bounded stream buffer"));
-      return PageScheduler::DeliveryResult::kCancelled;
+      ++buffered_pages_;
     }
-    ++buffered_pages_;
     completed_pages_.emplace(page_number, std::move(page));
     while (true) {
       auto page_it = completed_pages_.find(next_page_);
       if (page_it == completed_pages_.end()) break;
       auto event = std::make_unique<Event>();
-      event->message.set_document_id(document_id_);
-      event->message.set_total_pages(total_pages_);
-      append_page_data(*page_it->second, next_page_, &assembly_cursor_, event->message.mutable_page(),
-                       &assembly_warnings_);
+      append_page_data(*page_it->second, next_page_, &assembly_cursor_,
+                       event->message.mutable_page(), &page_warnings);
       pass_demand_.note(*page_it->second);
       page_scores_.push_back(page_confidence(*page_it->second, next_page_));
       fold_locked(event->message.page());
@@ -1762,50 +1930,75 @@ class DocumentStreamReactor final
       collect_header_heights(event->message.page(), &header_heights_);
       completed_pages_.erase(page_it);
       event->scheduler_credit = true;
-      events_.push_back(std::move(event));
+      ready.push_back(std::move(event));
       ++next_page_;
+    }
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    if (client_cancelled_ || finish_requested_) {
+      return PageScheduler::DeliveryResult::kCancelled;
+    }
+    for (Warning& warning : page_warnings) assembly_warnings_.push_back(std::move(warning));
+    for (auto& event : ready) {
+      event->message.set_document_id(document_id_);
+      event->message.set_total_pages(total_pages_);
+      events_.push_back(std::move(event));
     }
     pump_locked();
     return PageScheduler::DeliveryResult::kAccepted;
   }
 
   void on_scheduler_finish(std::exception_ptr failure) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (client_cancelled_ || context_->IsCancelled()) {
-      const grpc::Status cancelled(grpc::StatusCode::CANCELLED, "request cancelled");
-      record_collector_done_cv_locked(cancelled);
-      request_finish_locked(cancelled);
-      return;
+    int next_page = 0;
+    bool leftover_pages = false;
+    PassDemand demand;
+    {
+      std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+      next_page = next_page_;
+      leftover_pages = !completed_pages_.empty();
+      demand = pass_demand_;
     }
-    grpc::Status status = status_from_exception(std::move(failure));
-    // Unary CvCollector fails the CV leg when document_timeout (or the
-    // call deadline) passes, even if the scheduler later finishes. Raster
-    // sources ignore tuning.deadline, so the stream applies the same cut.
-    if (inbound_deadline_ != kNoCollectorDeadline &&
-        std::chrono::system_clock::now() >= inbound_deadline_) {
-      status = grpc::Status(grpc::StatusCode::DEADLINE_EXCEEDED,
-                            "document deadline exceeded before every page was read");
-    } else if (status.ok() && (next_page_ != total_pages_ + 1 || !completed_pages_.empty())) {
-      status = grpc::Status(grpc::StatusCode::INTERNAL,
-                            "scheduler completed before every page was assembled");
-    }
-    if (status.ok()) {
-      // A pass this deployment runs without is said once for the document,
-      // on the complete event, now that every page has shown what it held.
-      for (Warning& warning :
-           disabled_pass_warnings(scheduler_.model_passes(), cv_tuning_, pass_demand_)) {
-        assembly_warnings_.push_back(std::move(warning));
+    bool start_post = false;
+    {
+      std::unique_lock<ReactorMutex> lock(mutex_);
+      if (client_cancelled_ || context_->IsCancelled()) {
+        const grpc::Status cancelled(grpc::StatusCode::CANCELLED, "request cancelled");
+        record_collector_done_cv_locked(cancelled);
+        request_finish_locked(cancelled);
+        return;
+      }
+      grpc::Status status = status_from_exception(std::move(failure));
+      // Unary CvCollector fails the CV leg when document_timeout (or the
+      // call deadline) passes, even if the scheduler later finishes. Raster
+      // sources ignore tuning.deadline, so the stream applies the same cut.
+      if (inbound_deadline_ != kNoCollectorDeadline &&
+          std::chrono::system_clock::now() >= inbound_deadline_) {
+        status = grpc::Status(grpc::StatusCode::DEADLINE_EXCEEDED,
+                              "document deadline exceeded before every page was read");
+      } else if (status.ok() && (next_page != total_pages_ + 1 || leftover_pages)) {
+        status = grpc::Status(grpc::StatusCode::INTERNAL,
+                              "scheduler completed before every page was assembled");
+      }
+      if (status.ok()) {
+        // A pass this deployment runs without is said once for the document,
+        // on the complete event, now that every page has shown what it held.
+        for (Warning& warning :
+             disabled_pass_warnings(scheduler_.model_passes(), cv_tuning_, demand)) {
+          assembly_warnings_.push_back(std::move(warning));
+        }
+      }
+      record_collector_done_cv_locked(status);
+      if (status.ok()) {
+        ++succeeded_parts_;
+        start_post = true;
+      } else {
+        record_part_failure_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, status);
+        settle_part(lock);
+        return;
       }
     }
-    record_collector_done_cv_locked(status);
-    if (status.ok()) {
-      ++succeeded_parts_;
-      start_cv_post_leg_locked();
-    } else {
-      record_part_failure_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, status);
-    }
-    part_done_locked();
-    pump_locked();
+    if (start_post) start_cv_post_leg();
+    std::unique_lock<ReactorMutex> lock(mutex_);
+    settle_part(lock);
   }
 
   // `pages_streamed`: the collector's pages already went out one by one
@@ -1826,19 +2019,64 @@ class DocumentStreamReactor final
     // thread): repaired, enriched where the stream runs that leg, its held
     // images as bytes.
     const std::map<std::string, std::string>& renamed = prepared.renamed;
-    // The widgets join the repaired body, the order ConvertSource keeps,
-    // and before the structural rules read the Document, as there. The
-    // Document then carries the form subtree whole, and the repair event
-    // below brings a client folding the pages to the same.
+    // Widgets and the structural check already ran off the gate in deliver.
     const bool widgets_folded = outcome.success && form_widgets.has_value();
-    if (widgets_folded && form_widgets->answered) {
-      fold_pdf_form_widgets(form_widgets->pages, form_widgets->engine, &outcome.document);
+    google::protobuf::RepeatedPtrField<pipestream::parse::v1::StructureFinding> findings =
+        std::move(prepared.findings);
+    const grpc::Status structure_status = prepared.structure_status;
+
+    // Compute the page events, fold copy and delta into locals under
+    // assembly_mutex_; mutex_ is taken only to enqueue.
+    PageEvents pages;
+    std::optional<pipestream::parse::v1::DocumentRepairDelta> delta;
+    if (outcome.success) {
+      // Projection and the repair delta are the compute phase: mutex_ stays
+      // free so OnWriteDone can return a CV page credit while they run.
+      if (lock_probe_ != nullptr) {
+        lock_probe_->collector_delta_computing.store(true, std::memory_order_release);
+        if (lock_probe_->on_collector_delta_compute) lock_probe_->on_collector_delta_compute();
+      }
+      if (!pages_streamed) {
+        namespace parse = pipestream::parse::v1;
+        auto source = parse::TEXT_SOURCE_UNSPECIFIED;
+        if (collector == parse::COLLECTOR_PDF) source = parse::TEXT_SOURCE_DIGITAL_PDF;
+        if (collector == parse::COLLECTOR_UNLIMITED_OCR) source = parse::TEXT_SOURCE_OCR;
+        project_page_data_into(outcome.document, source, page_in(&pages));
+      }
+      if (pages_streamed) {
+        std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+        bool want_delta = false;
+        {
+          std::lock_guard<ReactorMutex> lock(mutex_);
+          want_delta = repair_delta_wanted();
+        }
+        if (!fold_has_cv_ && !fold_settled_) {
+          fold_settled_ = true;
+          if (want_delta) {
+            delta = repair_delta(stream_fold_.document(), outcome.document, renamed, collector,
+                                 &stream_fold_.preview_digests());
+          }
+        }
+      } else if (!pages.empty()) {
+        bool want_delta = false;
+        {
+          std::lock_guard<ReactorMutex> lock(mutex_);
+          want_delta = repair_delta_wanted();
+        }
+        if (want_delta) {
+          PageFold fold;
+          for (const auto& [_, event] : pages) fold.fold(event->message.page());
+          count_folded_pages(pages.size());
+          delta = repair_delta(fold.document(), outcome.document, {}, collector,
+                               &fold.preview_digests());
+        }
+      }
+      if (lock_probe_ != nullptr) {
+        lock_probe_->collector_delta_computing.store(false, std::memory_order_release);
+      }
     }
-    google::protobuf::RepeatedPtrField<pipestream::parse::v1::StructureFinding> findings;
-    const grpc::Status structure_status =
-        outcome.success ? check_structure(outcome.document, structure_, kStreamSurface, &findings)
-                        : grpc::Status::OK;
-    std::lock_guard<std::mutex> lock(mutex_);
+
+    std::unique_lock<ReactorMutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) return;
     if (!prepared.enrich_status.ok()) {
       // An enrichment cut short fails the stream, as it fails the request.
@@ -1868,39 +2106,6 @@ class DocumentStreamReactor final
       // consumer that renders pages sees an inspector-routed text PDF
       // exactly as it sees a rasterized one. The whole document follows
       // as the collector-document event for consumers that want it intact.
-      PageEvents pages;
-      if (!pages_streamed) {
-        namespace parse = pipestream::parse::v1;
-        auto source = parse::TEXT_SOURCE_UNSPECIFIED;
-        if (collector == parse::COLLECTOR_PDF) source = parse::TEXT_SOURCE_DIGITAL_PDF;
-        if (collector == parse::COLLECTOR_UNLIMITED_OCR) source = parse::TEXT_SOURCE_OCR;
-        project_page_data_into(outcome.document, source, page_in(&pages));
-      }
-      // What a client folding these pages still lacks to hold the
-      // collector's Document: the repair pass's changes for pages that
-      // streamed before it ran, and the tree the projection flattened for
-      // pages projected from the finished Document. A client that opted
-      // out of the repair event folds no pages, so the stream builds no
-      // fold to diff against.
-      std::optional<pipestream::parse::v1::DocumentRepairDelta> delta;
-      if (pages_streamed) {
-        if (!fold_has_cv_ && !fold_settled_) {
-          // The collector's Document stands for these pages from here on,
-          // and the structural rules were checked on it above, so the fold
-          // is settled even when it was kept only for that check.
-          fold_settled_ = true;
-          if (repair_delta_wanted()) {
-            delta = repair_delta(stream_fold_.document(), outcome.document, renamed, collector,
-                                 &stream_fold_.preview_digests());
-          }
-        }
-      } else if (repair_delta_wanted() && !pages.empty()) {
-        PageFold fold;
-        for (const auto& [_, event] : pages) fold.fold(event->message.page());
-        count_folded_pages(pages.size());
-        delta = repair_delta(fold.document(), outcome.document, {}, collector,
-                             &fold.preview_digests());
-      }
       const bool paged = pages_streamed || !pages.empty();
       if (!pages.empty()) {
         total_pages_ = std::max(total_pages_, static_cast<int>(pages.size()));
@@ -1952,8 +2157,7 @@ class DocumentStreamReactor final
       record_part_failure_locked(collector,
                                  grpc::Status(outcome.code, outcome.error));
     }
-    part_done_locked();
-    pump_locked();
+    settle_part(lock);
   }
 
   void record_part_failure_locked(pipestream::parse::v1::Collector collector,
@@ -1983,29 +2187,88 @@ class DocumentStreamReactor final
     }
   }
 
-  // One collector part finished. When the last one lands, either every part
-  // failed (the stream fails with the first failure's status) or the
-  // terminal complete event carries the origin and the per-collector
-  // failures of an otherwise successful parse.
-  void part_done_locked() {
+  // One collector part finished. True when this was the last part of a
+  // successful parse: the caller drops mutex_ and runs finish_last_part
+  // so the fold delta is computed off the reactor lock.
+  bool part_done_locked() {
     if (pending_parts_ > 0) --pending_parts_;
-    if (pending_parts_ > 0 || finish_requested_) return;
+    if (pending_parts_ > 0 || finish_requested_ || finishing_) return false;
     if (succeeded_parts_ == 0) {
       request_finish_locked(first_failure_status_.ok()
                                 ? grpc::Status(grpc::StatusCode::INTERNAL,
                                                "every collector failed")
                                 : first_failure_status_);
+      return false;
+    }
+    finishing_ = true;
+    return true;
+  }
+
+  void settle_part(std::unique_lock<ReactorMutex>& lock) {
+    if (!part_done_locked()) {
+      pump_locked();
       return;
     }
-    const std::map<std::string, int32_t> levels = levels_locked();
+    lock.unlock();
+    finish_last_part();
+  }
+
+  // Fold delta and the complete event, computed on the calling non-gRPC
+  // thread. Every part is done, so no on_page or on_collector_done races
+  // the computation; OnCancel during it sets client_cancelled_ and the
+  // commit drops the events.
+  void finish_last_part() {
+    std::optional<PreparedFold> prepared;
+    std::optional<PdfFormWidgetAnswer> widgets;
+    std::vector<Warning> fold_enrichment_warnings;
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      if (client_cancelled_ || finish_requested_) return;
+      prepared = std::move(prepared_fold_);
+      prepared_fold_.reset();
+      widgets = std::move(form_widgets_);
+      form_widgets_.reset();
+      fold_enrichment_warnings = std::move(fold_enrichment_warnings_);
+    }
+    if (lock_probe_ != nullptr) {
+      lock_probe_->fold_delta_computing.store(true, std::memory_order_release);
+      if (lock_probe_->on_fold_delta_compute) lock_probe_->on_fold_delta_compute();
+    }
+    std::map<std::string, int32_t> levels;
     google::protobuf::RepeatedPtrField<pipestream::parse::v1::StructureFinding> findings;
-    const grpc::Status fold_status = settle_fold_locked(levels, &findings);
+    std::optional<pipestream::parse::v1::DocumentRepairDelta> delta;
+    std::vector<Warning> extra_warnings;
+    std::optional<pipestream::parse::v1::ConfidenceScores> confidence;
+    grpc::Status fold_status = grpc::Status::OK;
+    bool enrichment_left_out = false;
+    bool widgets_ran = false;
+    {
+      std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+      levels = levels_locked();
+      fold_status = settle_fold_assembly(levels, &findings, &delta, &extra_warnings,
+                                         std::move(prepared), std::move(widgets),
+                                         std::move(fold_enrichment_warnings),
+                                         &enrichment_left_out, &widgets_ran);
+      confidence = document_confidence(page_scores_);
+    }
+    if (lock_probe_ != nullptr) {
+      lock_probe_->fold_delta_computing.store(false, std::memory_order_release);
+    }
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    if (client_cancelled_ || finish_requested_) return;
+    if (enrichment_left_out) enrichment_left_out_ = true;
+    if (widgets_ran) form_widgets_ran_ = true;
+    for (Warning& warning : extra_warnings) assembly_warnings_.push_back(std::move(warning));
     if (!fold_status.ok()) {
-      // ENFORCE on the pages no collector Document stands for (or a check
-      // that could not run): the stream fails where ConvertSource fails the
-      // request, and no complete event claims otherwise.
       request_finish_locked(fold_status);
       return;
+    }
+    if (delta.has_value()) {
+      auto repair = std::make_unique<Event>();
+      repair->message.set_document_id(document_id_);
+      repair->message.set_total_pages(total_pages_);
+      *repair->message.mutable_repair() = std::move(*delta);
+      events_.push_back(std::move(repair));
     }
     auto event = std::make_unique<Event>();
     event->message.set_document_id(document_id_);
@@ -2025,9 +2288,6 @@ class DocumentStreamReactor final
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
                     complete->add_typed_warnings());
     }
-    // The route's statement follows the CV path's warnings, the order it
-    // has on the unary Document, and like every warning on this event it
-    // names the CV collector, whose pages it is about.
     for (const Warning& warning : route_warnings_) {
       complete->add_warnings(warning.message);
       stamp_warning(warning, collector_name(pipestream::parse::v1::COLLECTOR_GRPARSE_CV),
@@ -2038,9 +2298,7 @@ class DocumentStreamReactor final
       *complete->mutable_source_meta() = std::move(*inspector_source_meta_);
     }
     name_omitted_steps_locked(complete);
-    if (const auto confidence = document_confidence(page_scores_)) {
-      *complete->mutable_confidence() = *confidence;
-    }
+    if (confidence.has_value()) *complete->mutable_confidence() = *confidence;
     events_.push_back(std::move(event));
     request_finish_locked(grpc::Status::OK);
   }
@@ -2081,45 +2339,56 @@ class DocumentStreamReactor final
   // return ends the stream: ENFORCE's FAILED_PRECONDITION, or the failure
   // that kept a requested check from running. Only a request that does not
   // validate may lose its repair event to a warning.
-  grpc::Status settle_fold_locked(
+  grpc::Status settle_fold_assembly(
       const std::map<std::string, int32_t>& levels,
-      google::protobuf::RepeatedPtrField<pipestream::parse::v1::StructureFinding>* findings) {
+      google::protobuf::RepeatedPtrField<pipestream::parse::v1::StructureFinding>* findings,
+      std::optional<pipestream::parse::v1::DocumentRepairDelta>* delta,
+      std::vector<Warning>* extra_warnings, std::optional<PreparedFold> prepared,
+      std::optional<PdfFormWidgetAnswer> widgets, std::vector<Warning> fold_enrichment_warnings,
+      bool* enrichment_left_out, bool* widgets_ran) {
     if (stream_fold_.empty() || fold_settled_) return grpc::Status::OK;
     fold_settled_ = true;
-    const bool validates = structure_.validates();
+    bool validates = false;
+    bool want_delta = false;
+    StructureRequest structure;
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      validates = structure_.validates();
+      want_delta = repair_delta_wanted();
+      structure = structure_;
+    }
     pipestream::document::v1::Document before;
     pipestream::document::v1::Document after;
     std::map<std::string, std::string> renamed;
     try {
-      if (repair_delta_wanted()) {
+      if (want_delta) {
         before = stream_fold_.document();
         apply_section_header_levels(levels, &before);
       }
-      if (prepared_fold_.has_value()) {
+      if (prepared.has_value()) {
         // The post leg ran the passes when the pages were recognized, and
         // the enrichment leg on their result.
-        after = std::move(prepared_fold_->after);
-        renamed = std::move(prepared_fold_->renamed);
-        prepared_fold_.reset();
-        take_enrichment_warnings_locked(std::move(fold_enrichment_warnings_));
+        after = std::move(prepared->after);
+        renamed = std::move(prepared->renamed);
+        std::ranges::move(fold_enrichment_warnings, std::back_inserter(*extra_warnings));
       } else {
         PreparedFold fold = prepare_fold_locked();
         after = std::move(fold.after);
         renamed = std::move(fold.renamed);
         // These pages never met the enrichment leg: no repair event to
         // carry what it adds, or pages the CV pipeline did not finish.
-        if (enrichment_configured()) enrichment_left_out_ = true;
+        if (enrichment_configured()) *enrichment_left_out = true;
       }
       // The AcroForm widgets join the repaired body, the order ConvertSource
       // keeps; the delta below carries them as the form subtree. Only a
       // client that takes the repair event had them read
       // (form_widgets_deliverable).
-      if (form_widgets_.has_value()) {
-        if (form_widgets_->answered) {
-          fold_pdf_form_widgets(form_widgets_->pages, form_widgets_->engine, &after);
+      if (widgets.has_value()) {
+        if (widgets->answered) {
+          fold_pdf_form_widgets(widgets->pages, widgets->engine, &after);
         }
-        take_form_widget_warnings_locked(std::move(form_widgets_->warnings));
-        form_widgets_.reset();
+        *widgets_ran = true;
+        std::ranges::move(widgets->warnings, std::back_inserter(*extra_warnings));
       }
     } catch (const std::exception& error) {
       if (validates) {
@@ -2131,7 +2400,7 @@ class DocumentStreamReactor final
                                 "passes failed on the streamed pages: " +
                                 error.what());
       }
-      assembly_warnings_.push_back(
+      extra_warnings->push_back(
           Warning(pipestream::document::v1::WARNING_CODE_REPAIR_EVENT_SKIPPED,
                   std::string("the streamed pages' repair event was skipped: ") + error.what()));
       return grpc::Status::OK;
@@ -2141,26 +2410,20 @@ class DocumentStreamReactor final
       // a finding, or a check that threw, is the stream's status.
       try {
         const grpc::Status structure_status =
-            check_structure(after, structure_, kStreamSurface, findings);
+            check_structure(after, structure, kStreamSurface, findings);
         if (!structure_status.ok()) return structure_status;
       } catch (...) {
         return status_from_exception(std::current_exception());
       }
     }
-    if (!repair_delta_wanted()) return grpc::Status::OK;
+    if (!want_delta) return grpc::Status::OK;
     try {
-      auto delta = repair_delta(before, after, renamed,
-                                fold_has_cv_ ? pipestream::parse::v1::COLLECTOR_GRPARSE_CV
-                                             : pipestream::parse::v1::COLLECTOR_PDF,
-                                &stream_fold_.preview_digests());
-      if (!delta.has_value()) return grpc::Status::OK;
-      auto event = std::make_unique<Event>();
-      event->message.set_document_id(document_id_);
-      event->message.set_total_pages(total_pages_);
-      *event->message.mutable_repair() = std::move(*delta);
-      events_.push_back(std::move(event));
+      *delta = repair_delta(before, after, renamed,
+                            fold_has_cv_ ? pipestream::parse::v1::COLLECTOR_GRPARSE_CV
+                                         : pipestream::parse::v1::COLLECTOR_PDF,
+                            &stream_fold_.preview_digests());
     } catch (const std::exception& error) {
-      assembly_warnings_.push_back(
+      extra_warnings->push_back(
           Warning(pipestream::document::v1::WARNING_CODE_REPAIR_EVENT_SKIPPED,
                   std::string("the streamed pages' repair event was skipped: ") + error.what()));
     }
@@ -2177,7 +2440,12 @@ class DocumentStreamReactor final
   // validates keeps the fold whatever repair_delta says, because the fold
   // is the only whole document these pages ever form on the server.
   void fold_locked(const pipestream::parse::v1::PageData& page) {
-    if (!repair_delta_wanted() && !structure_.validates()) return;
+    bool keep_fold = false;
+    {
+      std::lock_guard<ReactorMutex> lock(mutex_);
+      keep_fold = repair_delta_wanted() || structure_.validates();
+    }
+    if (!keep_fold) return;
     stream_fold_.fold(page);
     count_folded_pages(1);
   }
@@ -2253,7 +2521,7 @@ class DocumentStreamReactor final
       while (!stop.stop_requested()) {
         if (std::chrono::system_clock::now() >= deadline) {
           with_reactor(weak_gate, [](DocumentStreamReactor& reactor) {
-            std::lock_guard<std::mutex> lock(reactor.mutex_);
+            std::lock_guard<ReactorMutex> lock(reactor.mutex_);
             if (reactor.cv_active_) reactor.cancel_ticket_locked();
           });
           return;
@@ -2296,6 +2564,7 @@ class DocumentStreamReactor final
   PageScheduler& scheduler_;
   // The service's stream pool: the plan and every leg run there.
   CallExecutor& executor_;
+  std::shared_ptr<StreamLockProbe> lock_probe_;
   // Every outbound call this stream's legs have open, cancelled at once
   // when the stream ends early. Legs hold it weakly through the gate.
   const std::shared_ptr<CancelRegistry> cancel_registry_ = std::make_shared<CancelRegistry>();
@@ -2321,7 +2590,13 @@ class DocumentStreamReactor final
   // onto the shared buffer when the legs take the bytes, else returned on
   // teardown.
   uint64_t charged_bytes_ = 0;
-  std::mutex mutex_;
+  // Protects the stream fold, assembly cursor, header_heights_,
+  // page_scores_, completed_pages_, next_page_, and the fold flags.
+  // Taken before mutex_ when both are needed.
+  AssemblyMutex assembly_mutex_;
+  // Protects events_, counters, and the finish flags gRPC callbacks need.
+  // OnReadDone, OnWriteDone and OnCancel take only this lock.
+  ReactorMutex mutex_;
   std::chrono::steady_clock::time_point stream_started_{std::chrono::steady_clock::now()};
   std::chrono::steady_clock::time_point cv_started_{};
   std::string_view doctype_ = "other";
@@ -2429,6 +2704,8 @@ class DocumentStreamReactor final
   bool ticket_cancelled_ = false;
   bool finish_requested_ = false;
   bool finish_started_ = false;
+  // Last part landed; fold delta is computing off mutex_.
+  bool finishing_ = false;
   bool plan_started_ = false;
   bool metrics_recorded_ = false;
   bool cv_active_ = false;
@@ -2909,7 +3186,7 @@ grpc::ServerBidiReactor<pipestream::parse::v1::DocumentChunk, pipestream::parse:
 DocumentStreamingService::StreamProcessDocument(grpc::CallbackServerContext* context) {
   return new DocumentStreamReactor(context, scheduler_, endpoints_, repair_, inflight_,
                                    transfer_observer_, folded_pages_, executor_, active_streams_,
-                                   max_active_streams_);
+                                   max_active_streams_, stream_lock_probe_);
 }
 
 }  // namespace grparse
