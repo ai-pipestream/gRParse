@@ -127,6 +127,42 @@ std::vector<TopDownBox> existing_picture_boxes(const docv1::Document& document, 
   return boxes;
 }
 
+// A detection that is mostly one of the document's own tables (the table
+// covers at least this share of the detected box) is that table seen as a
+// figure: the office core has its cells already.
+constexpr double kTableShare = 0.5;
+
+// The box around each table the document places on `page` (the union of
+// the table's provenance boxes there), in the page's top-down space.
+std::vector<TopDownBox> existing_table_boxes(const docv1::Document& document, int page,
+                                             double page_height) {
+  std::vector<TopDownBox> boxes;
+  for (const auto& table : document.tables()) {
+    std::optional<TopDownBox> around;
+    for (const auto& entry : table.prov()) {
+      if (entry.page_no() != page || !entry.has_bbox()) continue;
+      const TopDownBox box = top_down_box(entry.bbox(), page_height);
+      if (!around.has_value()) {
+        around = box;
+        continue;
+      }
+      around->left = std::min(around->left, box.left);
+      around->top = std::min(around->top, box.top);
+      around->right = std::max(around->right, box.right);
+      around->bottom = std::max(around->bottom, box.bottom);
+    }
+    if (around.has_value()) boxes.push_back(*around);
+  }
+  return boxes;
+}
+
+bool mostly_table(const TopDownBox& table, const TopDownBox& detected) {
+  const double width = std::min(table.right, detected.right) - std::max(table.left, detected.left);
+  const double height = std::min(table.bottom, detected.bottom) - std::max(table.top, detected.top);
+  const double area = detected.width() * detected.height();
+  return width > 0 && height > 0 && area > 0 && width * height >= kTableShare * area;
+}
+
 // Detections in page order: top edge, then left, then the far edges, so
 // two detectors reporting the same boxes in a different order add the same
 // pictures arena.
@@ -275,10 +311,12 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
   std::ranges::stable_sort(regions, region_before);
   const std::string layout_model = enrichment.detector->model_name();
   std::vector<TopDownBox> taken = existing_picture_boxes(*document, page_number, page.size().height());
+  const std::vector<TopDownBox> tables = existing_table_boxes(*document, page_number, page.size().height());
   for (auto& region : regions) {
     const TopDownBox box{region.left * scale, region.top * scale, region.right * scale,
                          region.bottom * scale};
-    if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); })) {
+    if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); }) ||
+        std::ranges::any_of(tables, [&box](const TopDownBox& table) { return mostly_table(table, box); })) {
       ++report->pictures_deduplicated;
       continue;
     }

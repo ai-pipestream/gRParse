@@ -96,6 +96,12 @@ bool same_detection(const LayoutRegion& a, const LayoutRegion& b) {
          inside_share(b, a) > kSameDetection;
 }
 
+double box_iou(const LayoutRegion& a, const LayoutRegion& b) {
+  const double shared = intersection(a, b);
+  if (shared <= 0) return 0.0;
+  return shared / (area(a) + area(b) - shared);
+}
+
 bool holds_a_line(const LayoutRegion& region, const std::vector<OcrLine>& lines) {
   return std::ranges::any_of(lines, [&region](const OcrLine& line) {
     if (line.text.empty() || line.polygon.empty()) return false;
@@ -225,6 +231,21 @@ void resolve_region_overlaps(std::vector<LayoutRegion>& regions, const std::vect
     for (const size_t table : tables) {
       if (!dropped[table] && inside_share(regions[index], regions[table]) > kNestedShare) {
         dropped[index] = true;
+        break;
+      }
+    }
+  }
+
+  // A picture the detector also boxed as a table, the same box twice (a
+  // court caption block read both ways), is one object: the table stays so
+  // its cells take the lines, and the picture goes. Left in, the picture
+  // claims every line as its own text and the table follows it empty.
+  for (size_t index = 0; index < regions.size(); ++index) {
+    if (dropped[index] || regions[index].label != "picture") continue;
+    for (const size_t table : tables) {
+      if (!dropped[table] && box_iou(regions[index], regions[table]) > kSameDetection) {
+        dropped[index] = true;
+        regions[table].picture_twin = true;
         break;
       }
     }
