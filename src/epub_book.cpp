@@ -170,8 +170,11 @@ std::set<std::string> localize_chapter_pictures(const std::string& chapter_href,
 }
 
 // The skeleton's body-level picture for an image resource, by href.
+// Manifest facts ride typed PictureMeta fields (source_id, alt_text);
+// the custom_fields bag is not copied forward.
 struct SkeletonPicture {
-  google::protobuf::Map<std::string, google::protobuf::Value> fields;
+  docv1::PictureMeta meta;
+  bool has_meta = false;
   google::protobuf::RepeatedPtrField<docv1::SourceType> sources;
 };
 
@@ -190,7 +193,11 @@ std::map<std::string, SkeletonPicture> retire_placed_pictures(
     if (href.has_value() && body_level && placed.contains(*href) &&
         !retired.contains(*href)) {
       SkeletonPicture facts;
-      if (picture.has_meta()) facts.fields = picture.meta().custom_fields();
+      if (picture.has_meta()) {
+        facts.meta = picture.meta();
+        facts.meta.clear_custom_fields();
+        facts.has_meta = true;
+      }
       facts.sources = picture.source();
       retired.emplace(*href, std::move(facts));
       retired_refs.insert(picture.self_ref());
@@ -236,9 +243,18 @@ void adopt_manifest_facts(const std::map<std::string, SkeletonPicture>& facts,
     if (!href.has_value()) continue;
     const auto found = facts.find(*href);
     if (found == facts.end()) continue;
-    auto& fields = *picture->mutable_meta()->mutable_custom_fields();
-    for (const auto& [key, value] : found->second.fields) {
-      if (!fields.contains(key)) fields[key] = value;
+    if (found->second.has_meta) {
+      docv1::PictureMeta* onto = picture->mutable_meta();
+      const docv1::PictureMeta& from = found->second.meta;
+      if (!onto->has_source_id() && from.has_source_id()) {
+        onto->set_source_id(from.source_id());
+      }
+      if (!onto->has_alt_text() && from.has_alt_text()) {
+        onto->set_alt_text(from.alt_text());
+      }
+      if (!onto->has_accessibility_title() && from.has_accessibility_title()) {
+        onto->set_accessibility_title(from.accessibility_title());
+      }
     }
     for (const auto& source : found->second.sources) {
       const bool known = std::ranges::any_of(picture->source(), [&source](const auto& have) {
