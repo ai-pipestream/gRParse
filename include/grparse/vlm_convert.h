@@ -169,10 +169,10 @@ struct VlmConvertReport {
 
 // Classifies a provider's verbatim finish_reason as a VlmStopReason the way
 // docling's picture-description engine does: docling's own value names
-// (vLLM "repetition" as REPETITION, docling #5621), OpenAI "stop" as
-// END_OF_SEQUENCE. Anything else, including an empty value,
-// is UNSPECIFIED; gRParse does not guess (upstream's API image path calls
-// every unknown value END_OF_SEQUENCE).
+// (vLLM "repetition" as REPETITION, docling #5621), OpenAI "stop" and
+// "tool_calls" as END_OF_SEQUENCE (docling #5091). Anything else, including
+// an empty value, is UNSPECIFIED; gRParse does not guess (upstream's API
+// image path calls every unknown value END_OF_SEQUENCE).
 ai::pipestream::document::v1::VlmStopReason vlm_stop_reason(std::string_view finish_reason);
 
 // Sets GenerationSource.stop_reason from finish_reason on every generation in

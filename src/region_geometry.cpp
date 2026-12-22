@@ -1,6 +1,7 @@
 #include "grparse/region_geometry.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <numeric>
 #include <optional>
 #include <string_view>
@@ -100,6 +101,14 @@ double box_iou(const LayoutRegion& a, const LayoutRegion& b) {
   const double shared = intersection(a, b);
   if (shared <= 0) return 0.0;
   return shared / (area(a) + area(b) - shared);
+}
+
+// Nested or near-duplicate section headers (docling #4704): IoU above 0.8,
+// or either box more than 80% inside the other. A nested pair can sit well
+// below the detector's 0.5 IoU NMS gate.
+bool same_header_detection(const LayoutRegion& a, const LayoutRegion& b) {
+  return box_iou(a, b) > kSameDetection || inside_share(a, b) > kNestedShare ||
+         inside_share(b, a) > kNestedShare;
 }
 
 bool holds_a_line(const LayoutRegion& region, const std::vector<OcrLine>& lines) {
@@ -299,6 +308,24 @@ void resolve_region_overlaps(std::vector<LayoutRegion>& regions, const std::vect
         break;
       }
     }
+  }
+
+  // Nested section headers: keep the outer box so a two-line title is one
+  // header. Largest first, a header goes only when it is one detection with
+  // a header that stays, so a small box nested in two headers does not make
+  // the two of them one.
+  std::vector<size_t> headers;
+  for (size_t index = 0; index < regions.size(); ++index) {
+    if (!dropped[index] && regions[index].label == "section_header") headers.push_back(index);
+  }
+  std::ranges::stable_sort(headers, [&regions](size_t a, size_t b) {
+    return area(regions[a]) > area(regions[b]);
+  });
+  for (size_t at = 1; at < headers.size(); ++at) {
+    dropped[headers[at]] = std::any_of(
+        headers.begin(), headers.begin() + static_cast<std::ptrdiff_t>(at), [&](size_t larger) {
+          return !dropped[larger] && same_header_detection(regions[headers[at]], regions[larger]);
+        });
   }
 
   std::vector<LayoutRegion> kept;
