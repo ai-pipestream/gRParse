@@ -2519,13 +2519,17 @@ class DocumentStreamReactor final
     fold_settled_ = true;
     bool validates = false;
     bool want_delta = false;
-    StructureRequest structure;
-    {
+    // Copy-constructed under the lock, not default-constructed and then
+    // assigned: GCC's ASan build annotates the RepeatedField a default
+    // StructureRequest holds and, once this function inlines the callee
+    // chain, reports that annotation as a maybe-uninitialized read of
+    // `structure`, which -Werror makes a failed Sanitizer battery build.
+    const StructureRequest structure = [&] {
       std::lock_guard<ReactorMutex> lock(mutex_);
       validates = structure_.validates();
       want_delta = repair_delta_wanted();
-      structure = structure_;
-    }
+      return structure_;
+    }();
     pipestream::document::v1::Document before;
     pipestream::document::v1::Document after;
     std::map<std::string, std::string> renamed;
