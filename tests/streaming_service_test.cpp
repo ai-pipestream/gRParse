@@ -10207,23 +10207,46 @@ void verify_collector_delta_does_not_block_write_done() {
       .assembly_workers = 1,
       .page_window = 1,
   };
+  auto probe = std::make_shared<grparse::StreamLockProbe>();
   class SlowPages final : public grparse::PageRecognizer {
    public:
+    explicit SlowPages(grparse::StreamLockProbe& probe) : probe_(probe) {}
     grparse::OcrPage extract_page(const cv::Mat& image) override {
       const int page = image.at<unsigned char>(0, 0);
+      // The first page is not recognized until the collector delta is
+      // computing, so a page is always in flight when it starts and its
+      // credit can return during the computation. Fixed delays could not
+      // promise that: how long the huge Document takes to build, send and
+      // parse against six 400 ms pages depends on the build (the Sanitizer
+      // battery's slow-unwinding ASan runs take far longer than a release
+      // build). The wait has its own deadline so a collector that never
+      // delivers fails the checks below instead of hanging the test.
+      if (!held_.exchange(true)) {
+        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        while (!probe_.collector_delta_computing.load() &&
+               std::chrono::steady_clock::now() < deadline) {
+          std::this_thread::sleep_for(1ms);
+        }
+      }
       std::this_thread::sleep_for(400ms);
       return {100, 200, {{"page-" + std::to_string(page), {{1, 2}, {20, 2}, {20, 12}, {1, 12}}}}};
     }
-  } recognizer;
+
+   private:
+    grparse::StreamLockProbe& probe_;
+    std::atomic<bool> held_{false};
+  } recognizer(*probe);
   grparse::PageScheduler scheduler(recognizer, options,
                                    [pages = kPages](std::shared_ptr<const std::string>, bool, double,
                                                     const std::string&) {
                                      return std::make_shared<WideSource>(pages);
                                    });
-  auto probe = std::make_shared<grparse::StreamLockProbe>();
-  probe->on_collector_delta_compute = [probe] {
+  // A raw pointer: the hook lives in the probe and is only called on it, and
+  // a shared_ptr capture would make the probe own itself, which LeakSanitizer
+  // reports as a leak when the test returns.
+  probe->on_collector_delta_compute = [self = probe.get()] {
     const auto deadline = std::chrono::steady_clock::now() + 5s;
-    while (!probe->cv_credit_during_collector_delta.load() &&
+    while (!self->cv_credit_during_collector_delta.load() &&
            std::chrono::steady_clock::now() < deadline) {
       std::this_thread::sleep_for(1ms);
     }
