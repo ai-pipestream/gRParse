@@ -5,8 +5,9 @@
 #   sh scripts/run-sanitizer-shards.sh <build dir>
 #
 # Under ASan/UBSan every test executable links the whole first-party and
-# fetched static tree with instrumentation and -g, so each is ~450 MB: 228 of
-# them were 102 GB, and the whole /build tree 113 GB, against the 108 GB a
+# fetched static tree with instrumentation and -g, so each is ~450 MB: the 228
+# executables (of 236 tests; the rest are scripts) were 102 GB, and the whole
+# /build tree 113 GB, against the 108 GB a
 # GitHub-hosted runner has left after free-runner-disk.sh. The Sanitizer
 # battery's link step died with "No space left on device" at 985/1011. The
 # executables are the only thing that grows with the suite, and no test needs

@@ -156,8 +156,8 @@ jobs:
                 -DGRPARSE_ORT_PACKAGE=cpu -DOpenCV_DIR=/opt/opencv/lib/cmake/opencv5 \
                 -DGRPARSE_COMPILER_LAUNCHER=ccache
               # The libraries first, then the tests a shard of executables at a
-              # time (run-sanitizer-shards.sh): all 228 at once were 102 GB under
-              # ASan, more than the runner has, and the link step ran out of disk.
+              # time (run-sanitizer-shards.sh): all 228 test executables at once were
+              # 102 GB under ASan, more than the runner has, and the link step ran out of disk.
               cmake --build /build --target grparse_core grparse_proto --parallel "$(nproc)"
               status=0
               sh scripts/run-sanitizer-shards.sh /build || status=$?

@@ -36,6 +36,7 @@ printf '%s\n' source-digest-script check-skips-script >"$work/scripts"
 cat >"$bin/ctest" <<'FAKE'
 #!/bin/sh
 list=false regex=. dir=
+echo "$*" >>"$FAKE_DIR/ctestcalls"
 while [ $# -gt 0 ]; do
   case "$1" in
     -N) list=true ;;
@@ -107,6 +108,7 @@ run() {
   rm -rf "$build"
   mkdir -p "$build"
   : >"$work/runs"
+  : >"$work/ctestcalls"
   : >"$work/builds"
   : >"$work/present"
   rc=0
@@ -128,6 +130,12 @@ check "every test run exactly once" "$want" "$ran"
 check "at most one shard of executables at a time" 3 "$(sort -n "$work/present" | tail -1)"
 left=$(find "$build" -maxdepth 1 -name '*-test' -type f | wc -l)
 check "no test executable left behind" 0 "$left"
+# Every ctest call (the listing, each shard's count check and its run) carries
+# the label filter the single run had, so no shard can pick up a test the
+# suite excludes.
+check "every ctest call keeps the label filter" 0 \
+  "$(grep -vc -e '-L grparse -LE stack|eval|bench' "$work/ctestcalls" || true)"
+check "ctest was called" 1 "$([ -s "$work/ctestcalls" ] && echo 1 || echo 0)"
 grep -q "9 of 9 tests run" "$work/log" || { echo "FAIL: summary line missing" >&2; fail=1; }
 
 # A failing test fails the run, after the later shards still ran.
