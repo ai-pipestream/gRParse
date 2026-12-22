@@ -20,7 +20,9 @@
 # flags add -g. The pinned models are provided as in ci.yml's cpu-image job
 # and GRPARSE_TEST_REQUIRE_MODELS=1 makes the model-backed tests run
 # instrumented instead of skipping. Nightly, on demand, and as a non-required
-# PR check when the code the models run through changes. When no seed is
+# PR check when the code the models run through changes, or the two files
+# that only the ASan build has failed to compile (document_streaming_service.cpp
+# and the StructureRequest it holds, structure_validation.h). When no seed is
 # published for the current seed inputs (find-seed.sh prints "deps"), the
 # job builds Dockerfile.cpu's deps stage and the dependencies inline, as it
 # did before.
@@ -44,6 +46,7 @@ on:
       - "src/table_structure_engine.cpp"
       - "src/figure_classifier.cpp"
       - "src/document_streaming_service.cpp"
+      - "src/structure_validation.h"
       - "tests/lsan.supp"
       - ".github/workflows/sanitize.yml"
 

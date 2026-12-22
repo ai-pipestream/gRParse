@@ -1165,15 +1165,13 @@ class DocumentStreamReactor final
       if (form_widgets.has_value() && form_widgets->answered) {
         fold_pdf_form_widgets(form_widgets->pages, form_widgets->engine, &outcome.document);
       }
-      StructureRequest structure;
-      bool have_structure = false;
-      with_reactor(weak_gate, [&structure, &have_structure](DocumentStreamReactor& reactor) {
-        structure = reactor.structure_snapshot();
-        have_structure = true;
+      std::optional<StructureRequest> structure;
+      with_reactor(weak_gate, [&structure](DocumentStreamReactor& reactor) {
+        structure.emplace(reactor.structure_snapshot());
       });
-      if (!have_structure) return;
+      if (!structure.has_value()) return;
       prepared.structure_status =
-          check_structure(outcome.document, structure, kStreamSurface, &prepared.findings);
+          check_structure(outcome.document, *structure, kStreamSurface, &prepared.findings);
     }
     with_reactor(weak_gate, [id, &outcome, pages_streamed, duration_ns, &form_widgets,
                              &prepared](DocumentStreamReactor& reactor) {
@@ -2520,10 +2518,13 @@ class DocumentStreamReactor final
     bool validates = false;
     bool want_delta = false;
     // Copy-constructed under the lock, not default-constructed and then
-    // assigned: GCC's ASan build annotates the RepeatedField a default
-    // StructureRequest holds and, once this function inlines the callee
-    // chain, reports that annotation as a maybe-uninitialized read of
-    // `structure`, which -Werror makes a failed Sanitizer battery build.
+    // assigned. GCC's ASan build annotates the RepeatedField a default
+    // StructureRequest holds and, once this function inlines that chain,
+    // can report the annotation as a maybe-uninitialized read of
+    // `structure`; -Werror makes that a failed Sanitizer battery build.
+    // Whether GCC reports it depends on its inlining, so this keeps the
+    // object from being built in the shape that trips it; it does not
+    // change what GCC may decide. The battery's compile is the check.
     const StructureRequest structure = [&] {
       std::lock_guard<ReactorMutex> lock(mutex_);
       validates = structure_.validates();
