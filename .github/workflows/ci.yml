@@ -804,3 +804,5 @@ jobs:
         run: sh scripts/test/fuzz-smoke-run-test.sh
       - name: Publish Image survives a registry that does not answer
         run: sh scripts/test/setup-buildkit-test.sh
+      - name: The Sanitizer battery builds its tests a shard at a time
+        run: sh scripts/test/run-sanitizer-shards-test.sh
