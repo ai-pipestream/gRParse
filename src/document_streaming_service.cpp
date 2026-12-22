@@ -1165,13 +1165,15 @@ class DocumentStreamReactor final
       if (form_widgets.has_value() && form_widgets->answered) {
         fold_pdf_form_widgets(form_widgets->pages, form_widgets->engine, &outcome.document);
       }
-      std::optional<StructureRequest> structure;
-      with_reactor(weak_gate, [&structure](DocumentStreamReactor& reactor) {
-        structure.emplace(reactor.structure_snapshot());
+      StructureRequest structure;
+      bool have_structure = false;
+      with_reactor(weak_gate, [&structure, &have_structure](DocumentStreamReactor& reactor) {
+        structure = reactor.structure_snapshot();
+        have_structure = true;
       });
-      if (!structure.has_value()) return;
+      if (!have_structure) return;
       prepared.structure_status =
-          check_structure(outcome.document, *structure, kStreamSurface, &prepared.findings);
+          check_structure(outcome.document, structure, kStreamSurface, &prepared.findings);
     }
     with_reactor(weak_gate, [id, &outcome, pages_streamed, duration_ns, &form_widgets,
                              &prepared](DocumentStreamReactor& reactor) {
