@@ -1,6 +1,7 @@
 #include "grparse/region_geometry.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <numeric>
 #include <optional>
 #include <string_view>
@@ -310,39 +311,21 @@ void resolve_region_overlaps(std::vector<LayoutRegion>& regions, const std::vect
   }
 
   // Nested section headers: keep the outer box so a two-line title is one
-  // header. Group transitively, then drop every member smaller than the
-  // largest remaining header in the group.
+  // header. Largest first, a header goes only when it is one detection with
+  // a header that stays, so a small box nested in two headers does not make
+  // the two of them one.
   std::vector<size_t> headers;
   for (size_t index = 0; index < regions.size(); ++index) {
     if (!dropped[index] && regions[index].label == "section_header") headers.push_back(index);
   }
-  if (headers.size() >= 2) {
-    std::vector<size_t> header_root(headers.size());
-    std::iota(header_root.begin(), header_root.end(), size_t{0});
-    const auto header_group_of = [&header_root](size_t at) {
-      while (header_root[at] != at) at = header_root[at] = header_root[header_root[at]];
-      return at;
-    };
-    for (size_t a = 0; a < headers.size(); ++a) {
-      for (size_t b = a + 1; b < headers.size(); ++b) {
-        if (same_header_detection(regions[headers[a]], regions[headers[b]])) {
-          header_root[header_group_of(b)] = header_group_of(a);
-        }
-      }
-    }
-    for (size_t a = 0; a < headers.size(); ++a) {
-      if (header_group_of(a) != a) continue;
-      std::vector<size_t> group;
-      for (size_t b = 0; b < headers.size(); ++b) {
-        if (header_group_of(b) == a) group.push_back(headers[b]);
-      }
-      if (group.size() < 2) continue;
-      size_t keep = group.front();
-      for (const size_t member : group) {
-        if (area(regions[member]) > area(regions[keep])) keep = member;
-      }
-      for (const size_t member : group) dropped[member] = member != keep;
-    }
+  std::ranges::stable_sort(headers, [&regions](size_t a, size_t b) {
+    return area(regions[a]) > area(regions[b]);
+  });
+  for (size_t at = 1; at < headers.size(); ++at) {
+    dropped[headers[at]] = std::any_of(
+        headers.begin(), headers.begin() + static_cast<std::ptrdiff_t>(at), [&](size_t larger) {
+          return !dropped[larger] && same_header_detection(regions[headers[at]], regions[larger]);
+        });
   }
 
   std::vector<LayoutRegion> kept;

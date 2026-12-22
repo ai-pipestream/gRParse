@@ -331,6 +331,16 @@ void verify_nested_section_headers_keep_the_outer() {
   grparse::resolve_region_overlaps(partial, {}, 200, 200);
   require(partial.size() == 2, "headers that overlap without nesting stay two");
 
+  // A small box nested in both of two such headers goes, and does not make
+  // the two of them one detection.
+  std::vector<grparse::LayoutRegion> bridged = {
+      make_region("section_header", 0.80F, 0, 0, 100, 40),
+      make_region("section_header", 0.70F, 60, 0, 160, 40),
+      make_region("section_header", 0.60F, 65, 5, 95, 35)};
+  grparse::resolve_region_overlaps(bridged, {}, 200, 200);
+  require(bridged.size() == 2 && bridged[0].left == 0 && bridged[1].left == 60,
+          "a box nested in two headers does not join them");
+
   std::vector<grparse::LayoutRegion> with_text = {
       make_region("section_header", 0.80F, 0, 0, 200, 80),
       make_region("text", 0.70F, 20, 20, 80, 50)};
