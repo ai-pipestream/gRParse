@@ -109,7 +109,7 @@ DocumentStreamReactor::PreparedFold DocumentStreamReactor::prepare_fold_locked()
 // AcroForm widget read of a PDF. Both run on one stream worker, off the
 // reactor, cancelled with the client like every leg's; the leg holds the
 // terminal event as one more part and its answer waits for
-// settle_fold_locked, which folds it in and computes the repair event.
+// settle_fold_assembly, which folds it in and computes the repair event.
 //
 // It starts when recognition is done, not beside it. The enrichment leg
 // reads the repaired document, which needs every page. The widget read
@@ -141,7 +141,7 @@ void DocumentStreamReactor::start_cv_post_leg() {
         try {
           fold = std::make_shared<PreparedFold>(prepare_fold_locked());
         } catch (const std::exception&) {
-          // settle_fold_locked runs the same passes when the last part
+          // settle_fold_assembly runs the same passes when the last part
           // lands, meets the same failure and says it there; the
           // enrichment leg has no document to read.
           fold.reset();

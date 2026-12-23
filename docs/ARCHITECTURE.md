@@ -338,9 +338,21 @@ are the stable include paths; the units below sit behind them.
   `src/document_streaming_service.cpp` (its RPCs; the reactors they start are
   in `src/streaming/`: `document_stream_reactor` for one document, a file
   per step of its life, `source_stream_reactor` for a batch of sources),
-  `src/source_parse.{h,cpp}` (the per-source pipeline both share),
+  `src/source_parse.{h,cpp}` (the per-source pipeline both share; its parts
+  are in `src/source_parse/`: the option checks, a file per group of fields,
+  what the options resolve to, one request read into its inputs, the
+  collectors planned for it, the CV collector, the merged document's last
+  steps, and the identity every parse carries),
   `src/parse_support.{h,cpp}`, `src/collector_endpoints.cpp` (channels and
   their message limits).
+- Repair pass: `src/document_repair.cpp` (the entry point and its counters)
+  over `src/document_repair/`: `running_furniture`, `hyphenation`,
+  `continuations`, `text_retirement`.
+- Heading levels: `src/heading_hierarchy.cpp` (the pass) over
+  `src/heading_hierarchy/`: `heading_numbering`, `heading_levels`,
+  `bookmark_levels`.
+- Enrichment: `src/chart_derender.cpp` (the call) over `src/chart_derender/`:
+  `candidates` (what is sent), `annotation_folds` (what comes back).
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
   `src/collectors/collector_support.{h,cpp}` (stream drain, status text,
   deadlines).
@@ -366,11 +378,16 @@ are the stable include paths; the units below sit behind them.
 - Tests: `tests/<unit>_test.cpp`, plain executables over
   `tests/support/check.h` (`require`, `require_equal`, `run_test_main`) and
   `tests/support/document_builder.h`; registered in blocks in
-  `CMakeLists.txt` under the `grparse` label.
+  `CMakeLists.txt` under the `grparse` label. A test too long for one file
+  keeps `main()` there and has its cases in `tests/<unit>/`, a file per
+  subject, listed in `cmake/TestCases.cmake`; it is still one executable.
 - Build: `CMakeLists.txt` lists the core sources and the tests. The files it
-  includes from `cmake/` hold a subject each: `Dependencies` (everything
-  fetched or found, with its pins), `Contracts` (the protobuf step), and one
-  per optional leg, with its contract, its sources and its tests.
+  includes from `cmake/` hold a subject each: `Dependencies` (what every build
+  fetches or finds, and the libraries that sit right on it: `miniz`,
+  `rapidocr`, and this repository's `grparse_ort_ep`), `Contracts` (the
+  contracts every build shares), and one per optional leg, with its contract,
+  its sources and its tests. A leg that needs something of its own, such as
+  HiGHS or an accelerator SDK, fetches or finds it in its own file.
 
 ## Java ownership (external; tracked with `area:java` here)
 
