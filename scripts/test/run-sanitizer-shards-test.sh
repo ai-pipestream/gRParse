@@ -325,10 +325,11 @@ check "no container: what the save step is told" "" "$(cat "$work/output")"
 check "the cache step's condition" '${{ always() }}' "$(cat "$work/take.sh.if")"
 check "the save step's condition" \
   "\${{ always() && steps.compile-cache.outputs.kept == 'true' }}" "$(cat "$work/save.sh.if")"
-# The id that condition names is the cache step's, and that step comes first;
-# with either wrong the condition is never true and no cache is ever saved.
-check "the cache step's id, then the save step" "id: compile-cache|- name: Save the sanitizer compile cache|" \
-  "$(sed -n '/- name: Take the compile cache/,$ s/^ *\(id: .*\|- name: Save the sanitizer.*\)$/\1/p' "$workflow" |
-    tr '\n' '|')"
+# The id that condition names is the cache step's own, and that step comes
+# first; with either wrong the condition is never true and no cache is saved.
+check "the step whose id the save step names, and the next step" \
+  "Take the compile cache out of the container|Save the sanitizer compile cache" \
+  "$(awk '/^      - name: / { if (found) { print kept "|" substr($0, 15); exit } name = substr($0, 15) }
+          $0 == "        id: compile-cache" { found = 1; kept = name }' "$workflow")"
 
 exit "$fail"
