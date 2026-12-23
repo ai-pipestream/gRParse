@@ -367,6 +367,10 @@ are the stable include paths; the units below sit behind them.
   `tests/support/check.h` (`require`, `require_equal`, `run_test_main`) and
   `tests/support/document_builder.h`; registered in blocks in
   `CMakeLists.txt` under the `grparse` label.
+- Build: `CMakeLists.txt` lists the core sources and the tests. The files it
+  includes from `cmake/` hold a subject each: `Dependencies` (everything
+  fetched or found, with its pins), `Contracts` (the protobuf step), and one
+  per optional leg, with its contract, its sources and its tests.
 
 ## Java ownership (external; tracked with `area:java` here)
 

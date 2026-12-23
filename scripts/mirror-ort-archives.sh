@@ -1,5 +1,5 @@
 #!/bin/sh
-# Keeps the exact ONNX Runtime archives CMakeLists.txt pins available as
+# Keeps the exact ONNX Runtime archives cmake/Dependencies.cmake pins available as
 # assets of this repository's `ort-archives-1` release.
 #
 #   sh scripts/mirror-ort-archives.sh check    # every asset present, sha256 matches
@@ -13,7 +13,7 @@
 # not remove it. `mirror` streams the seed layer that holds an archive straight
 # from Docker Hub (anonymous pull, pinned by manifest digest, nothing written
 # to disk but the archive), refuses it unless its sha256 is the one
-# CMakeLists.txt pins, and uploads it with `gh release upload`.
+# cmake/Dependencies.cmake pins, and uploads it with `gh release upload`.
 #
 # The checksums are never changed to fit a source: an archive that cannot be
 # found with its pinned sha256 is an error, not a reason to repin.
@@ -31,7 +31,7 @@ base="https://github.com/$repo/releases/download/$tag"
 deps=pipestreamai/grparse-deps
 seed_dir=opt/grparse-seed/_deps/onnxruntime-subbuild/onnxruntime-populate-prefix/src
 
-# archive  sha256 (as pinned in CMakeLists.txt)  seed it is recovered from
+# archive  sha256 (as pinned in cmake/Dependencies.cmake)  seed it is recovered from
 archives='
 onnxruntime-linux-x64-1.30.0.tgz a5ed5a3cac51fbb2e90da632ae43d19212faaa20e76484e62bcb7c23ddb3b3fd cpu-amd64-f2829f2d1e2b120d@sha256:9efa9ceecee55bd6d826f0a47a189e218ef65c6f25398705abbf39a37954aab7
 onnxruntime-linux-aarch64-1.30.0.tgz e16a27a8ed330bbc698df7330b0cf56e722f354e3bcc92118682c74ef3c3e3da cpu-arm64-b26815518721aa0e@sha256:96d8ad01f4bc7c6821a475407fa4ff66cfb1f318ee5d22a8133846dc94d404f4
@@ -42,18 +42,18 @@ onnxruntime-linux-x64-gpu_cuda13-1.30.0.tgz 382d79133112388cf94ce5855789b7c9bef1
 mode="${1:-check}"
 case "$mode" in check|mirror) ;; *) echo "usage: $0 check|mirror" >&2; exit 2 ;; esac
 
-# The list must match CMakeLists.txt both ways, so a bumped ONNX Runtime
+# The list must match cmake/Dependencies.cmake both ways, so a bumped ONNX Runtime
 # cannot ship without its mirror copy and a stale entry cannot linger.
-for name in $(grep -oE 'GRPARSE_ORT_MIRROR}/[^"]+' CMakeLists.txt | sed 's|.*}/||'); do
+for name in $(grep -oE 'GRPARSE_ORT_MIRROR}/[^"]+' cmake/Dependencies.cmake | sed 's|.*}/||'); do
   for n in $(echo "$name" | sed 's/\${GRPARSE_ORT_CPU_ARCH}/x64/'; echo "$name" | sed 's/\${GRPARSE_ORT_CPU_ARCH}/aarch64/'); do
     echo "$archives" | grep -q "^$n " \
-      || { echo "mirror-ort: CMakeLists.txt fetches $n, not listed in $0" >&2; exit 1; }
+      || { echo "mirror-ort: cmake/Dependencies.cmake fetches $n, not listed in $0" >&2; exit 1; }
   done
 done
 echo "$archives" | while read -r name want ref; do
   [ -n "$name" ] || continue
-  grep -q "$want" CMakeLists.txt \
-    || { echo "mirror-ort: $name sha256 $want is not pinned in CMakeLists.txt" >&2; exit 1; }
+  grep -q "$want" cmake/Dependencies.cmake \
+    || { echo "mirror-ort: $name sha256 $want is not pinned in cmake/Dependencies.cmake" >&2; exit 1; }
 done
 
 work=$(mktemp -d)
@@ -91,7 +91,7 @@ for l in sorted(json.load(sys.stdin)["layers"], key=lambda l: -l["size"]): print
   if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
     gh release create "$tag" --repo "$repo" --target "$tag_commit" --prerelease --latest=false \
       --title "ONNX Runtime archive mirror" \
-      --notes "Byte-exact copies of the Microsoft ONNX Runtime release archives gRParse pins (MIT licensed, see LICENSE inside each archive). CMakeLists.txt verifies each against its pinned SHA-256. Maintained by scripts/mirror-ort-archives.sh." \
+      --notes "Byte-exact copies of the Microsoft ONNX Runtime release archives gRParse pins (MIT licensed, see LICENSE inside each archive). cmake/Dependencies.cmake verifies each against its pinned SHA-256. Maintained by scripts/mirror-ort-archives.sh." \
       || { echo "mirror-ort: could not create release $tag" >&2; return 1; }
   fi
   gh release upload "$tag" --repo "$repo" --clobber "$work/$name" \
