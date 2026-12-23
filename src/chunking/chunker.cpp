@@ -21,6 +21,7 @@
 #include "../render/renderer_base.h"
 #include "../targets/sha256.h"
 #include "heading_content.h"
+#include "pack_spans.h"
 #include "sentence_rules.h"
 #include "token_counter.h"
 
@@ -1029,117 +1030,6 @@ std::vector<WorkChunk> merge_peers(std::vector<WorkChunk>&& work, int max_tokens
   return merged;
 }
 
-// Greedy packing of `points` into pieces of at most `budget` tokens each:
-// sentences first, then words inside a sentence that does not fit alone,
-// then a hard cut inside a word that does not fit alone. Under wordish/1 the
-// hard cut is by code point count, which bounds the token count because no
-// token spans fewer than one code point. A byte-level hf/1 tokenizer breaks
-// that bound (one code point can cost several tokens), so the hf/1 cut
-// measures: it doubles each piece while it fits, then binary-searches the
-// longest piece that does, always emitting at least one code point so the
-// loop makes progress even when a single code point alone exceeds the
-// budget.
-std::vector<Span> pack_spans(const std::vector<char32_t>& points, int budget,
-                             const TokenCounter& counter) {
-  const char32_t* data = points.data();
-  const auto tokens_in = [&data, &counter](const Span& span) {
-    return counter.count(data + span.begin, data + span.end);
-  };
-  const auto trim = [&points](Span span) {
-    while (span.begin < span.end && is_wordish_whitespace(points[span.begin])) ++span.begin;
-    while (span.end > span.begin && is_wordish_whitespace(points[span.end - 1])) --span.end;
-    return span;
-  };
-
-  std::vector<Span> pieces;
-  const auto flush = [&pieces, &trim](std::optional<Span>& pending) {
-    if (!pending.has_value()) return;
-    const Span span = trim(*pending);
-    if (!span.empty()) pieces.push_back(span);
-    pending.reset();
-  };
-
-  std::optional<Span> pending;
-  for (const Span& sentence : split_sentences(points)) {
-    if (tokens_in(sentence) <= budget) {
-      if (!pending.has_value()) {
-        pending = sentence;
-        continue;
-      }
-      const Span candidate{pending->begin, sentence.end};
-      if (tokens_in(candidate) <= budget) {
-        pending = candidate;
-        continue;
-      }
-      flush(pending);
-      pending = sentence;
-      continue;
-    }
-    // The sentence alone is over budget: fall to words, and to a hard cut
-    // for a word that is still over budget on its own.
-    flush(pending);
-    std::size_t index = sentence.begin;
-    while (index < sentence.end) {
-      while (index < sentence.end && is_wordish_whitespace(points[index])) ++index;
-      if (index >= sentence.end) break;
-      std::size_t word_end = index;
-      while (word_end < sentence.end && !is_wordish_whitespace(points[word_end])) ++word_end;
-      const Span word{index, word_end};
-      index = word_end;
-      if (tokens_in(word) > budget) {
-        flush(pending);
-        if (counter.codepoint_bounded()) {
-          for (std::size_t cut = word.begin; cut < word.end;
-               cut += static_cast<std::size_t>(budget)) {
-            pieces.push_back({cut, std::min(word.end, cut + static_cast<std::size_t>(budget))});
-          }
-        } else {
-          // Measured cut: O(log P) counts of at most 2P code points per piece
-          // of P, so a long unbroken run (a data URI, a minified blob) costs
-          // about its own length times log P rather than its square.
-          std::size_t cut = word.begin;
-          while (cut < word.end) {
-            std::size_t fits = cut + 1;
-            std::size_t over = word.end + 1;
-            for (std::size_t step = 1; fits < word.end; step *= 2) {
-              const std::size_t probe = std::min(word.end, fits + step);
-              if (tokens_in(Span{cut, probe}) > budget) {
-                over = probe;
-                break;
-              }
-              fits = probe;
-            }
-            while (over <= word.end && over - fits > 1) {
-              const std::size_t middle = fits + (over - fits) / 2;
-              if (tokens_in(Span{cut, middle}) <= budget) {
-                fits = middle;
-              } else {
-                over = middle;
-              }
-            }
-            pieces.push_back({cut, fits});
-            cut = fits;
-          }
-        }
-        continue;
-      }
-      if (!pending.has_value()) {
-        pending = word;
-        continue;
-      }
-      const Span candidate{pending->begin, word.end};
-      if (tokens_in(candidate) <= budget) {
-        pending = candidate;
-        continue;
-      }
-      flush(pending);
-      pending = word;
-    }
-  }
-  flush(pending);
-  return pieces;
-}
-
 // Pass 3: split what is still over budget. The pieces keep the headings and
 // the doc items of the chunk they came from; their offsets narrow only when
 // the chunk was exactly one offset-table entry's text.
@@ -1164,7 +1054,10 @@ std::vector<WorkChunk> split_oversized(std::vector<WorkChunk>&& work, int max_to
       continue;
     }
     const std::vector<char32_t> points = decode_utf8(chunk.text);
-    std::vector<Span> pieces = pack_spans(points, budget, counter);
+    const SpanCounter tokens_in = [&points, &counter](const Span& span) {
+      return counter.count(points.data() + span.begin, points.data() + span.end);
+    };
+    std::vector<Span> pieces = pack_spans(points, budget, tokens_in, counter.codepoint_bounded());
     // The budget above assumes heading + text counts add up. A tokenizer
     // whose merges cross the heading's newline breaks that, so each piece is
     // re-measured in context and the text budget shrinks by the worst
@@ -1193,12 +1086,15 @@ std::vector<WorkChunk> split_oversized(std::vector<WorkChunk>&& work, int max_to
         break;
       }
       budget -= overflow;
-      pieces = pack_spans(points, budget, counter);
+      pieces = pack_spans(points, budget, tokens_in, counter.codepoint_bounded());
     }
     if (pieces.size() <= 1) {
       split.push_back(std::move(chunk));
       continue;
     }
+    // `points` holds the text; a copy of it in every part would cost the
+    // square of the item.
+    chunk.text.clear();
     for (const Span& piece : pieces) {
       WorkChunk part = chunk;
       part.text = encode_utf8(points.data() + piece.begin, points.data() + piece.end);

@@ -144,7 +144,7 @@ jobs:
             slow-unit-*
           if-no-files-found: ignore
 
-  # The performance regression tier (#251): grparse-bench's six cases,
+  # The performance regression tier (#251): grparse-bench's seven cases,
   # gated on tests/bench/baseline.textproto (GRPARSE_BENCH_ENFORCE=1 fails a
   # case slower than baseline x 1.5). It runs after the other jobs so it does
   # not time itself against a compose stack on the same host. The build

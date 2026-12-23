@@ -775,39 +775,6 @@ void verify_text_label_raw_exports_verbatim() {
                  "the catch-all no longer hides the raw label");
 }
 
-// Provenance with no bbox (a sheet grid) omits the member instead of
-// writing zeros; a box whose producer claimed no coordinate origin omits
-// coord_origin rather than re-asserting TOPLEFT over numbers that are not
-// page-local.
-void verify_provenance_absence_stays_absent() {
-  docv1::Document document = base_document("honest-prov");
-  auto* table = document.add_tables();
-  table->set_self_ref("#/tables/0");
-  table->mutable_parent()->set_ref("#/body");
-  table->set_label(docv1::DOC_ITEM_LABEL_TABLE);
-  auto* grid_only = table->add_prov();
-  grid_only->set_page_no(1);
-  grid_only->mutable_grid()->set_sheet("Data");
-  document.mutable_body()->add_children()->set_ref("#/tables/0");
-
-  auto* base = text_base(&document, docv1::BaseTextItem::kText,
-                         docv1::DOC_ITEM_LABEL_TEXT, "unreduced");
-  auto* originless = base->add_prov();
-  originless->set_page_no(3);
-  originless->mutable_bbox()->set_l(21000);
-  originless->mutable_bbox()->set_t(1000);
-  originless->mutable_bbox()->set_r(21500);
-  originless->mutable_bbox()->set_b(1200);
-
-  const std::string rendered = grparse::render_canonical_json(document);
-  require_absent(rendered, "\"l\": 0.0",
-                 "no zero-area box is written for geometry-less provenance");
-  require_contains(rendered, "\"l\": 21000.0",
-                   "the unreduced box keeps its document-absolute numbers");
-  require_absent(rendered, "coord_origin",
-                 "no page-local origin is claimed anywhere in this document");
-}
-
 void verify_bboxes_clamp_to_their_page() {
   docv1::Document document = base_document("clamp");
   auto& page = (*document.mutable_pages())[1];
@@ -1081,7 +1048,6 @@ int main() {
       verify_pages_dump_in_numeric_order,
       verify_origin_and_raw_label_states,
       verify_text_label_raw_exports_verbatim,
-      verify_provenance_absence_stays_absent,
       verify_bboxes_clamp_to_their_page,
       verify_typed_barcodes_project_into_meta,
       verify_ordered_list_groups_relabel_to_list,

@@ -57,10 +57,88 @@ def test_words_on_another_page_do_not_count() -> None:
     assert words.agreement(candidate, reference)["matched"] == 0
 
 
+def test_words_placed_on_no_page_still_count_against_precision() -> None:
+    placed = text_item("text", "alpha", (100, 100, 900, 130))
+    adrift = text_item("text", "beta gamma", (100, 200, 900, 230)) | {"prov": []}
+    grid = table((100, 300, 300, 360), [cell(0, 0, "delta", (110, 310, 190, 328))]) | {"prov": []}
+    candidate = doc([placed, adrift], tables=[grid])
+    assert words.page_words(candidate) == {1: {"alpha": 1}, 0: {"beta": 1, "gamma": 1, "delta": 1}}
+    found = words.agreement(candidate, doc([dict(placed)]))
+    assert (found["matched"], found["candidate_words"], found["reference_words"]) == (1, 4, 1)
+    assert found["extra"] == {"beta": 1, "gamma": 1, "delta": 1}
+
+
 def test_an_item_over_a_page_break_splits_by_charspan_even_when_spans_restart() -> None:
     item = text_item("text", "first part second part", (0, 0, 1, 1))
     item["prov"] = [prov((100, 900, 900, 950), 1, [0, 10]), prov((100, 50, 900, 100), 2, [0, 11])]
     assert words.item_pages(doc([], pages=2), item) == {1: "first part", 2: "second part"}
+
+
+def over_places(text: str, places: list[tuple[int, list[int]]], orig: str | None = None) -> dict:
+    """An item whose places are (page, charspan) pairs, one below the other."""
+    item = text_item("text", text, (0, 0, 1, 1)) | {"orig": orig or text}
+    item["prov"] = [prov((100, 50 + 60 * at, 900, 100 + 60 * at), *place) for at, place in enumerate(places)]
+    return item
+
+
+def split(text: str, places: list[tuple[int, list[int]]], orig: str | None = None) -> dict[int, str]:
+    return words.item_pages(doc([], pages=3), over_places(text, places, orig))
+
+
+def test_an_item_on_one_page_stands_there_whole() -> None:
+    text = "alpha beta gamma"
+    assert split(text, [(2, [6, 10])]) == {2: text}
+    assert split(text, [(2, [6, 10]), (2, [0, 5]), (2, [0, 0]), (2, [40, 60])]) == {2: text}
+    assert split("first part", [(1, [0, 3]), (1, [4, 14])], "(a) first part") == {1: "first part"}
+
+
+def test_a_word_no_charspan_has_stands_with_the_one_after_it() -> None:
+    text = "alpha beta gamma"
+    assert split(text, [(2, [6, 10]), (3, [11, 16])]) == {2: "alpha beta", 3: "gamma"}
+    assert split(text, [(2, [0, 5]), (3, [11, 16])]) == {2: "alpha", 3: "beta gamma"}
+    # The last one has none after it.
+    assert split(text, [(2, [0, 5]), (3, [6, 10])]) == {2: "alpha", 3: "beta gamma"}
+    # A charspan with nothing but the blank between two words in it has none of them.
+    assert split(text, [(2, [5, 6]), (3, [6, 16])]) == {3: text}
+
+
+def test_a_word_stands_where_a_charspan_has_a_part_of_it() -> None:
+    text = "alpha beta gamma"
+    assert split(text, [(2, [0, 3]), (3, [11, 16])]) == {2: "alpha", 3: "beta gamma"}
+    assert split(text, [(2, [-4, 5]), (3, [9, 16])]) == {2: "alpha", 3: "beta gamma"}
+
+
+def test_charspans_count_the_text_they_were_written_for() -> None:
+    # Words parted at a line's end were put together again, so the text is shorter than what was found.
+    repaired, found = "values losses premiums and commissions", "val- ues losses prem- iums and commis- sions"
+    whole = {1: "values losses", 2: "premiums and commissions"}
+    assert split(repaired, [(1, [0, 13]), (2, [14, 38])], found) == whole
+    # The same where the last place was left out, and where every charspan ends between two words of both.
+    assert split(repaired, [(1, [0, 13]), (2, [14, 26])], found) == whole
+    assert split("imbalance a b c", [(1, [0, 11]), (2, [12, 15])], "imbal- ance a b c") == {1: "imbalance a", 2: "b c"}
+    # Lines that meet inside a word say so too, wherever else their charspans end.
+    repaired, found = "vitally defense fees", "vi- tally de- fense fees"
+    assert split(repaired, [(1, [0, 2]), (1, [2, 10]), (2, [10, 20])], found) == {1: "vitally de", 2: "fense fees"}
+    assert split(repaired, [(1, [0, 2]), (2, [2, 10])], found) == {1: "vi", 2: "tally defense fees"}
+    # A list item's marker is left out of its text, and its charspans count what was found with it.
+    assert split("first part", [(1, [0, 3]), (2, [4, 14])], "(a) first part") == {1: "(a)", 2: "first part"}
+
+
+def test_a_letter_between_two_charspans_is_no_lost_word() -> None:
+    # Two lines were joined inside a word, and the charspans leave room for a blank there.
+    text = "fix an imbalance here"
+    assert split(text, [(1, [0, 10]), (2, [11, 21])]) == {1: "fix an imb", 2: "alance here"}
+
+
+def test_a_charspan_with_no_characters_states_nothing_and_loses_no_words() -> None:
+    text = "first part second part"
+    assert split(text, [(1, [0, 0]), (2, [0, 0])]) == {1: text}
+    assert split("first part", [(1, [0, 0]), (2, [0, 0])], "(a) first part") == {1: "first part"}
+    # What the places that do state their characters leave out stands at the one that does not.
+    assert split(text, [(1, [0, 0]), (2, [11, 22])]) == {1: "first part", 2: "second part"}
+    assert split(text, [(1, [6, 10]), (1, [0, 5]), (2, [0, 0])]) == {1: "first part", 2: "second part"}
+    # A charspan past the end of the text has no characters either.
+    assert split(text, [(1, [0, 10]), (2, [40, 60])]) == {1: "first part", 2: "second part"}
 
 
 def test_table_cells_count_as_words_and_body_text_inside_a_table_leaks() -> None:
