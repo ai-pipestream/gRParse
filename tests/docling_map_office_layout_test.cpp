@@ -582,6 +582,42 @@ void verify_a_tall_shape_that_starts_lower_reads_later() {
           "the shape that starts two lines higher comes first");
 }
 
+// Three shapes side by side, each a little higher than the one to its left,
+// are one row: whether two of them share it does not depend on the third.
+void verify_a_staggered_row_reads_left_to_right() {
+  std::vector<officev1::StreamPagesResponse> events{deck_info(1), slide(0)};
+  const long long tops[] = {2300, 2150, 2000};
+  for (int i = 0; i < 3; i++) {
+    events.push_back(slide_shape(0, i, "com.sun.star.drawing.CustomShape",
+                                 officev1::PLACEHOLDER_ROLE_NONE, 400 + i * 4600, tops[i],
+                                 4400, 3000, {std::string(1, static_cast<char>('A' + i))}));
+  }
+  events.push_back(status_event());
+  const docv1::Document document = fold(events);
+  for (int i = 0; i < 3; i++) {
+    require(document.groups(0).children(i).ref() == "#/texts/" + std::to_string(i),
+            "a staggered row reads from left to right");
+  }
+}
+
+// Half a line of large type is more than half a line of small type.
+void verify_large_type_widens_the_row() {
+  for (const float points : {28.0F, 14.0F}) {
+    std::vector<officev1::StreamPagesResponse> events{deck_info(1), slide(0)};
+    events.push_back(slide_shape(0, 0, "com.sun.star.drawing.CustomShape",
+                                 officev1::PLACEHOLDER_ROLE_NONE, 720, 2240, 6000, 700, {"Left"}));
+    events.push_back(slide_shape(0, 1, "com.sun.star.drawing.CustomShape",
+                                 officev1::PLACEHOLDER_ROLE_NONE, 7600, 2000, 6000, 700, {"Right"}));
+    for (size_t i = 2; i < 4; i++) {
+      events[i].mutable_slide_shape()->mutable_paragraphs(0)->mutable_runs(0)->set_size_pt(points);
+    }
+    events.push_back(status_event());
+    const docv1::Document document = fold(events);
+    require(document.groups(0).children(0).ref() == (points > 20 ? "#/texts/0" : "#/texts/1"),
+            "tops 12 points apart are one row of 28 point text and two of 14 point text");
+  }
+}
+
 }  // namespace
 
 // An image the office service sent as bytes stays bytes on the Document:
@@ -676,6 +712,8 @@ int main() {
       verify_slide_spreadsheet_object_sits_on_its_slide,
       verify_slide_reads_in_geometric_order,
       verify_a_tall_shape_that_starts_lower_reads_later,
+      verify_a_staggered_row_reads_left_to_right,
+      verify_large_type_widens_the_row,
       verify_pictures_on_blank_pages_keep_page_order,
       verify_picture_reads_after_its_anchor_paragraph,
       verify_header_anchored_picture_is_furniture,

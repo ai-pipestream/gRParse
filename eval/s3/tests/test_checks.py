@@ -294,6 +294,13 @@ def test_slides() -> None:
     doc["texts"][2] = {"title": {"base": doc["texts"][2]["section_header"]["base"]}}
     found, _ = failing(doc, "d.pptx")
     assert "more than once" in found["slides"].cause
+    b = Builder("application/vnd.openxmlformats-officedocument.presentationml.presentation", "deck.pptx")
+    b.page(1, 14401, 10801).page(2, 14401, 10801)
+    for page in (2, 1):
+        outline = b.group("LIST", "", b.group("SLIDE", f"Slide {page}"))
+        b.text("list_item", "a bullet", outline, page=page, box=(720, 2520, 13679, 9646))
+    found, _ = failing(b.build(), "d.pptx")
+    assert "out of page order" in found["slides"].cause, "a slide that holds only a list still has its page"
 
 
 def test_docx_pictures() -> None:

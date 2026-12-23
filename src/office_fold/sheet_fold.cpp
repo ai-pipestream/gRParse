@@ -4,6 +4,7 @@
 #include <iterator>
 #include <set>
 #include <string_view>
+#include <utility>
 
 #include "grparse/data_totals.h"
 #include "grparse/office_fold/chart_fold.h"
@@ -71,29 +72,38 @@ bool typed_cell_value(const officev1::SheetCell& cell, docv1::CellValue* out) {
   return typed;
 }
 
-// The comments of one cell note. A spreadsheet program that keeps threads
-// writes the whole thread into the cell's plain note for older readers: a
-// notice to them, then "Comment:" and each "Reply:", every text indented on
-// the lines below its heading. The notice is no comment; any other note is
+// The comments of one cell note, the first one and then its replies, each
+// empty when it says nothing. Excel writes a whole thread into the cell's
+// plain note for its older versions: a notice to them, then "Comment:" and
+// each "Reply:", every text on the lines below its heading, the first of them
+// indented. The notice is no comment; a note without it, word for word, is
 // one comment as it stands.
-std::vector<std::string> comment_thread(const std::string& note) {
-  constexpr std::string_view kNotice = "[Threaded comment]";
-  constexpr std::string_view kComment = "\nComment:\n";
-  constexpr std::string_view kReply = "\nReply:\n";
+std::vector<std::string> comment_thread(std::string note) {
+  constexpr std::string_view kMark = "[Threaded comment]";
+  constexpr std::string_view kNotice =
+      "[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment;";
+  constexpr std::string_view kComment = "\n\nComment:\n    ";
+  constexpr std::string_view kReply = "\nReply:\n    ";
   constexpr std::string_view kBlanks = " \t\r\n";
-  const size_t comment = note.starts_with(kNotice) ? note.find(kComment) : std::string::npos;
-  if (comment == std::string::npos) return {note};
+  if (!note.starts_with(kMark)) return {std::move(note)};
+  std::string lines;
+  for (size_t at = 0; at < note.size(); at++) {
+    if (note[at] != '\r' || at + 1 == note.size() || note[at + 1] != '\n') lines += note[at];
+  }
+  const size_t comment = lines.starts_with(kNotice) ? lines.find(kComment) : std::string::npos;
+  if (comment == std::string::npos) return {std::move(note)};
   std::vector<std::string> thread;
+  bool blank = true;
   for (size_t from = comment + kComment.size(); from != std::string::npos;) {
-    const size_t reply = note.find(kReply, from);
-    const std::string text = note.substr(from, reply == std::string::npos ? reply : reply - from);
-    const size_t first = text.find_first_not_of(kBlanks);
-    if (first != std::string::npos) {
-      thread.push_back(text.substr(first, text.find_last_not_of(kBlanks) - first + 1));
-    }
+    const size_t reply = lines.find(kReply, from);
+    std::string text = lines.substr(from, reply == std::string::npos ? reply : reply - from);
+    text.erase(0, std::min(text.find_first_not_of(kBlanks), text.size()));
+    text.erase(text.find_last_not_of(kBlanks) + 1);
+    blank = blank && text.empty();
+    thread.push_back(std::move(text));
     from = reply == std::string::npos ? reply : reply + kReply.size();
   }
-  return thread.empty() ? std::vector<std::string>{note} : thread;
+  return blank ? std::vector<std::string>{std::move(note)} : thread;
 }
 
 // One placed cell of a sheet row, at its sheet address.
@@ -298,20 +308,23 @@ void SheetFold::on_cell_comment(const officev1::SheetCellComment& comment) {
         .emplace(comment.sheet_index(), section->self_ref()).first;
   }
   std::string thread_ref;
-  for (const std::string& text : comment_thread(comment.text())) {
+  const std::vector<std::string> thread = comment_thread(comment.text());
+  for (size_t at = 0; at < thread.size(); at++) {
+    const std::string& text = thread[at];
+    if (text.empty() && thread.size() > 1) continue;
     TextHandle handle = arena_.add_text(TextKind::kText,
                                         docv1::DOC_ITEM_LABEL_TEXT,
                                         content_layer, comments->second);
     handle.base->set_text(text);
     handle.base->set_orig(text);
     docv1::CommentMeta* identity = handle.base->mutable_comment_meta();
-    if (thread_ref.empty()) {
+    if (at == 0) {
       thread_ref = handle.ref;
       if (!comment.author().empty()) identity->set_author(comment.author());
       // The office core hands a sheet annotation's date over as its own
       // string and does not say in what format, so it stays the raw spelling.
       if (!comment.date().empty()) identity->set_timestamp_raw(comment.date());
-    } else {
+    } else if (!thread_ref.empty()) {
       // The author and date on the wire are the first comment's; the note
       // does not say who replied.
       identity->mutable_parent()->set_ref(thread_ref);

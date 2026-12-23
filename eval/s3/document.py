@@ -121,6 +121,12 @@ class View:
         when it has no page, no box, or a zero-area box only."""
         return self.box_on(node, self.first_page(node))
 
+    def first_page_under(self, node: Node) -> int:
+        """The first page of anything below the item, a list group's items included; 0 without one."""
+        below = [self.arena[ref] for ref in self.children_refs(node) if ref in self.arena]
+        pages = [page for child in below for page in (self.first_page(child), self.first_page_under(child)) if page > 0]
+        return min(pages, default=0)
+
     def pages_of(self, node: Node) -> list[int]:
         """Every page the item has provenance on, in order."""
         return sorted({int(entry.get("page_no", 0)) for entry in self.prov(node)} - {0})

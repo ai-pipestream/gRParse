@@ -789,15 +789,14 @@ def slides(ctx: ObjectContext) -> list[Failure]:
                               groups=len(groups), source=ctx.facts.slides))
     last_page = 0
     for group in groups:
-        pages = [view.first_page(view.arena[ref]) for ref in view.children_refs(group) if ref in view.arena]
-        pages = [p for p in pages if p > 0]
-        if not pages:
+        page = view.first_page_under(group)
+        if not page:
             continue
-        if min(pages) < last_page:
+        if page < last_page:
             failures.append(_fail("slides", "slide groups out of page order", group=group.ref,
-                                  page=min(pages), previous=last_page))
+                                  page=page, previous=last_page))
             break
-        last_page = max(last_page, min(pages))
+        last_page = max(last_page, page)
     titles = view.titles()
     if len(titles) > 1:
         failures.append(_fail("slides", "deck title emitted more than once",
