@@ -458,6 +458,31 @@ void verify_a_token_that_strips_whitespace_does_not_move_a_cut() {
   }
 }
 
+// The unit that strips the whitespace can stand two units after the end of
+// the piece, where growing beside the search has just got to.
+void verify_a_strip_right_after_the_cut_is_seen() {
+  const std::string text = repeated("a. ", 33) + "a." + repeated("\n", 24) + "M. " +
+                           repeated("b. ", 21) + repeated("c. ", 8) + repeated("b. ", 30);
+  const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
+  // "a" counts more in a piece than alone, "c" only alone, and a newline
+  // unless M follows.
+  const SpanCounter tokens_in = [&points](const Span& span) {
+    const bool alone = std::ranges::count(points.data() + span.begin,
+                                          points.data() + span.end, U'.') == 1;
+    int tokens = 0;
+    int newlines = 0;
+    for (std::size_t index = span.begin; index < span.end; ++index) {
+      const char32_t point = points[index];
+      if (point == U'\n') ++newlines;
+      if (point == U'M') newlines = 0;
+      if (point == U'a') tokens += alone ? 1 : 3;
+      if (point == U'b' || (point == U'c' && alone)) ++tokens;
+    }
+    return tokens + newlines;
+  };
+  require_same_pieces(text, 125, tokens_in, false, points, "a strip right after the cut");
+}
+
 // Runs of units without tokens among others whose counts rise and fall.
 void verify_runs_of_units_without_tokens_do_not_move_a_cut() {
   for (std::uint64_t seed = 1; seed <= 3000; ++seed) {
@@ -642,6 +667,7 @@ int main() {
        verify_a_unit_without_tokens_alone_can_count_in_a_piece,
        verify_words_joined_by_control_characters_do_not_move_a_cut,
        verify_a_token_that_strips_whitespace_does_not_move_a_cut,
+       verify_a_strip_right_after_the_cut_is_seen,
        verify_runs_of_units_without_tokens_do_not_move_a_cut,
        verify_no_counter_makes_the_search_cost_more_than_growing,
        verify_short_pieces_cost_no_more_than_growing,

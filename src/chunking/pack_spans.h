@@ -17,8 +17,9 @@
 // search. Or a special token strips a long run of whitespace before it: a
 // piece in which one starts a sentence and does so is grown unit by unit.
 // For any counter, the code points counted to find the ends stay within 5
-// times those of growing each piece unit by unit, besides one count of each
-// two sentences with such a run between them.
+// times those of growing each piece unit by unit, besides the check for such
+// a token: for each piece the search finds, one count of each two of its
+// sentences with a long run between them.
 #ifndef GRPARSE_CHUNKING_PACK_SPANS_H
 #define GRPARSE_CHUNKING_PACK_SPANS_H
 

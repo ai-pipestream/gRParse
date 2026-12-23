@@ -177,11 +177,11 @@ class EndSearch {
     return true;
   }
 
-  // True when a unit of the found piece takes back more tokens than the proof
-  // allows for that the whitespace at the end of the unit before it counts
-  // for. A special token that strips the whitespace on its left does that
-  // ([MASK] in ModernBERT). When the piece should have ended sooner, such a
-  // unit is among those after the first that does not fit.
+  // True when a unit of the found piece takes back several of the tokens that
+  // the whitespace at the end of the unit before it counts for. A special
+  // token that strips the whitespace on its left does that ([MASK] in
+  // ModernBERT). When the piece should have ended sooner, such a unit is among
+  // those after the first that does not fit.
   bool strips_whitespace() const {
     // A shorter run has at most kCountDip bytes of UTF-8, so no more tokens.
     constexpr std::size_t kCheckedRun = kCountDip / 3 + 1;
