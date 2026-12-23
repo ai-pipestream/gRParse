@@ -231,9 +231,10 @@ class UnitPacker {
 
   // Emits the pieces of the units added so far. The next unit starts a piece.
   void drain() {
+    const bool grow = grow_ || (units_.size() > kGrownUnits && drops_whitespace());
     for (std::size_t first = 0; first < units_.size();) {
       EndSearch end(units_, unit_tokens_, first, budget_, tokens_in_);
-      const std::size_t last = grow_ ? end.grow_to_the_end() : end.last_that_fits();
+      const std::size_t last = grow ? end.grow_to_the_end() : end.last_that_fits();
       const Span piece = trim({units_[first].begin, units_[last].end});
       if (!piece.empty()) pieces_.push_back(piece);
       first = last + 1;
@@ -247,6 +248,24 @@ class UnitPacker {
     while (span.begin < span.end && is_wordish_whitespace(points_[span.begin])) ++span.begin;
     while (span.end > span.begin && is_wordish_whitespace(points_[span.end - 1])) --span.end;
     return span;
+  }
+
+  // True when a unit takes back more than kCountDip tokens that the whitespace
+  // at the end of the unit before it counts for. A special token that strips
+  // the whitespace on its left does that ([MASK] in ModernBERT).
+  bool drops_whitespace() const {
+    // A shorter run has at most kCountDip bytes of UTF-8, so no more tokens.
+    constexpr std::size_t kCheckedRun = kCountDip / 3 + 1;
+    for (std::size_t unit = 0; unit + 1 < units_.size(); ++unit) {
+      std::size_t text_end = units_[unit].end;
+      while (text_end > units_[unit].begin && is_wordish_whitespace(points_[text_end - 1])) {
+        --text_end;
+      }
+      if (units_[unit].end - text_end < kCheckedRun) continue;
+      const int both = tokens_in_({units_[unit].begin, units_[unit + 1].end});
+      if (both < unit_tokens_[unit] - kCountDip) return true;
+    }
+    return false;
   }
 
   const std::vector<char32_t>& points_;

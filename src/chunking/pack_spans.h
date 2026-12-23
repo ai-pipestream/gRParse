@@ -11,11 +11,13 @@
 //   - A run of units that counts as nothing, each unit alone and all of them
 //     together, has no part that counts, and neither it nor any part of it
 //     changes the count of the units before it.
-// With a counter that breaks either, a piece may end earlier or later. The
-// known way for a tokenizer to break the first is to delete a control
-// character that separates two words, so a text with such words is packed
-// without the search. For any counter, the code points counted to find the
-// ends stay within 5 times those of growing each piece unit by unit.
+// With a counter that breaks either, a piece may end earlier or later. Two
+// ways for a tokenizer to break the first are known, and a text that shows
+// one is packed without the search: it deletes a control character that
+// separates two words, or a special token strips a long run of whitespace
+// before it. For any counter, the code points counted to find the ends stay
+// within 5 times those of growing each piece unit by unit, besides one count
+// of each two sentences with such a run between them.
 #ifndef GRPARSE_CHUNKING_PACK_SPANS_H
 #define GRPARSE_CHUNKING_PACK_SPANS_H
 

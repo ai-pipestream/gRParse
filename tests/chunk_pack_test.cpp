@@ -61,6 +61,10 @@ std::size_t allocated_bytes = 0;
 [[gnu::noinline]] void operator delete(void* block, std::size_t, std::align_val_t) noexcept {
   std::free(block);
 }
+[[gnu::noinline]] void operator delete(void* block, std::align_val_t,
+                                       const std::nothrow_t&) noexcept {
+  std::free(block);
+}
 [[gnu::noinline]] void operator delete(void* block, const std::nothrow_t&) noexcept {
   std::free(block);
 }
@@ -365,16 +369,19 @@ void verify_a_unit_without_tokens_alone_can_count_in_a_piece() {
 // separate count as one word, and a word over 100 characters as one unknown
 // token: the count can fall by dozens at once.
 void verify_words_joined_by_control_characters_do_not_move_a_cut() {
-  const std::vector<std::string> separators = {" ", " ", "\x7F", "\x01", "\u0085", "\x0C\n"};
-  for (std::uint64_t seed = 1; seed <= 300; ++seed) {
+  // One separator a text: any that joins words has the whole text grown.
+  const std::vector<std::string> separators = {
+      "\x01", "\x02\x02", "\x0B", "\x0C", "\x1F", "\x7F", "\u0085", "\x7F\u0085", "\x0C\n", "\t"};
+  for (std::uint64_t seed = 1; seed <= 600; ++seed) {
     Sequence next(seed);
+    const std::string& separator = separators[seed % separators.size()];
     std::string text;
-    // Long runs of one separator, so that joined words pass 100 characters.
-    while (text.size() < 3000) {
-      const std::string& separator = separators[next.below(separators.size())];
+    // Runs of joined words that pass 100 characters, between plain words.
+    while (text.size() < 1500) {
       const std::size_t words = 1 + next.below(60);
+      const bool joined = next.below(2) == 0;
       for (std::size_t word = 0; word < words; ++word) {
-        text += repeated("a", 1 + next.below(5)) + separator;
+        text += repeated("a", 1 + next.below(5)) + (joined ? separator : " ");
       }
     }
     const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
@@ -386,9 +393,10 @@ void verify_words_joined_by_control_characters_do_not_move_a_cut() {
         letters = 0;
       };
       for (std::size_t index = span.begin; index < span.end; ++index) {
-        if (points[index] == U'a') {
+        const char32_t point = points[index];
+        if (point == U'a') {
           ++letters;
-        } else if (points[index] == U' ' || points[index] == U'\n') {
+        } else if (point == U' ' || point == U'\n' || point == U'\t') {
           end_word();
         }
       }
@@ -397,6 +405,67 @@ void verify_words_joined_by_control_characters_do_not_move_a_cut() {
     };
     require_same_pieces(text, 60 + static_cast<int>(next.below(200)), tokens_in, false, points,
                         "words joined by control characters");
+  }
+}
+
+// A special token can strip the whitespace before it, and so take back all
+// the tokens a run of blank lines counted for.
+void verify_a_token_that_strips_whitespace_does_not_move_a_cut() {
+  for (std::size_t before = 34; before <= 64; ++before) {
+    for (const std::size_t lines : {0U, 1U, 9U, 20U}) {
+      const std::string text = repeated("a a. ", before) + repeated("  \n", lines) + "M a. " +
+                               repeated("a a. ", 30);
+      const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
+      // One token for a letter, for a full stop with a letter after it, and
+      // for a newline unless M is what follows. A sentence counts less alone
+      // than in a piece, so the search starts past the end and walks down.
+      const SpanCounter tokens_in = [&points](const Span& span) {
+        int tokens = 0;
+        int stops = 0;
+        int newlines = 0;
+        for (std::size_t index = span.begin; index < span.end; ++index) {
+          const char32_t point = points[index];
+          if (point == U'.') ++stops;
+          if (point == U'\n') ++newlines;
+          if (point != U'a' && point != U'M') continue;
+          tokens += 1 + stops + (point == U'M' ? 0 : newlines);
+          stops = 0;
+          newlines = 0;
+        }
+        return tokens + newlines;
+      };
+      require_same_pieces(text, 150, tokens_in, false, points, "a token that strips whitespace");
+    }
+  }
+}
+
+// Runs of units without tokens among others whose counts rise and fall.
+void verify_runs_of_units_without_tokens_do_not_move_a_cut() {
+  for (std::uint64_t seed = 1; seed <= 3000; ++seed) {
+    Sequence next(seed);
+    const std::size_t units = 40 + next.below(120);
+    // What each unit adds to a count; one that adds nothing has no tokens.
+    std::vector<int> added;
+    while (added.size() < units) {
+      const std::size_t run = 1 + next.below(12);
+      const bool empty = next.below(3) == 0;
+      for (std::size_t unit = 0; unit < run; ++unit) {
+        added.push_back(empty ? 0 : static_cast<int>(next.below(12)) - 4);
+      }
+    }
+    const std::string text = repeated("a. ", added.size());
+    const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
+    const SpanCounter tokens_in = [&added](const Span& span) {
+      int tokens = 0;
+      bool counts = false;
+      for (std::size_t unit = span.begin / 3; unit < (span.end + 2) / 3; ++unit) {
+        tokens += added[unit];
+        counts = counts || added[unit] != 0;
+      }
+      return counts ? std::max(1, tokens) : 0;
+    };
+    require_same_pieces(text, 33 + static_cast<int>(next.below(60)), tokens_in, false, points,
+                        "runs of units without tokens");
   }
 }
 
@@ -519,6 +588,8 @@ int main() {
        verify_falls_that_add_up_do_not_move_a_cut,
        verify_a_unit_without_tokens_alone_can_count_in_a_piece,
        verify_words_joined_by_control_characters_do_not_move_a_cut,
+       verify_a_token_that_strips_whitespace_does_not_move_a_cut,
+       verify_runs_of_units_without_tokens_do_not_move_a_cut,
        verify_no_counter_makes_the_search_cost_more_than_growing,
        verify_short_pieces_cost_no_more_than_growing,
        verify_words_without_tokens_cost_no_more_than_others,
