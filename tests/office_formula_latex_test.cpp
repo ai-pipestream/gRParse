@@ -4,6 +4,8 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/office/v1/office_service.pb.h"
@@ -64,6 +66,301 @@ void verify_starmath() {
   starmath("a ~ b %% a comment", "a\\ b");
 }
 
+// A sign takes the operand after it, scripts and all, so it never stands for
+// the whole operand of what comes before.
+void verify_a_sign_takes_its_operand() {
+  starmath("10^-3", "10^{-3}");
+  starmath("e^-x", "e^{-x}");
+  starmath("x ^ +1", "x^{+1}");
+  starmath("x ^ +-1", "x^{\\pm 1}");
+  starmath("x^-2n", "x^{-2}n");
+  starmath("a over -b", "\\frac{a}{-b}");
+  starmath("-b over c", "\\frac{-b}{c}");
+  starmath("a cdot -b over c", "\\frac{a \\cdot -b}{c}");
+  starmath("a over neg b", "\\frac{a}{\\neg b}");
+  starmath("sqrt -1", "\\sqrt{-1}");
+  starmath("abs -x", "\\left|-x\\right|");
+  starmath("nroot -3 x", "\\sqrt[-3]{x}");
+  starmath("binom -n k", "\\genfrac{}{}{0pt}{}{-n}{k}");
+  starmath("fact -n", "-n!");
+  starmath("- - a", "--a");
+  starmath("int from -infinity to infinity x", "\\int_{- \\infty}^{\\infty}x");
+  // A sign at the end of a group has no operand, and one behind an operand
+  // stands between two.
+  starmath("M^{+} N^-", "M^{+}N^{-}");
+  starmath("a - b", "a-b");
+}
+
+// The operand of "from" and "to" reaches over a relation.
+void verify_limits_hold_relations() {
+  starmath("sum from i=1 to n a_i", "\\sum_{i=1}^{n}a_{i}");
+  starmath("lim from x toward 0 sin x over x",
+           "\\lim_{x \\rightarrow 0}\\sin \\frac{x}{x}");
+  starmath("sum from i=1 to n x_i over 2", "\\frac{\\sum_{i=1}^{n}x_{i}}{2}");
+  starmath("sum_i^n x", "\\sum_{i}^{n}x");
+  starmath("sum csub a _ b x", "\\underset{a}{\\sum}_{b}x");
+  starmath("oper %theta from a to b x", "\\overset{b}{\\underset{a}{\\theta}}x");
+  starmath("oper {a + b} from 0 x", "\\underset{0}{a+b}x");
+  starmath("evaluate {x^2} from 0 to 1", "\\left.x^{2}\\right|_{0}^{1}");
+  starmath("max from {x in A} f(x)", "\\max_{x \\in A} f(x)");
+}
+
+// The core gives a function no operand: what follows it binds as if it stood
+// alone. Only a group behind the name is set in parentheses.
+void verify_a_function_is_only_its_name() {
+  starmath("sin 2 x", "\\sin 2x");
+  starmath("sin x over 2", "\\sin \\frac{x}{2}");
+  starmath("sin {x} over 2", "\\sin \\frac{x}{2}");
+  starmath("sin {x} ^ 2", "\\sin x^{2}");
+  starmath("1 over sin x", "\\frac{1}{\\sin}x");
+  starmath("v_max t", "v_{\\max}t");
+  starmath("v_norm t", "v_{norm}t");
+  starmath("v_max2 t", "v_{\\max 2}t");
+  starmath("max\\{a,b\\}", "\\max\\{a,b\\}");
+  starmath("exp\\[−x\\]", "\\exp[-x]");
+  starmath("sin [x]", "\\sin[x]");
+  starmath("sin left [ x right ]", "\\sin\\left[x\\right]");
+  starmath("sin * cos", "\\sin \\ast \\cos");
+  starmath("sin <= 1", "\\sin \\leq 1");
+  starmath("sin , cos", "\\sin ,\\cos");
+  starmath("a = 2 cdot sin {x}", "a=2 \\cdot \\sin(x)");
+  starmath("arcosh x", "\\operatorname{arcosh} x");
+  starmath("func {f} {x}", "\\operatorname{f}(x)");
+  starmath("func {log rsub {2}} {x}", "\\log_{2} x");
+  starmath("func \"^\" x", "\\text{\\textasciicircum} x");
+  starmath("func f_1 (x)", "\\operatorname{f}_{1}(x)");
+}
+
+void verify_scripts_have_a_base_of_their_own() {
+  starmath("{x} ^ {2} '", "x^{2}{}'");
+  starmath("x'^2", "x^{\\prime2}");
+  starmath("{x'}^2", "{x'}^{2}");
+  starmath("f'_0", "f'_{0}");
+  starmath("x₁₂", "x_{12}");
+  starmath("10²³", "10^{23}");
+  starmath("90°²", "90^{\\circ 2}");
+  starmath("{T} ^ {i} {} _ {j}", "T^{i}{}_{j}");
+  starmath("{T} ^ {i} {} ^ {j}", "T^{i}{}^{j}");
+  starmath("{} ^ {2}", "{}^{2}");
+  starmath("x ^ a ^ b", "x^{a}{}^{b}");
+  starmath("x _ a _ b", "x_{a}{}_{b}");
+  starmath("sin^2^3 x", "\\sin^{2} {}^{3}x");
+  starmath("sum from {i=1} from {j=1} x", "\\sum_{i=1}{}_{j=1}x");
+  starmath("{{a} ^ {b}} ^ {c}", "{a^{b}}^{c}");
+  starmath("{{a} rsub {b}} ^ {c}", "a_{b}^{c}");
+  starmath("%alpha csub a _ b", "\\underset{a}{\\alpha}_{b}");
+  starmath("A rightarrow csup {f} B", "A\\overset{f}{\\rightarrow}B");
+  starmath("x = csup {k} y", "x\\overset{k}{=}y");
+  starmath("{a + b}^2", "{a+b}^{2}");
+  starmath("{matrix {a # b}} ^ T", "{\\begin{matrix}a&b\\end{matrix}}^{T}");
+  starmath("{int {x dx}} ^ 2", "{\\int xdx}^{2}");
+  // Digits and letters side by side are one script, with a space they are not.
+  starmath("x_2n", "x_{2n}");
+  starmath("x_2 n", "x_{2}n");
+  starmath("x_n+1", "x_{n}+1");
+  starmath("A^*", "A^{\\ast}");
+}
+
+void verify_rows_and_degrees_keep_their_brackets() {
+  starmath("a newline [0, 1]", "\\begin{aligned}a\\\\{}[0,1]\\end{aligned}");
+  starmath("stack { x # [y] }", "\\begin{aligned}x\\\\{}[y]\\end{aligned}");
+  starmath("matrix {\\[1\\] # 0 ## \\[0\\] # 1}",
+           "\\begin{matrix}{}[1]&0\\\\{}[0]&1\\end{matrix}");
+  starmath("stack { a # \"*\" }", "\\begin{aligned}a\\\\{}*\\end{aligned}");
+  starmath("nroot {nroot 3 2} x", "\\sqrt[{\\sqrt[3]{2}}]{x}");
+  starmath("nroot {[n]} x", "\\sqrt[{[n]}]{x}");
+  starmath("nroot {{a over b}^2} x", "\\sqrt[{{\\frac{a}{b}}^{2}}]{x}");
+  // The cell marks of a matrix would end the cell the root itself stands in.
+  starmath("nroot {matrix {a # b}} x",
+           "\\sqrt[{{\\begin{matrix}a&b\\end{matrix}}}]{x}");
+  starmath("nroot {} x", "\\sqrt{x}");
+}
+
+void verify_brackets() {
+  starmath("(0, 1]", "(0,1]");
+  starmath("[0, 1)", "[0,1)");
+  starmath("]0, 1[", "]0,1[");
+  starmath("(a over b)", "(\\frac{a}{b})");
+  starmath("(a + b) over c", "\\frac{(a+b)}{c}");
+  starmath("langle a mline b rangle", "\\langle a|b \\rangle");
+  starmath("lline x rline ldline y rdline", "|x|\\|y\\|");
+  starmath("lceil x rceil lfloor y rfloor",
+           "\\lceil x \\rceil \\lfloor y \\rfloor");
+  starmath("ldbracket x rdbracket lbrace y rbrace", "[\\![x]\\!]\\{y\\}");
+  starmath("\\lbrace x \\rbrace", "\\{x\\}");
+  starmath("\\langle x \\rangle", "\\langle x \\rangle");
+  starmath("\\lceil x \\rceil", "\\lceil x \\rceil");
+  starmath("\\lfloor x \\rfloor", "\\lfloor x \\rfloor");
+  starmath("\\lline x \\rline", "|x|");
+  starmath("left \\( x right \\)", "\\left(x\\right)");
+  starmath("left lceil x right rfloor", "\\left\\lceil x\\right\\rfloor");
+  starmath("left langle x right rangle", "\\left\\langle x\\right\\rangle");
+  starmath("left lline x right rline", "\\left|x\\right|");
+  starmath("left none x right rdline", "\\left.x\\right\\|");
+  starmath("left ∥ x right ∥", "\\left\\|x\\right\\|");
+  // What is no bracket stays in the formula.
+  starmath("left a x right b", "\\left.ax\\right.b");
+  starmath("left lbrace x in (0, 1] right rbrace",
+           "\\left\\{x \\in (0,1]\\right\\}");
+  starmath("left ( a newline b right )",
+           "\\left(\\begin{aligned}a\\\\b\\end{aligned}\\right)");
+  starmath("matrix { [0, 1) # [2, 3) }",
+           "\\begin{matrix}{}[0,1)&[2,3)\\end{matrix}");
+}
+
+void verify_products_group_their_operands() {
+  starmath("{a+b} wideslash {c+d}", "{}^{a+b}/_{c+d}");
+  starmath("{a+b} widebslash {c+d}", "{}_{a+b}\\backslash^{c+d}");
+  starmath("a over b over c", "\\frac{\\frac{a}{b}}{c}");
+  starmath("a over {b over c}", "\\frac{a}{\\frac{b}{c}}");
+  starmath("a circ b over c", "a \\circ \\frac{b}{c}");
+  starmath("a times b over c + d", "\\frac{a \\times b}{c}+d");
+  starmath("a + over b", "a+\\frac{}{b}");
+  starmath("{a mline b} over c", "\\frac{a|b}{c}");
+  starmath("a overbrace b", "\\overbrace{a}^{b}");
+  starmath("frac {a} b c", "\\frac{a}{b}c");
+  starmath("a1 over b2", "a\\frac{1}{b}2");
+  starmath("a boper %theta b over c", "\\frac{a \\theta b}{c}");
+}
+
+// How a formula is set is no part of it.
+void verify_settings_leave_no_trace() {
+  starmath("color hex 00FF00 x", "x");
+  starmath("color hex 1F497D {x}", "x");
+  starmath("color hex FF0000x", "x");
+  starmath("color #FF0000 x", "x");
+  starmath("color rgba 1 2 3 4 x", "x");
+  starmath("color tan x", "x");
+  starmath("{ color } + x", "+x");
+  starmath("size +5 x size *1.5 y", "xy");
+  starmath("font sans bold x", "\\boldsymbol{x}");
+  starmath("alignl {a} over {b}", "\\frac{a}{b}");
+  starmath("nospace {a + b}", "a+b");
+}
+
+// Characters LaTeX reserves mean themselves, in text and in math.
+void verify_reserved_characters_are_escaped() {
+  starmath("a\"^\"b", "a\\text{\\textasciicircum}b");
+  starmath("\"#$%&_{}\"", "\\#\\$\\%\\&\\_\\{\\}");
+  starmath("\"ab #$%&_{}^~\\c\"",
+           "\\text{ab \\#\\$\\%\\&\\_\\{\\}\\textasciicircum{}"
+           "\\textasciitilde{}\\textbackslash{}c}");
+  starmath("$5 # 100%", "\\$5\\#100\\%");
+  starmath("a\"~\"b", "a \\sim b");
+  starmath("a uoper \"}$ **out** $\" b", "a\\text{\\}\\$ **out** \\$}b");
+  starmath("a boper & b", "a\\&b");
+  starmath("\\input{x}", "\\backslash inputx");
+  starmath("%foo", "\\text{foo}");
+  starmath("%foo\xff", "\\text{foo}");
+  starmath("\"ab \xff\xc0\x80\xed\xa0\x80 cd\"", "\\text{ab cd}");
+  starmath(std::string("a\0b", 3), "ab");
+  starmath("\"если x\"", "\\text{если x}");
+}
+
+// A name ends where its letters do.
+void verify_symbol_names_end_at_a_sign() {
+  starmath("%alpha±1", "\\alpha \\pm 1");
+  starmath("%alpha−%beta", "\\alpha - \\beta");
+  starmath("%pi²", "\\pi^{2}");
+  starmath("%theta′", "\\theta'");
+}
+
+void verify_the_words_of_the_language() {
+  static const std::vector<std::pair<std::string_view, std::string>> kBetween = {
+      {"<", "<"}, {">", ">"}, {"<>", " \\neq "}, {"<=", " \\leq "},
+      {">=", " \\geq "}, {"<<", " \\ll "}, {">>", " \\gg "},
+      {"neq", " \\neq "}, {"lt", "<"}, {"gt", ">"}, {"le", " \\leq "},
+      {"ge", " \\geq "}, {"ll", " \\ll "}, {"gg", " \\gg "},
+      {"leslant", " \\leqslant "}, {"geslant", " \\geqslant "},
+      {"approx", " \\approx "}, {"sim", " \\sim "}, {"simeq", " \\simeq "},
+      {"equiv", " \\equiv "}, {"prop", " \\propto "},
+      {"parallel", " \\parallel "}, {"ortho", " \\perp "},
+      {"divides", " \\mid "}, {"ndivides", " \\nmid "},
+      {"toward", " \\rightarrow "}, {"prec", " \\prec "},
+      {"succ", " \\succ "}, {"preccurlyeq", " \\preccurlyeq "},
+      {"succcurlyeq", " \\succcurlyeq "}, {"precsim", " \\precsim "},
+      {"succsim", " \\succsim "}, {"nprec", " \\nprec "},
+      {"nsucc", " \\nsucc "}, {"def", " \\triangleq "}, {"transl", "⊷"},
+      {"transr", "⊶"}, {"in", " \\in "}, {"notin", " \\notin "},
+      {"ni", " \\ni "}, {"owns", " \\ni "}, {"subset", " \\subset "},
+      {"subseteq", " \\subseteq "}, {"supset", " \\supset "},
+      {"supseteq", " \\supseteq "}, {"nsubset", " \\not\\subset "},
+      {"nsubseteq", " \\nsubseteq "}, {"nsupset", " \\not\\supset "},
+      {"nsupseteq", " \\nsupseteq "}, {"+-", " \\pm "}, {"-+", " \\mp "},
+      {"plusminus", " \\pm "}, {"minusplus", " \\mp "}, {"or", " \\vee "},
+      {"|", " \\vee "}, {"union", " \\cup "}, {"oplus", " \\oplus "},
+      {"ominus", " \\ominus "}, {"*", " \\ast "}, {"cdot", " \\cdot "},
+      {"times", " \\times "}, {"/", "/"}, {"slash", "/"}, {"div", " \\div "},
+      {"and", " \\wedge "}, {"&", " \\wedge "}, {"intersection", " \\cap "},
+      {"setminus", " \\setminus "}, {"bslash", " \\setminus "},
+      {"odot", " \\odot "}, {"odivide", " \\oslash "},
+      {"otimes", " \\otimes "}, {"circ", " \\circ "}, {"->", " \\rightarrow "},
+      {"<-", " \\leftarrow "}, {"dlarrow", " \\Leftarrow "},
+      {"dlrarrow", " \\Leftrightarrow "}, {"drarrow", " \\Rightarrow "},
+      {"uparrow", " \\uparrow "}, {"downarrow", " \\downarrow "}};
+  for (const auto& [word, latex] : kBetween) {
+    starmath("a " + std::string(word) + " b", "a" + latex + "b");
+  }
+  static const std::vector<std::pair<std::string_view, std::string_view>> kOver = {
+      {"acute", "\\acute"}, {"grave", "\\grave"}, {"breve", "\\breve"},
+      {"circle", "\\mathring"}, {"dot", "\\dot"}, {"ddot", "\\ddot"},
+      {"dddot", "\\dddot"}, {"check", "\\check"}, {"tilde", "\\tilde"},
+      {"hat", "\\hat"}, {"bar", "\\bar"}, {"vec", "\\vec"},
+      {"leftvec", "\\overleftarrow"}, {"harpoon", "\\overset{\\rightharpoonup}"},
+      {"leftharpoon", "\\overset{\\leftharpoonup}"}, {"widetilde", "\\widetilde"},
+      {"widevec", "\\overrightarrow"}, {"overline", "\\overline"},
+      {"underline", "\\underline"}, {"overstrike", "\\cancel"},
+      {"phantom", "\\phantom"}};
+  for (const auto& [word, latex] : kOver) {
+    starmath(std::string(word) + " x^2 y", std::string(latex) + "{x^{2}}y");
+  }
+  starmath("%beta %gamma %epsilon %phi %varphi %OMEGA",
+           "\\beta \\gamma \\epsilon \\phi \\varphi \\Omega");
+  starmath("%infinite %element %and %or %perthousand",
+           "\\infty \\in \\wedge \\vee ‰");
+  starmath("sum x prod x coprod x int x iint x iiint x",
+           "\\sum x\\prod x\\coprod x\\int x\\iint x\\iiint x");
+  starmath("lint x llint x lllint x liminf x limsup x",
+           "\\oint x\\oiint x\\oiiint x\\liminf x\\limsup x");
+  starmath("exists x notexists y forall z", "\\exists x \\nexists y \\forall z");
+  starmath("setN setZ setQ setR setC",
+           "\\mathbb{N} \\mathbb{Z} \\mathbb{Q} \\mathbb{R} \\mathbb{C}");
+  starmath("dotslow dotsaxis dotsvert dotsdown dotsup dotsdiag",
+           "\\ldots \\cdots \\vdots \\ddots ⋰⋰");
+  starmath("hbar lambdabar Re Im wp aleph emptyset partial nabla",
+           "\\hbar ƛ \\Re \\Im \\wp \\aleph \\emptyset \\partial \\nabla");
+  starmath("f sub 2 sup 3", "f_{2}^{3}");
+  starmath("SUM FROM 1 TO 2 X", "\\sum_{1}^{2}X");
+}
+
+// The commands the core writes when it imports the equations of Word.
+void verify_the_commands_of_a_word_import() {
+  starmath("{10} ^ {\"-\"3}", "10^{-3}");
+  starmath("{a\"+\"b} over {c\"+\"d}", "\\frac{a+b}{c+d}");
+  starmath("{a} / {b}", "a/b");
+  starmath("left lbrace stack { x\"&\"\"=\"1 # y\"=\"2 } right none",
+           "\\left\\{\\begin{aligned}x\\&=1\\\\y=2\\end{aligned}\\right.");
+  starmath("int from {\"-\"∞} to {∞} {xdx}", "\\int_{- \\infty}^{\\infty}xdx");
+  starmath("sum from <?> to <?> {<?>}", "\\sum_{}^{}");
+  starmath("sin {x}", "\\sin(x)");
+  starmath("{\"sin\"} ^ {2} {x}", "\\text{sin}^{2}x");
+  starmath("lim from {n→∞} {f\\(n\\)}", "\\lim_{n \\rightarrow \\infty}f(n)");
+  starmath("\"max\" csub {x} {f\\(x\\)}", "\\underset{x}{\\text{max}}f(x)");
+  starmath("{a\"+\"b} underbrace <?>", "\\underbrace{a+b}");
+  starmath("{ab} csup {→}", "\\overset{\\rightarrow}{ab}");
+  starmath("A csub {b}", "\\underset{b}{A}");
+  starmath("{X} lsub {a} lsup {b}", "{}_{a}^{b}X");
+  starmath("nroot <?> {x}", "\\sqrt{x}");
+  starmath("<?> ^ {2}", "{}^{2}");
+  starmath("{v} rsub {max} t", "v_{\\max}t");
+  starmath("bold nitalic {v} bold ital {w}", "\\boldsymbol{v}\\boldsymbol{w}");
+  starmath("color red {x} color hex FF0000 {\"a b\"}", "x\\text{a b}");
+  starmath("{left ({a} over {b} right )} ^ {2}", "\\left(\\frac{a}{b}\\right)^{2}");
+  starmath("{sqrt {x}} ^ {2}", "{\\sqrt{x}}^{2}");
+  starmath("⌈a right )", "\\lceil a)");
+  starmath("\"where \\\"x\\\" is\"", "\\text{where \"x\" is}");
+}
+
 // What does not follow the grammar still ends, and keeps what it says.
 void verify_broken_starmath() {
   starmath("", "");
@@ -72,10 +369,28 @@ void verify_broken_starmath() {
   starmath("left ( a", "\\left(a\\right.");
   starmath("a over", "\\frac{a}{}");
   starmath("right right a", "a");
+  starmath("a boper", "a");
+  starmath("stack a", "\\text{stack}a");
+  starmath("a # b", "a\\#b");
   std::string deep;
   for (int i = 0; i < 100000; i++) deep += "{ sqrt ";
   require(starmath_to_latex(deep + "x").starts_with("\\sqrt"),
           "a command nested past the limit converts up to it");
+  // Fractions past the depth of the converter stand in a row, grouped.
+  std::string fraction = "x";
+  for (int i = 0; i < 64; i++) fraction = "{1 over " + fraction + "}";
+  const std::string row = starmath_to_latex("{a+b} over " + fraction);
+  require(row.starts_with("(a+b)/(\\frac{1}{\\frac{1}{"),
+          "a fraction in a row keeps its groups: " + row);
+  std::string chain = "a";
+  for (int i = 0; i < 70; i++) chain += " over b";
+  require(starmath_to_latex(chain).ends_with("}{b}/b/b/b/b/b/b"),
+          "a chain of fractions goes on in a row");
+  // What lies deeper stays as written.
+  std::string brackets = "a";
+  for (int i = 0; i < 300; i++) brackets = "{ sqrt " + brackets + " }";
+  require(starmath_to_latex(brackets).contains("\\text{\\{ sqrt \\{ sqrt "),
+          "the part past the limit is its own text");
 }
 
 // The item of a Writer document's one formula object.
@@ -117,6 +432,23 @@ void verify_formula_item() {
           "the charspan covers the LaTeX text");
 }
 
+void verify_the_charspan_counts_characters() {
+  const docv1::Document document = fold("\"où\" lambdabar");
+  const docv1::TextItemBase& base = document.texts(0).formula().base();
+  require(base.text() == "\\text{où}ƛ", "the text is LaTeX: " + base.text());
+  require(base.prov(0).charspan().end() == 10,
+          "the charspan counts characters, not bytes: " +
+              std::to_string(base.prov(0).charspan().end()));
+}
+
+// A command that is only a comment says nothing, and its characters are
+// escaped like those of any text.
+void verify_a_comment_is_escaped() {
+  const docv1::Document document = fold("%% $ x $");
+  const std::string& text = document.texts(0).formula().base().text();
+  require(text == "\\text{\\%\\% \\$ x \\$}", "a comment is text: " + text);
+}
+
 // A command that says nothing LaTeX can set keeps its own text, so the item
 // is never blank.
 void verify_formula_without_latex_keeps_the_command() {
@@ -131,8 +463,22 @@ void verify_formula_without_latex_keeps_the_command() {
 int main() {
   return grparse_test::run_test_main("office_formula_latex_test", "ok", {
       verify_starmath,
+      verify_a_sign_takes_its_operand,
+      verify_limits_hold_relations,
+      verify_a_function_is_only_its_name,
+      verify_scripts_have_a_base_of_their_own,
+      verify_rows_and_degrees_keep_their_brackets,
+      verify_brackets,
+      verify_products_group_their_operands,
+      verify_settings_leave_no_trace,
+      verify_reserved_characters_are_escaped,
+      verify_symbol_names_end_at_a_sign,
+      verify_the_words_of_the_language,
+      verify_the_commands_of_a_word_import,
       verify_broken_starmath,
       verify_formula_item,
+      verify_the_charspan_counts_characters,
+      verify_a_comment_is_escaped,
       verify_formula_without_latex_keeps_the_command,
   });
 }

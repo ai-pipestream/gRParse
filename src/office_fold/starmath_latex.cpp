@@ -3,740 +3,792 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
-#include <set>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "grparse/office_fold/latex_scripts.h"
 #include "grparse/office_fold/latex_symbols.h"
+#include "grparse/office_fold/starmath_tokens.h"
 
 namespace grparse::office_fold {
 
 namespace {
 
-// How deep brackets and operands may nest; what lies deeper is left out.
-constexpr int kMaxFormulaDepth = 256;
+using Group = StarMathGroup;
+using Kind = StarMathKind;
 
-enum class Kind {
-  kEnd,
-  kWord,    // A keyword or an identifier.
-  kNumber,
-  kQuoted,  // "text"
-  kName,    // %name, a named symbol.
-  kSign,    // Punctuation, one or more characters.
-};
+// How deep groups and operands may nest; what lies deeper stays as written.
+constexpr int kMaxFormulaDepth = 200;
 
-struct Token {
-  Kind kind = Kind::kEnd;
-  std::string text;
-};
+// How deep fractions, braces and slashes may nest. The ones past that follow
+// in a row, so that a chain of them takes no time or depth of its own.
+constexpr int kMaxChainNesting = 64;
 
-std::string lowered(std::string_view text) {
-  std::string out(text);
-  for (char& c : out) {
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+bool letters_only(std::string_view latex) {
+  return !latex.empty() && std::ranges::all_of(latex, [](char c) {
+    return std::isalpha(static_cast<unsigned char>(c)) != 0;
+  });
+}
+
+// The LaTeX of a keyword: a command stands between spaces.
+LatexPiece symbol_piece(std::string_view latex) {
+  LatexPiece piece;
+  const bool command = latex.size() > 1 && latex.front() == '\\' &&
+                       letters_only(latex.substr(1, 1));
+  piece.text = command ? " " + std::string(latex) + " " : std::string(latex);
+  piece.limits = takes_limits(latex);
+  return piece;
+}
+
+LatexPiece function_piece(const std::string& name) {
+  LatexPiece piece;
+  piece.text = function_command(name);
+  if (piece.text.empty()) {
+    piece = wrapped("\\operatorname{", math_piece(name), "}");
   }
-  return out;
+  piece.limits = takes_limits(piece.text);
+  piece.function = true;
+  return piece;
 }
 
-bool word_byte(char c) {
-  return std::isalnum(static_cast<unsigned char>(c)) != 0 ||
-         static_cast<unsigned char>(c) >= 0x80;
-}
-
-// Whether the non-ASCII character is part of a name, as a letter is, rather
-// than a sign of its own.
-bool name_character(char32_t c) {
-  return (c >= 0xC0 && c < 0x2000 && c != U'×' && c != U'÷') ||
-         (c >= 0x3040 && c < 0xE000) || c >= 0x1D400;
-}
-
-std::vector<Token> tokens_of(std::string_view command) {
-  static constexpr std::string_view kSigns[] = {"<?>", "<<", ">>", "<=", ">=",
-                                                "<>",  "+-", "-+", "##"};
-  std::vector<Token> tokens;
-  for (size_t at = 0; at < command.size();) {
-    const char c = command[at];
-    if (std::isspace(static_cast<unsigned char>(c)) != 0) {
-      at++;
-      continue;
-    }
-    if (command.substr(at).starts_with("%%")) {  // A comment to the line's end.
-      at = std::min(command.find('\n', at), command.size());
-      continue;
-    }
-    if (c == '"') {
-      std::string text;
-      for (at++; at < command.size() && command[at] != '"'; at++) {
-        if (command[at] == '\\' && at + 1 < command.size() &&
-            (command[at + 1] == '"' || command[at + 1] == '\\')) {
-          at++;
-        }
-        text += command[at];
-      }
-      at++;
-      tokens.push_back({Kind::kQuoted, std::move(text)});
-      continue;
-    }
-    if (c == '%' || c == '\\') {
-      size_t end = at + 1;
-      while (end < command.size() && word_byte(command[end])) end++;
-      if (c == '%' && end > at + 1) {
-        tokens.push_back({Kind::kName, std::string(command.substr(at + 1, end - at - 1))});
-        at = end;
-        continue;
-      }
-      // A backslash makes the bracket after it one that needs no partner.
-      if (c == '\\' && end == at + 1 && end < command.size()) end++;
-      tokens.push_back({c == '\\' ? Kind::kSign : Kind::kQuoted,
-                        std::string(command.substr(at, end - at))});
-      at = end;
-      continue;
-    }
-    if (std::isdigit(static_cast<unsigned char>(c)) != 0) {
-      size_t end = at;
-      while (end < command.size() &&
-             (std::isdigit(static_cast<unsigned char>(command[end])) != 0 ||
-              ((command[end] == '.' || command[end] == ',') &&
-               end + 1 < command.size() &&
-               std::isdigit(static_cast<unsigned char>(command[end + 1])) != 0))) {
-        end++;
-      }
-      tokens.push_back({Kind::kNumber, std::string(command.substr(at, end - at))});
-      at = end;
-      continue;
-    }
-    size_t end = at;
-    while (end < command.size() && word_byte(command[end])) {
-      size_t next = end;
-      const char32_t character = next_code_point(command, &next);
-      if (character >= 0x80 && !name_character(character)) break;
-      end = next;
-    }
-    if (end > at) {
-      tokens.push_back({Kind::kWord, std::string(command.substr(at, end - at))});
-      at = end;
-      continue;
-    }
-    std::string sign;
-    for (const std::string_view longer : kSigns) {
-      if (command.substr(at).starts_with(longer)) sign = longer;
-      if (!sign.empty()) break;
-    }
-    if (sign.empty()) {
-      size_t next = at;
-      next_code_point(command, &next);
-      sign = std::string(command.substr(at, next - at));
-    }
-    at += sign.size();
-    tokens.push_back({Kind::kSign, std::move(sign)});
+// %alpha, %OMEGA, or a symbol of the core's own catalogue.
+LatexPiece named_symbol(std::string_view name) {
+  static const std::map<std::string_view, std::string_view> kSymbols = {
+      {"alpha", "α"}, {"beta", "β"}, {"gamma", "γ"}, {"delta", "δ"},
+      {"epsilon", "ϵ"}, {"zeta", "ζ"}, {"eta", "η"}, {"theta", "θ"},
+      {"iota", "ι"}, {"kappa", "κ"}, {"lambda", "λ"}, {"mu", "μ"},
+      {"nu", "ν"}, {"xi", "ξ"}, {"omicron", "ο"}, {"pi", "π"},
+      {"rho", "ρ"}, {"sigma", "σ"}, {"tau", "τ"}, {"upsilon", "υ"},
+      {"phi", "ϕ"}, {"chi", "χ"}, {"psi", "ψ"}, {"omega", "ω"},
+      {"varepsilon", "ε"}, {"vartheta", "ϑ"}, {"varpi", "ϖ"},
+      {"varrho", "ϱ"}, {"varsigma", "ς"}, {"varphi", "φ"},
+      {"ALPHA", "Α"}, {"BETA", "Β"}, {"GAMMA", "Γ"}, {"DELTA", "Δ"},
+      {"EPSILON", "Ε"}, {"ZETA", "Ζ"}, {"ETA", "Η"}, {"THETA", "Θ"},
+      {"IOTA", "Ι"}, {"KAPPA", "Κ"}, {"LAMBDA", "Λ"}, {"MU", "Μ"},
+      {"NU", "Ν"}, {"XI", "Ξ"}, {"OMICRON", "Ο"}, {"PI", "Π"},
+      {"RHO", "Ρ"}, {"SIGMA", "Σ"}, {"TAU", "Τ"}, {"UPSILON", "Υ"},
+      {"PHI", "Φ"}, {"CHI", "Χ"}, {"PSI", "Ψ"}, {"OMEGA", "Ω"},
+      {"and", "∧"}, {"or", "∨"}, {"infinite", "∞"}, {"noelement", "∉"},
+      {"element", "∈"}, {"strictlylessthan", "≪"},
+      {"strictlygreaterthan", "≫"}, {"notequal", "≠"}, {"identical", "≡"},
+      {"tendto", "→"}, {"angle", "∠"}, {"perthousand", "‰"}};
+  auto found = kSymbols.find(name);
+  // An italic symbol has an "i" in front of its name.
+  if (found == kSymbols.end() && name.starts_with('i')) {
+    found = kSymbols.find(name.substr(1));
   }
-  return tokens;
+  return found == kSymbols.end() ? text_piece(name) : math_piece(found->second);
 }
 
-using WordTable = std::map<std::string_view, std::string_view>;
-
-// Operators between products: a relation, an arrow, a set relation, a sum.
-const WordTable& loose_operators() {
-  static const WordTable table = {
-      {"=", "="}, {"<", "<"}, {">", ">"}, {"<>", "\\neq"}, {"<=", "\\leq"},
-      {">=", "\\geq"}, {"<<", "\\ll"}, {">>", "\\gg"}, {"neq", "\\neq"},
-      {"lt", "<"}, {"gt", ">"}, {"le", "\\leq"}, {"ge", "\\geq"},
-      {"ll", "\\ll"}, {"gg", "\\gg"}, {"leslant", "\\leqslant"},
-      {"geslant", "\\geqslant"}, {"approx", "\\approx"}, {"sim", "\\sim"},
-      {"simeq", "\\simeq"}, {"equiv", "\\equiv"}, {"prop", "\\propto"},
-      {"parallel", "\\parallel"}, {"ortho", "\\perp"}, {"divides", "\\mid"},
-      {"ndivides", "\\nmid"}, {"toward", "\\rightarrow"},
-      {"dlarrow", "\\Leftarrow"}, {"dlrarrow", "\\Leftrightarrow"},
-      {"drarrow", "\\Rightarrow"}, {"prec", "\\prec"}, {"succ", "\\succ"},
-      {"preccurlyeq", "\\preccurlyeq"}, {"succcurlyeq", "\\succcurlyeq"},
-      {"precsim", "\\precsim"}, {"succsim", "\\succsim"},
-      {"nprec", "\\nprec"}, {"nsucc", "\\nsucc"}, {"def", "\\triangleq"},
-      {"transl", "\\risingdotseq"}, {"transr", "\\fallingdotseq"},
-      {"in", "\\in"}, {"notin", "\\notin"}, {"owns", "\\ni"},
-      {"subset", "\\subset"}, {"subseteq", "\\subseteq"},
-      {"supset", "\\supset"}, {"supseteq", "\\supseteq"},
-      {"nsubset", "\\not\\subset"}, {"nsubseteq", "\\nsubseteq"},
-      {"nsupset", "\\not\\supset"}, {"nsupseteq", "\\nsupseteq"},
-      {"+", "+"}, {"-", "-"}, {"+-", "\\pm"}, {"-+", "\\mp"},
-      {"plusminus", "\\pm"}, {"minusplus", "\\mp"}, {"or", "\\vee"},
-      {"union", "\\cup"}, {"oplus", "\\oplus"}, {"ominus", "\\ominus"},
-  };
-  return table;
-}
-
-// Operators that bind their neighbours into one product, so that an "over"
-// after them divides all of it.
-const WordTable& tight_operators() {
-  static const WordTable table = {
-      {"*", "\\ast"}, {"cdot", "\\cdot"}, {"times", "\\times"}, {"/", "/"},
-      {"div", "\\div"}, {"and", "\\wedge"}, {"&", "\\wedge"},
-      {"intersection", "\\cap"}, {"setminus", "\\setminus"},
-      {"bslash", "\\setminus"}, {"slash", "/"}, {"circ", "\\circ"},
-      {"odot", "\\odot"}, {"odivide", "\\oslash"}, {"otimes", "\\otimes"},
-  };
-  return table;
-}
-
-const WordTable& large_operators() {
-  static const WordTable table = {
-      {"sum", "\\sum"}, {"prod", "\\prod"}, {"coprod", "\\coprod"},
-      {"int", "\\int"}, {"intd", "\\int"}, {"iint", "\\iint"},
-      {"iiint", "\\iiint"}, {"lint", "\\oint"}, {"llint", "\\oiint"},
-      {"lllint", "\\oiiint"}, {"lim", "\\lim"}, {"liminf", "\\liminf"},
-      {"limsup", "\\limsup"}, {"hadd", "\\sum"}, {"maj", "\\sum"},
-  };
-  return table;
-}
-
-// Words that stand for one symbol.
-const WordTable& symbol_words() {
-  static const WordTable table = {
-      {"infinity", "\\infty"}, {"infty", "\\infty"}, {"partial", "\\partial"},
-      {"nabla", "\\nabla"}, {"exists", "\\exists"}, {"nexists", "\\nexists"},
-      {"forall", "\\forall"}, {"hbar", "\\hbar"},
-      {"lambdabar", "\\lambdabar"}, {"re", "\\Re"}, {"im", "\\Im"},
-      {"wp", "\\wp"}, {"leftarrow", "\\leftarrow"},
-      {"rightarrow", "\\rightarrow"}, {"uparrow", "\\uparrow"},
-      {"downarrow", "\\downarrow"}, {"emptyset", "\\emptyset"},
-      {"aleph", "\\aleph"}, {"setn", "\\mathbb{N}"}, {"setz", "\\mathbb{Z}"},
-      {"setq", "\\mathbb{Q}"}, {"setr", "\\mathbb{R}"},
-      {"setc", "\\mathbb{C}"}, {"dotslow", "\\ldots"},
-      {"dotsaxis", "\\cdots"}, {"dotsvert", "\\vdots"},
-      {"dotsup", "\\iddots"}, {"dotsdiag", "\\iddots"},
-      {"dotsdown", "\\ddots"}, {"backepsilon", "\\backepsilon"},
-      {"laplace", "\\mathcal{L}"}, {"fourier", "\\mathcal{F}"},
-  };
-  return table;
-}
-
-// Attributes set over, under or on their operand.
-const WordTable& attributes() {
-  static const WordTable table = {
-      {"acute", "acute"}, {"grave", "grave"}, {"breve", "breve"},
-      {"circle", "mathring"}, {"dot", "dot"}, {"ddot", "ddot"},
-      {"dddot", "dddot"}, {"check", "check"}, {"tilde", "tilde"},
-      {"hat", "hat"}, {"bar", "bar"}, {"vec", "vec"},
-      {"harpoon", "overset{\\rightharpoonup}"}, {"widehat", "widehat"},
-      {"widetilde", "widetilde"}, {"widevec", "overrightarrow"},
-      {"wideharpoon", "overset{\\rightharpoonup}"}, {"overline", "overline"},
-      {"underline", "underline"}, {"overstrike", "overline"},
-      {"bold", "boldsymbol"}, {"phantom", "phantom"},
-  };
-  return table;
-}
-
-const WordTable& bracket_words() {
-  static const WordTable table = {
-      {"lbrace", "\\{"}, {"rbrace", "\\}"}, {"langle", "\\langle "},
-      {"rangle", "\\rangle "}, {"lceil", "\\lceil "}, {"rceil", "\\rceil "},
-      {"lfloor", "\\lfloor "}, {"rfloor", "\\rfloor "}, {"lline", "|"},
-      {"rline", "|"}, {"ldline", "\\| "}, {"rdline", "\\| "},
-      {"ldbracket", "[\\![" }, {"rdbracket", "]\\!]"}, {"none", "."},
-  };
-  return table;
-}
-
-std::string_view find_word(const WordTable& table, const std::string& word) {
-  auto found = table.find(word);
-  return found == table.end() ? std::string_view() : found->second;
-}
-
-std::string spaced(std::string_view latex) {
-  return latex.starts_with('\\') ? " " + std::string(latex) + " "
-                                 : std::string(latex);
-}
-
+// Reads the grammar of the core's parser (starmath/source/parse5.cxx): each
+// level below is the function of that name there, and binds as tightly. What
+// the core reports as an error keeps its words here.
 class StarMathConverter {
  public:
   explicit StarMathConverter(std::string_view command)
-      : tokens_(tokens_of(command)) {}
+      : command_(command), tokens_(starmath_tokens(command)) {}
 
-  std::string convert() {
-    std::string out;
-    int lines = 0;
-    while (!at_end()) {
-      if (word() == "newline") {
-        advance();
-        lines++;
-        out += "\\\\";
-        continue;
-      }
-      const size_t before = at_;
-      out += expression(0);
-      // A closing word with nothing open: step over it, keep what follows.
-      if (at_ == before) advance();
-    }
-    return stacked_rows(out, lines > 0);
-  }
+  std::string convert() { return closed_text(lines(0)); }
 
  private:
-  bool at_end() const { return at_ >= tokens_.size(); }
-  const Token& token() const {
-    static const Token kNone;
-    return at_end() ? kNone : tokens_[at_];
+  // The constructs open around the current token, which decide what ends it.
+  struct Scope {
+    bool cell = false;     // "#" and "##" end it.
+    bool scaled = false;   // "right" ends it.
+    bool bracket = false;  // A closing bracket ends it.
+    bool limit = false;    // "from" and "to" end it.
+  };
+
+  const StarMathToken& token() const { return tokens_[at_]; }
+  bool at(Group group) const { return token().group == group; }
+  bool at(std::string_view key) const { return token().key == key; }
+  void advance() {
+    if (token().kind != Kind::kEnd) at_++;
   }
-  // The token as the key of the word tables; empty for quoted text, names
-  // and numbers, which never are keywords.
-  std::string word() const {
-    if (token().kind != Kind::kWord && token().kind != Kind::kSign) return {};
-    return lowered(token().text);
-  }
-  void advance() { at_++; }
-  bool take(std::string_view expected) {
-    if (word() != expected) return false;
+  bool take(std::string_view key) {
+    if (!at(key)) return false;
     advance();
     return true;
   }
 
   // Whether the token ends the expression around it.
   bool closes() const {
-    static const std::set<std::string_view> kClosing = {
-        "}", ")", "]", "#", "##", "right", "newline", "mline"};
-    return at_end() || kClosing.contains(word());
+    if (token().kind == Kind::kEnd || at("}") || at("newline")) return true;
+    if (at("#") || at("##")) return scope_.cell;
+    if (at("right")) return scope_.scaled;
+    if (at("mline")) return scope_.scaled || scope_.bracket;
+    if (at(Group::kLimit)) return scope_.limit;
+    return scope_.bracket &&
+           (at(Group::kRightBracket) || at(Group::kEitherBracket));
   }
 
-  // Products side by side with the operators between them.
-  std::string expression(int depth) {
-    std::string out;
+  bool at_script() const {
+    return at(Group::kPower) || (at(Group::kLimit) && !scope_.limit);
+  }
+
+  // Whether the token stands between two operands.
+  bool at_operator() const {
+    return at(Group::kRelation) || at(Group::kSum) || at(Group::kProduct);
+  }
+
+  // Lines under each other.
+  LatexPiece lines(int depth) {
+    LatexPiece line = expression(depth);
+    if (!at("newline")) return line;
+    LatexPiece rows;
+    append_row_start(line, &rows.text);
+    int nesting = line.nesting;
+    while (take("newline")) {
+      line = expression(depth);
+      rows.text += "\\\\";
+      append_row_start(line, &rows.text);
+      nesting = std::max(nesting, line.nesting);
+    }
+    rows.nesting = nesting;
+    return environment("aligned", rows);
+  }
+
+  static LatexPiece environment(const std::string& name, const LatexPiece& rows) {
+    LatexPiece piece;
+    piece.text = "\\begin{" + name + "}" + rows.text + "\\end{" + name + "}";
+    piece.nesting = rows.nesting + 1;
+    piece.unit = false;
+    return piece;
+  }
+
+  // Relations side by side.
+  LatexPiece expression(int depth) {
+    LatexPiece out;
     while (!closes()) {
       const size_t before = at_;
-      out += product(depth + 1);
-      if (at_ == before) advance();
+      // A group right after the name of a function is its whole operand.
+      const bool operand = out.function && out.taken == 0 && at("{");
+      const size_t behind = operand ? token().partner + 1 : 0;
+      LatexPiece next = relation(depth);
+      if (operand && at_ == behind && !next.bracketed && !next.text.empty()) {
+        next = wrapped("(", next, ")");
+      }
+      append_piece(std::move(next), &out);
+      if (at_ == before) append_piece(literal(), &out);
     }
     return out;
   }
 
-  std::string product(int depth) {
-    std::string out = power(depth);
-    while (!at_end()) {
-      const std::string key = word();
-      if (key == "over") {
+  LatexPiece relation(int depth) {
+    LatexPiece out = sum(depth);
+    while (at(Group::kRelation)) {
+      append_operator(operator_sign(depth), &out);
+      append_piece(sum(depth), &out);
+    }
+    return out;
+  }
+
+  LatexPiece sum(int depth) {
+    LatexPiece out = product(depth);
+    while (at(Group::kSum) || at(Group::kSign)) {
+      append_operator(operator_sign(depth), &out);
+      append_piece(product(depth), &out);
+    }
+    return out;
+  }
+
+  LatexPiece product(int depth) {
+    LatexPiece out = power(depth);
+    for (bool first = true; at(Group::kProduct); first = false) {
+      const StarMathToken& sign = token();
+      if (sign.key == "boper") {
         advance();
-        out = "\\frac{" + tidy_latex(out) + "}{" + tidy_latex(power(depth)) + "}";
-      } else if (key == "wideslash") {
+        append_operator(glyph(depth), &out);
+        append_piece(power(depth), &out);
+      } else if (sign.key == "over") {
         advance();
-        out = "{" + out + "}/{" + power(depth) + "}";
-      } else if (key == "widebslash") {
+        out = fraction(std::move(out), power(depth), first);
+      } else if (sign.key == "wideslash" || sign.key == "widebslash") {
         advance();
-        out = "{" + out + "} \\backslash {" + power(depth) + "}";
-      } else if (key == "overbrace" || key == "underbrace") {
+        out = slanted(std::move(out), power(depth), sign, first);
+      } else if (sign.key == "overbrace" || sign.key == "underbrace") {
         advance();
-        const char script = key == "overbrace" ? '^' : '_';
-        out = "\\" + key + "{" + tidy_latex(out) + "}" + script + "{" +
-              tidy_latex(power(depth)) + "}";
-      } else if (key == "boper") {
-        advance();
-        out += named_symbol();
-        out += power(depth);
-      } else if (const auto sign = find_word(tight_operators(), key);
-                 !sign.empty()) {
-        advance();
-        out += spaced(sign);
-        if (!closes()) out += power(depth);
+        out = labelled(std::move(out), power(depth), sign);
       } else {
-        break;
+        append_operator(operator_sign(depth), &out);
+        append_piece(power(depth), &out);
       }
     }
     return out;
+  }
+
+  // Operands of a product in a row, where nesting one more would go too deep.
+  // Several terms need parentheses there; what comes before the sign needs
+  // none when it is a row itself.
+  static LatexPiece in_a_row(LatexPiece left, std::string_view sign,
+                             LatexPiece right, bool first) {
+    if (first) left = in_parentheses(std::move(left));
+    append_operator(symbol_piece(sign), &left);
+    append_piece(in_parentheses(std::move(right)), &left);
+    return left;
+  }
+
+  static LatexPiece in_parentheses(LatexPiece piece) {
+    if (piece.unit || piece.bracketed) return piece;
+    LatexPiece out = wrapped("(", piece, ")");
+    out.nesting = piece.nesting;
+    return out;
+  }
+
+  static LatexPiece fraction(LatexPiece above, LatexPiece below, bool first) {
+    const int nesting = std::max(above.nesting, below.nesting);
+    if (nesting >= kMaxChainNesting) {
+      return in_a_row(std::move(above), "/", std::move(below), first);
+    }
+    LatexPiece out;
+    out.text = "\\frac{" + closed_text(above) + "}{" + closed_text(below) + "}";
+    out.nesting = nesting + 1;
+    out.unit = false;
+    return out;
+  }
+
+  // Two operands on either side of a slanted line, one raised and one
+  // lowered, so that each stays whole.
+  static LatexPiece slanted(LatexPiece left, LatexPiece right,
+                            const StarMathToken& sign, bool first) {
+    const int nesting = std::max(left.nesting, right.nesting);
+    if (nesting >= kMaxChainNesting) {
+      return in_a_row(std::move(left), sign.latex, std::move(right), first);
+    }
+    const bool rising = sign.key == "wideslash";
+    LatexPiece out;
+    out.text = std::string(rising ? "{}^{" : "{}_{") + closed_text(left) + "}" +
+               std::string(sign.latex) + (rising ? "_{" : "^{") +
+               closed_text(right) + "}";
+    out.nesting = nesting + 1;
+    out.taken = kBothScripts;
+    out.unit = false;
+    return out;
+  }
+
+  static LatexPiece labelled(LatexPiece base, LatexPiece label,
+                             const StarMathToken& sign) {
+    const bool above = sign.key == "overbrace";
+    const int nesting = std::max(base.nesting, label.nesting);
+    LatexPiece out;
+    if (nesting >= kMaxChainNesting) {
+      out = std::move(base);
+    } else {
+      out = wrapped("\\" + std::string(sign.key) + "{", base, "}");
+      out.unit = false;
+    }
+    if (label.text.empty()) return out;
+    LatexPiece script = wrapped(above ? "^{" : "_{", label, "}");
+    script.hanging = script.taken = above ? kSuperscript : kSubscript;
+    append_piece(std::move(script), &out);
+    out.taken = kBothScripts;
+    return out;
+  }
+
+  // An operator, which can have scripts of its own.
+  LatexPiece operator_sign(int depth) {
+    LatexPiece sign = symbol_piece(token().latex);
+    advance();
+    if (!at(Group::kPower)) return sign;
+    return scripted(std::move(sign), depth);
   }
 
   // A term with the scripts that follow it.
-  std::string power(int depth) {
-    return with_scripts(term(depth), depth);
+  LatexPiece power(int depth) {
+    LatexPiece base = term(depth);
+    if (!at_script()) return base;
+    return scripted(std::move(base), depth);
   }
 
-  std::string with_scripts(std::string base, int depth) {
-    std::string left_sub;
-    std::string left_sup;
-    std::string sub;
-    std::string sup;
-    std::string under;
-    std::string over;
-    bool any = false;
-    bool has_sub = false;
-    bool has_sup = false;
-    while (true) {
-      const std::string key = word();
-      std::string* slot = nullptr;
-      if (key == "_" || key == "rsub") slot = &sub;
-      if (key == "^" || key == "rsup") slot = &sup;
-      if (key == "lsub") slot = &left_sub;
-      if (key == "lsup") slot = &left_sup;
-      if (key == "csub") slot = &under;
-      if (key == "csup") slot = &over;
-      if (slot == nullptr) break;
-      any = true;
-      has_sub = has_sub || slot == &sub;
-      has_sup = has_sup || slot == &sup;
+  LatexPiece scripted(LatexPiece base, int depth) {
+    LatexPiece out;
+    LatexScripts scripts;
+    while (at_script()) {
+      const bool limit = at(Group::kLimit);
+      std::optional<LatexPiece>& slot = script_slot(token().latex, &scripts);
+      if (slot.has_value()) {
+        // The core has no place for a second script of one kind. It follows
+        // on a base of its own.
+        append_piece(with_scripts(std::move(base), std::move(scripts)), &out);
+        base = LatexPiece();
+        scripts = LatexScripts();
+      }
       advance();
-      *slot = tidy_latex(term(depth + 1));
+      slot = limit ? up_to_limit(&StarMathConverter::relation, depth + 1)
+                   : term(depth + 1, true);
     }
-    if (!any) return base;
-    base = script_base(base, has_sub, has_sup);
-    // A command takes its limits as scripts; anything else is stacked.
-    const bool operator_base = base.starts_with('\\') && !base.contains('{');
-    if (operator_base) {
-      if (!under.empty()) base += "_{" + under + "}";
-      if (!over.empty()) base += "^{" + over + "}";
-    } else {
-      if (!under.empty()) base = "\\underset{" + under + "}{" + base + "}";
-      if (!over.empty()) base = "\\overset{" + over + "}{" + base + "}";
-    }
-    if (has_sub) base += "_{" + sub + "}";
-    if (has_sup) base += "^{" + sup + "}";
-    if (left_sub.empty() && left_sup.empty()) return base;
-    std::string left = "{}";
-    if (!left_sub.empty()) left += "_{" + left_sub + "}";
-    if (!left_sup.empty()) left += "^{" + left_sup + "}";
-    return left + base;
-  }
-
-  // Limits belong to the operator in front of them, before its operand.
-  std::string large_operator(std::string sign, int depth) {
-    std::string under;
-    std::string over;
-    bool any = false;
-    while (true) {
-      const std::string key = word();
-      const bool below = key == "from" || key == "_" || key == "rsub" || key == "csub";
-      const bool above = key == "to" || key == "^" || key == "rsup" || key == "csup";
-      if (!below && !above) break;
-      any = true;
-      advance();
-      (below ? under : over) =
-          "{" + tidy_latex(key == "from" || key == "to" ? product(depth + 1)
-                                                         : term(depth + 1)) + "}";
-    }
-    if (!under.empty()) sign += "_" + under;
-    if (!over.empty()) sign += "^" + over;
-    if (!any) sign += " ";
-    return closes() ? sign : sign + power(depth + 1);
-  }
-
-  std::string term(int depth) {
-    if (at_end()) return {};
-    if (depth > kMaxFormulaDepth) {
-      advance();
-      return {};
-    }
-    const Token current = token();
-    switch (current.kind) {
-      case Kind::kQuoted: advance(); return quoted(current.text);
-      case Kind::kNumber: advance(); return current.text;
-      case Kind::kName: return named_symbol();
-      case Kind::kEnd: return {};
-      case Kind::kWord:
-      case Kind::kSign: break;
-    }
-    const std::string key = word();
-    if (closes() && key != "mline") return {};
-    if (key == "{") {
-      advance();
-      std::string inside = expression(depth + 1);
-      take("}");
-      return inside;
-    }
-    if (key == "(" || key == "[") {
-      advance();
-      std::string inside = expression(depth + 1);
-      const std::string close = key == "(" ? ")" : "]";
-      return current.text + inside + (take(close) ? close : std::string());
-    }
-    if (key == "left") return scaled_brackets(depth);
-    if (current.kind == Kind::kSign) return sign(current.text, depth);
-    return keyword(key, current.text, depth);
-  }
-
-  std::string bracket() {
-    const std::string key = word();
-    std::string out(find_word(bracket_words(), key));
-    if (out.empty()) out = fence(token().text);
-    if (!at_end()) advance();
+    append_piece(with_scripts(std::move(base), std::move(scripts)), &out);
     return out;
   }
 
-  std::string scaled_brackets(int depth) {
-    advance();
-    std::string out = "\\left" + bracket();
-    out += expression(depth + 1);
-    while (take("mline")) out += " \\middle| " + expression(depth + 1);
-    // Every \left needs its \right, also where the command breaks off.
-    return out + "\\right" + (take("right") ? bracket() : std::string("."));
+  static std::optional<LatexPiece>& script_slot(std::string_view place,
+                                                LatexScripts* scripts) {
+    if (place == "_") return scripts->sub;
+    if (place == "^") return scripts->super;
+    if (place == "under") return scripts->under;
+    if (place == "over") return scripts->over;
+    return place == "left_" ? scripts->left_sub : scripts->left_super;
   }
 
-  std::string sign(const std::string& text, int depth) {
-    advance();
-    if (text == "<?>") return {};
-    if (text == "~") return "\\ ";
-    if (text == "`") return "\\, ";
-    if (text.starts_with('\\')) return math_text(std::string_view(text).substr(1));
-    if (const auto known = find_word(loose_operators(), text); !known.empty()) {
-      return spaced(known);
-    }
-    if (const auto known = find_word(tight_operators(), text); !known.empty()) {
-      return spaced(known);
-    }
-    // A script with no base in front of it.
-    if (text == "^" || text == "_") {
-      return "{}" + text + "{" + tidy_latex(term(depth + 1)) + "}";
-    }
-    return math_text(text);
+  // The operand of a level up to the next limit, which belongs to a construct
+  // around it.
+  LatexPiece up_to_limit(LatexPiece (StarMathConverter::*level)(int), int depth) {
+    const Scope around = scope_;
+    scope_.limit = true;
+    LatexPiece operand = (this->*level)(depth);
+    scope_ = around;
+    return operand;
   }
 
-  // Quoted text is upright words; the importers also quote single letters
-  // and signs, which mean themselves.
-  std::string quoted(const std::string& text) {
-    int in_a_row = 0;
-    bool words = false;
-    for (const char c : text) {
-      in_a_row = std::isalpha(static_cast<unsigned char>(c)) != 0 ? in_a_row + 1 : 0;
-      words = words || in_a_row > 1;
+  // One operand without the scripts after it; empty where an operator or the
+  // end of the expression stands in its place.
+  LatexPiece term(int depth, bool in_script = false) {
+    while (at(Group::kAlignment) || at("nospace") ||
+           (at("right") && !scope_.scaled)) {
+      advance();
     }
-    if (!words) return math_text(text);
-    std::string escaped;
-    for (const char c : text) {
-      if (std::string_view("#$%&_{}").contains(c)) escaped += '\\';
-      if (c == '\\') {
-        escaped += "\\textbackslash{}";
-      } else if (c == '^') {
-        escaped += "\\textasciicircum{}";
-      } else if (c == '~') {
-        escaped += "\\textasciitilde{}";
-      } else {
-        escaped += c;
+    if (closes() || at_script()) return {};
+    if (at_operator()) {
+      // A sign may be all there is to a script, as in A^*.
+      if (!in_script || token().latex.empty()) return {};
+      return literal();
+    }
+    if (depth > kMaxFormulaDepth) return beyond_depth();
+    if (in_script && at_letters()) return word(true);
+    switch (token().kind) {
+      case Kind::kNumber:
+      case Kind::kIdentifier: return word(false);
+      case Kind::kKeyword: return keyword(depth);
+      case Kind::kText:
+      case Kind::kSymbolName:
+      case Kind::kBracket:
+      case Kind::kCharacter: return literal();
+      case Kind::kEnd: break;
+    }
+    return {};
+  }
+
+  // Whether the core reads the token as plain letters or a number. It has no
+  // words for the three names here, which are clear in front of an operand
+  // but only the letters of a name in a script, as in v_max.
+  bool at_letters() const {
+    return token().kind == Kind::kNumber || token().kind == Kind::kIdentifier ||
+           at("max") || at("min") || at("norm");
+  }
+
+  // Letters or a number. In a script the core takes the numbers and letters
+  // that follow without a space for one operand.
+  LatexPiece word(bool in_script) {
+    LatexPiece out;
+    size_t end = 0;
+    do {
+      append_piece(at(Group::kFunction) ? function_piece(std::string(token().key))
+                                        : math_piece(token().text),
+                   &out);
+      end = token().end;
+      advance();
+    } while (in_script && token().begin == end && at_letters());
+    return out;
+  }
+
+  // The token by itself, whatever it does elsewhere.
+  LatexPiece literal() {
+    const StarMathToken current = token();
+    advance();
+    switch (current.kind) {
+      case Kind::kText: return quoted_piece(unquoted(current.text));
+      case Kind::kSymbolName: return named_symbol(current.text);
+      case Kind::kBracket: return symbol_piece(current.latex);
+      case Kind::kNumber:
+      case Kind::kIdentifier:
+      case Kind::kCharacter: return math_piece(current.text);
+      case Kind::kKeyword: return literal_keyword(current);
+      case Kind::kEnd: break;
+    }
+    return {};
+  }
+
+  static LatexPiece literal_keyword(const StarMathToken& word) {
+    // What these stand for in the table is no symbol of its own.
+    const bool symbol = word.group != Group::kPower && word.group != Group::kLimit &&
+                        word.group != Group::kAttribute;
+    if (symbol && !word.latex.empty()) return symbol_piece(word.latex);
+    if (word.key == "<?>" || word.key == "none") return {};
+    return letters_only(word.text) ? text_piece(word.text) : math_piece(word.text);
+  }
+
+  // Too deep to follow: a group stays as its source, anything else as itself.
+  LatexPiece beyond_depth() {
+    if (take("left")) return {};
+    if (!at("{")) return literal();
+    const size_t begin = token().begin;
+    at_ = token().partner;
+    const size_t end = token().end;
+    advance();
+    return text_piece(command_.substr(begin, end - begin));
+  }
+
+  LatexPiece keyword(int depth) {
+    switch (token().group) {
+      case Group::kSign: return signed_operand(depth);
+      case Group::kUnary: return unary(depth);
+      case Group::kLargeOperator: return large_operator(depth);
+      case Group::kAttribute: {
+        const std::string open = std::string(token().latex) + "{";
+        advance();
+        return wrapped(open, power(depth + 1), "}");
       }
+      case Group::kFont:
+        while (at(Group::kFont)) skip_font();
+        return power(depth + 1);
+      case Group::kFunction: return function(depth);
+      case Group::kLeftBracket: return bracket(depth);
+      case Group::kEitherBracket:
+        return at("none") ? literal() : bracket(depth);
+      case Group::kNone: return construct(depth);
+      default: return literal();
     }
-    return "\\text{" + escaped + "}";
   }
 
-  // %alpha, %OMEGA, or a symbol of the core's own catalogue.
-  std::string named_symbol() {
-    const std::string name = token().text;
-    advance();
-    static const std::map<std::string_view, char32_t> kGreek = {
-        {"alpha", U'α'}, {"beta", U'β'}, {"gamma", U'γ'}, {"delta", U'δ'},
-        {"epsilon", U'ϵ'}, {"zeta", U'ζ'}, {"eta", U'η'}, {"theta", U'θ'},
-        {"iota", U'ι'}, {"kappa", U'κ'}, {"lambda", U'λ'}, {"mu", U'μ'},
-        {"nu", U'ν'}, {"xi", U'ξ'}, {"omicron", U'ο'}, {"pi", U'π'},
-        {"rho", U'ρ'}, {"sigma", U'σ'}, {"tau", U'τ'}, {"upsilon", U'υ'},
-        {"phi", U'ϕ'}, {"chi", U'χ'}, {"psi", U'ψ'}, {"omega", U'ω'},
-        {"varepsilon", U'ε'}, {"vartheta", U'ϑ'}, {"varpi", U'ϖ'},
-        {"varrho", U'ϱ'}, {"varsigma", U'ς'}, {"varphi", U'φ'},
-        {"ALPHA", U'Α'}, {"BETA", U'Β'}, {"GAMMA", U'Γ'}, {"DELTA", U'Δ'},
-        {"EPSILON", U'Ε'}, {"ZETA", U'Ζ'}, {"ETA", U'Η'}, {"THETA", U'Θ'},
-        {"IOTA", U'Ι'}, {"KAPPA", U'Κ'}, {"LAMBDA", U'Λ'}, {"MU", U'Μ'},
-        {"NU", U'Ν'}, {"XI", U'Ξ'}, {"OMICRON", U'Ο'}, {"PI", U'Π'},
-        {"RHO", U'Ρ'}, {"SIGMA", U'Σ'}, {"TAU", U'Τ'}, {"UPSILON", U'Υ'},
-        {"PHI", U'Φ'}, {"CHI", U'Χ'}, {"PSI", U'Ψ'}, {"OMEGA", U'Ω'}};
-    static const std::map<std::string_view, std::string_view> kSymbols = {
-        {"and", "\\wedge"}, {"or", "\\vee"}, {"infinite", "\\infty"},
-        {"noelement", "\\notin"}, {"element", "\\in"},
-        {"strictlylessthan", "\\ll"}, {"strictlygreaterthan", "\\gg"},
-        {"notequal", "\\neq"}, {"identical", "\\equiv"},
-        {"tendto", "\\rightarrow"}, {"angle", "\\angle"},
-        {"perthousand", "‰"}};
-    // An italic symbol has an "i" in front of its name.
-    std::string_view plain = name;
-    if (!kGreek.contains(plain) && plain.starts_with('i') &&
-        kGreek.contains(plain.substr(1))) {
-      plain.remove_prefix(1);
+  // The words with a syntax of their own.
+  LatexPiece construct(int depth) {
+    if (at("{")) return group(depth);
+    if (at("left")) return scaled_brackets(depth);
+    if (at("stack") || at("matrix")) return grid(depth);
+    if (take("frac")) {
+      LatexPiece above = sum(depth + 1);
+      return fraction(std::move(above), sum(depth + 1), true);
     }
-    if (auto found = kGreek.find(plain); found != kGreek.end()) {
-      std::string out;
-      append_math_character(found->second, &out);
+    if (take("binom")) {
+      const LatexPiece above = sum(depth + 1);
+      const LatexPiece below = sum(depth + 1);
+      LatexPiece out;
+      out.text = "\\genfrac{}{}{0pt}{}{" + closed_text(above) + "}{" +
+                 closed_text(below) + "}";
+      out.nesting = std::max(above.nesting, below.nesting) + 1;
+      out.unit = false;
       return out;
     }
-    if (auto found = kSymbols.find(plain); found != kSymbols.end()) {
-      return spaced(found->second);
+    if (take("evaluate")) {
+      LatexPiece out = wrapped(
+          "\\left.", up_to_limit(&StarMathConverter::power, depth + 1), "\\right|");
+      // The limits stand beside the line, not under it.
+      out.limits = true;
+      if (at(Group::kLimit) && at_script()) return scripted(std::move(out), depth);
+      out.limits = false;
+      return out;
     }
-    return "\\text{" + name + "}";
+    if (at("hex")) {
+      const StarMathToken word = token();
+      advance();
+      const std::string_view digits = take_hex_digits();
+      return digits.empty() ? text_piece(word.text) : math_piece(digits);
+    }
+    return literal();
   }
 
-  std::string braced(int depth) { return "{" + tidy_latex(power(depth + 1)) + "}"; }
-
-  std::string keyword(const std::string& key, const std::string& written,
-                      int depth) {
-    if (const auto name = find_word(attributes(), key); !name.empty()) {
-      advance();
-      return "\\" + std::string(name) + braced(depth);
-    }
-    if (const auto symbol = find_word(symbol_words(), key); !symbol.empty()) {
-      advance();
-      return spaced(symbol);
-    }
-    if (const auto known = find_word(loose_operators(), key); !known.empty()) {
-      advance();
-      return spaced(known);
-    }
-    if (const auto known = find_word(tight_operators(), key); !known.empty()) {
-      advance();
-      return spaced(known);
-    }
-    if (const auto bracket = find_word(bracket_words(), key); !bracket.empty()) {
-      advance();
-      return key == "none" ? std::string() : std::string(bracket);
-    }
-    if (const auto large = find_word(large_operators(), key); !large.empty()) {
-      advance();
-      return large_operator(std::string(large), depth);
-    }
-    // The core leaves out an operator it has no word for, limits and all.
-    if (key == "from" || key == "to" || key == "csub" || key == "csup" ||
-        key == "rsub" || key == "rsup" || key == "lsub" || key == "lsup") {
-      if (key == "from" || key == "to") return large_operator("{}", depth);
-      return with_scripts("{}", depth);
-    }
-    if (key == "oper") {
-      advance();
-      return large_operator(tidy_latex(term(depth + 1)), depth);
-    }
-    if (key == "sqrt") {
-      advance();
-      return "\\sqrt" + braced(depth);
-    }
-    if (key == "nroot") {
-      advance();
-      const std::string degree = tidy_latex(power(depth + 1));
-      return "\\sqrt[" + degree + "]" + braced(depth);
-    }
-    if (key == "abs") {
-      advance();
-      return "\\left|" + tidy_latex(power(depth + 1)) + "\\right|";
-    }
-    if (key == "norm") {
-      advance();
-      return "\\left\\|" + tidy_latex(power(depth + 1)) + "\\right\\|";
-    }
-    if (key == "fact") {
-      advance();
-      return power(depth + 1) + "!";
-    }
-    if (key == "neg") {
-      advance();
-      return " \\neg ";
-    }
-    if (key == "binom") {
-      advance();
-      const std::string above = tidy_latex(power(depth + 1));
-      return "\\genfrac{}{}{0pt}{}{" + above + "}" + braced(depth);
-    }
-    if (key == "evaluate") {
-      advance();
-      return large_operator("\\left." + tidy_latex(power(depth + 1)) + "\\right|", depth);
-    }
-    if (key == "stack" || key == "matrix") return grid(key == "matrix", depth);
-    if (key == "uoper" || key == "boper") {
-      advance();
-      if (at_end()) return {};
-      const std::string symbol = named_symbol();
-      return symbol + power(depth + 1);
-    }
-    if (key == "func") {
-      advance();
-      const std::string name = token().text;
-      if (!at_end()) advance();
-      return function(name, depth);
-    }
-    if (key == "color") {
-      skip_color();
-      return power(depth + 1);
-    }
-    if (key == "size" || key == "font") {
-      advance();
-      while (word() == "+" || word() == "-" || word() == "*" || word() == "/") advance();
-      if (!at_end()) advance();
-      return power(depth + 1);
-    }
-    // How a formula is set, not what it says.
-    static const std::set<std::string_view> kSetting = {
-        "ital", "italic", "nitalic", "nbold", "nospace", "alignl", "alignc",
-        "alignr", "alignt", "alignm", "alignb"};
-    if (kSetting.contains(key)) {
-      advance();
-      return closes() ? std::string() : power(depth + 1);
-    }
-    static const std::set<std::string_view> kFunctions = {
-        "sin", "cos", "tan", "cot", "sinh", "cosh", "tanh", "coth", "arcsin",
-        "arccos", "arctan", "arccot", "arsinh", "arcosh", "artanh", "arcoth",
-        "ln", "exp", "log", "max", "min"};
-    if (kFunctions.contains(key)) {
-      advance();
-      return function(key, depth);
-    }
+  // What stands between braces, which are no part of the formula.
+  LatexPiece group(int depth) {
+    const Scope around = std::exchange(scope_, Scope());
     advance();
-    return math_text(written);
-  }
-
-  // A function and the operand its command names. Scripts on the name come
-  // before the operand, which goes in parentheses unless it has its own.
-  std::string function(const std::string& name, int depth) {
-    std::string command = function_command(name);
-    if (command.empty()) command = "\\operatorname{" + math_text(name) + "}";
-    bool scripted = false;
-    for (std::string key = word();
-         key == "^" || key == "_" || key == "rsub" || key == "rsup" ||
-         key == "csub" || key == "csup" || key == "from" || key == "to";
-         key = word()) {
-      const bool above = key == "^" || key == "rsup" || key == "csup" || key == "to";
-      advance();
-      command += (above ? "^{" : "_{") + tidy_latex(term(depth + 1)) + "}";
-      scripted = true;
-    }
-    static const std::set<std::string_view> kNoOperand = {
-        "=", "<", ">", "+", "-", "over", ""};
-    const bool value = token().kind != Kind::kWord && token().kind != Kind::kSign;
-    if (closes() || (!value && kNoOperand.contains(word()))) return spaced(command);
-    const std::string argument = tidy_latex(power(depth + 1));
-    if (argument.empty()) return spaced(command);
-    if (argument.starts_with('(') || argument.starts_with("\\left(")) {
-      return command + argument;
-    }
-    return scripted ? command + " " + argument : command + "(" + argument + ")";
-  }
-
-  std::string grid(bool matrix, int depth) {
-    advance();
-    if (!take("{")) return {};
-    std::string out;
-    bool several = false;
-    while (true) {
-      out += expression(depth + 1);
-      if (take("##")) {
-        out += "\\\\";
-        several = true;
-      } else if (take("#")) {
-        out += matrix ? "&" : "\\\\";
-        several = true;
-      } else {
-        break;
-      }
-    }
+    LatexPiece inside = lines(depth + 1);
     take("}");
-    if (matrix) return "\\begin{matrix}" + out + "\\end{matrix}";
-    return stacked_rows(out, several);
+    scope_ = around;
+    return inside;
+  }
+
+  LatexPiece signed_operand(int depth) {
+    LatexPiece out;
+    append_operator(operator_sign(depth), &out);
+    append_piece(power(depth + 1), &out);
+    out.unit = false;
+    return out;
+  }
+
+  LatexPiece unary(int depth) {
+    if (at("neg")) return signed_operand(depth);
+    if (at("fact")) {
+      LatexPiece sign = operator_sign(depth);
+      LatexPiece out = power(depth + 1);
+      append_piece(std::move(sign), &out);
+      out.unit = false;
+      return out;
+    }
+    if (take("uoper")) {
+      LatexPiece out;
+      append_operator(glyph(depth), &out);
+      append_piece(power(depth + 1), &out);
+      out.unit = false;
+      return out;
+    }
+    if (take("abs")) return wrapped("\\left|", power(depth + 1), "\\right|");
+    if (take("norm")) return wrapped("\\left\\|", power(depth + 1), "\\right\\|");
+    std::string open = "\\sqrt";
+    int nesting = 0;
+    if (take("nroot")) {
+      const LatexPiece piece = power(depth + 1);
+      std::string degree = closed_text(piece);
+      nesting = piece.nesting;
+      // Inside a row the cell marks of a matrix need a group that stays.
+      if (degree.contains('&')) degree = "{" + degree + "}";
+      // The first closing bracket would end the degree, and readers drop the
+      // braces of an argument that starts and ends in one.
+      if (degree.contains(']') || degree.starts_with('{')) {
+        open += "[{" + degree + "}]";
+      } else if (!degree.empty()) {
+        open += "[" + degree + "]";
+      }
+    } else {
+      advance();
+    }
+    LatexPiece out = wrapped(open + "{", power(depth + 1), "}");
+    out.nesting = std::max(out.nesting, nesting + 1);
+    out.unit = false;
+    return out;
+  }
+
+  // The sign of an operator the command brings along: one token, or a group.
+  // A single character is that character, not the operator it writes.
+  LatexPiece glyph(int depth) {
+    if (at("{")) return group(depth + 1);
+    if (closes()) return {};
+    if (token().kind != Kind::kKeyword || token().text.size() != 1) return literal();
+    LatexPiece sign = math_piece(token().text);
+    advance();
+    return sign;
+  }
+
+  // Limits belong to the operator in front of them, before its operand.
+  LatexPiece large_operator(int depth) {
+    LatexPiece out;
+    if (take("oper")) {
+      out = glyph(depth);
+    } else {
+      out = literal();
+    }
+    if (at_script()) {
+      out = scripted(std::move(out), depth);
+    } else {
+      out.text = std::string(trim_latex(out.text)) + " ";
+      out.limits = false;
+    }
+    append_piece(power(depth + 1), &out);
+    out.unit = false;
+    return out;
+  }
+
+  // The name of a function. The core gives it no operand.
+  LatexPiece function(int depth) {
+    if (!take("func")) {
+      const std::string name(token().key);
+      advance();
+      return function_piece(name);
+    }
+    if (closes()) return {};
+    if (at("{")) {
+      LatexPiece name = group(depth + 1);
+      if (letters_only(name.text)) return function_piece(name.text);
+      name.function = true;
+      return name;
+    }
+    const StarMathToken name = token();
+    const bool named = name.kind == Kind::kIdentifier ||
+                       (name.kind == Kind::kKeyword && letters_only(name.text));
+    LatexPiece out = literal();
+    if (named) out = function_piece(std::string(name.text));
+    out.function = true;
+    return out;
+  }
+
+  // A bracket with everything up to a closing one. The core wants the partner
+  // of the first; a half-open interval has another.
+  LatexPiece bracket(int depth) {
+    const StarMathToken open = token();
+    const Scope around = scope_;
+    LatexPiece out = literal();
+    scope_.bracket = true;
+    scope_.limit = false;
+    append_piece(expression(depth + 1), &out);
+    while (at("mline")) {
+      append_operator(literal(), &out);
+      append_piece(expression(depth + 1), &out);
+    }
+    scope_ = around;
+    out.function = false;
+    if (!at(Group::kRightBracket) && !at(Group::kEitherBracket)) {
+      out.unit = false;
+      return out;
+    }
+    const StarMathToken close = token();
+    LatexPiece sign = literal();
+    if (sign.text.empty()) return out;
+    append_operator(std::move(sign), &out);
+    out.taken = 0;
+    out.unit = true;
+    out.bracketed = brackets_match(open.key, close.key);
+    return out;
+  }
+
+  static bool brackets_match(std::string_view open, std::string_view close) {
+    if (open == "(") return close == ")";
+    if (open == "[") return close == "]";
+    return open == close ||
+           (open.starts_with('l') && close.starts_with('r') &&
+            open.substr(1) == close.substr(1));
+  }
+
+  // Brackets as high as what they enclose.
+  LatexPiece scaled_brackets(int depth) {
+    advance();
+    LatexPiece out;
+    out.text = "\\left" + fence();
+    const Scope around = scope_;
+    scope_.scaled = true;
+    scope_.bracket = scope_.limit = false;
+    int nesting = 0;
+    while (true) {
+      const LatexPiece inside = lines(depth + 1);
+      join_latex(closed_text(inside), &out.text);
+      nesting = std::max(nesting, inside.nesting);
+      if (!take("mline")) break;
+      out.text += " \\middle| ";
+    }
+    scope_ = around;
+    // Every \left needs its \right, also where the command breaks off.
+    join_latex("\\right" + (take("right") ? fence() : std::string(".")), &out.text);
+    out.nesting = nesting + 1;
+    out.bracketed = true;
+    return out;
+  }
+
+  // The delimiter after "left" or "right"; a dot, which draws nothing, where
+  // no bracket follows.
+  std::string fence() {
+    static const std::map<std::string_view, std::string_view> kSigns = {
+        {"|", "|"}, {"<", "\\langle"}, {">", "\\rangle"}, {"/", "/"},
+        {"∣", "|"}, {"‖", "\\|"}, {"∥", "\\|"}, {"⌈", "\\lceil"},
+        {"⌉", "\\rceil"}, {"⌊", "\\lfloor"}, {"⌋", "\\rfloor"},
+        {"⟨", "\\langle"}, {"⟩", "\\rangle"}, {"〈", "\\langle"},
+        {"〉", "\\rangle"}, {"\u2329", "\\langle"}, {"\u232a", "\\rangle"}};
+    const StarMathToken& next = token();
+    std::string_view latex;
+    if (at(Group::kLeftBracket) || at(Group::kRightBracket) ||
+        at(Group::kEitherBracket) || next.kind == Kind::kBracket) {
+      latex = next.latex.empty() ? "." : next.latex;
+    } else if (const auto found = kSigns.find(next.text);
+               found != kSigns.end() && next.kind != Kind::kText) {
+      latex = found->second;
+    }
+    if (latex.empty()) return ".";
+    advance();
+    return std::string(latex);
+  }
+
+  // The cells of "stack" under each other, those of "matrix" in rows.
+  LatexPiece grid(int depth) {
+    const bool matrix = at("matrix");
+    LatexPiece name = literal();
+    if (!at("{")) return name;
+    const Scope around = std::exchange(scope_, Scope());
+    scope_.cell = true;
+    LatexPiece rows;
+    LatexPiece cell;
+    bool starts_row = true;
+    int cells = 0;
+    do {
+      const bool beside = matrix && at("#");
+      if (cells > 0) rows.text += beside ? "&" : "\\\\";
+      starts_row = cells == 0 || !beside;
+      advance();
+      cell = lines(depth + 1);
+      if (starts_row) {
+        append_row_start(cell, &rows.text);
+      } else {
+        rows.text += closed_text(cell);
+      }
+      rows.nesting = std::max(rows.nesting, cell.nesting);
+      cells++;
+    } while (at("#") || at("##"));
+    take("}");
+    scope_ = around;
+    if (matrix) return environment("matrix", rows);
+    return cells == 1 ? cell : environment("aligned", rows);
+  }
+
+  // A colour, a size or a font: how a formula is set, not what it says.
+  void skip_font() {
+    const std::string_view key = token().key;
+    advance();
+    if (key == "size") {
+      if (at("+") || at("-") || at("*") || at("/")) advance();
+      take_hex_digits();
+    } else if (key == "font") {
+      const std::string name = lowered(token().text);
+      if (name == "serif" || name == "sans" || name == "fixed") advance();
+    } else if (key == "color") {
+      skip_color();
+    }
   }
 
   void skip_color() {
+    if (at("hex") || at("#")) {
+      while (at("hex") || at("#")) advance();
+      take_hex_digits();
+      return;
+    }
+    // The one colour that is a function elsewhere is tan.
+    if (token().kind != Kind::kIdentifier && !at("tan")) return;
+    const std::string name = lowered(token().text);
     advance();
-    const std::string how = word();
-    if (!at_end()) advance();
-    int values = 0;
-    if (how == "rgb") values = 3;
-    if (how == "rgba") values = 4;
-    if (how == "hex" || how == "dvip") values = 1;
-    for (; values > 0 && !at_end(); values--) advance();
+    if (name == "dvip" && token().kind == Kind::kIdentifier) advance();
+    const int values = name == "rgb" ? 3 : name == "rgba" ? 4 : 0;
+    for (int i = 0; i < values; i++) take_hex_digits();
   }
 
-  std::vector<Token> tokens_;
+  static std::string lowered(std::string_view text) {
+    std::string out(text);
+    for (char& c : out) {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+  }
+
+  // The characters of a hexadecimal number from here, which other words would
+  // be cut from in other places. Empty when there is none.
+  std::string_view take_hex_digits() {
+    const size_t begin = token().begin;
+    size_t end = begin;
+    while (end < command_.size() &&
+           std::string_view("0123456789ABCDEF.,").contains(command_[end])) {
+      end++;
+    }
+    while (token().kind != Kind::kEnd && token().end <= end) advance();
+    StarMathToken& next = tokens_[at_];
+    if (next.kind != Kind::kEnd && next.begin < end) {
+      // The rest of a word the number took the start of.
+      next.kind = Kind::kIdentifier;
+      next.group = Group::kNone;
+      next.key = next.latex = {};
+      next.text = command_.substr(end, next.end - end);
+      next.begin = end;
+    }
+    return command_.substr(begin, end - begin);
+  }
+
+  std::string_view command_;
+  std::vector<StarMathToken> tokens_;
   size_t at_ = 0;
+  Scope scope_;
 };
 
 }  // namespace
 
 std::string starmath_to_latex(std::string_view command) {
-  return tidy_latex(StarMathConverter(command).convert());
+  const std::string clean = clean_utf8(command);
+  return StarMathConverter(clean).convert();
 }
 
 }  // namespace grparse::office_fold

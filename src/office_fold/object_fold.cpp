@@ -3,11 +3,26 @@
 #include <cstdlib>
 #include <utility>
 
+#include "grparse/document_assembly.h"
+#include "grparse/office_fold/latex_scripts.h"
+#include "grparse/office_fold/latex_symbols.h"
 #include "grparse/office_fold/shape_fold.h"
 #include "grparse/office_fold/starmath_latex.h"
 #include "grparse/office_fold/value_convert.h"
 
 namespace grparse::office_fold {
+
+namespace {
+
+// The command as LaTeX. One that says nothing, such as a comment, is set as
+// the characters it is written with, so the item is never blank.
+std::string formula_text(const std::string& command) {
+  std::string latex = starmath_to_latex(command);
+  if (!latex.empty()) return latex;
+  return closed_text(quoted_piece(clean_utf8(command)));
+}
+
+}  // namespace
 
 std::string ObjectFold::add_formula(const officev1::EmbeddedObject& object,
                                     const ObjectBox& box,
@@ -16,9 +31,8 @@ std::string ObjectFold::add_formula(const officev1::EmbeddedObject& object,
   TextHandle handle = arena_.add_text(
       TextKind::kFormula, docv1::DOC_ITEM_LABEL_FORMULA, layer, parent);
   // A formula item's text is LaTeX; the command it came from stays in orig.
-  std::string latex = starmath_to_latex(object.formula());
-  if (latex.empty()) latex = object.formula();
-  const auto length = static_cast<long long>(latex.size());
+  std::string latex = formula_text(object.formula());
+  const auto length = static_cast<long long>(utf8_codepoint_count(latex));
   handle.base->set_text(std::move(latex));
   handle.base->set_orig(object.formula());
   attachments_.register_object(object, handle.ref);

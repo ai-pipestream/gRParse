@@ -76,9 +76,9 @@ const std::map<char32_t, std::string_view>& symbols() {
       {U'⟸', "Longleftarrow"}, {U'⟺', "Longleftrightarrow"},
       {U'⟼', "longmapsto"},
       // Fences
-      {U'⟨', "langle"}, {U'⟩', "rangle"}, {U'〈', "langle"},
-      {U'〉', "rangle"}, {U'⌈', "lceil"}, {U'⌉', "rceil"}, {U'⌊', "lfloor"},
-      {U'⌋', "rfloor"},
+      {U'\u27e8', "langle"}, {U'\u27e9', "rangle"}, {U'\u3008', "langle"},
+      {U'\u3009', "rangle"}, {U'\u2329', "langle"}, {U'\u232a', "rangle"},
+      {U'⌈', "lceil"}, {U'⌉', "rceil"}, {U'⌊', "lfloor"}, {U'⌋', "rfloor"},
       // Large operators
       {U'∑', "sum"}, {U'∏', "prod"}, {U'∐', "coprod"}, {U'∫', "int"},
       {U'∬', "iint"}, {U'∭', "iiint"}, {U'⨌', "iiiint"}, {U'∮', "oint"},
@@ -94,12 +94,11 @@ const std::map<char32_t, std::string_view>& symbols() {
 const std::map<char32_t, std::string_view>& spellings() {
   static const std::map<char32_t, std::string_view> table = {
       {U'–', "-"}, {U'—', "-"}, {U'−', "-"}, {U'⁄', "/"}, {U'∕', "/"},
-      {U'ο', "o"}, {U'¹', "^{1}"}, {U'²', "^{2}"}, {U'³', "^{3}"},
-      {U'°', "^{\\circ}"}, {U'¼', "\\frac{1}{4}"}, {U'½', "\\frac{1}{2}"},
+      {U'ο', "o"}, {U'¼', "\\frac{1}{4}"}, {U'½', "\\frac{1}{2}"},
       {U'¾', "\\frac{3}{4}"}, {U'℃', "{}^{\\circ}\\mathrm{C}"},
-      {U'℉', "{}^{\\circ}\\mathrm{F}"}, {U'′', "'"}, {U'″', "''"},
-      {U'‴', "'''"}, {U'{', "\\{"}, {U'}', "\\}"}, {U'_', "\\_"},
-      {U'#', "\\#"}, {U'&', "\\&"}, {U'$', "\\$"}, {U'%', "\\%"},
+      {U'℉', "{}^{\\circ}\\mathrm{F}"}, {U'{', "\\{"}, {U'}', "\\}"},
+      {U'_', "\\_"}, {U'#', "\\#"}, {U'&', "\\&"}, {U'$', "\\$"},
+      {U'%', "\\%"}, {U'^', "\\text{\\textasciicircum}"},
       {U'~', " \\sim "}, {U'\\', " \\backslash "}, {U'ℂ', "\\mathbb{C}"},
       {U'ℍ', "\\mathbb{H}"}, {U'ℕ', "\\mathbb{N}"}, {U'ℙ', "\\mathbb{P}"},
       {U'ℚ', "\\mathbb{Q}"}, {U'ℝ', "\\mathbb{R}"}, {U'ℤ', "\\mathbb{Z}"},
@@ -110,7 +109,8 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'ℌ', "\\mathfrak{H}"}, {U'ℨ', "\\mathfrak{Z}"}, {U'ℎ', "h"},
       // Invisible operators have no spelling.
       {U'\u2061', ""}, {U'\u2062', ""}, {U'\u2063', ""}, {U'\u2064', ""},
-      {U'\u200b', ""}, {U'\u00a0', " "}, {U'\u2003', "\\quad "},
+      {U'\u200b', ""}, {U'\t', " "}, {U'\n', " "}, {U'\u00a0', " "},
+      {U'\u2003', "\\quad "},
       {U'\u2009', "\\, "},
   };
   return table;
@@ -170,7 +170,7 @@ bool append_mathematical_letter(char32_t c, std::string* out) {
     if (!kGreekBold[offset / 58]) {
       *out += spelled;
     } else {
-      append_styled("boldsymbol", tidy_latex(spelled), out);
+      append_styled("boldsymbol", std::string(trim_latex(spelled)), out);
     }
     return true;
   }
@@ -183,17 +183,6 @@ bool append_mathematical_letter(char32_t c, std::string* out) {
     return true;
   }
   return false;
-}
-
-// Superscript and subscript digits, as scripts.
-bool append_script_digit(char32_t c, std::string* out) {
-  const bool super = c == 0x2070 || (c >= 0x2074 && c <= 0x2079);
-  const bool sub = c >= 0x2080 && c <= 0x2089;
-  if (!super && !sub) return false;
-  *out += super ? "^{" : "_{";
-  *out += static_cast<char>('0' + (c & 0xF));
-  *out += "}";
-  return true;
 }
 
 void append_utf8(char32_t c, std::string* out) {
@@ -225,45 +214,100 @@ void append_math_character(char32_t c, std::string* out) {
     *out += found->second;
     return;
   }
-  if (append_mathematical_letter(c, out) || append_script_digit(c, out)) return;
+  if (append_mathematical_letter(c, out)) return;
   append_utf8(c, out);
+}
+
+std::string clean_utf8(std::string_view bytes) {
+  std::string out;
+  out.reserve(bytes.size());
+  for (size_t at = 0; at < bytes.size();) {
+    const auto lead = static_cast<unsigned char>(bytes[at]);
+    // The length the lead byte claims and the least value of that length.
+    size_t length = 0;
+    char32_t least = 0;
+    char32_t c = 0;
+    if (lead < 0x80) {
+      length = 1;
+      c = lead;
+    } else if ((lead >> 5) == 0x6) {
+      length = 2;
+      least = 0x80;
+      c = lead & 0x1Fu;
+    } else if ((lead >> 4) == 0xE) {
+      length = 3;
+      least = 0x800;
+      c = lead & 0x0Fu;
+    } else if ((lead >> 3) == 0x1E) {
+      length = 4;
+      least = 0x10000;
+      c = lead & 0x07u;
+    }
+    bool valid = length > 0 && at + length <= bytes.size();
+    for (size_t i = 1; valid && i < length; i++) {
+      const auto next = static_cast<unsigned char>(bytes[at + i]);
+      valid = (next >> 6) == 0x2;
+      c = (c << 6) | (next & 0x3Fu);
+    }
+    valid = valid && c >= least && c <= 0x10FFFF &&
+            !(c >= 0xD800 && c < 0xE000);
+    if (!valid) {
+      at++;
+      continue;
+    }
+    if (c == '\r' || c == '\v' || c == '\f') {
+      out += c == '\r' ? '\n' : ' ';
+    } else if (c == '\t' || c == '\n' || (c >= 0x20 && c < 0x7F) || c >= 0xA0) {
+      out += bytes.substr(at, length);
+    }
+    at += length;
+  }
+  return out;
 }
 
 char32_t next_code_point(std::string_view utf8, size_t* at) {
   const auto lead = static_cast<unsigned char>(utf8[*at]);
   *at += 1;
   if (lead < 0x80) return lead;
-  int more = 0;
-  char32_t c = 0;
-  if ((lead >> 5) == 0x6) {
-    more = 1;
-    c = lead & 0x1Fu;
-  } else if ((lead >> 4) == 0xE) {
-    more = 2;
-    c = lead & 0x0Fu;
-  } else if ((lead >> 3) == 0x1E) {
-    more = 3;
-    c = lead & 0x07u;
-  } else {
-    return 0xFFFD;
-  }
-  for (; more > 0; more--) {
-    if (*at >= utf8.size()) return 0xFFFD;
-    const auto next = static_cast<unsigned char>(utf8[*at]);
-    if ((next >> 6) != 0x2) return 0xFFFD;
-    c = (c << 6) | (next & 0x3Fu);
+  char32_t c = lead < 0xE0 ? lead & 0x1Fu : lead < 0xF0 ? lead & 0x0Fu : lead & 0x07u;
+  while (*at < utf8.size() &&
+         (static_cast<unsigned char>(utf8[*at]) >> 6) == 0x2) {
+    c = (c << 6) | (static_cast<unsigned char>(utf8[*at]) & 0x3Fu);
     *at += 1;
   }
   return c;
 }
 
-std::string math_text(std::string_view utf8) {
-  std::string out;
-  for (size_t at = 0; at < utf8.size();) {
-    const char32_t c = next_code_point(utf8, &at);
-    if (c != 0xFFFD) append_math_character(c, &out);
-  }
-  return out;
+std::optional<ScriptCharacter> script_character(char32_t c) {
+  static const std::map<char32_t, ScriptCharacter> table = {
+      {U'¹', {'^', "1"}}, {U'²', {'^', "2"}}, {U'³', {'^', "3"}},
+      {U'⁰', {'^', "0"}}, {U'⁴', {'^', "4"}}, {U'⁵', {'^', "5"}},
+      {U'⁶', {'^', "6"}}, {U'⁷', {'^', "7"}}, {U'⁸', {'^', "8"}},
+      {U'⁹', {'^', "9"}}, {U'⁺', {'^', "+"}}, {U'⁻', {'^', "-"}},
+      {U'⁼', {'^', "="}}, {U'⁽', {'^', "("}}, {U'⁾', {'^', ")"}},
+      {U'ⁿ', {'^', "n"}}, {U'ⁱ', {'^', "i"}}, {U'°', {'^', "\\circ "}},
+      {U'₀', {'_', "0"}}, {U'₁', {'_', "1"}}, {U'₂', {'_', "2"}},
+      {U'₃', {'_', "3"}}, {U'₄', {'_', "4"}}, {U'₅', {'_', "5"}},
+      {U'₆', {'_', "6"}}, {U'₇', {'_', "7"}}, {U'₈', {'_', "8"}},
+      {U'₉', {'_', "9"}}, {U'₊', {'_', "+"}}, {U'₋', {'_', "-"}},
+      {U'₌', {'_', "="}}, {U'₍', {'_', "("}}, {U'₎', {'_', ")"}},
+      {U'\'', {'\'', "'"}}, {U'′', {'\'', "'"}}, {U'″', {'\'', "''"}},
+      {U'‴', {'\'', "'''"}},
+  };
+  const auto found = table.find(c);
+  if (found == table.end()) return std::nullopt;
+  return found->second;
+}
+
+bool takes_limits(std::string_view command) {
+  static const std::set<std::string_view> kCommands = {
+      "\\sum", "\\prod", "\\coprod", "\\int", "\\iint", "\\iiint",
+      "\\iiiint", "\\oint", "\\oiint", "\\oiiint", "\\bigwedge",
+      "\\bigvee", "\\bigcap", "\\bigcup", "\\bigodot", "\\bigoplus",
+      "\\bigotimes", "\\biguplus", "\\bigsqcup", "\\lim", "\\liminf",
+      "\\limsup", "\\max", "\\min", "\\inf", "\\sup", "\\det", "\\gcd",
+      "\\Pr"};
+  return kCommands.contains(command);
 }
 
 std::string function_command(std::string_view name) {
@@ -283,22 +327,10 @@ std::string function_command(std::string_view name) {
   return std::string();
 }
 
-std::string tidy_latex(std::string_view latex) {
-  std::string out;
-  for (size_t i = 0; i < latex.size(); i++) {
-    if (latex[i] == '\\' && i + 1 < latex.size()) {
-      out += latex[i];
-      out += latex[++i];
-      continue;
-    }
-    if (latex[i] == ' ' && (out.empty() || (out.back() == ' ' &&
-                                            !out.ends_with("\\ ")))) {
-      continue;
-    }
-    out += latex[i];
-  }
-  while (out.ends_with(' ') && !out.ends_with("\\ ")) out.pop_back();
-  return out;
+std::string_view trim_latex(std::string_view latex) {
+  while (latex.starts_with(' ')) latex.remove_prefix(1);
+  while (latex.ends_with(' ') && !latex.ends_with("\\ ")) latex.remove_suffix(1);
+  return latex;
 }
 
 }  // namespace grparse::office_fold
