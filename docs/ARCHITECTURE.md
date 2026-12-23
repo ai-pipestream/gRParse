@@ -348,6 +348,9 @@ are the stable include paths; the units below sit behind them.
 - Repair pass: `src/document_repair.cpp` (the entry point and its counters)
   over `src/document_repair/`: `running_furniture`, `hyphenation`,
   `continuations`, `text_retirement`.
+- Heading levels: `src/heading_hierarchy.cpp` (the pass) over
+  `src/heading_hierarchy/`: `heading_numbering`, `heading_levels`,
+  `bookmark_levels`.
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
   `src/collectors/collector_support.{h,cpp}` (stream drain, status text,
   deadlines).
