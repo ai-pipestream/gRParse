@@ -6,7 +6,8 @@
 // first and words inside a sentence that is over budget on its own, and ends
 // before the first unit that takes its count over the budget. The search for
 // that unit allows for a count that falls by up to 8 tokens as a unit is
-// added; past a deeper fall a piece may end later.
+// added, and takes a unit with no tokens of its own to add none; past a
+// deeper fall a piece may end later.
 #ifndef GRPARSE_CHUNKING_PACK_SPANS_H
 #define GRPARSE_CHUNKING_PACK_SPANS_H
 

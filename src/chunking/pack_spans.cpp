@@ -12,10 +12,8 @@ namespace {
 // tokens can span a space, one more word can let the words before it join
 // into fewer tokens, so a prefix that fits can follow one that does not.
 // A search that lands past such a prefix is walked back over the counts
-// this close to the budget, for at most kWalkedUnits units, since units that
-// count as nothing would never leave that range.
+// this close to the budget.
 constexpr int kCountDip = 8;
-constexpr std::size_t kWalkedUnits = 32;
 
 // Packs consecutive units, each of which fits the budget on its own.
 class UnitPacker {
@@ -89,10 +87,12 @@ class UnitPacker {
     while (over - fits > 1) fits_at(fits + (over - fits) / 2);
 
     int counted = fits_count;
-    const std::size_t stop = fits - std::min(fits - first, kWalkedUnits);
-    for (std::size_t last = fits;
-         last > std::max(stop, first + 1) && counted > budget_ - kCountDip;) {
-      counted = count(first, --last);
+    for (std::size_t last = fits; last > first + 1 && counted > budget_ - kCountDip;) {
+      // A unit that counts as nothing alone leaves the count as it is, so a
+      // long run of them is not counted again for each.
+      const bool counts = unit_tokens_[last] > 0;
+      --last;
+      if (counts) counted = count(first, last);
       if (counted > budget_) fits = last - 1;
     }
     return fits;

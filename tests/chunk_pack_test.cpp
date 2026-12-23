@@ -257,6 +257,20 @@ void verify_a_count_that_falls_does_not_move_a_cut() {
   }
 }
 
+// A count that stays at the budget over many units hides one early unit that
+// does not fit, however far back it is.
+void verify_an_early_unit_over_budget_ends_the_piece() {
+  constexpr int kBudget = 64;
+  const std::string text = repeated("a. ", 100);
+  const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
+  const SpanCounter tokens_in = [](const Span& span) {
+    const int units = static_cast<int>(span.size() / 3);
+    if (units < 10) return units;
+    return units == 10 || units == 65 ? kBudget + 1 : kBudget;
+  };
+  require_same_pieces(text, kBudget, tokens_in, false, points, "a flat count");
+}
+
 // Words that count as nothing (a tokenizer may drop them) all fit one piece,
 // and finding its end must not recount it for each of them.
 void verify_words_without_tokens_cost_no_more_than_others() {
@@ -322,6 +336,7 @@ int main() {
       "chunk-pack-test", "pieces unchanged, cost linear in the text",
       {verify_pieces_are_those_of_growing_unit_by_unit,
        verify_a_count_that_falls_does_not_move_a_cut,
+       verify_an_early_unit_over_budget_ends_the_piece,
        verify_words_without_tokens_cost_no_more_than_others,
        verify_a_long_line_is_not_tokenized_once_for_each_word,
        verify_the_parts_of_a_long_item_do_not_copy_its_text});
