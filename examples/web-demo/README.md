@@ -58,7 +58,7 @@ Environment:
 | Variable | Default | Meaning |
 |---|---|---|
 | `GRPARSE_TARGET` | `localhost:50051` | gRParse gRPC endpoint |
-| `PORT` | `8080` | HTTP port for the page |
+| `PORT` | `8080` | HTTP port for the page; `0` takes a free one and prints it |
 | `GRPARSE_PROTO_DIR` | repo root | Directory holding the four contract `.proto` files |
 | `UI_BASE` | *(empty)* | Mount prefix the whole page is served under, e.g. `/ui/grparse` |
 | `DEMO_UIS` | *(empty)* | Shell registry, `name=grpc_addr@ui_addr` comma-separated (see below) |
@@ -147,7 +147,8 @@ script also prints one note when a sibling's `document.proto` copy differs
 from gRParse's own (the fleet rule in `AGENTS.md`); that is the sibling's
 fix, not this repo's. `npm test` covers the registry, the vendored trees
 (every contract loads, the `document.proto` copies agree with each other),
-and the script's check mode against a throwaway workspace.
+the script's check mode against a throwaway workspace, and the server itself
+when the service behind the FastWARC tab fails.
 
 ## Native Document tab
 
