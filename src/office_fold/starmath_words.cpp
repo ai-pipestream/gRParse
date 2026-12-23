@@ -73,7 +73,11 @@ LatexPiece keyword_piece(const StarMathToken& word) {
   const bool symbol = word.group != StarMathGroup::kPower &&
                       word.group != StarMathGroup::kLimit &&
                       word.group != StarMathGroup::kAttribute;
-  if (symbol && !word.latex.empty()) return symbol_piece(word.latex);
+  if (symbol && !word.latex.empty()) {
+    LatexPiece piece = symbol_piece(word.latex);
+    piece.spaced = word.latex.ends_with("arrow");
+    return piece;
+  }
   if (word.key == "<?>" || word.key == "none") return {};
   return letters_only(word.text) ? text_piece(word.text)
                                  : as_item(math_piece(word.text));

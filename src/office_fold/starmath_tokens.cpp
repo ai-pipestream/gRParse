@@ -6,6 +6,7 @@
 #include <map>
 #include <utility>
 
+#include "grparse/office_fold/latex_accents.h"
 #include "grparse/office_fold/latex_symbols.h"
 
 namespace grparse::office_fold {
@@ -240,7 +241,7 @@ bool name_letter(char32_t c) {
   if (c < 0x80) return ascii_letter(static_cast<char>(c));
   if (script_character(c).has_value()) return false;
   return (c >= 0xC0 && c < 0x2000 && c != U'×' && c != U'÷') ||
-         (c >= 0x3040 && c < 0xE000) || c >= 0x1D400;
+         (c >= 0x3040 && c < 0xE000) || c >= 0x1D400 || combining_mark(c);
 }
 
 std::string lowered(std::string_view text) {

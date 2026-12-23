@@ -6,6 +6,8 @@
 #include <map>
 #include <set>
 
+#include "grparse/office_fold/latex_accents.h"
+
 namespace grparse::office_fold {
 
 namespace {
@@ -25,7 +27,7 @@ const std::map<char32_t, std::string_view>& symbols() {
       {U'ϑ', "vartheta"}, {U'ϕ', "phi"}, {U'ϖ', "varpi"}, {U'ϱ', "varrho"},
       {U'ϰ', "varkappa"}, {U'ϵ', "epsilon"},
       // Letter-like
-      {U'ℏ', "hbar"}, {U'ℑ', "Im"}, {U'ℓ', "ell"}, {U'℘', "wp"},
+      {U'ℏ', "hbar"}, {U'ħ', "hbar"}, {U'ℑ', "Im"}, {U'ℓ', "ell"}, {U'℘', "wp"},
       {U'ℜ', "Re"}, {U'ℵ', "aleph"}, {U'ℶ', "beth"}, {U'ℷ', "gimel"},
       {U'ℸ', "daleth"}, {U'℧', "mho"}, {U'∂', "partial"}, {U'∇', "nabla"},
       {U'∞', "infty"}, {U'∅', "emptyset"}, {U'∀', "forall"},
@@ -165,6 +167,7 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'∶', ":"}, {U'∷', "::"}, {U'│', "|"}, {U'║', " \\Vert "}, {U'╱', "/"},
       {U'∛', "{}^{3}\\surd "}, {U'∜', "{}^{4}\\surd "},
       {U'Å', "\\mathring{A}"}, {U'\u212b', "\\mathring{A}"},
+      {U'\u2126', "\\Omega"}, {U'\u212a', "K"},
       // The upright letters of a differential and of constants
       {U'ⅅ', "D"}, {U'ⅆ', "d"}, {U'ⅇ', "e"}, {U'ⅈ', "i"}, {U'ⅉ', "j"},
       {U'⅓', "\\frac{1}{3}"}, {U'⅔', "\\frac{2}{3}"}, {U'⅕', "\\frac{1}{5}"},
@@ -292,6 +295,8 @@ void append_math_character(char32_t c, std::string* out) {
 std::string clean_utf8(std::string_view bytes) {
   std::string out;
   out.reserve(bytes.size());
+  char32_t last = 0;
+  size_t last_begin = 0;
   for (size_t at = 0; at < bytes.size();) {
     const auto lead = static_cast<unsigned char>(bytes[at]);
     // The length the lead byte claims and the least value of that length.
@@ -326,9 +331,18 @@ std::string clean_utf8(std::string_view bytes) {
       at++;
       continue;
     }
-    if (c == '\r' || c == '\v' || c == '\f') {
+    // A letter and its accent as one character, where there is one.
+    const char32_t both = combining_mark(c) ? composed(last, c) : 0;
+    if (both != 0) {
+      out.resize(last_begin);
+      append_utf8(both, &out);
+      last = both;
+    } else if (c == '\r' || c == '\v' || c == '\f') {
+      last = 0;
       out += c == '\r' ? '\n' : ' ';
     } else if (c == '\t' || c == '\n' || (c >= 0x20 && c < 0x7F) || c >= 0xA0) {
+      last = c;
+      last_begin = out.size();
       out += bytes.substr(at, length);
     }
     at += length;
@@ -355,8 +369,10 @@ bool needs_math(char32_t c) {
                     (c >= 0x2900 && c < 0x2B00);
   const bool styled = c >= 0x1D400 && c < 0x1D800;
   return sign || styled || (c >= 0x100 && script_character(c).has_value()) ||
-         (c >= 0x2100 && (symbols().contains(c) || spellings().contains(c)));
+         (c >= 0x2100 && has_command(c));
 }
+
+bool has_command(char32_t c) { return symbols().contains(c) || spellings().contains(c); }
 
 bool spaced_sign(char32_t c) {
   if (c < 0x100) return std::u32string_view(U"=+-<>±×·÷").contains(c);

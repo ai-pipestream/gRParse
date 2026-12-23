@@ -300,6 +300,7 @@ class StarMathConverter {
 
   // A term with the scripts that follow it.
   LatexPiece power(int depth) {
+    skip_alignment();
     const bool of_function = function_operand_ == at_;
     LatexPiece base = term(depth);
     if (of_function && needs_brackets(base)) base = wrapped("(", base, ")");
@@ -774,6 +775,9 @@ class StarMathConverter {
     LatexPiece sign = literal();
     if (sign.text.empty()) return out;
     append_operator(std::move(sign), &out);
+    // A blank after a bracket parts it from what follows, unlike one after a
+    // sign.
+    out.spaced = false;
     out.tail = 0;
     out.taken = 0;
     out.unit = true;

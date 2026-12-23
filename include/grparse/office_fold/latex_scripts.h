@@ -50,6 +50,8 @@ struct LatexPiece {
   bool blank_after = false;
   // Whether the text ends in a sign that math sets with space around it.
   bool spaced = false;
+  // Whether the text starts with an operator that found no operand before it.
+  bool sign_first = false;
 };
 
 // The scripts of one base, each ready to stand between braces. Under and over

@@ -8,7 +8,8 @@
 namespace grparse::office_fold {
 
 // The bytes as valid UTF-8 without control characters: a byte that belongs to
-// no character is dropped, a carriage return becomes a line feed.
+// no character is dropped, a carriage return becomes a line feed. A letter and
+// the accent after it are one character where Unicode has it.
 std::string clean_utf8(std::string_view bytes);
 
 // Decodes the code point at *at of valid UTF-8 and moves past it.
@@ -25,6 +26,9 @@ void append_math_character(char32_t c, std::string* out);
 // words, and neither are the raised characters of the first 256 codes, which
 // text has.
 bool needs_math(char32_t c);
+
+// Whether the character has a spelling of its own in math.
+bool has_command(char32_t c);
 
 // Whether math sets the character with space around it: an operator, a
 // relation or an arrow.

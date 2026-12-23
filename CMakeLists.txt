@@ -92,6 +92,7 @@ add_library(grparse_core STATIC
   src/office_fold/form_fold.cpp
   src/office_fold/grid_cells.cpp
   src/office_fold/integrity_check.cpp
+  src/office_fold/latex_accents.cpp
   src/office_fold/latex_scripts.cpp
   src/office_fold/latex_symbols.cpp
   src/office_fold/object_fold.cpp

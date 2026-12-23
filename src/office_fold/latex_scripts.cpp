@@ -5,6 +5,7 @@
 #include <cctype>
 #include <utility>
 
+#include "grparse/office_fold/latex_accents.h"
 #include "grparse/office_fold/latex_symbols.h"
 
 namespace grparse::office_fold {
@@ -58,7 +59,9 @@ bool plain_run(std::string_view latex) {
 // and the mathematical alphabets are symbols of a formula.
 bool word_letter(char32_t c) {
   if (c < 0x80) return ascii_letter(static_cast<char>(c));
-  if (script_character(c).has_value()) return false;
+  if (script_character(c).has_value() || combining_mark(c) || is_space(c) || draws_nothing(c)) {
+    return false;
+  }
   return (c >= 0xC0 && c < 0x370 && c != U'×' && c != U'÷') ||
          (c >= 0x400 && c < 0x2000) || (c >= 0x3040 && c < 0xE000) ||
          (c >= 0xF900 && c < 0xFB00) || (c >= 0x20000 && c < 0x40000);
@@ -120,8 +123,24 @@ Run script_run(std::string_view utf8, size_t at) {
   return run;
 }
 
+// The end of the marks from here that math draws on what stands before them.
+size_t end_of_accents(std::string_view utf8, size_t at) {
+  for (size_t next = at; next < utf8.size(); at = next) {
+    if (accent_command(next_code_point(utf8, &next)).empty()) break;
+  }
+  return at;
+}
+
+// Whether the character is a letter that math fonts do not have.
+bool foreign_letter(char32_t c) {
+  return c >= 0x80 && word_letter(c) && !needs_math(c) && !has_command(c);
+}
+
 // What cannot be parted from here on: one of the runs, or one character.
 Run next_run(std::string_view utf8, size_t at) {
+  size_t next = at;
+  next_code_point(utf8, &next);
+  if (const size_t end = end_of_accents(utf8, next); end > next) return {.end = end};
   if (const Run greek = greek_run(utf8, at); greek.end > at) return greek;
   if (const Run scripts = script_run(utf8, at); scripts.end > at) return scripts;
   Run run{.end = at};
@@ -263,12 +282,89 @@ void stack(std::string_view command, const LatexPiece& script, LatexPiece* out) 
   out->unit = true;
 }
 
+// The letters from here, up to one with a mark that math draws on it.
+struct Letters {
+  size_t end = 0;
+  int count = 0;
+  // Whether one of them is none of the math fonts.
+  bool foreign = false;
+};
+
+Letters letters_from(std::string_view utf8, size_t at) {
+  Letters letters{.end = at};
+  for (size_t next = at; next < utf8.size(); letters.end = next) {
+    const char32_t c = next_code_point(utf8, &next);
+    if (!word_letter(c) || end_of_accents(utf8, next) > next) break;
+    letters.count++;
+    letters.foreign = letters.foreign || foreign_letter(c);
+  }
+  return letters;
+}
+
+LatexPiece upright(std::string_view letters) {
+  LatexPiece piece;
+  piece.text = "\\text{" + std::string(letters) + "}";
+  piece.nesting = 1;
+  piece.unit = true;
+  return piece;
+}
+
+// Three letters are a word, which text has all letters for, and so are fewer
+// that math has no way to write. Others are the names of variables.
+void append_letters(std::string_view utf8, int count, LatexPiece* out) {
+  bool variables = false;
+  for (size_t at = 0; count < 3 && at < utf8.size();) {
+    const char32_t c = next_code_point(utf8, &at);
+    variables = variables || !foreign_letter(c) || !accented_latex(c).empty();
+  }
+  if (!variables) return append_piece(upright(utf8), out);
+  for (size_t at = 0; at < utf8.size();) {
+    const size_t begin = at;
+    const char32_t c = next_code_point(utf8, &at);
+    LatexPiece piece = character_piece(c);
+    if (foreign_letter(c)) {
+      piece.text = accented_latex(c);
+      piece.nesting = 1;
+      if (piece.text.empty()) piece = upright(utf8.substr(begin, at - begin));
+    }
+    append_piece(std::move(piece), out);
+  }
+}
+
+// The character with the marks that follow it.
+LatexPiece accented(LatexPiece base, std::string_view marks) {
+  for (size_t at = 0; at < marks.size();) {
+    const std::string_view command = accent_command(next_code_point(marks, &at));
+    base.text = std::string(command) + "{" + std::string(trim_latex(base.text)) + "}";
+    base.nesting++;
+  }
+  base.unit = true;
+  base.spaced = false;
+  return base;
+}
+
 }  // namespace
 
 LatexPiece math_piece(std::string_view utf8) {
   LatexPiece out;
   for (size_t at = 0; at < utf8.size();) {
+    if (const Letters letters = letters_from(utf8, at); letters.foreign) {
+      append_letters(utf8.substr(at, letters.end - at), letters.count, &out);
+      at = letters.end;
+      continue;
+    }
+    const size_t begin = at;
     const char32_t c = next_code_point(utf8, &at);
+    if (!accent_command(c).empty()) {
+      // It has nothing to stand on.
+      append_piece(accented({}, utf8.substr(begin, at - begin)), &out);
+      continue;
+    }
+    if (const size_t end = end_of_accents(utf8, at); end > at) {
+      append_piece(accented(character_piece(c), utf8.substr(at, end - at)), &out);
+      at = end;
+      continue;
+    }
     const auto script = script_character(c);
     if (!script.has_value()) {
       append_piece(character_piece(c), &out);
@@ -380,6 +476,7 @@ void append_piece(LatexPiece next, LatexPiece* out) {
     if (out->primes > 0 && only_primes(next)) {
       // More primes are the same script.
       out->text += next.text;
+      out->blank_after = next.blank_after;
       out->primes += next.primes;
       return;
     }
@@ -392,6 +489,7 @@ void append_piece(LatexPiece next, LatexPiece* out) {
       out->primes = next.primes;
       out->bracketed = false;
       out->limits = false;
+      out->blank_after = next.blank_after;
       (out->tail == 0 ? out->unit : out->tail_unit) = true;
       return;
     }
@@ -400,7 +498,8 @@ void append_piece(LatexPiece next, LatexPiece* out) {
     if (out->function) {
       while (text.starts_with(' ')) text.remove_prefix(1);
       if (!starts_with_bracket(text) && !out->text.ends_with(' ')) out->text += ' ';
-    } else if ((out->blank_after || next.blank_before) && !out->spaced && !(next.spaced && next.tail == 0)) {
+    } else if ((out->blank_after || next.blank_before) && !out->spaced && !next.sign_first &&
+               !(next.spaced && next.tail == 0)) {
       trim_end(&out->text);
       out->text += "\\ ";
       begin = out->text.size();
@@ -430,7 +529,10 @@ void append_piece(LatexPiece next, LatexPiece* out) {
 
 void append_operator(LatexPiece sign, LatexPiece* out) {
   if (sign.text.empty() && out->text.empty()) return;
-  if (out->text.empty()) out->blank_before = false;
+  if (out->text.empty()) {
+    out->blank_before = false;
+    out->sign_first = true;
+  }
   // An operator is no script of the operand before it.
   if (sign.hanging != 0) sign.text.insert(0, "{}");
   join_latex(sign.text, &out->text);
@@ -474,6 +576,7 @@ LatexPiece take_last(LatexPiece* row) {
 
 LatexPiece as_item(LatexPiece piece) {
   if (piece.tail != 0) piece.spaced = false;
+  piece.sign_first = false;
   // Scripts alone are still those of what stands before them.
   if (piece.hanging == 0) piece.tail = 0;
   if (!only_primes(piece)) piece.primes = 0;

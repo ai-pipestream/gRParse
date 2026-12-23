@@ -61,6 +61,49 @@ void verify_blanks_beside_signs() {
   starmath("A\" \"\"⊂\"\" \"B", "A \\subset B");
   starmath("x\" \"∠\" \"y", "x\\ \\angle\\ y");
   starmath("∞\" \"x", "\\infty\\ x");
+  starmath("a \" \" -> \" \" b", "a \\rightarrow b");
+  starmath("x \" \" \" \" = y", "x=y");
+  starmath("a \" \" {-b}", "a\\ -b");
+  starmath("x \" \" {²} y", "x^{2}y");
+  starmath("x \" \" {'} y", "x'y");
+  starmath("10\" \"\u2126", "10\\ \\Omega");
+}
+
+// A closing bracket is no sign between two operands.
+void verify_blanks_beside_brackets() {
+  starmath("f(x) \" \" \"for\" \" \" x > 0", "f(x)\\ \\text{for}\\ x>0");
+  starmath("[0, 1] \" \" \"and\" \" \" [2, 3]", "[0,1]\\ \\text{and}\\ [2,3]");
+  starmath("Mass \" \" (kg)", "Mass\\ (kg)");
+  starmath("sin (x) \" \" y", "\\sin(x)\\ y");
+  starmath("lline x rline \" \" y", "|x|\\ y");
+}
+
+// Math fonts have no letters with accents. Text has them, for words, and math
+// draws the accents of variables.
+void verify_letters_with_accents() {
+  starmath("Größe = 5", "\\text{Größe}=5");
+  starmath("{A} rsub {Fläche}", "A_{\\text{Fläche}}");
+  starmath("Coût = Quantité × Prix", "\\text{Coût}=\\text{Quantité} \\times Prix");
+  starmath("Straße^2 over ß", "\\frac{\\text{Straße}^{2}}{\\text{ß}}");
+  starmath("ŷ = a + bx", "\\hat{y}=a+bx");
+  starmath("2ŷ_1 + ế", "2\\hat{y}_{1}+\\acute{\\hat{e}}");
+  starmath("î", "\\hat{\\imath}");
+  starmath("ħ over 2", "\\frac{\\hbar}{2}");
+  starmath("д = 速度", "\\text{д}=\\text{速度}");
+}
+
+// A mark is drawn on the character before it, which it can also be typed with.
+void verify_combining_marks() {
+  starmath("x\u0304 = 5", "\\bar{x}=5");
+  starmath("p\u0302q", "\\hat{p}q");
+  starmath("v\u20D7_1", "\\vec{v}_{1}");
+  starmath("\"x\u0304 is\"", "\\bar{x}\\text{ is}");
+  starmath("\"x\u0304\"", "\\bar{x}");
+  starmath("α\u0302", "\\hat{\\alpha}");
+  starmath("Gro\u0308ße", "\\text{Größe}");
+  starmath("\"Gro\u0308ße\"", "\\text{Größe}");
+  starmath("A =\u0338 B", "A \\neq B");
+  starmath("5\u0304", "5\\bar{}");
 }
 
 void verify_names_of_functions() {
@@ -88,6 +131,9 @@ int main() {
       verify_the_gallery_has_commands,
       verify_signs,
       verify_blanks_beside_signs,
+      verify_blanks_beside_brackets,
+      verify_letters_with_accents,
+      verify_combining_marks,
       verify_names_of_functions,
       verify_an_unfilled_equation,
   });

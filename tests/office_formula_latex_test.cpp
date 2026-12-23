@@ -106,6 +106,8 @@ void verify_a_dot_at_the_end_of_a_number() {
   starmath("color rgb 255, 0, 0 5", "5");
   starmath("sin bold nitalic {x+y}", "\\sin \\boldsymbol{(x+y)}");
   starmath("sin bold color red {x+y}", "\\sin \\boldsymbol{(x+y)}");
+  starmath("sin bold alignc {x+y}", "\\sin \\boldsymbol{(x+y)}");
+  starmath("sin bold nospace {x+y}", "\\sin \\boldsymbol{(x+y)}");
 }
 
 // A sign takes the operand after it, scripts and all, so it never stands for
