@@ -80,9 +80,10 @@ class CellPictureCalamineService final : public calaminev1::CalamineService::Ser
  public:
   Fault fault = Fault::kNone;
   std::vector<FakePicture> pictures = {
-      {.column = 1},                       // inside B3
       {.column = 2, .name = "Picture 1"},  // floating over C3
+      {.column = 1},                       // inside B3
   };
+  std::vector<double> dates{};  // in D3 and on
   bool hidden_second_sheet = false;
   calaminev1::WorkbookFormat format = calaminev1::WORKBOOK_FORMAT_XLSX;
 
@@ -120,6 +121,7 @@ class CellPictureCalamineService final : public calaminev1::CalamineService::Ser
       row->set_row_index(2);
       row->add_values()->set_string_value("apple");
       for (int i = 0; i < 2; ++i) row->add_values()->set_error(calaminev1::CELL_ERROR_TYPE_VALUE);
+      for (const double date : dates) row->add_values()->mutable_date_time()->set_value(date);
       stream->Write(event);
       if (two_sheets) {
         event.mutable_range()->set_sheet_index(1);
@@ -241,6 +243,16 @@ void verify_an_unnamed_floating_picture_does_not_take_the_cell() {
   require(outcome.document.pictures_size() == 1 && outcome.document.tables(0).children_size() == 1,
           "the cell holds one picture");
   require(outcome.document.pictures(0).image().data() == "in the cell", "its own");
+  // One that comes before the floating ones end floats too, whatever it is over.
+  for (const std::vector<FakePicture>& pictures :
+       {std::vector<FakePicture>{{.column = 1}, {.column = 2, .name = "Picture 1"}},
+        std::vector<FakePicture>{{.column = 1}, {.column = 2}, {.column = 0}}}) {
+    service.pictures = pictures;
+    const auto over = grparse::collect_calamine_document(server.channel(), "bytes");
+    require(over.document.pictures_size() == 0 && over.warnings.empty() &&
+                cell(over.document, 0, 1).text() == "#VALUE!" && cell(over.document, 0, 2).text() == "#VALUE!",
+            "the errors under floating pictures stay");
+  }
 }
 
 // A picture goes to the sheet it names, and is hidden with it.
@@ -270,10 +282,6 @@ void verify_metafiles_have_a_mimetype() {
           "a metafile is named by its extension");
 }
 
-void require_none_lost_to_the_limit(const grparse::CollectorOutcome& outcome) {
-  require(outcome.document.pictures_size() == 1 && outcome.warnings.empty(), "the last picture is within the limit");
-}
-
 // One image in very many cells would grow the document past what a response
 // can carry, which would cost the cells too.
 void verify_the_pictures_have_a_size_limit() {
@@ -293,16 +301,16 @@ void verify_the_pictures_have_a_size_limit() {
   service.pictures.erase(service.pictures.begin() + 1);
   service.pictures.push_back({.column = 2, .data = std::string(30U << 20U, 'd')});
   const auto replaced = grparse::collect_calamine_document(server.channel(), "bytes");
-  require_none_lost_to_the_limit(replaced);
-  require(replaced.document.pictures(0).image().data()[0] == 'd', "40 MB, 20 MB and 30 MB for one cell");
+  require(replaced.warnings.empty() && replaced.document.pictures_size() == 1 && replaced.document.pictures(0).image().data()[0] == 'd', "40 MB, 20 MB and 30 MB for one cell");
   // Past the limit a cell does not keep the picture that floats over it.
-  service.pictures = {{.column = 2, .data = "floating"},
-                      {.column = 1, .data = std::string(50U << 20U, 'a')},
-                      {.column = 2, .data = std::string(20U << 20U, 'b')}};
+  service.pictures = {{.column = 1, .data = "floating"},
+                      {.column = 2, .data = "floating"},
+                      {.column = 1, .data = std::string(65U << 20U, 'a')}};
   const auto past = grparse::collect_calamine_document(server.channel(), "bytes");
   require_lost(past, "more than 64 MB");
-  require(past.document.pictures_size() == 1 && cell(past.document, 0, 2).text() == "#VALUE!",
-          "the cell shows its error again");
+  require(past.document.pictures_size() == 0 && cell(past.document, 0, 1).text() == "#VALUE!" &&
+              cell(past.document, 0, 2).text() == "#VALUE!",
+          "the cells show their errors again");
 }
 
 void verify_calamine_names_lost_cell_pictures() {
@@ -320,9 +328,9 @@ void verify_calamine_names_lost_cell_pictures() {
     require(cell(outcome.document, 0, 1).has_ref() &&
                 cell(outcome.document, 0, 2).text() == "#VALUE!",
             "the picture that came is kept, the other cell keeps what the file states");
+    // With a picture in every cell, one of them can still be a floating one.
     service.pictures = {{.column = 1}, {.column = 2}};
-    require(grparse::collect_calamine_document(server.channel(), "bytes").warnings.empty(),
-            "nothing is lost when every cell has its picture");
+    require_lost(grparse::collect_calamine_document(server.channel(), "bytes"), "floats over it");
   }
   CellPictureCalamineService service;
   ServerFixture server(&service);
@@ -416,6 +424,22 @@ void verify_the_exports_show_a_picture_in_its_cell() {
   require(grparse::render_latex(document).contains("5 < 6 [image] &"), "in LaTeX as well");
 }
 
+// The cells are told of whose date the reader rounded up, and no others: the
+// display of such a date is the one of the second before.
+void verify_dates_that_are_rounded_up_are_named() {
+  CellPictureCalamineService service;
+  // Whole days, times as typed, a sum of 18 times five minutes, a second and
+  // its fractions, and a midnight that a sum just misses.
+  service.dates = {45292, 45292.0625, 45292.06249999994, 45292 + 3900 / 86400.0, 45292 + 1.25 / 86400,
+                   45292 + 1.75 / 86400, 45292.99999999994};
+  ServerFixture server(&service);
+  const auto outcome = grparse::collect_calamine_document(server.channel(), "bytes");
+  require(outcome.rounded_up_dates == grparse::RoundedUpDates{{0, {5, 8, 9}}}, "three dates are rounded up");
+  require(cell(outcome.document, 0, 5).text() == "2024-01-01 01:30:00" &&
+              cell(outcome.document, 0, 9).text() == "2024-01-02 00:00:00",
+          "to the moment they mean");
+}
+
 }  // namespace
 
 int main() {
@@ -431,5 +455,6 @@ int main() {
       verify_the_pictures_stop_with_the_caller,
       verify_a_failed_sheet_leaves_the_pictures_of_the_others,
       verify_the_exports_show_a_picture_in_its_cell,
+      verify_dates_that_are_rounded_up_are_named,
   });
 }

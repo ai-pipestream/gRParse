@@ -21,6 +21,8 @@
 // names as incomplete, and the caller is told so by code.
 #pragma once
 
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -60,16 +62,21 @@ struct IncompleteSheet {
   std::string reason;
 };
 
+// The cells whose date a reader rounded up to a whole second, by the index of
+// their table and their place in its cell list. The stored number is a little
+// less than what the typed value says.
+using RoundedUpDates = std::map<int, std::set<int>>;
+
 // Moves calamine's cells into the matching sheet tables of `merged` (matched
 // by sheet name). A sheet named in `incomplete` is not adopted: its table in
 // `merged` keeps the cells it has, and `warnings` gains a
 // WARNING_CODE_SHEET_CELLS_NOT_ADOPTED entry naming that table. Sheets
 // calamine read that `merged` has no table for are left out and named in
 // `warnings`. Returns the number of sheet tables whose cells came from
-// calamine.
+// calamine. A cell in `rounded_up` does not keep the display of the first reader.
 int adopt_calamine_cells(const ai::pipestream::document::v1::Document& calamine,
                          const std::vector<IncompleteSheet>& incomplete,
                          ai::pipestream::document::v1::Document* merged,
-                         std::vector<Warning>* warnings);
+                         std::vector<Warning>* warnings, const RoundedUpDates& rounded_up = {});
 
 }  // namespace grparse

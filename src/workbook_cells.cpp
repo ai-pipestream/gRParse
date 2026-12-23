@@ -1,18 +1,14 @@
 #include "grparse/workbook_cells.h"
 
 #include <algorithm>
-#include <charconv>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <initializer_list>
 #include <limits>
 #include <map>
 #include <optional>
 #include <set>
 #include <string_view>
-#include <system_error>
 #include <utility>
 
 #include "grparse/office_fold/grid_cells.h"
@@ -96,81 +92,11 @@ bool states_number(const docv1::CellValue& calamine, double number) {
   }
 }
 
-// Seconds since the Unix epoch of a sheet date's wall-clock fields, a missing
-// time being midnight.
-int64_t wall_clock_seconds(const docv1::CivilDateTime& when) {
-  const std::chrono::sys_days day = std::chrono::year(when.year()) / std::chrono::month(when.month())
-      / std::chrono::day(when.day());
-  return std::chrono::duration_cast<std::chrono::seconds>(day.time_since_epoch()).count()
-      + int64_t{when.hour()} * 3600 + int64_t{when.minute()} * 60 + when.second();
-}
-
-// True when the two readers name the same moment. A stored date can have a
-// fraction of a second, which one reader rounds and the other cuts off. Where
-// that makes it another day, the display says another day than the value.
+// True when the two readers name the same moment, a missing time being
+// midnight.
 bool same_datetime(const docv1::CivilDateTime& a, const docv1::CivilDateTime& b) {
-  return a.day() == b.day() && std::abs(wall_clock_seconds(a) - wall_clock_seconds(b)) <= 1;
-}
-
-// The numbers of the first time of day in the display, written with colons:
-// two of them, or three. None when it has no such time.
-std::vector<int64_t> clock_numbers(std::string_view display) {
-  const auto digit = [](char c) { return c >= '0' && c <= '9'; };
-  std::vector<int64_t> numbers;
-  size_t at = 0;
-  while (at < display.size() && numbers.size() < 3) {
-    if (!digit(display[at])) {
-      // A colon with a digit after it goes on with the time.
-      const bool goes_on = display[at] == ':' && !numbers.empty() && at + 1 < display.size() && digit(display[at + 1]);
-      if (!goes_on && numbers.size() > 1) break;
-      if (!goes_on) numbers.clear();
-      ++at;
-      continue;
-    }
-    int64_t number = 0;
-    const auto [end, error] = std::from_chars(display.data() + at, display.data() + display.size(), number);
-    if (error != std::errc()) return {};
-    numbers.push_back(number);
-    at = static_cast<size_t>(end - display.data());
-  }
-  if (numbers.size() < 2) numbers.clear();
-  return numbers;
-}
-
-// True when the format code has the field: not in a quoted text, nor in a tag
-// for a language or a currency.
-bool has_field(std::string_view format, char small) {
-  while (!format.empty()) {
-    const bool quoted = format.front() == '"';
-    if (quoted || format.starts_with("[$")) {
-      const size_t end = format.find(quoted ? '"' : ']', 1);
-      if (end == std::string_view::npos) return false;
-      format.remove_prefix(end + 1);
-      continue;
-    }
-    if (format.front() == small || format.front() == small - 'a' + 'A') return true;
-    format.remove_prefix(1);
-  }
-  return false;
-}
-
-// True when the display says the moment of the value. A sum of times is often
-// a hair under the minute it stands for: the value is rounded to it, while the
-// display is cut off to the minute, the hour or the day before.
-bool shows_moment(const std::string& display, const std::string& format,
-                  const docv1::CivilDateTime& when) {
-  if (!has_field(format, 'h') && !has_field(format, 's')) {
-    // Only a cut across midnight shows another day.
-    return when.hour() != 0 || when.minute() != 0 || when.second() != 0;
-  }
-  const std::vector<int64_t> shown = clock_numbers(display);
-  if (shown.empty()) return false;
-  // Twelve and twenty-four hours, and hours counted past a day, are alike here.
-  if (has_field(format, 'h')) {
-    return shown[0] % 12 == when.hour() % 12 && shown[1] == when.minute()
-        && (shown.size() < 3 || shown[2] == when.second());
-  }
-  return shown.size() == 2 && shown[0] % 60 == when.minute() && shown[1] == when.second();
+  return a.year() == b.year() && a.month() == b.month() && a.day() == b.day() && a.hour() == b.hour()
+      && a.minute() == b.minute() && a.second() == b.second();
 }
 
 // True when no display of the date is the document's own: its number format
@@ -201,7 +127,7 @@ using PictureRefs = std::map<std::string, std::string>;
 // a formula's source). Inline runs index into libreoffice's text, so they
 // survive only when the two texts agree. The one cell calamine does not
 // override is a formula it read no result for.
-docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
+docv1::TableCell adopted_cell(const docv1::TableCell& calamine, bool rounded_up,
                               const docv1::TableCell* libre) {
   // A picture inside the cell is its whole content; libreoffice sees only an
   // error there.
@@ -223,18 +149,14 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
       && libre->value().has_number_format()
       && libre->value().kind_case() == docv1::CellValue::kNumber
       && states_number(calamine.value(), libre->value().number());
-  // The same for a date whose format is the document's own.
+  // The same for a date whose format is the document's own. A moment that was
+  // rounded up to a second is displayed cut off to the one before it, which can
+  // be another minute, hour or day: 01:29 for a sum of times that means 01:30.
   const bool same_formatted_date = libre->has_value() && calamine.has_value()
       && libre->value().has_number_format() && libre->value().has_datetime()
-      && calamine.value().has_datetime()
+      && calamine.value().has_datetime() && !rounded_up
       && same_datetime(calamine.value().datetime(), libre->value().datetime())
-      && !may_follow_locale(calamine.value())
-      // calamine writes a time beside the date when the stored value has one. A
-      // whole day has nothing to cut off.
-      && (!calamine.text().contains(':')
-          || shows_moment(libre->text(), calamine.value().has_number_format() ? calamine.value().number_format()
-                                                                              : libre->value().number_format(),
-                          calamine.value().datetime()));
+      && !may_follow_locale(calamine.value());
   // A formula calamine has no result for is one the file stores with no
   // cached value. That is not a stored value to prefer over libreoffice's:
   // libreoffice computed the result when it loaded the file, and an empty
@@ -274,7 +196,7 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
 // table is cut to its own used range, so the two are laid over each other
 // at their sheet addresses, and the result is cut to the cells it holds.
 void adopt_table(const docv1::TableData& calamine, const PictureRefs& pictures,
-                 docv1::TableData* libre) {
+                 const std::set<int>& rounded_up, docv1::TableData* libre) {
   const office_fold::GridOrigin calamine_origin = office_fold::origin_of(calamine);
   const office_fold::GridOrigin libre_origin = office_fold::origin_of(*libre);
   std::map<Position, const docv1::TableCell*> libre_cells;
@@ -295,8 +217,9 @@ void adopt_table(const docv1::TableData& calamine, const PictureRefs& pictures,
   docv1::TableData adopted;
   for (const docv1::TableCell& cell : calamine.table_cells()) {
     const auto found = libre_cells.find(address_of(cell, calamine_origin));
+    const bool rounded = rounded_up.contains(adopted.table_cells_size());
     docv1::TableCell* placed = adopted.add_table_cells();
-    *placed = adopted_cell(cell, found == libre_cells.end() ? nullptr : found->second);
+    *placed = adopted_cell(cell, rounded, found == libre_cells.end() ? nullptr : found->second);
     move_to_address(placed, calamine_origin);
     if (cell.has_ref()) placed->mutable_ref()->set_ref(pictures.at(cell.ref().ref()));
   }
@@ -490,7 +413,8 @@ int mark_sheet_header(docv1::TableData* data) {
 
 int adopt_calamine_cells(const docv1::Document& calamine,
                          const std::vector<IncompleteSheet>& incomplete,
-                         docv1::Document* merged, std::vector<Warning>* warnings) {
+                         docv1::Document* merged, std::vector<Warning>* warnings,
+                         const RoundedUpDates& rounded_up) {
   const std::map<std::string, int> targets = sheet_tables(*merged);
   // A sheet calamine did not read to its end keeps the cells it has: the
   // part calamine holds (which may be nothing) would replace a whole sheet
@@ -535,7 +459,10 @@ int adopt_calamine_cells(const docv1::Document& calamine,
     }
     const docv1::TableItem& reading = calamine.tables(calamine_index);
     const PictureRefs pictures = adopt_cell_pictures(calamine, reading, target->second, merged);
-    adopt_table(reading.data(), pictures, table->mutable_data());
+    const auto rounded = rounded_up.find(calamine_index);
+    static const std::set<int> kNone;
+    adopt_table(reading.data(), pictures, rounded == rounded_up.end() ? kNone : rounded->second,
+                table->mutable_data());
     // The calamine fold already named the inference when it marked a band
     // over these cells, so the mark is not reported a second time here.
     // When the band finds nothing, libreoffice's header stands: a database
