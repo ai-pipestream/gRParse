@@ -706,6 +706,8 @@ void verify_an_exponent_is_part_of_its_number() {
 }
 
 void verify_double_brackets() {
+  // Only "right" ends what "left" begins.
+  starmath("left ( a ) b right )", "\\left(a)b\\right)");
   starmath("left ldbracket a over b right rdbracket",
            "\\left[\\!\\left[\\frac{a}{b}\\right]\\!\\right]");
   starmath("left ldbracket x right rdbracket ^ 2",
@@ -741,6 +743,7 @@ void verify_raised_and_lowered_letters() {
   starmath("x_aᵝ b", "x_{a^{\\beta}}b");
   starmath("x_a° b", "x_{a}^{\\circ}b");
   starmath("x_a″ b", "x_{a}''b");
+  starmath("x_a⁺ b", "x_{a}^{+}b");
 }
 
 // Math has no other spaces, and nothing at all for a mark that draws nothing.
