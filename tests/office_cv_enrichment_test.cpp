@@ -582,11 +582,81 @@ void verify_a_changed_copy_of_a_moved_picture_stays() {
   add_known(png_of(chart(2)), upper, &group);
   add_known(png_of(labeled("72.4")), upper, &group);
   require_equal(enrich_with({upper, lower}, &group).pictures_added, 1, "the changed copy is added");
+  // A chart with a mark over it at its own place is still drawn there, and one
+  // that is boxed too narrow at its place is too. A changed copy elsewhere is
+  // one drawing more than the document has.
+  const cv::Rect own_place(300, 20, 200, 160);
+  cv::Mat marked = labeled("72.4");
+  cv::circle(marked, {200, 160}, 60, cv::Scalar(0, 0, 200), 8);
+  docv1::Document ringed =
+      drawn_page({{marked, own_place}, {labeled("72.4"), upper}, {labeled("12.4"), lower}});
+  add_known(png_of(labeled("72.4")), own_place, &ringed);
+  add_known(png_of(labeled("72.4")), anchor, &ringed);
+  require_equal(enrich_with({own_place, upper, lower}, &ringed).pictures_added, 2,
+                "the copy beside a marked chart is added");
+  docv1::Document narrow = drawn_page({{labeled("72.4"), own_place}, {labeled("12.4"), lower}});
+  add_known(png_of(labeled("72.4")), own_place, &narrow);
+  require_equal(enrich_with({{315, 20, 170, 160}, lower}, &narrow).pictures_added, 1,
+                "the copy of a chart that is boxed too narrow is added");
+  // Two such pictures at one place are one drawing there, and the other one is
+  // the one drawn elsewhere.
+  docv1::Document stacked = drawn_page({{chart(1), own_place}, {chart(1), lower}});
+  add_known(png_of(chart(1)), own_place, &stacked);
+  add_known(png_of(chart(1)), own_place, &stacked);
+  require_equal(enrich_with({{315, 20, 170, 160}, lower}, &stacked).pictures_deduplicated, 2,
+                "both are known");
   // Drawn twice, and in the document twice: both are known.
   docv1::Document document = drawn_page({{chart(1), upper}, {chart(1), lower}});
   add_known(png_of(chart(1)), anchor, &document);
   add_known(png_of(chart(1)), anchor, &document);
   require_equal(enrich_with({upper, lower}, &document).pictures_deduplicated, 2, "both are known");
+}
+
+// A line drawn along the very edge of a copy changes it too.
+void verify_a_copy_with_a_line_at_its_edge_is_new() {
+  const cv::Rect anchor(380, 420, 200, 160);
+  const cv::Rect figure(20, 20, 200, 160);
+  for (const cv::Rect line : {cv::Rect(0, 0, 400, 4), cv::Rect(396, 0, 4, 320)}) {
+    cv::Mat changed = chart(1);
+    cv::rectangle(changed, line, cv::Scalar::all(0), -1);
+    docv1::Document document = drawn_page({{changed, figure}});
+    add_known(png_of(chart(1)), anchor, &document);
+    require_equal(enrich_with({figure}, &document).pictures_added, 1, "the copy with a line is added");
+  }
+}
+
+// Reading pictures takes time as well: past a page's share of it the figures
+// stay, also one that a later picture would have been found to be.
+void verify_reading_many_large_pictures_ends() {
+  const cv::Rect anchor(380, 420, 200, 160);
+  const cv::Rect figure(20, 20, 200, 160);
+  docv1::Document document = drawn_page({{chart(1), figure}});
+  cv::Mat large;
+  cv::resize(chart(2), large, {2000, 1600});
+  const std::string other = png_of(large);
+  for (int i = 0; i < 60; ++i) add_known(other, anchor, &document);
+  add_known(png_of(chart(1)), anchor, &document);
+  require_equal(enrich_with({figure}, &document).pictures_added, 1, "the figure stays");
+}
+
+// A page of photos as a camera takes them is within that share.
+void verify_a_page_of_large_photos_is_known() {
+  const cv::Rect anchor(20, 20, 120, 96);
+  std::vector<Drawn> drawings;
+  std::vector<cv::Rect> boxes;
+  std::vector<std::string> photos;
+  for (int i = 0; i < 9; ++i) {
+    boxes.emplace_back(20 + i % 3 * 180, 20 + i / 3 * 180, 120, 96);
+    drawings.push_back({chart(i + 1), boxes.back()});
+    cv::Mat large;
+    cv::resize(chart(i + 1), large, {5400, 4320});
+    std::vector<unsigned char> jpeg;
+    require(cv::imencode(".jpg", large, jpeg), "the photo encodes as JPEG");
+    photos.emplace_back(jpeg.begin(), jpeg.end());
+  }
+  docv1::Document document = drawn_page(drawings);
+  for (const std::string& photo : photos) add_known(photo, anchor, &document);
+  require_equal(enrich_with(boxes, &document).pictures_added, 0, "each photo is known");
 }
 
 // What shows through a transparent picture is the page's own color.
@@ -875,6 +945,9 @@ int main() {
       verify_a_diagram_with_another_word_is_new,
       verify_a_chart_with_another_value_is_new,
       verify_a_changed_copy_of_a_moved_picture_stays,
+      verify_a_copy_with_a_line_at_its_edge_is_new,
+      verify_reading_many_large_pictures_ends,
+      verify_a_page_of_large_photos_is_known,
       verify_a_transparent_picture_on_a_dark_page_is_known,
       verify_a_slide_picture_is_known_at_its_place_only,
       verify_each_moved_picture_is_matched_to_its_own_pixels,

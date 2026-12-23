@@ -368,13 +368,11 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
   // Everything that is at a place the document knows first, so that only what
   // is left over is looked for among the pictures drawn elsewhere.
   std::vector<LayoutRegion> elsewhere;
-  std::vector<TopDownBox> at_places;
   std::vector<TopDownBox> taken;
   for (LayoutRegion& region : regions) {
     const TopDownBox box = page_box(region);
     if (known.at_place(box)) {
       ++report->pictures_deduplicated;
-      at_places.push_back(box);
       continue;
     }
     if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); }) ||
@@ -387,7 +385,7 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
     elsewhere.push_back(std::move(region));
   }
   const std::vector<bool> drawn =
-      on_slide ? std::vector<bool>(taken.size(), false) : known.drawn_at(taken, at_places, raster, scale);
+      on_slide ? std::vector<bool>(taken.size(), false) : known.drawn_at(taken, raster, scale);
   for (size_t i = 0; i < elsewhere.size(); ++i) {
     LayoutRegion& region = elsewhere[i];
     if (drawn[i]) {

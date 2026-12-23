@@ -45,9 +45,15 @@ constexpr int kSmallestSide = 13;
 constexpr double kSameDifference = 0.07;
 constexpr double kLikeDifference = 0.2;
 
-// The pixels that one page's comparisons may take, about a second of work. A
-// comparison that ends with the first look counts as the first number.
+// The same for the pixels at the picture's edge, where the page beside it
+// shines through: the same picture is under this, a line along its edge over.
+constexpr double kSameEdgeDifference = 0.15;
+
+// The pixels that one page's comparisons may take, about a second of work.
+// Reading and shrinking a pixel takes a share of what comparing one takes, and
+// a comparison takes the first number at least.
 constexpr double kFirstLookPixels = 10'000;
+constexpr double kReadShare = 0.2;
 constexpr double kMaxWorkPixels = 32'000'000;
 
 // The largest picture that is read for a comparison: its pixels are not part
@@ -61,20 +67,26 @@ bool same_size(const TopDownBox& a, const TopDownBox& b) {
 }
 
 // The image as gray pixels on paper of that shade, or nothing when it is not held in
-// the document, is too large or is in a format that is not read here.
-cv::Mat gray_on_paper(const docv1::PictureItem& picture, int paper) {
+// the document, is too large or is in a format that is not read here. Only
+// wanted_pixels of it are of use: a photo with four times as many is read at
+// half its size, which takes less than half the work.
+cv::Mat gray_on_paper(const docv1::PictureItem& picture, int paper, double wanted_pixels, double* work) {
   const HeldImage held = held_image(picture.image());
   if (held.hold != ImageHold::kBytes ||
       held.bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
-      !encoded_image_within_pixel_cap(held.bytes) ||
-      encoded_image_pixels(held.bytes) > kMaxComparedPixels) {
+      !encoded_image_within_pixel_cap(held.bytes)) {
     return {};
   }
+  const uint64_t pixels = encoded_image_pixels(held.bytes);
+  if (pixels > kMaxComparedPixels) return {};
+  const bool halved = held.bytes.starts_with("\xff\xd8") && static_cast<double>(pixels) >= 4 * wanted_pixels;
+  *work -= kReadShare * static_cast<double>(pixels) * (halved ? 0.5 : 1);
   const cv::Mat buffer(1, static_cast<int>(held.bytes.size()), CV_8UC1,
                        const_cast<char*>(held.bytes.data()));
   cv::Mat image;
   try {
-    image = cv::imdecode(buffer, cv::IMREAD_UNCHANGED);
+    image = cv::imdecode(buffer, halved ? cv::IMREAD_REDUCED_GRAYSCALE_2 | cv::IMREAD_IGNORE_ORIENTATION
+                                       : cv::IMREAD_UNCHANGED);
   } catch (const cv::Exception&) {
     // The document keeps its image as it is; there is only nothing to compare.
     return {};
@@ -103,15 +115,18 @@ cv::Mat gray_on_paper(const docv1::PictureItem& picture, int paper) {
 
 // The picture at the size it has on the render, or nothing when there is
 // nothing to compare: a picture of one color is found everywhere and nowhere.
+// Takes the pixels it reads from work.
 cv::Mat as_drawn(const docv1::PictureItem& picture, const TopDownBox& known,
-                 double twips_per_pixel, int paper) {
+                 double twips_per_pixel, int paper, double* work) {
   const int width = static_cast<int>(std::lround(known.width() / twips_per_pixel));
   const int height = static_cast<int>(std::lround(known.height() / twips_per_pixel));
   // No page is as large as this.
   constexpr int kLargestSide = 20'000;
   if (width < kSmallestSide || height < kSmallestSide || width > kLargestSide || height > kLargestSide) return {};
-  const cv::Mat gray = gray_on_paper(picture, paper);
+  const double drawn_pixels = width * static_cast<double>(height);
+  const cv::Mat gray = gray_on_paper(picture, paper, drawn_pixels, work);
   if (gray.empty()) return {};
+  *work -= kReadShare * drawn_pixels;
   cv::Mat drawn;
   cv::resize(gray, drawn, {width, height}, 0, 0,
              width < gray.cols ? cv::INTER_AREA : cv::INTER_LINEAR);
@@ -171,15 +186,19 @@ double worst_square(const cv::Mat& shown, const cv::Mat& picture) {
   if (gain <= 0 || contrast < 1) return 1;
   cv::Mat difference;
   cv::max(out_of_range(page, wanted), out_of_range(wanted, page), difference);
-  // At the edge the page beside the picture shines through.
-  constexpr int kEdge = 3;
-  const cv::Mat inner =
-      difference(cv::Rect(kEdge, kEdge, difference.cols - 2 * kEdge, difference.rows - 2 * kEdge));
-  cv::Mat squares;
-  cv::blur(inner, squares, {kSquare, kSquare}, {-1, -1}, cv::BORDER_REFLECT_101 | cv::BORDER_ISOLATED);
-  double worst = 0;
-  cv::minMaxLoc(squares, nullptr, &worst);
-  return worst / contrast;
+  const auto worst_inside = [&](int edge) {
+    const cv::Mat inner = difference(
+        cv::Rect(edge, edge, difference.cols - 2 * edge, difference.rows - 2 * edge));
+    cv::Mat squares;
+    cv::blur(inner, squares, {kSquare, kSquare}, {-1, -1},
+             cv::BORDER_REFLECT_101 | cv::BORDER_ISOLATED);
+    double worst = 0;
+    cv::minMaxLoc(squares, nullptr, &worst);
+    return worst / contrast;
+  };
+  // The outermost pixel is the page's as much as the picture's, and the two
+  // after it can still differ more than the rest.
+  return std::max(worst_inside(3), worst_inside(1) * kSameDifference / kSameEdgeDifference);
 }
 
 // How far the page at the detection, whose box can be off by a little, is from
@@ -196,7 +215,7 @@ double difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv
       cv::Rect(left, top, right - left, bottom - top) & cv::Rect(0, 0, raster.cols, raster.rows);
   // A picture that hangs over the edge of the page is not shown whole.
   if (around.width < picture.cols || around.height < picture.rows) return 1;
-  *work -= kFirstLookPixels;
+  *work -= std::max(kFirstLookPixels, kReadShare * around.area());
   cv::Mat shown;
   cv::cvtColor(raster(around), shown, cv::COLOR_BGR2GRAY);
 
@@ -267,55 +286,96 @@ bool OfficeKnownPictures::at_place(const TopDownBox& detected) {
     found = true;
     // A detection of another size (a whole group, a part of a picture)
     // leaves the picture to be found.
-    if (known.seen || !same_size(known.box, detected)) continue;
-    known.seen = true;
+    if (known.seen_at.has_value() || !same_size(known.box, detected)) continue;
+    known.seen_at = at_places_.size();
     break;
   }
+  if (found) at_places_.push_back(detected);
   return found;
 }
 
 std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> detections,
-                                                std::span<const TopDownBox> at_places,
                                                 const cv::Mat& raster, double twips_per_pixel) const {
-  std::vector<bool> is_known(detections.size(), false);
-  // The pictures each detection looks like, and what looks like each picture:
-  // the detections first, then those at known places.
+  const std::vector<bool> none(detections.size(), false);
+  std::vector<bool> is_known = none;
+  // The pictures each detection looks like, and the drawings that look like
+  // each picture, by number: the detections, then those at known places, then
+  // the pictures' own places.
   std::vector<std::vector<size_t>> pictures(detections.size());
-  std::vector<std::vector<size_t>> places(known_.size());
+  std::vector<std::vector<size_t>> drawings(known_.size());
+  // The matched pictures at the size they are drawn.
+  std::vector<cv::Mat> images(known_.size());
   std::optional<int> paper;
+  // Pictures of one size that are too many or too large are not told apart in
+  // time: the figures stay.
   double work = kMaxWorkPixels;
-  for (size_t k = 0; k < known_.size(); ++k) {
+
+  const auto compare_detections = [&](size_t k) {
     const Known& known = known_[k];
-    cv::Mat drawn;
-    bool read = false;
-    for (size_t d = 0; d < detections.size() + at_places.size(); ++d) {
-      const bool elsewhere = d < detections.size();
-      if (!elsewhere && places[k].empty()) break;
-      const TopDownBox& box = elsewhere ? detections[d] : at_places[d - detections.size()];
-      if (!same_size(known.box, box)) continue;
-      if (!read) {
+    cv::Mat image;
+    for (size_t d = 0; d < detections.size(); ++d) {
+      if (!same_size(known.box, detections[d])) continue;
+      if (image.empty()) {
         if (!paper.has_value()) {
           cv::Mat gray;
           cv::cvtColor(raster, gray, cv::COLOR_BGR2GRAY);
           paper = paper_shade(gray);
         }
-        drawn = as_drawn(*known.picture, known.box, twips_per_pixel, *paper);
-        read = true;
+        image = as_drawn(*known.picture, known.box, twips_per_pixel, *paper, &work);
+        if (image.empty() || work < 0) return;
       }
-      if (drawn.empty()) break;
-      const double difference = difference_at(raster, box, drawn, twips_per_pixel, &work);
-      // So many pictures of one size are not told apart in time: the figures stay.
-      if (work < 0) return std::vector<bool>(detections.size(), false);
+      const double difference = difference_at(raster, detections[d], image, twips_per_pixel, &work);
+      if (work < 0) return;
       if (difference > kLikeDifference) continue;
-      places[k].push_back(d);
-      if (!elsewhere) continue;
+      images[k] = image;
+      drawings[k].push_back(d);
       pictures[d].push_back(k);
-      if (!known.seen && difference <= kSameDifference) is_known[d] = true;
+      if (!known.seen_at.has_value() && difference <= kSameDifference) is_known[d] = true;
     }
+  };
+  for (size_t k = 0; k < known_.size(); ++k) {
+    if (!known_[k].seen_at.has_value()) compare_detections(k);
+    if (work < 0) return none;
+  }
+
+  // What is left counts the drawings against the pictures, for the detections
+  // found to be known so far.
+  for (size_t k = 0; k < known_.size(); ++k) {
+    const Known& known = known_[k];
+    if (known.seen_at.has_value()) {
+      bool wanted = false;
+      for (size_t d = 0; d < detections.size(); ++d) {
+        wanted = wanted || (is_known[d] && same_size(known.box, detections[d]));
+      }
+      if (wanted) compare_detections(k);
+      if (work < 0) return none;
+    }
+    if (drawings[k].empty()) continue;
+    const auto looks_alike = [&](const TopDownBox& box) {
+      return difference_at(raster, box, images[k], twips_per_pixel, &work) <= kLikeDifference;
+    };
+    // A picture that was found at its place is drawn there, also under a mark
+    // that makes the page look different.
+    bool at_its_place = known.seen_at.has_value();
+    if (at_its_place) drawings[k].push_back(detections.size() + *known.seen_at);
+    for (size_t p = 0; p < at_places_.size(); ++p) {
+      if (p == known.seen_at || !same_size(known.box, at_places_[p]) || !looks_alike(at_places_[p])) continue;
+      drawings[k].push_back(detections.size() + p);
+      at_its_place = at_its_place || same_place(known.box, at_places_[p]);
+    }
+    // The detector can box a picture at its place too small, such as one with
+    // wide margins. The page shows whether it is there. Pictures of one place
+    // and size share that one drawing.
+    if (!at_its_place && looks_alike(known.box)) {
+      size_t first = 0;
+      while (!same_place(known_[first].box, known.box) || !same_size(known_[first].box, known.box)) ++first;
+      drawings[k].push_back(detections.size() + at_places_.size() + first);
+    }
+    if (work < 0) return none;
   }
   for (size_t d = 0; d < detections.size(); ++d) {
     std::vector<size_t> alike;
-    for (const size_t k : pictures[d]) alike.insert(alike.end(), places[k].begin(), places[k].end());
+    for (const size_t k : pictures[d]) alike.insert(alike.end(), drawings[k].begin(), drawings[k].end());
     std::ranges::sort(alike);
     const auto doubles = std::ranges::unique(alike);
     alike.erase(doubles.begin(), doubles.end());

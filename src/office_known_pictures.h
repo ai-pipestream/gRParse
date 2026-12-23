@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -27,7 +29,8 @@ class OfficeKnownPictures {
   OfficeKnownPictures(const ai::pipestream::document::v1::Document& document, int page,
                       double page_height);
 
-  // Whether a known picture is placed where the detection is.
+  // Whether a known picture is placed where the detection is. Every detection
+  // of the page is asked about before drawn_at.
   bool at_place(const TopDownBox& detected);
 
   // Which of the page's detections that are at no known place are known
@@ -36,23 +39,24 @@ class OfficeKnownPictures {
   // detection. Another figure can have the same size, so the size alone says
   // nothing, and where more detections look like a picture than there are such
   // pictures, one of them is another figure and none is told to be known.
-  // `at_places` are the detections at known places: they count there too, for
-  // the pictures of a group are all placed at its corner, and which of them is
+  // The drawings at known places count there too, for the pictures of a group
+  // are all placed at its corner, and which of them is
   // drawn there is not known. A picture whose image cannot be read is not
   // compared, and the detection stays a figure. `twips_per_pixel` takes the
   // raster to the page's space.
-  std::vector<bool> drawn_at(std::span<const TopDownBox> detections,
-                             std::span<const TopDownBox> at_places, const cv::Mat& raster,
+  std::vector<bool> drawn_at(std::span<const TopDownBox> detections, const cv::Mat& raster,
                              double twips_per_pixel) const;
 
  private:
   struct Known {
     TopDownBox box;
     const ai::pipestream::document::v1::PictureItem* picture = nullptr;
-    // A detection of its size was found at its place.
-    bool seen = false;
+    // The detection of its size that was found at its place, in at_places_.
+    std::optional<size_t> seen_at;
   };
   std::vector<Known> known_;
+  // The detections at known places.
+  std::vector<TopDownBox> at_places_;
 };
 
 }  // namespace grparse
