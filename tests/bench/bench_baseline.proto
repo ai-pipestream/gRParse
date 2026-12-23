@@ -19,7 +19,7 @@ message BenchCase {
   // Items per second. For ttfp_inspector_fast_path: pages per second over
   // the whole stream, first chunk to the stream's status.
   double items_per_second = 3;
-  // What one item is ("pages", "files", "MiB").
+  // What one item is ("pages", "files", "MiB", "words").
   string item = 4;
   // The machine this case's numbers came from, when it is not the baseline's
   // host: a case added later, before all of them are recorded again.

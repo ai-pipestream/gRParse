@@ -371,7 +371,8 @@ void verify_a_unit_without_tokens_alone_can_count_in_a_piece() {
 void verify_words_joined_by_control_characters_do_not_move_a_cut() {
   // One separator a text: any that joins words has the whole text grown.
   const std::vector<std::string> separators = {
-      "\x01", "\x02\x02", "\x0B", "\x0C", "\x1F", "\x7F", "\u0085", "\x7F\u0085", "\x0C\n", "\t"};
+      "\x01", "\x02\x02", "\x0B",   "\x0C",       "\x1C", "\x1F",
+      "\x7F", "\u0085",   "\x7F\u0085", "\x0C\n", "\t"};
   for (std::uint64_t seed = 1; seed <= 600; ++seed) {
     Sequence next(seed);
     const std::string& separator = separators[seed % separators.size()];
@@ -409,30 +410,48 @@ void verify_words_joined_by_control_characters_do_not_move_a_cut() {
 }
 
 // A special token can strip the whitespace before it, and so take back all
-// the tokens a run of blank lines counted for.
+// the tokens a run of blank lines counted for, and a little more in a piece
+// than next to one sentence.
 void verify_a_token_that_strips_whitespace_does_not_move_a_cut() {
-  for (std::size_t before = 34; before <= 64; ++before) {
-    for (const std::size_t lines : {0U, 1U, 9U, 20U}) {
-      const std::string text = repeated("a a. ", before) + repeated("  \n", lines) + "M a. " +
-                               repeated("a a. ", 30);
+  struct Strip {
+    std::string whitespace;
+    int more_in_a_piece = 0;
+  };
+  std::vector<Strip> strips;
+  for (const int more : {0, 4}) {
+    // Three code points of whitespace can count for nine tokens.
+    strips.push_back({repeated("\u3000", 3), more});
+    for (std::size_t lines = 0; lines <= 20; ++lines) {
+      strips.push_back({" " + repeated("\n", lines), more});
+    }
+  }
+  // What follows M: sentences like those before it, or one that ends the piece.
+  const std::vector<std::string> rests = {repeated("a a. ", 30), repeated("a ", 100) + ". "};
+  for (std::size_t index = 0; index < strips.size() * rests.size(); ++index) {
+    const Strip& strip = strips[index / rests.size()];
+    for (std::size_t before = 34; before <= 64; ++before) {
+      const std::string text = repeated("a a. ", before) + "a a." + strip.whitespace + "M a. " +
+                               rests[index % rests.size()];
       const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
       // One token for a letter, for a full stop with a letter after it, and
       // for a newline unless M is what follows. A sentence counts less alone
       // than in a piece, so the search starts past the end and walks down.
-      const SpanCounter tokens_in = [&points](const Span& span) {
+      const SpanCounter tokens_in = [&points, &strip](const Span& span) {
         int tokens = 0;
         int stops = 0;
-        int newlines = 0;
-        for (std::size_t index = span.begin; index < span.end; ++index) {
-          const char32_t point = points[index];
+        int whitespace = 0;
+        for (std::size_t at = span.begin; at < span.end; ++at) {
+          const char32_t point = points[at];
           if (point == U'.') ++stops;
-          if (point == U'\n') ++newlines;
+          if (point == U'\n') ++whitespace;
+          if (point == U'\u3000') whitespace += 3;
           if (point != U'a' && point != U'M') continue;
-          tokens += 1 + stops + (point == U'M' ? 0 : newlines);
+          tokens += 1 + stops + (point == U'M' ? 0 : whitespace);
+          if (point == U'M' && at - span.begin > 100) tokens -= strip.more_in_a_piece;
           stops = 0;
-          newlines = 0;
+          whitespace = 0;
         }
-        return tokens + newlines;
+        return tokens + whitespace;
       };
       require_same_pieces(text, 150, tokens_in, false, points, "a token that strips whitespace");
     }
@@ -517,6 +536,40 @@ void verify_short_pieces_cost_no_more_than_growing() {
   }
 }
 
+// Blank lines make every sentence one that a token could strip whitespace
+// from. Looking for such a token must not make short pieces cost more than
+// growing, nor long ones cost what growing does.
+void verify_blank_lines_do_not_make_packing_cost_more() {
+  const std::vector<char32_t> points =
+      grparse::chunking::decode_utf8(repeated("a a a a.\n\n\n\n\n", 2000));
+  std::size_t counted = 0;
+  const SpanCounter tokens_in = [&counted, &points](const Span& span) {
+    counted += span.size();
+    return static_cast<int>(std::ranges::count_if(
+        points.data() + span.begin, points.data() + span.end,
+        [](char32_t point) { return point == U'a' || point == U'\n'; }));
+  };
+  const auto costs = [&](int budget) {
+    counted = 0;
+    const auto expected = pack_one_unit_at_a_time(points, budget, tokens_in, false);
+    const std::size_t growing = std::exchange(counted, 0);
+    const auto actual = pack_spans(points, budget, tokens_in, false);
+    require(actual.size() == expected.size(),
+            std::format("{} pieces where {} are expected", actual.size(), expected.size()));
+    return std::pair{counted, growing};
+  };
+  for (const int budget : {9, 18, 64, 256}) {
+    const auto [packing, growing] = costs(budget);
+    require(packing <= growing,
+            std::format("{} code points counted at budget {} where growing counts {}", packing,
+                        budget, growing));
+  }
+  const auto [packing, growing] = costs(4096);
+  require(packing < growing / 8,
+          std::format("{} code points counted for long pieces where growing counts {}", packing,
+                      growing));
+}
+
 // Words that count as nothing (a tokenizer may drop them) all fit one piece,
 // and finding its end must not recount it for each of them.
 void verify_words_without_tokens_cost_no_more_than_others() {
@@ -592,6 +645,7 @@ int main() {
        verify_runs_of_units_without_tokens_do_not_move_a_cut,
        verify_no_counter_makes_the_search_cost_more_than_growing,
        verify_short_pieces_cost_no_more_than_growing,
+       verify_blank_lines_do_not_make_packing_cost_more,
        verify_words_without_tokens_cost_no_more_than_others,
        verify_a_long_line_is_not_tokenized_once_for_each_word,
        verify_the_parts_of_a_long_item_do_not_copy_its_text});

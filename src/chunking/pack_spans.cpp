@@ -34,9 +34,11 @@ constexpr std::size_t kGrownUnits = 32;
 // at most 1 + kSearchShare times what growing alone does.
 class EndSearch {
  public:
-  EndSearch(const std::vector<Span>& units, const std::vector<int>& unit_tokens,
-            std::size_t first, int budget, const SpanCounter& tokens_in)
-      : units_(units),
+  EndSearch(const std::vector<char32_t>& points, const std::vector<Span>& units,
+            const std::vector<int>& unit_tokens, std::size_t first, int budget,
+            const SpanCounter& tokens_in)
+      : points_(points),
+        units_(units),
         unit_tokens_(unit_tokens),
         first_(first),
         budget_(budget),
@@ -59,7 +61,8 @@ class EndSearch {
         if (!grow()) return grown_;
       }
     }
-    return search(start) ? fits_ : grown_;
+    if (!search(start)) return grown_;
+    return strips_whitespace() ? grow_to_the_end() : fits_;
   }
 
  private:
@@ -174,6 +177,29 @@ class EndSearch {
     return true;
   }
 
+  // True when a unit of the found piece takes back more tokens than the proof
+  // allows for that the whitespace at the end of the unit before it counts
+  // for. A special token that strips the whitespace on its left does that
+  // ([MASK] in ModernBERT). When the piece should have ended sooner, such a
+  // unit is among those after the first that does not fit.
+  bool strips_whitespace() const {
+    // A shorter run has at most kCountDip bytes of UTF-8, so no more tokens.
+    constexpr std::size_t kCheckedRun = kCountDip / 3 + 1;
+    // The whole piece can fall a little further than two of its units.
+    constexpr int kAllowedFall = kCountDip / 2;
+    for (std::size_t unit = grown_ + 1; unit < fits_; ++unit) {
+      if (unit_tokens_[unit] <= kAllowedFall) continue;
+      std::size_t text_end = units_[unit].end;
+      while (text_end > units_[unit].begin && is_wordish_whitespace(points_[text_end - 1])) {
+        --text_end;
+      }
+      if (units_[unit].end - text_end < kCheckedRun) continue;
+      if (tokens_in_(span(unit, unit + 1)) < unit_tokens_[unit] - kAllowedFall) return true;
+    }
+    return false;
+  }
+
+  const std::vector<char32_t>& points_;
   const std::vector<Span>& units_;
   const std::vector<int>& unit_tokens_;
   std::size_t first_;
@@ -231,10 +257,9 @@ class UnitPacker {
 
   // Emits the pieces of the units added so far. The next unit starts a piece.
   void drain() {
-    const bool grow = grow_ || (units_.size() > kGrownUnits && drops_whitespace());
     for (std::size_t first = 0; first < units_.size();) {
-      EndSearch end(units_, unit_tokens_, first, budget_, tokens_in_);
-      const std::size_t last = grow ? end.grow_to_the_end() : end.last_that_fits();
+      EndSearch end(points_, units_, unit_tokens_, first, budget_, tokens_in_);
+      const std::size_t last = grow_ ? end.grow_to_the_end() : end.last_that_fits();
       const Span piece = trim({units_[first].begin, units_[last].end});
       if (!piece.empty()) pieces_.push_back(piece);
       first = last + 1;
@@ -248,24 +273,6 @@ class UnitPacker {
     while (span.begin < span.end && is_wordish_whitespace(points_[span.begin])) ++span.begin;
     while (span.end > span.begin && is_wordish_whitespace(points_[span.end - 1])) --span.end;
     return span;
-  }
-
-  // True when a unit takes back more than kCountDip tokens that the whitespace
-  // at the end of the unit before it counts for. A special token that strips
-  // the whitespace on its left does that ([MASK] in ModernBERT).
-  bool drops_whitespace() const {
-    // A shorter run has at most kCountDip bytes of UTF-8, so no more tokens.
-    constexpr std::size_t kCheckedRun = kCountDip / 3 + 1;
-    for (std::size_t unit = 0; unit + 1 < units_.size(); ++unit) {
-      std::size_t text_end = units_[unit].end;
-      while (text_end > units_[unit].begin && is_wordish_whitespace(points_[text_end - 1])) {
-        --text_end;
-      }
-      if (units_[unit].end - text_end < kCheckedRun) continue;
-      const int both = tokens_in_({units_[unit].begin, units_[unit + 1].end});
-      if (both < unit_tokens_[unit] - kCountDip) return true;
-    }
-    return false;
   }
 
   const std::vector<char32_t>& points_;
