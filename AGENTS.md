@@ -336,6 +336,7 @@ docker compose -f compose.stack.yaml --profile parsers --profile heavy up   # + 
 #   -f compose.stack.expose-grpc.yaml   publish gRParse gRPC on the host (50051)
 #   -f compose.stack.cpu.yaml           CPU image
 #   -f compose.stack.openvino.yaml      Intel GPU image (OpenVINO, /dev/dri)
+#   -f compose.stack.jetson.yaml        8 GB Jetson Orin Nano (docs/JETSON.md)
 ```
 
 Only the nginx proxy publishes a port (8080); services reach each other by

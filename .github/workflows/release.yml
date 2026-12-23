@@ -176,7 +176,7 @@ jobs:
             echo
             echo "Drop \`-f compose.stack.cpu.yaml\` for the NVIDIA image, or use \`compose.stack.openvino.yaml\` for Intel. \`stack-$VERSION.lock\` lists every image of this release by digest."
             echo
-            echo "On a GPU host no checkout is needed: download \`compose.nvidia.yaml\` or \`compose.intel.yaml\` from this release and run \`docker compose -f <file> up -d\`."
+            echo "On a GPU host no checkout is needed: download \`compose.nvidia.yaml\`, \`compose.intel.yaml\` or \`compose.jetson.yaml\` (Orin Nano, 8 GB) from this release and run \`docker compose -f <file> up -d\`."
             echo
             if [ -n "$previous" ]; then
               ./scripts/release-notes.sh "$previous" "v$VERSION"
@@ -206,14 +206,15 @@ jobs:
           tag="v$VERSION"
           python3 scripts/single-compose.py nvidia --tag "$VERSION" --out compose.nvidia.yaml
           python3 scripts/single-compose.py intel --tag "$VERSION" --out compose.intel.yaml
+          python3 scripts/single-compose.py jetson --tag "$VERSION" --out compose.jetson.yaml
           draft=true
           if [ "$TAGS_OK" = true ] && [ "$IMAGES_OK" = true ]; then draft=false; fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" --title "gRParse fleet $VERSION" --notes-file notes.md --draft="$draft"
-            gh release upload "$tag" "stack-$VERSION.lock" compose.nvidia.yaml compose.intel.yaml --clobber
+            gh release upload "$tag" "stack-$VERSION.lock" compose.nvidia.yaml compose.intel.yaml compose.jetson.yaml --clobber
           else
             gh release create "$tag" --verify-tag --title "gRParse fleet $VERSION" \
-              --notes-file notes.md --draft="$draft" "stack-$VERSION.lock" compose.nvidia.yaml compose.intel.yaml
+              --notes-file notes.md --draft="$draft" "stack-$VERSION.lock" compose.nvidia.yaml compose.intel.yaml compose.jetson.yaml
           fi
           if [ "$draft" = true ]; then
             echo "::error::left $tag as a draft: a fleet tag or image is missing (see the notes)"

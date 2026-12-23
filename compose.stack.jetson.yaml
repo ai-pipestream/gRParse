@@ -1,0 +1,145 @@
+# Jetson overlay: the whole stack on an 8 GB Jetson Orin Nano with JetPack 7,
+# where the GPU and every process share one memory and there is no swap.
+#
+#   docker compose -f compose.stack.yaml -f compose.stack.asr.yaml \
+#     -f compose.stack.models.yaml -f compose.stack.jetson.yaml \
+#     --profile parsers --profile heavy --profile calamine up
+#
+# `scripts/single-compose.py jetson` renders the same thing as one file.
+# docs/JETSON.md says what runs on the board, what each service needs, and
+# what to run on a PC.
+#
+# What it changes:
+#   - gRParse runs one page and one engine at a time,
+#   - LibreOffice converts one document at a time and may take the five
+#     minutes gRParse gives it,
+#   - the two PDF backends work on two documents at a time (others wait),
+#   - speech runs the published arm64 image, which is the CPU one, with one
+#     whisper state (a request that comes meanwhile waits),
+#   - every service has a memory limit, so one that asks for too much is
+#     stopped inside its own container. The limits add up to more than the
+#     board has: they bound each service, they do not reserve memory,
+#   - when the board itself runs short, the kernel stops LibreOffice first
+#     and gRParse next, never a service outside this file,
+#   - picture descriptions and formulas go to a vision model on another
+#     machine: export ENRICH_VLM_URL (and ENRICH_VLM_API_KEY when that server
+#     wants a key). The 7B model of compose.stack.vlm.yaml does not fit.
+services:
+  grparse:
+    environment:
+      GRPARSE_TENSORRT_RUNS: "1"
+      GRPARSE_PAGE_WORKERS: "1"
+      # Leaves the choice of server to enrich: ENRICH_VLM_URL below is then
+      # the one address to set, and only calls that name no endpoint carry
+      # its key.
+      GRPARSE_ENRICH_VLM_ENDPOINT: ""
+    # Building the engines on the first start takes 3.2 GB.
+    mem_limit: 4g
+    oom_score_adj: 500
+
+  libreoffice:
+    environment:
+      GRLIBRE_MAX_CONCURRENT_DOCUMENTS: "1"
+      GRLIBRE_TASK_TIMEOUT_SECONDS: "300"
+    mem_limit: 2g
+    oom_score_adj: 900
+
+  # Each worker process keeps what its largest document needed, up to 0.3 GB
+  # for a paper of 11 pages with dense drawings, and the front as much again.
+  # With the usual six, four such papers at once took more than 1 GB.
+  pdfium:
+    environment:
+      GRPC_PDFIUM_WORKERS: "2"
+      GRPC_PDFIUM_RENDER_WORKERS: "1"
+      GRPC_PDFIUM_CACHE_MAX_BYTES: "268435456"
+    mem_limit: 1536m
+
+  qparse:
+    mem_limit: 512m
+
+  poppler:
+    mem_limit: 512m
+
+  pdf-inspector:
+    environment:
+      GRPC_PDF_MAX_CONCURRENT_PARSES: "2"
+    mem_limit: 768m
+
+  calamine:
+    mem_limit: 512m
+
+  epub:
+    mem_limit: 256m
+
+  xml:
+    mem_limit: 256m
+
+  markup:
+    mem_limit: 256m
+
+  ebcdic:
+    mem_limit: 256m
+
+  lol-html:
+    mem_limit: 256m
+
+  fastwarc:
+    mem_limit: 256m
+
+  # The two Java services take their heap from the limit, a quarter of it
+  # unless told otherwise.
+  email:
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
+    mem_limit: 512m
+
+  enrich:
+    environment:
+      ENRICH_VLM_URL: "${ENRICH_VLM_URL:-}"
+      ENRICH_VLM_MODEL: "${ENRICH_VLM_MODEL:-Qwen2.5-VL-7B-Instruct}"
+      ENRICH_VLM_API_KEY: "${ENRICH_VLM_API_KEY:-}"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
+    mem_limit: 768m
+
+  vlm-convert:
+    mem_limit: 256m
+
+  asr:
+    image: pipestreamai/grpc-asr:${STACK_TAG:-latest}-cpu
+    gpus: !reset null
+    environment:
+      GRPC_ASR_CONCURRENCY: "1"
+    mem_limit: 1g
+
+  shell:
+    mem_limit: 256m
+
+  proxy:
+    mem_limit: 64m
+
+  lol-html-ui:
+    mem_limit: 128m
+
+  libreoffice-ui:
+    mem_limit: 128m
+
+  calamine-ui:
+    mem_limit: 128m
+
+  pdf-inspector-ui:
+    mem_limit: 128m
+
+  epub-ui:
+    mem_limit: 128m
+
+  xml-ui:
+    mem_limit: 128m
+
+  markup-ui:
+    mem_limit: 128m
+
+  ebcdic-ui:
+    mem_limit: 128m
+
+  email-ui:
+    mem_limit: 128m

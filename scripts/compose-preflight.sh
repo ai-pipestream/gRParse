@@ -70,6 +70,7 @@ if [[ "$mode" == preflight ]]; then
     "asr|compose.stack.yaml compose.stack.asr.yaml"
     "openvino-asr|compose.stack.yaml compose.stack.openvino.yaml compose.stack.asr.yaml"
     "openvino-vlm-models|compose.stack.yaml compose.stack.openvino.yaml compose.stack.vlm.yaml compose.stack.models.yaml"
+    "jetson|compose.stack.yaml compose.stack.asr.yaml compose.stack.models.yaml compose.stack.jetson.yaml"
   )
   for matrix in "${matrices[@]}"; do
     IFS='|' read -r label paths <<<"$matrix"

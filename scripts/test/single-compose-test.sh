@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Renders the single-file stack for each GPU vendor and checks that compose
 # accepts it from an empty directory, that it carries only its own vendor's
-# VLM server, no build context, no host path and no private host name.
+# VLM server (none on a Jetson, where it does not fit), no build context, no
+# host path and no private host name. On a Jetson every long-running service
+# also has a memory limit.
 # Config only: no image is pulled and no container starts.
 set -euo pipefail
 
@@ -11,14 +13,18 @@ trap 'rm -r "$work"' EXIT
 
 fail() { echo "single-compose-test: $1" >&2; exit 1; }
 
-for vendor in nvidia intel; do
-  other=intel; [[ "$vendor" == intel ]] && other=nvidia
+for vendor in nvidia intel jetson; do
   file="$work/compose.$vendor.yaml"
   python3 "$root/scripts/single-compose.py" "$vendor" --tag 9.9.9 --out "$file"
   (cd "$work" && docker compose -f "$file" config --quiet)
   services=$(cd "$work" && docker compose -f "$file" config --services)
-  grep -qx "vlm-server-$vendor" <<<"$services" || fail "$vendor: no vlm-server-$vendor"
-  grep -q -- "-$other\$" <<<"$services" && fail "$vendor: carries a $other service"
+  for gpu in nvidia intel; do
+    if [[ "$gpu" == "$vendor" ]]; then
+      grep -qx "vlm-server-$gpu" <<<"$services" || fail "$vendor: no vlm-server-$gpu"
+    else
+      grep -q -- "-$gpu\$" <<<"$services" && fail "$vendor: carries a $gpu service"
+    fi
+  done
   for name in grparse pdfium shell proxy enrich vlm-convert models asr asr-models; do
     grep -qx "$name" <<<"$services" || fail "$vendor: service $name missing"
   done
@@ -41,7 +47,9 @@ PY
   grep -q 'set \$\$shell' "$file" || fail "$vendor: nginx.conf not inlined with its variables escaped"
   # The fetch scripts must keep their doubled dollars, or compose would fill
   # them from the host's environment at `up` and the download URL would be empty.
-  grep -qF '$${VLM_MODEL_REPO}' "$file" || fail "$vendor: vlm-fetch script lost its escaped variables"
+  if [[ "$vendor" != jetson ]]; then
+    grep -qF '$${VLM_MODEL_REPO}' "$file" || fail "$vendor: vlm-fetch script lost its escaped variables"
+  fi
   grep -qF '$${ASR_MODEL_REPO}' "$file" || fail "$vendor: asr-fetch script lost its escaped variables"
 done
 grep -q 'gpus:' "$work/compose.nvidia.yaml" || fail "nvidia: no gpus reservation"
@@ -50,4 +58,25 @@ grep -q 'gpus:' "$work/compose.intel.yaml" && fail "intel: an NVIDIA gpus reserv
 grep -q 'pipestreamai/grpc-asr:${STACK_TAG:-9.9.9}$' "$work/compose.nvidia.yaml" || fail "nvidia: asr is not the CUDA image"
 grep -q 'pipestreamai/grpc-asr:${STACK_TAG:-9.9.9}-openvino$' "$work/compose.intel.yaml" || fail "intel: asr is not the Intel image"
 grep -q 'asr-openvino-cache:' "$work/compose.intel.yaml" || fail "intel: asr lost its kernel cache volume"
+# The Jetson: one memory for everything, so nothing may run without a limit.
+# The published arm64 speech image has no GPU backend and must not ask for one.
+python3 - "$work/compose.jetson.yaml" <<'PY' || fail "jetson: see above"
+import sys, yaml
+services = yaml.safe_load(open(sys.argv[1]))["services"]
+bad = [n + " has no mem_limit" for n, s in services.items()
+       if s.get("restart") != "no" and "mem_limit" not in s]
+bad += [n + " asks for the GPU" for n, s in services.items() if "gpus" in s and n != "grparse"]
+if "gpus" not in services["grparse"]:
+    bad.append("grparse has no gpus reservation")
+if services["asr"]["image"] != "pipestreamai/grpc-asr:${STACK_TAG:-9.9.9}-cpu":
+    bad.append("asr runs " + services["asr"]["image"])
+# enrich stops at startup when it has neither a server nor an origin a request
+# may name, and nobody has to export ENRICH_VLM_URL.
+enrich = dict(line.split("=", 1) for line in services["enrich"]["environment"])
+if not enrich["ENRICH_VLM_ENDPOINT_ALLOWLIST"]:
+    bad.append("enrich does not start without ENRICH_VLM_URL")
+for line in bad:
+    print("  " + line, file=sys.stderr)
+sys.exit(1 if bad else 0)
+PY
 echo "single-compose-test: OK (config only; no containers, images, or machine tests run)"
