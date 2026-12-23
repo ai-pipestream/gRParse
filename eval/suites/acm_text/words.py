@@ -4,6 +4,8 @@
   candidate also has on that page (recall) and the candidate's words the
   reference also has (precision), as multisets. Every text item counts (body,
   furniture, figure text, captions, footnotes, formulas) and every table cell.
+  What an export places on no page is held together as page 0, so leaving a
+  place out does not take the words out of the count.
 - leaked words: words of candidate text items (captions excluded) whose box
   centre lies inside one of the candidate's own table boxes on the same page,
   i.e. table content emitted a second time, or instead, as body text.
@@ -46,7 +48,7 @@ def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
     text = item.get("orig") or item.get("text") or ""
     pages = sorted({int(p.get("page_no") or 0) for p in provs})
     if len(pages) <= 1:
-        return {pages[0]: item.get("text") or text} if pages else {}
+        return {pages[0] if pages else 0: item.get("text") or text}
     if not all(isinstance(p.get("charspan"), list) and len(p["charspan"]) == 2 for p in provs):
         return {pages[0]: item.get("text") or text}
     pieces: dict[int, list[str]] = defaultdict(list)
@@ -68,11 +70,9 @@ def page_words(doc: dict[str, Any]) -> dict[int, Counter[str]]:
         for page, text in item_pages(doc, item).items():
             out[page].update(words(text))
     for table in doc.get("tables") or []:
-        located = first_page_box(doc, table)
-        if located is None:
-            continue
+        page = int(next(iter(table.get("prov") or []), {}).get("page_no") or 0)
         for cell in (table.get("data") or {}).get("table_cells") or []:
-            out[located[0]].update(words(cell.get("text") or ""))
+            out[page].update(words(cell.get("text") or ""))
     return out
 
 

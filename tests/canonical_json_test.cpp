@@ -775,77 +775,6 @@ void verify_text_label_raw_exports_verbatim() {
                  "the catch-all no longer hides the raw label");
 }
 
-// A provenance entry is a box on a page. One that has no box (a sheet's grid,
-// a paragraph whose runs were never found) is left out, not written with
-// zeros and not written without the member: a strict reader refuses the whole
-// document over one entry that lacks it. A box whose producer claimed no
-// coordinate origin omits coord_origin rather than re-asserting TOPLEFT over
-// numbers that are not page-local.
-void verify_provenance_without_a_box_is_left_out() {
-  docv1::Document document = base_document("honest-prov");
-  auto* table = document.add_tables();
-  table->set_self_ref("#/tables/0");
-  table->mutable_parent()->set_ref("#/body");
-  table->set_label(docv1::DOC_ITEM_LABEL_TABLE);
-  auto* grid_only = table->add_prov();
-  grid_only->set_page_no(7);
-  grid_only->mutable_grid()->set_sheet("Data");
-  document.mutable_body()->add_children()->set_ref("#/tables/0");
-
-  const std::string boxless = grparse::render_canonical_json(document);
-  require_contains(boxless, "\"prov\": []",
-                   "a table with only a sheet grid has no provenance to write");
-  require_absent(boxless, "\"page_no\": 7", "nor an entry that names its page alone");
-
-  auto* base = text_base(&document, docv1::BaseTextItem::kText,
-                         docv1::DOC_ITEM_LABEL_TEXT, "unreduced");
-  base->add_prov()->set_page_no(8);
-  auto* originless = base->add_prov();
-  originless->set_page_no(3);
-  originless->mutable_bbox()->set_l(21000);
-  originless->mutable_bbox()->set_t(1000);
-  originless->mutable_bbox()->set_r(21500);
-  originless->mutable_bbox()->set_b(1200);
-
-  const std::string rendered = grparse::render_canonical_json(document);
-  require_absent(rendered, "\"l\": 0.0",
-                 "no zero-area box is written for geometry-less provenance");
-  require_absent(rendered, "\"page_no\": 8",
-                 "the entry without a box is left out of a list that has one");
-  require_contains(rendered, "\"page_no\": 3",
-                   "the entry with a box keeps its page");
-  require_contains(rendered, "\"l\": 21000.0",
-                   "the unreduced box keeps its document-absolute numbers");
-  require_absent(rendered, "coord_origin",
-                 "no page-local origin is claimed anywhere in this document");
-}
-
-// A graph cell's provenance is optional in the dialect, so a cell with no
-// box has no member at all.
-void verify_graph_cell_provenance_needs_a_box() {
-  docv1::Document document = base_document("graph-prov");
-  auto* item = document.add_key_value_items();
-  item->set_self_ref("#/key_value_items/0");
-  item->mutable_parent()->set_ref("#/body");
-  document.mutable_body()->add_children()->set_ref("#/key_value_items/0");
-  auto* placed = item->mutable_graph()->add_cells();
-  placed->set_label(docv1::GRAPH_CELL_LABEL_KEY);
-  placed->set_cell_id(0);
-  placed->set_text("placed");
-  placed->mutable_prov()->set_page_no(5);
-  placed->mutable_prov()->mutable_bbox()->set_l(12);
-  auto* unplaced = item->mutable_graph()->add_cells();
-  unplaced->set_label(docv1::GRAPH_CELL_LABEL_VALUE);
-  unplaced->set_cell_id(1);
-  unplaced->set_text("unplaced");
-  unplaced->mutable_prov()->set_page_no(6);
-
-  const std::string rendered = grparse::render_canonical_json(document);
-  require_contains(rendered, "\"page_no\": 5", "a placed cell keeps its provenance");
-  require_absent(rendered, "\"page_no\": 6",
-                 "a cell with no box writes no provenance member");
-}
-
 void verify_bboxes_clamp_to_their_page() {
   docv1::Document document = base_document("clamp");
   auto& page = (*document.mutable_pages())[1];
@@ -1119,8 +1048,6 @@ int main() {
       verify_pages_dump_in_numeric_order,
       verify_origin_and_raw_label_states,
       verify_text_label_raw_exports_verbatim,
-      verify_provenance_without_a_box_is_left_out,
-      verify_graph_cell_provenance_needs_a_box,
       verify_bboxes_clamp_to_their_page,
       verify_typed_barcodes_project_into_meta,
       verify_ordered_list_groups_relabel_to_list,

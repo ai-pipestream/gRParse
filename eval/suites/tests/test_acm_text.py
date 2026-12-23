@@ -57,6 +57,17 @@ def test_words_on_another_page_do_not_count() -> None:
     assert words.agreement(candidate, reference)["matched"] == 0
 
 
+def test_words_placed_on_no_page_still_count_against_precision() -> None:
+    placed = text_item("text", "alpha", (100, 100, 900, 130))
+    adrift = text_item("text", "beta gamma", (100, 200, 900, 230)) | {"prov": []}
+    grid = table((100, 300, 300, 360), [cell(0, 0, "delta", (110, 310, 190, 328))]) | {"prov": []}
+    candidate = doc([placed, adrift], tables=[grid])
+    assert words.page_words(candidate) == {1: {"alpha": 1}, 0: {"beta": 1, "gamma": 1, "delta": 1}}
+    found = words.agreement(candidate, doc([dict(placed)]))
+    assert (found["matched"], found["candidate_words"], found["reference_words"]) == (1, 4, 1)
+    assert found["extra"] == {"beta": 1, "gamma": 1, "delta": 1}
+
+
 def test_an_item_over_a_page_break_splits_by_charspan_even_when_spans_restart() -> None:
     item = text_item("text", "first part second part", (0, 0, 1, 1))
     item["prov"] = [prov((100, 900, 900, 950), 1, [0, 10]), prov((100, 50, 900, 100), 2, [0, 11])]

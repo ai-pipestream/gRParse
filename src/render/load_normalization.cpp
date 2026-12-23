@@ -43,23 +43,24 @@ void clamp_bbox(docv1::BoundingBox* bbox, const docv1::Size& page) {
   bbox->set_b(clamp_coordinate(bbox->b(), page.height()));
 }
 
+// An entry without a box has nothing to clamp, and asking for its box would
+// give it one of zeros.
+void clamp_prov(docv1::Document* doc, docv1::ProvenanceItem* prov) {
+  if (!prov->has_bbox()) return;
+  const auto page = doc->pages().find(prov->page_no());
+  if (page != doc->pages().end()) clamp_bbox(prov->mutable_bbox(), page->second.size());
+}
+
 void clamp_prov_list(docv1::Document* doc,
                      google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>* provs) {
-  for (auto& prov : *provs) {
-    const auto page = doc->pages().find(prov.page_no());
-    if (page != doc->pages().end()) clamp_bbox(prov.mutable_bbox(), page->second.size());
-  }
+  for (auto& prov : *provs) clamp_prov(doc, &prov);
 }
 
 template <typename Message>
 void clamp_graph_item(docv1::Document* doc, Message* item) {
   clamp_prov_list(doc, item->mutable_prov());
   for (auto& cell : *item->mutable_graph()->mutable_cells()) {
-    if (!cell.has_prov()) continue;
-    const auto page = doc->pages().find(cell.prov().page_no());
-    if (page != doc->pages().end()) {
-      clamp_bbox(cell.mutable_prov()->mutable_bbox(), page->second.size());
-    }
+    if (cell.has_prov()) clamp_prov(doc, cell.mutable_prov());
   }
 }
 
@@ -659,7 +660,13 @@ void append_salvaged_items(docv1::Document* doc,
     base->mutable_parent()->set_ref(group_ref);
     base->set_content_layer(item.base.content_layer());
     base->set_label(docv1::DOC_ITEM_LABEL_LIST_ITEM);
-    if (!item.base.prov().empty()) *base->add_prov() = item.base.prov(0);
+    // An entry without a box is none in the dialect, so the first with one is
+    // the first; an item nobody placed keeps the page it names.
+    if (const auto& provs = item.base.prov(); !provs.empty()) {
+      const auto placed = std::ranges::find_if(
+          provs, [](const docv1::ProvenanceItem& prov) { return prov.has_bbox(); });
+      *base->add_prov() = placed != provs.end() ? *placed : provs[0];
+    }
     base->set_orig(!item.base.orig().empty() ? item.base.orig() : item.base.text());
     base->set_text(item.base.text());
     if (item.base.has_formatting()) *base->mutable_formatting() = item.base.formatting();
