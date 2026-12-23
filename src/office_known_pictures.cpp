@@ -213,18 +213,40 @@ double worst_square(const cv::Mat& shown, const cv::Mat& picture) {
   return std::max(worst_inside(3), worst_inside(1) * kSameDifference / kSameEdgeDifference);
 }
 
-// How far the page is from a picture, 1 for something else: in gray, and in
-// gray or color, whichever is more. The document can show a picture in gray or
-// washed out, so a drawing that differs in color only can be one of it.
+// The picture with each of its shades as the page shows it on average, which
+// is what grayscale, washout and the like do to it.
+cv::Mat toned_like(const cv::Mat& shown, const cv::Mat& gray) {
+  std::array<double, 256> sums{};
+  std::array<int, 256> counts{};
+  for (int y = 0; y < gray.rows; ++y) {
+    const uint8_t* from = gray.ptr<uint8_t>(y);
+    const uint8_t* to = shown.ptr<uint8_t>(y);
+    for (int x = 0; x < gray.cols; ++x) {
+      sums[from[x]] += to[x];
+      ++counts[from[x]];
+    }
+  }
+  cv::Mat shades(1, 256, CV_8UC1, cv::Scalar::all(0));
+  for (int i = 0; i < 256; ++i) {
+    if (counts[i] > 0) shades.at<uint8_t>(0, i) = cv::saturate_cast<uint8_t>(sums[i] / counts[i]);
+  }
+  cv::Mat toned;
+  cv::LUT(gray, shades, toned);
+  return toned;
+}
+
+// How far the page is from a picture, 1 for something else: from the picture
+// as it is, and from its shapes in any shades. The document can show a picture
+// in gray or washed out, so a drawing with the same shapes can be one of it.
 struct Difference {
-  double in_gray = 1;
-  double in_color = 1;
+  double as_is = 1;
+  double in_shape = 1;
 };
 
 // The difference at the detection, whose box can be off by a little. Takes the
 // pixels it looks at from work.
 Difference difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv::Mat& picture,
-                     double twips_per_pixel, double* work) {
+                         double twips_per_pixel, double* work) {
   const double slack_x = 2 * kEdgeShare * picture.cols + 1;
   const double slack_y = 2 * kEdgeShare * picture.rows + 1;
   const int left = static_cast<int>(std::floor(detected.left / twips_per_pixel - slack_x));
@@ -260,9 +282,10 @@ Difference difference_at(const cv::Mat& raster, const TopDownBox& detected, cons
   if (match.correlation < kFirstCorrelation) return {};
   const cv::Rect at(match.at, picture.size());
   const double in_gray = worst_square(shown(at), gray);
-  if (in_gray > kSameDifference) return {.in_gray = in_gray};
+  if (in_gray > kLikeDifference) return {.in_shape = worst_square(shown(at), toned_like(shown(at), gray))};
+  if (in_gray > kSameDifference) return {.in_shape = in_gray};
   // Two colors of a chart can be the same gray.
-  return {.in_gray = in_gray, .in_color = std::max(in_gray, worst_square(raster(around)(at), picture))};
+  return {.as_is = std::max(in_gray, worst_square(raster(around)(at), picture)), .in_shape = in_gray};
 }
 
 }  // namespace
@@ -353,11 +376,11 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
       }
       const Difference difference = difference_at(raster, detections[d], image, twips_per_pixel, &work);
       if (work < 0) return;
-      if (difference.in_gray > kLikeDifference) continue;
+      if (difference.in_shape > kLikeDifference) continue;
       images[k] = image;
       drawings[k].push_back(d);
       pictures[d].push_back(k);
-      if (!known.seen_at.has_value() && difference.in_color <= kSameDifference) is_known[d] = true;
+      if (!known.seen_at.has_value() && difference.as_is <= kSameDifference) is_known[d] = true;
     }
   };
   for (size_t k = 0; k < known_.size(); ++k) {
@@ -379,7 +402,7 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
     }
     if (drawings[k].empty()) continue;
     const auto looks_alike = [&](const TopDownBox& box) {
-      return difference_at(raster, box, images[k], twips_per_pixel, &work).in_gray <= kLikeDifference;
+      return difference_at(raster, box, images[k], twips_per_pixel, &work).in_shape <= kLikeDifference;
     };
     // A picture that was found at its place is drawn there, also under a mark
     // that makes the page look different.

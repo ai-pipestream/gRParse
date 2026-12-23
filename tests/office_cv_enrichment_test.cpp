@@ -644,17 +644,20 @@ void verify_a_recolored_copy_is_new() {
     add_known(png_of(green), anchor, &document);
     require_equal(enrich_with({figure}, &document).pictures_added, added, "only the recolored copy is added");
   }
-  // The picture itself can be shown in gray. It counts as drawn all the same,
-  // so a copy in its colors with a small change is one drawing more.
+  // Shown in gray or washed out the picture is drawn too: a changed copy is one more.
   const cv::Rect lower(20, 220, 200, 160);
-  cv::Mat gray;
-  cv::cvtColor(green, gray, cv::COLOR_BGR2GRAY);
-  cv::cvtColor(gray, gray, cv::COLOR_GRAY2BGR);
-  cv::Mat changed = green.clone();
+  cv::Mat picture = green.clone();
+  picture.colRange(300, 400) += cv::Scalar::all(60);
+  cv::Mat changed = picture.clone();
   cv::rectangle(changed, {250, 20, 12, 12}, cv::Scalar::all(250), -1);
-  docv1::Document document = drawn_page({{gray, figure}, {changed, lower}});
-  add_known(png_of(green), anchor, &document);
-  require_equal(enrich_with({figure, lower}, &document).pictures_added, 2, "the copy beside a gray drawing is added");
+  for (const int wash : {0, 90}) {
+    cv::Mat gray;
+    cv::cvtColor(picture, gray, cv::COLOR_BGR2GRAY);
+    cv::cvtColor(gray + wash, gray, cv::COLOR_GRAY2BGR);
+    docv1::Document document = drawn_page({{gray, figure}, {changed, lower}});
+    add_known(png_of(picture), anchor, &document);
+    require_equal(enrich_with({figure, lower}, &document).pictures_added, 2, "the copy is added");
+  }
 }
 
 // Reading pictures takes time as well: past a page's share of it the figures
