@@ -58,6 +58,7 @@ class Check:
     applies: Callable[[ObjectContext], bool]
     run: Callable[[ObjectContext], list[Failure]]
 
+
 CHECKS: list[Check] = []
 
 

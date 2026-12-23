@@ -22,6 +22,7 @@ def parse_succeeds(ctx: ObjectContext) -> list[Failure]:
                       errors=[e.get("message", "")[:SNIPPET] for e in result.errors])]
     return []
 
+
 # The words the services use when a time limit ended some work: gRParse's
 # "... ran out", gRPC's "Deadline Exceeded", enrich's "timed out" and
 # SKIP_REASON_VLM_TIMEOUT. Wide on purpose: a false match costs a look at the

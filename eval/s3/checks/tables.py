@@ -76,6 +76,7 @@ def table_grids(ctx: ObjectContext) -> list[Failure]:
 # on exactly that band, so a plain sheet with its header on row 0 is held to
 # it as before, and a title on row 0 is never mistaken for one.
 
+
 _QUANTITY_KINDS = ("number", "boolean", "datetime")
 _VALUE_KINDS = _QUANTITY_KINDS + ("formula", "error")
 _MAX_BAND_ROWS = 4

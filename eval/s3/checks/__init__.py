@@ -6,9 +6,12 @@ every check with its rule; keep the two in step."""
 
 from __future__ import annotations
 
-# Importing a module registers its checks, and CHECKS keeps that order: it is
-# the order of the reports and of the table in README.md.
+# registry comes first: it puts eval/ on the path, which the others import from.
+# Importing one of those registers its checks, and CHECKS keeps that order: it
+# is the order of the reports and of the table in README.md.
 # isort: off
+from .registry import CHECKS as CHECKS
+from .registry import Failure, ObjectContext
 from . import (  # noqa: F401
     parse,
     structure,
@@ -23,8 +26,6 @@ from . import (  # noqa: F401
     repeat,
 )
 # isort: on
-from .registry import CHECKS as CHECKS
-from .registry import Failure, ObjectContext
 from .repeat import mask_descriptive as mask_descriptive
 
 
