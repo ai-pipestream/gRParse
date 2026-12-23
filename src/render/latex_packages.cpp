@@ -1,5 +1,6 @@
 #include "latex_packages.h"
 
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <set>
@@ -65,7 +66,7 @@ const std::set<std::string_view>& amssymb_commands() {
       "precneqq", "precnsim", "precsim", "restriction", "rightarrowtail",
       "rightleftarrows", "rightrightarrows", "rightthreetimes", "risingdotseq",
       "rtimes", "shortmid", "shortparallel", "smallfrown", "smallsetminus",
-      "smallsmile", "sphericalangle", "subseteqq", "subsetneq", "subsetneqq",
+      "smallsmile", "sphericalangle", "square", "subseteqq", "subsetneq", "subsetneqq",
       "succapprox", "succcurlyeq", "succnapprox", "succneqq", "succnsim",
       "succsim", "supseteqq", "supsetneq", "supsetneqq", "therefore",
       "thickapprox", "thicksim", "triangledown", "triangleq", "twoheadleftarrow",
@@ -74,6 +75,27 @@ const std::set<std::string_view>& amssymb_commands() {
       "varsubsetneqq", "varsupsetneq", "varsupsetneqq", "vartriangle", "veebar"};
   return kNames;
 }
+
+// Characters that formulas keep because LaTeX has no command for them, each
+// with a sign that looks like it from fonts every installation has.
+struct DrawnCharacter {
+  std::string_view utf8;
+  std::string_view latex;
+};
+
+constexpr std::array<DrawnCharacter, 21> kDrawnCharacters = {{
+    {"Α", "\\mathrm{A}"}, {"Β", "\\mathrm{B}"}, {"Ε", "\\mathrm{E}"},
+    {"Ζ", "\\mathrm{Z}"}, {"Η", "\\mathrm{H}"}, {"Ι", "\\mathrm{I}"},
+    {"Κ", "\\mathrm{K}"}, {"Μ", "\\mathrm{M}"}, {"Ν", "\\mathrm{N}"},
+    {"Ο", "\\mathrm{O}"}, {"Ρ", "\\mathrm{P}"}, {"Τ", "\\mathrm{T}"},
+    {"Χ", "\\mathrm{X}"}, {"∆", "\\Delta"}, {"ħ", "\\hbar"},
+    {"ƛ", "{\\mkern0.75mu\\mathchar'26\\mkern-9.75mu\\lambda}"},
+    {"≔", "\\mathrel{:=}"}, {"‰", "\\mbox{\\textperthousand}"},
+    {"⊶", "\\mathrel{\\circ\\mkern-4mu-\\mkern-4mu\\bullet}"},
+    {"⊷", "\\mathrel{\\bullet\\mkern-4mu-\\mkern-4mu\\circ}"},
+    {"⋰", "\\mathinner{\\mkern1mu\\raise1pt\\hbox{.}\\mkern2mu\\raise4pt\\hbox{.}"
+          "\\mkern2mu\\raise7pt\\hbox{.}\\mkern1mu}"},
+}};
 
 bool letter(char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; }
 
@@ -95,6 +117,9 @@ void LatexPackages::add_command(std::string_view name) {
 }
 
 void LatexPackages::add_formula(std::string_view latex) {
+  for (std::size_t i = 0; i < kDrawnCharacters.size(); ++i) {
+    if (latex.contains(kDrawnCharacters[i].utf8)) drawn_.insert(i);
+  }
   for (std::size_t at = latex.find('\\'); at < latex.size(); at = latex.find('\\', at)) {
     std::size_t end = ++at;
     while (end < latex.size() && letter(latex[end])) ++end;
@@ -128,6 +153,13 @@ std::string LatexPackages::preamble() const {
   if (volume_integral_) {
     // No package sets this one without changing the fonts of the document.
     out += "\\providecommand{\\oiiint}{\\mathop{\\bigcirc\\mkern-27mu\\iiint}\\nolimits}\n";
+  }
+  if (!drawn_.empty()) {
+    out += "\\usepackage{newunicodechar} % characters without a command\n";
+  }
+  for (const std::size_t i : drawn_) {
+    out += "\\newunicodechar{" + std::string(kDrawnCharacters[i].utf8) +
+           "}{\\ensuremath{" + std::string(kDrawnCharacters[i].latex) + "}}\n";
   }
   return out;
 }

@@ -352,6 +352,13 @@ void verify_formulas_bring_the_packages_they_need() {
     require_equal(packages_for(std::string(latex)), amsmath, latex);
   }
   require_equal(packages_for("a \\leqslant b"), amssymb, "a symbol of amssymb");
+  require_equal(packages_for("a \\square b"), amssymb, "the square of amssymb");
+  // A character no command stands for is defined, once for the document.
+  require_equal(packages_for("Β+Α+Β"),
+                "\\usepackage{newunicodechar} % characters without a command\n"
+                "\\newunicodechar{Α}{\\ensuremath{\\mathrm{A}}}\n"
+                "\\newunicodechar{Β}{\\ensuremath{\\mathrm{B}}}\n",
+                "characters without a command");
   require_equal(packages_for("\\text{a} \\nmid b"), amsmath + amssymb,
                 "each package once, amsmath first");
   require_equal(packages_for("\\cancel{x}"),

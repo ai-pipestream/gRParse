@@ -4,12 +4,15 @@
 #ifndef GRPARSE_RENDER_LATEX_PACKAGES_H
 #define GRPARSE_RENDER_LATEX_PACKAGES_H
 
+#include <cstddef>
+#include <set>
 #include <string>
 #include <string_view>
 
 namespace grparse::render {
 
-// Collects the commands and environments of the formulas an export writes.
+// Collects the commands, the environments and the characters no command stands
+// for of the formulas an export writes.
 // A document whose formulas get by with the default list adds no line.
 class LatexPackages {
  public:
@@ -27,6 +30,8 @@ class LatexPackages {
   bool cancel_ = false;
   bool surface_integral_ = false;
   bool volume_integral_ = false;
+  // The characters to define, by their place in the table of them.
+  std::set<std::size_t> drawn_;
 };
 
 }  // namespace grparse::render
