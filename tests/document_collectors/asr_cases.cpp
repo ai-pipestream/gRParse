@@ -276,4 +276,3 @@ void verify_asr_option_failure_status_survives() {
 }
 
 }  // namespace document_collectors_test
-

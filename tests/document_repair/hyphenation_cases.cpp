@@ -220,4 +220,3 @@ void verify_hyphen_rejoin_remaps_many_runs() {
 }
 
 }  // namespace document_repair_test
-

@@ -276,4 +276,3 @@ void verify_dclx_transcodes_other_formats_to_png() {
 }
 
 }  // namespace doclang_renderer_test
-

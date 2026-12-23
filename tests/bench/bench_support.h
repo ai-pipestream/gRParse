@@ -1,9 +1,8 @@
 // Fixtures and fakes for grparse-bench (#251). The streaming fakes are
-// trimmed copies of the ones tests/streaming_service_test.cpp keeps in its
-// anonymous namespace (FakeRecognizer, SlicingPdfInspector,
-// PdfInspectorServer), sized for a 200-page document and without the gates
-// those tests use to prove ordering. Header only, and test-only: nothing
-// under src/ or include/ may include it.
+// trimmed copies of the ones in tests/streaming_service/ (FakeRecognizer,
+// SlicingPdfInspector, PdfInspectorServer), sized for a 200-page document
+// and without the gates those tests use to prove ordering. Header only, and
+// test-only: nothing under src/ or include/ may include it.
 #ifndef GRPARSE_TESTS_BENCH_BENCH_SUPPORT_H
 #define GRPARSE_TESTS_BENCH_BENCH_SUPPORT_H
 

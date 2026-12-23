@@ -1,4 +1,3 @@
-//
 // The cases are in tests/targets/; this file runs them, in this order.
 
 #include <cstdlib>

@@ -215,4 +215,3 @@ void verify_email_html_body_without_markup_warns() {
 }
 
 }  // namespace document_collectors_test
-

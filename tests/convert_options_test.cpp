@@ -1,4 +1,3 @@
-//
 // The cases are in tests/convert_options/; this file runs them, in this order.
 
 #include "convert_options/cases.h"

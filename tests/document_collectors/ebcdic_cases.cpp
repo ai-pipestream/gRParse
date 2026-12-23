@@ -87,4 +87,3 @@ void verify_ebcdic_without_layout_never_dials() {
 }
 
 }  // namespace document_collectors_test
-

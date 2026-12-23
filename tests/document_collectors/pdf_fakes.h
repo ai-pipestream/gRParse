@@ -112,4 +112,3 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
 };
 
 }  // namespace document_collectors_test
-

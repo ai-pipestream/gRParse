@@ -259,4 +259,3 @@ inline std::vector<parsev1::Chunk> run_hybrid(const docv1::Document& document,
 }
 
 }  // namespace chunking_test
-

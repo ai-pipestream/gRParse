@@ -436,4 +436,3 @@ void verify_pdf_empty_fold_refuses_the_fast_path() {
 }
 
 }  // namespace document_collectors_test
-

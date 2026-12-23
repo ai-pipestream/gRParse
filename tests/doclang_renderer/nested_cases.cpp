@@ -404,4 +404,3 @@ void verify_multi_provenance_text_leaves_document_unchanged() {
 }
 
 }  // namespace doclang_renderer_test
-

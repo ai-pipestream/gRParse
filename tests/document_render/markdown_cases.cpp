@@ -450,4 +450,3 @@ void verify_markdown_page_break_placeholder() {
 }
 
 }  // namespace document_render_test
-

@@ -678,4 +678,3 @@ void verify_source_warnings_reach_the_folds_caller() {
 }
 
 }  // namespace document_assembly_test
-

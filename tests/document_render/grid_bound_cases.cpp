@@ -225,4 +225,3 @@ void verify_jagged_wire_grid_is_bounded() {
 }
 
 }  // namespace document_render_test
-

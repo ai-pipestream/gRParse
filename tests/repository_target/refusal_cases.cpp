@@ -174,4 +174,3 @@ void verify_the_settings_are_read_strictly_and_never_print_the_credential() {
 }
 
 }  // namespace repository_target_test
-

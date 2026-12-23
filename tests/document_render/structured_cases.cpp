@@ -266,4 +266,3 @@ void verify_json_round_trips_typed_opennlp_annotations() {
 }
 
 }  // namespace document_render_test
-

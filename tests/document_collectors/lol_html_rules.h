@@ -29,4 +29,3 @@ inline std::optional<lolv1::ExtractOptions> lol_html_options() {
 }
 
 }  // namespace document_collectors_test
-

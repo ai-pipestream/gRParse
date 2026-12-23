@@ -434,4 +434,3 @@ void verify_calamine_unreachable_endpoint_degrades() {
 }
 
 }  // namespace document_collectors_test
-

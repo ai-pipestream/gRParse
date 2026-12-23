@@ -490,4 +490,3 @@ void verify_a_page_with_an_invalid_table_cell_fails_that_page() {
 }
 
 }  // namespace vlm_convert_test
-

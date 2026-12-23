@@ -397,4 +397,3 @@ void verify_lol_html_in_band_error_is_terminal() {
 }
 
 }  // namespace document_collectors_test
-

@@ -507,4 +507,3 @@ void verify_page_sized_picture_over_a_ledger_is_dropped() {
 }
 
 }  // namespace document_assembly_test
-

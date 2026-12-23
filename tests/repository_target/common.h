@@ -14,7 +14,6 @@
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -692,21 +691,4 @@ inline parsev1::RepositoryTarget sample_target() {
   return target;
 }
 
-inline const FakeRepository::StoredBlob& blob(const FakeRepository::Revision& revision,
-                                       std::string_view blob_id) {
-  for (const auto& stored : revision.blobs) {
-    if (stored.blob.blob_id() == blob_id) return stored;
-  }
-  throw std::runtime_error("the revision holds no blob " + std::string(blob_id));
-}
-
-// The parser results a revision stores, decoded.
-inline repov1::Document parsed(const FakeRepository::Revision& revision) {
-  require(!revision.parsed.empty(), "the revision holds a PARSED part");
-  repov1::Document fragment;
-  require(fragment.ParseFromString(revision.parsed), "the stored PARSED part parses");
-  return fragment;
-}
-
 }  // namespace repository_target_test
-

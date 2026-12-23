@@ -183,4 +183,3 @@ void verify_reference_years_are_not_page_numbers() {
 }
 
 }  // namespace document_repair_test
-

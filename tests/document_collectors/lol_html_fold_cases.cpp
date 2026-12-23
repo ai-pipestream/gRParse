@@ -520,4 +520,3 @@ void verify_lol_html_instance_identity_and_raw_nodes() {
 }
 
 }  // namespace document_collectors_test
-

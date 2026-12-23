@@ -122,4 +122,3 @@ inline docv1::Document report_with_running_header() {
 }
 
 }  // namespace document_repair_test
-

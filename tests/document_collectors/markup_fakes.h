@@ -145,4 +145,3 @@ class HtmlMarkupService final : public markupv1::MarkupParseService::Service {
 };
 
 }  // namespace document_collectors_test
-

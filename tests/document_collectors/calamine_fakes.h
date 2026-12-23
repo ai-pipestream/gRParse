@@ -342,4 +342,3 @@ inline grparse::CollectorOutcome run_calamine_script(CalamineScript script, int*
 }
 
 }  // namespace document_collectors_test
-

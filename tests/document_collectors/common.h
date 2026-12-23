@@ -64,4 +64,3 @@ class ServerFixture {
 };
 
 }  // namespace document_collectors_test
-

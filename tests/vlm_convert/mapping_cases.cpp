@@ -710,4 +710,3 @@ void verify_granite_v2_and_doclang_tasks_reach_the_peer() {
 }
 
 }  // namespace vlm_convert_test
-

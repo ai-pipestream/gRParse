@@ -179,4 +179,3 @@ void verify_pdf_out_of_range_warning_prints_by_name() {
 }
 
 }  // namespace document_collectors_test
-

@@ -252,4 +252,3 @@ inline void add_prov_to_last_text(docv1::Document* document, int page_no, double
 }
 
 }  // namespace document_render_test
-

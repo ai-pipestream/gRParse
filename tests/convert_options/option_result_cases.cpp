@@ -320,4 +320,3 @@ void verify_settings_digest_follows_settings_and_models() {
 }
 
 }  // namespace convert_options_test
-

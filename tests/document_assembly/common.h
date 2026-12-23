@@ -18,4 +18,3 @@ inline grparse::OcrLine line(std::string text, int top) {
 }
 
 }  // namespace document_assembly_test
-

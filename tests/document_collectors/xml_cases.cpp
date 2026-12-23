@@ -402,4 +402,3 @@ void verify_silent_collector_fails_on_keepalive() {
 }
 
 }  // namespace document_collectors_test
-

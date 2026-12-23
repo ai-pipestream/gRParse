@@ -1,4 +1,3 @@
-//
 // The cases are in tests/document_assembly/; this file runs them, in this order.
 
 #include "document_assembly/cases.h"

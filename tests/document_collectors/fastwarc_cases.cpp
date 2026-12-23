@@ -688,4 +688,3 @@ void verify_fastwarc_leaves_an_encoded_payload_out() {
 }
 
 }  // namespace document_collectors_test
-

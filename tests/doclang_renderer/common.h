@@ -1,6 +1,6 @@
 #pragma once
 
-// What the doclang cases share: a rendered body, and items hosted by another.
+// What the doclang cases share: a rendered body, and a doclang archive unzipped.
 
 #include <cstddef>
 #include <map>
@@ -85,4 +85,3 @@ inline Archive unzip(const std::string& bytes) {
 }
 
 }  // namespace doclang_renderer_test
-

@@ -241,4 +241,3 @@ void verify_a_cut_table_is_reported_with_the_chunks() {
 }
 
 }  // namespace chunking_test
-

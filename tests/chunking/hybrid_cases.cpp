@@ -243,4 +243,3 @@ void verify_sentence_rule_boundaries() {
 }
 
 }  // namespace chunking_test
-

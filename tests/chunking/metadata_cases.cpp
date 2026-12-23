@@ -404,4 +404,3 @@ void verify_derived_offsets_key_by_arena_position() {
 }
 
 }  // namespace chunking_test
-

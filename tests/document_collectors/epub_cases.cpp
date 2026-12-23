@@ -1,5 +1,5 @@
 // The epub collector: its own Document, and a book folded chapter by chapter
-// through the markup one.
+// through the markup collector, whose own case is here too.
 
 #include "cases.h"
 #include "markup_fakes.h"
@@ -532,4 +532,3 @@ void verify_epub_book_survives_a_failing_chapter() {
 }
 
 }  // namespace document_collectors_test
-

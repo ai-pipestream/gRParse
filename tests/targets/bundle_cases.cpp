@@ -499,4 +499,3 @@ void verify_an_image_member_is_never_named_for_a_type_it_is_not() {
 }
 
 }  // namespace targets_test
-

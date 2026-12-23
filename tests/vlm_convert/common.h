@@ -164,4 +164,3 @@ inline std::shared_ptr<const std::string> pages_tiff(int count) {
 }
 
 }  // namespace vlm_convert_test
-

@@ -540,4 +540,3 @@ void verify_a_failed_item_named_by_a_skip_is_one_failure() {
 }
 
 }  // namespace chart_derender_test
-

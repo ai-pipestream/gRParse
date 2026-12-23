@@ -13,4 +13,3 @@ bool same(const docv1::Document& left, const docv1::Document& right) {
 }
 
 }  // namespace document_repair_test
-

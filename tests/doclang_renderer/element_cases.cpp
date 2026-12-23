@@ -317,4 +317,3 @@ void verify_a_transparent_group_adds_no_element_and_no_indent() {
 }
 
 }  // namespace doclang_renderer_test
-

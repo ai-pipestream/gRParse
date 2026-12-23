@@ -1,6 +1,6 @@
 #pragma once
 
-// What the option cases share: a request's refusal, and its notices.
+// What the option cases share: how a request is refused, and the field a refusal names.
 
 #include <map>
 #include <string>
@@ -57,4 +57,3 @@ inline parsev1::OptionRejection rejection_of(const grpc::Status& status) {
 }
 
 }  // namespace convert_options_test
-

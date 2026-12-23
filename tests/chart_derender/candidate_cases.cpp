@@ -415,4 +415,3 @@ void verify_undecodable_inline_pixels_are_reported() {
 }
 
 }  // namespace chart_derender_test
-

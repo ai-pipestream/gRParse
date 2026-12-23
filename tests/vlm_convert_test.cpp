@@ -1,4 +1,3 @@
-//
 // The cases are in tests/vlm_convert/; this file runs them, in this order.
 
 #include "vlm_convert/cases.h"

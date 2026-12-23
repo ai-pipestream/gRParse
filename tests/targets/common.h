@@ -109,4 +109,3 @@ inline const targets::BundleFile& member(const std::vector<targets::BundleFile>&
 }
 
 }  // namespace targets_test
-

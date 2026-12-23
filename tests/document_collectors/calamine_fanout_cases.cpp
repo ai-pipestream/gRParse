@@ -343,4 +343,3 @@ void verify_calamine_handle_partial_read_keeps_libreoffice_cells() {
 }
 
 }  // namespace document_collectors_test
-

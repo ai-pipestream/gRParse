@@ -663,4 +663,3 @@ void verify_a_loopback_store_is_refused_by_default() {
 }
 
 }  // namespace targets_test
-

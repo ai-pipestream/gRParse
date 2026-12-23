@@ -531,4 +531,3 @@ void verify_totals_accumulate() {
 }
 
 }  // namespace document_repair_test
-

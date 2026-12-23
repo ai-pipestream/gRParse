@@ -467,4 +467,3 @@ void verify_vtt_renders_timed_cues() {
 }
 
 }  // namespace document_render_test
-

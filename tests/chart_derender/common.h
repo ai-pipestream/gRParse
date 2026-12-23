@@ -321,4 +321,3 @@ inline std::string all_messages(const grparse::ChartDerenderReport& report) {
 }
 
 }  // namespace chart_derender_test
-

@@ -1,4 +1,3 @@
-//
 // The cases are in tests/document_render/; this file runs them, in this order.
 
 #include "document_render/cases.h"

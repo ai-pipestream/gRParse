@@ -274,4 +274,3 @@ void verify_repetition_truncation_folds_typed() {
 }
 
 }  // namespace chart_derender_test
-

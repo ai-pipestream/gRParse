@@ -483,4 +483,3 @@ void verify_items_without_a_chunk_form_are_counted() {
 }
 
 }  // namespace chunking_test
-
