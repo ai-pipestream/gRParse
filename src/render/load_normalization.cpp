@@ -3,10 +3,8 @@
 #include "load_normalization.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <iterator>
 #include <map>
-#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -43,23 +41,39 @@ void clamp_bbox(docv1::BoundingBox* bbox, const docv1::Size& page) {
   bbox->set_b(clamp_coordinate(bbox->b(), page.height()));
 }
 
+// An entry without a box has nothing to clamp, and asking for its box would
+// give it one of zeros.
+void clamp_prov(docv1::Document* doc, docv1::ProvenanceItem* prov) {
+  if (!prov->has_bbox()) return;
+  const auto page = doc->pages().find(prov->page_no());
+  if (page != doc->pages().end()) clamp_bbox(prov->mutable_bbox(), page->second.size());
+}
+
 void clamp_prov_list(docv1::Document* doc,
                      google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>* provs) {
-  for (auto& prov : *provs) {
-    const auto page = doc->pages().find(prov.page_no());
-    if (page != doc->pages().end()) clamp_bbox(prov.mutable_bbox(), page->second.size());
+  for (auto& prov : *provs) clamp_prov(doc, &prov);
+}
+
+// The size of the page a table's cells are cut to, the one page all of the
+// table's boxes stand on. Null when they stand on several, or on none that is
+// known.
+const docv1::Size* page_of_cells(const docv1::Document& doc, const docv1::TableItem& table) {
+  const docv1::ProvenanceItem* placed = nullptr;
+  for (const auto& prov : table.prov()) {
+    if (!prov.has_bbox()) continue;
+    if (placed != nullptr && placed->page_no() != prov.page_no()) return nullptr;
+    placed = &prov;
   }
+  if (placed == nullptr) return nullptr;
+  const auto page = doc.pages().find(placed->page_no());
+  return page == doc.pages().end() ? nullptr : &page->second.size();
 }
 
 template <typename Message>
 void clamp_graph_item(docv1::Document* doc, Message* item) {
   clamp_prov_list(doc, item->mutable_prov());
   for (auto& cell : *item->mutable_graph()->mutable_cells()) {
-    if (!cell.has_prov()) continue;
-    const auto page = doc->pages().find(cell.prov().page_no());
-    if (page != doc->pages().end()) {
-      clamp_bbox(cell.mutable_prov()->mutable_bbox(), page->second.size());
-    }
+    if (cell.has_prov()) clamp_prov(doc, cell.mutable_prov());
   }
 }
 
@@ -99,19 +113,10 @@ void clamp_document(docv1::Document* doc) {
   }
   for (auto& table : *doc->mutable_tables()) {
     clamp_prov_list(doc, table.mutable_prov());
-    // Cell boxes clamp only when every table provenance names one page and
-    // that page is known.
-    std::optional<std::int32_t> page_no;
-    bool single_page = !table.prov().empty();
-    for (const auto& prov : table.prov()) {
-      if (page_no && *page_no != prov.page_no()) single_page = false;
-      page_no = prov.page_no();
-    }
-    if (!single_page || !page_no) continue;
-    const auto page = doc->pages().find(*page_no);
-    if (page == doc->pages().end()) continue;
+    const docv1::Size* page = page_of_cells(*doc, table);
+    if (page == nullptr) continue;
     for (auto& cell : *table.mutable_data()->mutable_table_cells()) {
-      if (cell.has_bbox()) clamp_bbox(cell.mutable_bbox(), page->second.size());
+      if (cell.has_bbox()) clamp_bbox(cell.mutable_bbox(), *page);
     }
   }
   for (auto& item : *doc->mutable_key_value_items()) clamp_graph_item(doc, &item);
@@ -339,19 +344,10 @@ bool needs_clamping(const docv1::Document& doc) {
   }
   for (const auto& table : doc.tables()) {
     if (prov_list_needs_clamping(doc, table.prov())) return true;
-    std::optional<std::int32_t> page_no;
-    bool single_page = !table.prov().empty();
-    for (const auto& prov : table.prov()) {
-      if (page_no && *page_no != prov.page_no()) single_page = false;
-      page_no = prov.page_no();
-    }
-    if (!single_page || !page_no) continue;
-    const auto page = doc.pages().find(*page_no);
-    if (page == doc.pages().end()) continue;
+    const docv1::Size* page = page_of_cells(doc, table);
+    if (page == nullptr) continue;
     for (const auto& cell : table.data().table_cells()) {
-      if (cell.has_bbox() && bbox_out_of_bounds(cell.bbox(), page->second.size())) {
-        return true;
-      }
+      if (cell.has_bbox() && bbox_out_of_bounds(cell.bbox(), *page)) return true;
     }
   }
   const auto graph_needs = [&doc](const auto& item) {
@@ -659,7 +655,10 @@ void append_salvaged_items(docv1::Document* doc,
     base->mutable_parent()->set_ref(group_ref);
     base->set_content_layer(item.base.content_layer());
     base->set_label(docv1::DOC_ITEM_LABEL_LIST_ITEM);
-    if (!item.base.prov().empty()) *base->add_prov() = item.base.prov(0);
+    // An entry without a box is none in the dialect, so the first with one is
+    // the first.
+    const auto placed = std::ranges::find_if(item.base.prov(), &docv1::ProvenanceItem::has_bbox);
+    if (placed != item.base.prov().end()) *base->add_prov() = *placed;
     base->set_orig(!item.base.orig().empty() ? item.base.orig() : item.base.text());
     base->set_text(item.base.text());
     if (item.base.has_formatting()) *base->mutable_formatting() = item.base.formatting();
