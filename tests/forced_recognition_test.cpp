@@ -170,18 +170,16 @@ struct Bench {
     return status;
   }
 
-  // `on_page` hears of each page as it comes.
-  Stream stream(bool force_ocr, const std::function<void(size_t)>& on_page = {}) {
+  // Sends the file with the options `chunk` holds. `on_page` hears of each page as it comes.
+  Stream stream(parsev1::DocumentChunk chunk, const std::function<void(size_t)>& on_page = {}) {
     grpc::ClientContext context;
     context.set_deadline(in(20s));
     auto call = parsev1::ParseStreamingService::NewStub(streaming_server.channel())
                     ->StreamProcessDocument(&context);
-    parsev1::DocumentChunk chunk;
     chunk.set_document_id("good");
     chunk.set_filename("good.pdf");
     chunk.set_content_type("application/pdf");
     chunk.set_data(kPdf);
-    if (force_ocr) chunk.set_force_ocr(true);
     chunk.set_complete(true);
     require(call->Write(chunk), "the source could not be written");
     call->WritesDone();
@@ -242,6 +240,12 @@ parsev1::ConvertDocumentOptions forced() {
   return options;
 }
 
+parsev1::DocumentChunk forced_chunk() {
+  parsev1::DocumentChunk chunk;
+  chunk.set_force_ocr(true);
+  return chunk;
+}
+
 void verify_a_forced_conversion_reads_the_pixels() {
   Bench bench;
   parsev1::ConvertDocumentResponse response;
@@ -261,7 +265,7 @@ void verify_a_forced_conversion_reads_the_pixels() {
 void verify_a_forced_stream_reads_the_pixels_at_once() {
   Bench bench;
   bench.inspector.hold();
-  const Stream stream = bench.stream(/*force_ocr=*/true, [&bench](size_t pages) {
+  const Stream stream = bench.stream(forced_chunk(), [&bench](size_t pages) {
     if (pages == kPages) bench.inspector.release();
   });
   require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
@@ -277,7 +281,7 @@ void verify_a_forced_stream_reads_the_pixels_at_once() {
 
 void verify_a_forced_stream_outlives_the_inspector() {
   Bench bench(/*inspector_fails=*/true);
-  const Stream stream = bench.stream(/*force_ocr=*/true);
+  const Stream stream = bench.stream(forced_chunk());
   require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
   require_equal(stream.pages.size(), size_t{kPages}, "both pages are recognized all the same");
   require_equal(said(stream.complete.typed_warnings(), docv1::WARNING_CODE_COLLECTOR_FALLBACK),
@@ -295,23 +299,34 @@ void verify_a_plain_request_takes_the_text_layer() {
   require(status.ok(), "the parse failed: " + status.error_message());
   require_equal(words(response.document().doc()),
                 std::string("text layer of page 1 | text layer of page 2"), "a unary call");
-  const Stream stream = bench.stream(/*force_ocr=*/false);
+  const Stream stream = bench.stream({});
   require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
   require_equal(stream.documents.size(), size_t{1}, "the stream sends the inspector's document");
   require_equal(words(stream.documents.front()),
                 std::string("text layer of page 1 | text layer of page 2"), "a stream");
 }
 
+// A pipeline that runs no model and the demand to recognize every page
+// contradict each other, also when a stream makes the one in its options and
+// the other beside them.
 void verify_the_model_free_pipeline_refuses_it() {
+  const auto require_refused = [](const grpc::Status& status, const std::string& call) {
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+                status.error_message().contains("'force_ocr'") &&
+                status.error_message().contains("NATIVE"),
+            call + " names the two options: " + status.error_message());
+  };
   Bench bench;
   parsev1::ConvertDocumentOptions options = forced();
   options.set_pipeline(parsev1::PROCESSING_PIPELINE_NATIVE);
   parsev1::ConvertDocumentResponse response;
-  const grpc::Status status = bench.convert(options, &response);
-  require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
-              status.error_message().contains("'force_ocr'") &&
-              status.error_message().contains("NATIVE"),
-          "the two options that contradict each other are named: " + status.error_message());
+  require_refused(bench.convert(options, &response), "a unary call");
+  parsev1::DocumentChunk chunk;
+  *chunk.mutable_options() = options;
+  require_refused(bench.stream(chunk).status, "a stream");
+  chunk.mutable_options()->clear_force_ocr();
+  chunk.set_force_ocr(true);
+  require_refused(bench.stream(chunk).status, "a stream that has them in two places");
 }
 
 }  // namespace

@@ -120,6 +120,25 @@ void verify_pdf_ocr_recommendation_routing() {
           "a mixed document recommended for its scanned pages alone keeps the recommendation "
           "on the pages it names, and the text pages keep their layers");
 
+  // A request for recognition of every page leaves no text page its layer, and
+  // the document's warning does not say otherwise.
+  const auto said = [&text_beside_scan](const grparse::PdfRouteDecision& route) {
+    return grparse::cv_route_warning(text_beside_scan, route, false).message;
+  };
+  const std::string recommended =
+      "pdf inspector classified the document as mixed; it recommended OCR for the scanned pages "
+      "it named";
+  grparse_test::require_equal(
+      said(mixed),
+      recommended + ", and the other pages keep their text layers; recognition restricted to "
+                    "the 1 page(s) needing OCR",
+      "the warning of the recommendation alone");
+  grparse_test::require_equal(
+      said(grparse::route_pdf_for_request(text_beside_scan, {.forces_ocr = true})),
+      recommended + "; the request asked for recognition on every page in place of the embedded "
+                    "layer",
+      "the warning of a request for every page");
+
   // A form whose text sits over a page-sized background image: detection
   // names the scanned page, but the recommendation also covers the others.
   grparse::PdfClassification template_form = text_beside_scan;

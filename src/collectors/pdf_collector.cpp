@@ -153,6 +153,8 @@ Warning cv_route_warning(const PdfClassification& classification,
           (!classification.ocr_recommended ? ""
            : route.force_ocr
                ? "; it recommended OCR over the text layer, so its extraction was not taken"
+           : route.ocr_requested
+               ? "; it recommended OCR for the scanned pages it named"
                : "; it recommended OCR for the scanned pages it named, and the other pages "
                  "keep their text layers") +
           (route.ocr_requested
