@@ -108,6 +108,10 @@ add_library(grparse_core STATIC
   src/image_ref.cpp
   src/warning.cpp
   src/document_repair.cpp
+  src/document_repair/continuations.cpp
+  src/document_repair/hyphenation.cpp
+  src/document_repair/running_furniture.cpp
+  src/document_repair/text_retirement.cpp
   src/structure_repair.cpp
   src/epub_book.cpp
   src/document_render.cpp
