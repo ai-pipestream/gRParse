@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -299,8 +300,11 @@ void verify_unused_memory_goes_back_only_while_the_host_is_short() {
   {
     const grparse::HostMemoryRelief relief(options(60s), probe, [&] { ++trims; }, 1h);
     require(soon([&] { return trims == 1; }), "too little is free");
-    std::this_thread::sleep_for(50ms);
+    require(looked(5), "it keeps looking while it rests");
     require_equal(trims.load(), 1, "it rests after a trim, though the host is still short");
+    available = 20 * kMib;
+    require(looked(5), "it keeps looking");
+    require_equal(trims.load(), 1, "a little less is free: it still rests");
   }  // and ends at once, not after the hour
   HostMemoryOptions off = options(60s);
   off.page_bytes = 0;
@@ -308,6 +312,43 @@ void verify_unused_memory_goes_back_only_while_the_host_is_short() {
   const grparse::HostMemoryRelief relief(off, probe, [&] { ++trims; });
   std::this_thread::sleep_for(50ms);
   require_equal(looks.load(), before, "with the check off it does not look");
+}
+
+// A document is still in progress when the host gets short, so the first trim
+// brings nothing. Then it is done, and a converter in another process starts.
+void verify_a_converter_that_grows_after_a_trim_is_not_left_alone() {
+  std::atomic<uint64_t> available{700 * kMib};
+  std::atomic<int> trims{0};
+  HostMemoryOptions opts = options(60s);
+  opts.page_bytes = 768 * kMib;
+  const grparse::HostMemoryRelief relief(
+      opts, [&] { return std::optional<uint64_t>(available.load()); }, [&] { ++trims; }, 1h);
+  require(soon([&] { return trims == 1; }), "too little is free");
+  available = 600 * kMib;
+  require(soon([&] { return trims == 2; }), "less is free than after that trim: another one, without the rest");
+  available = 500 * kMib;
+  require(soon([&] { return trims == 3; }), "and again");
+}
+
+void verify_a_failure_does_not_end_the_server() {
+  std::atomic<int> looks{0};
+  std::atomic<int> trims{0};
+  const auto probe = [&] {
+    if (++looks == 1) throw std::runtime_error("no reading (this test)");
+    return std::optional<uint64_t>(50 * kMib);
+  };
+  const auto trim = [&] {
+    if (++trims == 1) throw std::runtime_error("no trim (this test)");
+  };
+  const grparse::HostMemoryRelief relief(options(60s), probe, trim, 5ms);
+  require(soon([&] { return trims >= 3; }), "it goes on after a reading and a trim that failed");
+}
+
+void verify_relief_without_callbacks_uses_the_real_ones() {
+  HostMemoryOptions opts = options(60s);
+  opts.page_bytes = std::numeric_limits<uint64_t>::max();  // always short
+  const grparse::HostMemoryRelief relief(opts, {}, {}, 1ms);
+  std::this_thread::sleep_for(50ms);
 }
 
 // Not under the sanitizers that bring an allocator of their own: malloc_trim
@@ -358,6 +399,9 @@ int main() {
       verify_startup_waits_then_fails,
       verify_the_scheduler_fails_the_document_with_it,
       verify_unused_memory_goes_back_only_while_the_host_is_short,
+      verify_a_converter_that_grows_after_a_trim_is_not_left_alone,
+      verify_a_failure_does_not_end_the_server,
+      verify_relief_without_callbacks_uses_the_real_ones,
 #if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
       verify_the_host_gets_what_a_finished_document_left,
 #endif

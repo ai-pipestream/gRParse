@@ -163,22 +163,26 @@ class HostMemoryRelief final {
  public:
   using Trim = std::function<void()>;
 
-  // `trim` returns unused heap memory, malloc_trim unless a test says
-  // otherwise. After one there is none for `rest`: a host that stays short
-  // must not keep the heap's locks busy.
-  explicit HostMemoryRelief(HostMemoryOptions options,
-                            HostMemoryGate::Probe available = [] { return available_host_memory(); },
-                            Trim trim = {}, std::chrono::milliseconds rest = std::chrono::seconds(5));
+  // Without `available` it reads available_host_memory; `trim` returns unused
+  // heap memory, malloc_trim unless a test says otherwise. While the host
+  // stays short there is one trim every `rest`, so that the heap's locks are
+  // not kept busy for nothing, and one more as soon as clearly less is free
+  // than after the last.
+  explicit HostMemoryRelief(HostMemoryOptions options, HostMemoryGate::Probe available = {}, Trim trim = {},
+                            std::chrono::milliseconds rest = std::chrono::seconds(5));
   HostMemoryRelief(const HostMemoryRelief&) = delete;
   HostMemoryRelief& operator=(const HostMemoryRelief&) = delete;
 
  private:
   void run(const std::stop_token& stop);
+  void relieve();
 
   const HostMemoryOptions options_;
   const HostMemoryGate::Probe available_;
   const Trim trim_;
   const std::chrono::milliseconds rest_;
+  std::optional<std::chrono::steady_clock::time_point> trimmed_at_;
+  uint64_t free_after_trim_ = 0;
   std::mutex mutex_;
   std::condition_variable_any stopped_;
   std::jthread thread_;  // last: it uses all of the above; none when the check is off

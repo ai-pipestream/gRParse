@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <exception>
 #include <format>
 #include <fstream>
 #include <print>
@@ -16,8 +18,9 @@ namespace {
 using SteadyClock = std::chrono::steady_clock;
 
 constexpr uint64_t kMib = 1024 * 1024;
-// A trim that brought less than this is not logged.
-constexpr uint64_t kWorthSaying = 64 * kMib;
+// How much free memory has to change to be worth another trim or a line in the
+// log.
+constexpr uint64_t kWorthwhile = 64 * kMib;
 
 int64_t milliseconds_since(SteadyClock::time_point start) {
   return std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - start).count();
@@ -197,7 +200,7 @@ void await_startup_memory(const HostMemoryOptions& options, const HostMemoryGate
 HostMemoryRelief::HostMemoryRelief(HostMemoryOptions options, HostMemoryGate::Probe available, Trim trim,
                                    std::chrono::milliseconds rest)
     : options_(options),
-      available_(std::move(available)),
+      available_(available ? std::move(available) : [] { return available_host_memory(); }),
       trim_(trim ? std::move(trim) : [] { malloc_trim(0); }),
       rest_(rest) {
   if (options_.page_bytes == 0) return;
@@ -213,15 +216,30 @@ void HostMemoryRelief::run(const std::stop_token& stop) {
     }
     if (stop.stop_requested()) return;
     pause = options_.poll;
-    const std::optional<uint64_t> before = available_();
-    if (!before.has_value() || *before >= options_.page_bytes) continue;
-    trim_();
-    pause = rest_;
-    const uint64_t after = available_().value_or(*before);
-    if (after > *before && after - *before >= kWorthSaying) {
-      std::println("gRParse: {} MiB free on the host, {} MiB after handing back unused memory", *before / kMib,
-                   after / kMib);
+    try {
+      relieve();
+    } catch (const std::exception& error) {
+      // The documents in progress do not depend on this. fprintf, because the
+      // report itself must not throw.
+      std::fprintf(stderr, "gRParse: could not hand back unused memory: %s\n", error.what());
+      pause = rest_;
     }
+  }
+}
+
+void HostMemoryRelief::relieve() {
+  const std::optional<uint64_t> before = available_();
+  if (!before.has_value() || *before >= options_.page_bytes) return;
+  const bool rested = !trimmed_at_.has_value() || SteadyClock::now() - *trimmed_at_ >= rest_;
+  const bool fell = *before + kWorthwhile <= free_after_trim_;
+  if (!rested && !fell) return;
+  trim_();
+  const uint64_t after = available_().value_or(*before);
+  trimmed_at_ = SteadyClock::now();
+  free_after_trim_ = after;
+  if (after >= *before + kWorthwhile) {
+    std::println("gRParse: {} MiB of memory free, {} MiB after handing back what was unused", *before / kMib,
+                 after / kMib);
   }
 }
 
