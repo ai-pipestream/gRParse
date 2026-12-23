@@ -472,6 +472,9 @@ class DocumentStreamReactor final
   std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
   std::optional<PdfCatalog> inspector_catalog_;
   std::optional<PdfCatalogAnswer> catalog_answer_;
+  // A CV page went out while neither of them was here, so the links and the
+  // label it would have got are the repair event's to carry.
+  bool page_left_before_catalog_ = false;
   // What the CV pages held for the table and figure passes, and the tuning
   // they ran under: together they decide which pass the deployment runs
   // without is named on the complete event (model_pass_report.h).

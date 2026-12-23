@@ -206,6 +206,8 @@ void DocumentStreamReactor::drain_ready_cv_pages() {
         page_catalog = inspector_catalog_;
       } else if (catalog_answer_.has_value() && catalog_answer_->answered) {
         page_catalog = catalog_answer_->catalog;
+      } else {
+        page_left_before_catalog_ = true;
       }
     }
     if (page_catalog.has_value()) {
@@ -334,31 +336,28 @@ void DocumentStreamReactor::start_backend_catalog_fetch() {
   PdfCatalogAnswer answer;
   answer.warnings.emplace_back(pipestream::document::v1::WARNING_CODE_UNSPECIFIED,
                                "PDF catalog not read: " + refused);
-  std::unique_lock<ReactorMutex> lock(mutex_);
-  catalog_answer_ = std::move(answer);
-  settle_part(lock);
+  on_catalog_done(std::move(answer));
 }
 
+// The backend's catalog is here, or the reason why not: the pages that
+// waited for it go out, and the catalog's own part settles. Settling comes
+// after assembly_mutex_ is let go, because the last part to settle folds the
+// document under it.
 void DocumentStreamReactor::on_catalog_done(PdfCatalogAnswer answer) {
   std::optional<std::exception_ptr> deferred_finish;
   {
     std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
     {
-      std::unique_lock<ReactorMutex> lock(mutex_);
+      std::lock_guard<ReactorMutex> lock(mutex_);
       if (client_cancelled_ || finish_requested_) return;
       catalog_answer_ = std::move(answer);
     }
     drain_ready_cv_pages();
-    std::unique_lock<ReactorMutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) return;
-    deferred_finish = std::move(deferred_cv_finish_);
-    deferred_cv_finish_.reset();
-    if (!deferred_finish.has_value()) {
-      settle_part(lock);
-      return;
-    }
+    deferred_finish = std::exchange(deferred_cv_finish_, std::nullopt);
   }
-  on_scheduler_finish(std::move(*deferred_finish));
+  if (deferred_finish.has_value()) on_scheduler_finish(std::move(*deferred_finish));
   std::unique_lock<ReactorMutex> lock(mutex_);
   if (client_cancelled_ || finish_requested_) return;
   settle_part(lock);

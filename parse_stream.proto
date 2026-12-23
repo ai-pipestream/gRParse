@@ -447,6 +447,15 @@ enum StreamOmittedStep {
   // annotations are request options of ConvertSource; a stream has no such
   // options and runs none of them.
   STREAM_OMITTED_STEP_ENRICHMENT = 2;
+  // What a PDF states of its pages and recognition cannot read off them: the
+  // links, the page labels, the MediaBox sizes and the user units. A page
+  // carries them when they are known by the time it goes out. Pages whose
+  // recognition did not wait for the PDF inspector (DocumentChunk.force_ocr,
+  // or an inspector that recommended OCR for the whole document) can go out
+  // before that, and then the repair event carries them. The step is named
+  // here only when a page went out ahead of them and the client turned the
+  // repair event off (DocumentChunk.repair_delta false).
+  STREAM_OMITTED_STEP_PDF_CATALOG = 3;
 }
 
 message StreamDocumentRequest {

@@ -25,6 +25,7 @@
 #include "grparse/pdf_catalog.h"
 #include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
+#include "stream_support.h"
 
 namespace grparse::streaming {
 
@@ -313,7 +314,9 @@ void DocumentStreamReactor::hold_for_inspector() {
 // An inspector that fails is a failure entry on the complete event, and
 // a typed warning there too (WARNING_CODE_COLLECTOR_FALLBACK, as on the
 // unary Document): the pages were read without the inspector's result,
-// and a client learns how a document was read from its warnings.
+// and a client learns how a document was read from its warnings. It is not
+// the failure of a part: the CV run owns the result, so when that fails as
+// well its status is the stream's, whichever of the two came first.
 void DocumentStreamReactor::release_inspector_hold(const CollectorOutcome& outcome,
                                                    bool ocr_requested) {
   {
@@ -324,9 +327,9 @@ void DocumentStreamReactor::release_inspector_hold(const CollectorOutcome& outco
           std::string("the CV path was already reading the document on the ") +
           (ocr_requested ? "request's demand that every page be recognized"
                          : "inspector's OCR recommendation");
-      record_part_failure_locked(
-          pipestream::parse::v1::COLLECTOR_PDF,
-          grpc::Status(outcome.code, outcome.error + "; " + already_reading));
+      report_collector_failure(pipestream::parse::v1::COLLECTOR_PDF, outcome.code,
+                               outcome.error + "; " + already_reading,
+                               collector_failures_.Add());
       route_warnings_.push_back(
           Warning(pipestream::document::v1::WARNING_CODE_COLLECTOR_FALLBACK,
                   "pdf collector failed (" + outcome.error + "); " + already_reading));

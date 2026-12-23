@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -25,6 +26,7 @@
 #include "grparse/page_scheduler.h"
 #include "support/check.h"
 #include "support/document_builder.h"
+#include "support/fake_pdf_backend.h"
 #include "support/slow_services.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -41,8 +43,9 @@ namespace {
 const std::string kPdf = "%PDF-good-text-layer";
 constexpr int kPages = 2;
 
-// Calls a two-page document text-based and reads "text layer of page N" on
-// each page. `fails` ends the call with an error before it says anything.
+// Calls a two-page document text-based, reads "text layer of page N" on each
+// page and gives page N the label "p.N". `fails` ends the call with an error
+// before it says anything.
 class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
  public:
   explicit TextLayerInspector(bool fails = false) : fails_(fails) {}
@@ -50,6 +53,8 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
   // Keeps every call waiting for an answer until release().
   void hold() { held_ = true; }
   void release() { held_ = false; }
+  // Whether a call has failed.
+  bool failed() const { return failed_; }
 
   grpc::Status ParsePdf(
       grpc::ServerContext* context,
@@ -60,7 +65,10 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
       if (request.has_options()) page_documents = request.options().emit_page_documents();
     }
     while (held_ && !context->IsCancelled()) std::this_thread::sleep_for(2ms);
-    if (fails_) return grpc::Status(grpc::StatusCode::INTERNAL, "the inspector broke");
+    if (fails_) {
+      failed_ = true;
+      return grpc::Status(grpc::StatusCode::INTERNAL, "the inspector broke");
+    }
     inspectorv1::ParsePdfResponse event;
     event.mutable_info()->set_pdf_type(inspectorv1::PDF_TYPE_TEXT_BASED);
     event.mutable_info()->set_page_count(kPages);
@@ -74,6 +82,7 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
       stream->Write(event);
       const auto add_to = [&](docv1::Document* document) {
         add_page(document, page_no, 612, 792);
+        document->mutable_pages()->at(page_no).set_page_label("p." + std::to_string(page_no));
         add_paragraph(document, "#/body", text);
         auto* base = grparse::mutable_text_base_of(
             document->mutable_texts(document->texts_size() - 1));
@@ -96,6 +105,7 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
  private:
   const bool fails_;
   std::atomic<bool> held_ = false;
+  std::atomic<bool> failed_ = false;
 };
 
 // Pages with a text layer of their own; the shade of each picture is its
@@ -136,16 +146,20 @@ struct Stream {
   grpc::Status status;
   std::vector<parsev1::PageData> pages;
   std::vector<docv1::Document> documents;
+  parsev1::DocumentRepairDelta repair;
   parsev1::DocumentComplete complete;
 };
 
-// gRParse with that inspector, those pages and that recognizer.
+// gRParse with that inspector, those pages and that recognizer. `before_open`
+// runs when the pages are about to be opened for recognition.
 struct Bench {
-  explicit Bench(bool inspector_fails = false)
+  explicit Bench(bool inspector_fails = false, std::function<void()> before_open = {})
       : inspector(inspector_fails),
         inspector_server(&inspector),
         scheduler(recognizer, {},
-                  [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                  [before_open = std::move(before_open)](
+                      std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                    if (before_open) before_open();
                     return std::make_shared<LayeredSource>();
                   }),
         endpoints(with_inspector(inspector_server)),
@@ -192,6 +206,7 @@ struct Bench {
       if (event.has_collector_document()) {
         stream.documents.push_back(event.collector_document().document());
       }
+      if (event.has_repair()) stream.repair = event.repair();
       if (event.has_complete()) stream.complete = event.complete();
     }
     stream.status = call->Finish();
@@ -291,6 +306,94 @@ void verify_a_forced_stream_outlives_the_inspector() {
                 "and the end says what failed beside them");
 }
 
+// The PDF backend says what the file says of itself when the inspector cannot.
+// It is asked while the pages are read or after the last of them, and the
+// stream ends either way.
+void verify_a_backend_stands_in_for_the_inspector() {
+  ScopedPdfBackend pdfs;
+  pdfs.backend().add_document(kPdf, {text_page({"one"}), text_page({"two"})});
+  FakePdfCatalog catalog;
+  catalog.meta.emplace().set_title("what the backend reads");
+  pdfs.backend().add_catalog(kPdf, catalog);
+  for (const bool late : {false, true}) {
+    for (int round = 0; round < 10; ++round) {
+      Bench bench(/*inspector_fails=*/true);
+      if (late) bench.inspector.hold();
+      const Stream stream = bench.stream(forced_chunk(), [&bench](size_t pages) {
+        if (pages == kPages) bench.inspector.release();
+      });
+      require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+      require_equal(stream.pages.size(), size_t{kPages}, "each page goes out once");
+      require_equal(stream.complete.source_meta().title(), std::string("what the backend reads"),
+                    "and the end carries the backend's answer");
+    }
+  }
+}
+
+// Recognition owns what a forced stream delivers. When it fails too, the
+// stream ends with its reason, also when the inspector failed first.
+void verify_a_forced_stream_ends_with_the_reason_of_recognition() {
+  std::function<bool()> inspector_failed;
+  Bench bench(/*inspector_fails=*/true, [&inspector_failed] {
+    while (!inspector_failed()) std::this_thread::sleep_for(2ms);
+    std::this_thread::sleep_for(100ms);  // The stream hears of it.
+    throw std::invalid_argument("the pages cannot be opened");
+  });
+  inspector_failed = [&bench] { return bench.inspector.failed(); };
+  const Stream stream = bench.stream(forced_chunk());
+  require(stream.status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              stream.status.error_message().contains("the pages cannot be opened"),
+          "the stream ends with: " + stream.status.error_message());
+}
+
+// Pages that go out before the inspector has answered get their labels on
+// the repair event. A client that turned that event off is told what it does
+// not get.
+void verify_what_the_inspector_says_too_late_is_repaired_or_named() {
+  const auto on_pages = [](const Stream& stream) {
+    std::string labels;
+    for (const auto& page : stream.pages) labels += "[" + page.page_meta().page_label() + "]";
+    return labels;
+  };
+  const auto on_repair = [](const Stream& stream) {
+    std::string labels;
+    for (int page_no = 1; page_no <= kPages; ++page_no) {
+      const auto page = stream.repair.pages().find(page_no);
+      if (page != stream.repair.pages().end()) labels += "[" + page->second.page_label() + "]";
+    }
+    return labels;
+  };
+  const auto left_out = [](const Stream& stream) {
+    return std::ranges::contains(stream.complete.omitted_steps(),
+                                 static_cast<int>(parsev1::STREAM_OMITTED_STEP_PDF_CATALOG));
+  };
+  const auto ask = [](Bench& bench, parsev1::DocumentChunk chunk) {
+    bench.inspector.hold();
+    Stream stream = bench.stream(std::move(chunk), [&bench](size_t pages) {
+      if (pages == kPages) bench.inspector.release();
+    });
+    require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+    return stream;
+  };
+  Bench bench;
+  const Stream repaired = ask(bench, forced_chunk());
+  require_equal(on_pages(repaired), std::string("[][]"), "no page waits for its label");
+  require_equal(on_repair(repaired), std::string("[p.1][p.2]"), "the repair event has them");
+  require(!left_out(repaired), "nothing is left out");
+
+  parsev1::DocumentChunk no_repair = forced_chunk();
+  no_repair.set_repair_delta(false);
+  const Stream unrepaired = ask(bench, no_repair);
+  require_equal(on_pages(unrepaired), std::string("[][]"), "no page waits for its label");
+  require(left_out(unrepaired), "and the end says that nothing carries them");
+
+  parsev1::DocumentChunk plain;
+  plain.set_repair_delta(false);
+  const Stream text_layer = bench.stream(plain);
+  require(text_layer.status.ok(), "the stream failed: " + text_layer.status.error_message());
+  require(!left_out(text_layer), "the inspector's own pages leave nothing out");
+}
+
 // The same bench without the option: the text layer is what comes back.
 void verify_a_plain_request_takes_the_text_layer() {
   Bench bench;
@@ -337,6 +440,9 @@ int main() {
                            verify_a_forced_conversion_reads_the_pixels,
                            verify_a_forced_stream_reads_the_pixels_at_once,
                            verify_a_forced_stream_outlives_the_inspector,
+                           verify_a_backend_stands_in_for_the_inspector,
+                           verify_a_forced_stream_ends_with_the_reason_of_recognition,
+                           verify_what_the_inspector_says_too_late_is_repaired_or_named,
                            verify_a_plain_request_takes_the_text_layer,
                            verify_the_model_free_pipeline_refuses_it,
                        });

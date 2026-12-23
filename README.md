@@ -481,7 +481,9 @@ origin's `binary_hash`, and for a PDF the SHA-256 its backend handshake
 addresses the document by), so neither costs another pass over the upload
 once it ends. A PDF routed through the pdf inspector whose info event
 recommends OCR for the whole document starts the CV run at that event,
-while the inspector's stream still drains, instead of after its trailer.
+while the inspector's stream still drains, instead of after its trailer. A
+stream with `force_ocr = true` starts it at once, before the inspector has
+said anything.
 
 The CV pipeline emits one `DocumentStreamEvent.page` per page in page-number
 order. Each other collector's finished document arrives as page events
@@ -523,11 +525,15 @@ asks for `structure_validation` keeps the fold either way, since the fold
 is the document the check reads; `repair_delta = false` then only drops
 the repair event.
 
-A PDF the inspector classifies for the CV path has no collector document,
-so the complete event carries what `ConvertSource` puts on that Document
-from the inspector's read: `source_meta` (title, authors, dates, language)
-and, last in `typed_warnings`, the route's `WARNING_CODE_ROUTED_TO_CV`
-statement.
+A PDF the CV path reads, because the inspector classifies it for that or
+because the request says `force_ocr`, has no collector document, so the
+complete event carries what `ConvertSource` puts on that Document from the
+inspector's read: `source_meta` (title, authors, dates, language) and, last
+in `typed_warnings`, the route's `WARNING_CODE_ROUTED_TO_CV` statement. The
+links and page labels are on the page events, or on the repair event for
+pages that went out before the inspector had answered, which is the rule
+when the CV run did not wait for it. The outline, the attachments and the
+named anchors have no event on such a stream; `ConvertSource` returns them.
 
 The AcroForm widgets of a PDF reach a stream as they reach `ConvertSource`:
 the same PDF backend (`GRPARSE_PDF_BACKEND`) is asked for them and the same
@@ -551,7 +557,9 @@ event to carry what it adds, so neither service was asked for nobody:
 `repair_delta = false` on a document whose pages the CV path produced, or
 `repair_delta = false` together with `slim_collector_documents`. A reader
 can then tell that field items or chart tables are absent because of what
-the request turned off, not because of the document.
+the request turned off, not because of the document. Links and page labels
+that came after their pages had gone out, with `repair_delta = false`, are
+named there as well.
 
 Each outbound event and its nested protobuf messages are allocated in a
 short-lived `google::protobuf::Arena`. The arena stays alive until the
