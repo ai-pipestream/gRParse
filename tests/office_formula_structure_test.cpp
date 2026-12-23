@@ -664,6 +664,29 @@ void verify_scripts_reach_all_of_an_operand() {
   }
 }
 
+// A script after a limit of "evaluate" is one of the limit when another limit
+// follows, whatever it holds.
+void verify_limits_keep_their_scripts() {
+  static const std::vector<std::string> kOperands = {
+      "(n+1)", "left ( n right )", "color red 0", "nroot 3 n", "2max", "sqrt n",
+      "bold hat x", "- y", "frac 1 2", "evaluate y from c to d", "nospace 2n", "lim x", "%alpha"};
+  Numbers numbers(5);
+  for (int i = 0; i < 20000; i++) {
+    const std::string operand =
+        numbers.below(3) == 0
+            ? kOperands[numbers.below(static_cast<uint32_t>(kOperands.size()))]
+            : generated_operand(&numbers);
+    const std::string limit = std::string(numbers.below(2) == 0 ? "a_" : "a ^ ") + operand;
+    const std::string line = "\\left.x\\right|_{" + starmath_to_latex(limit) + "}^{b}";
+    const std::string command = "evaluate x from " + limit + " to b";
+    require(starmath_to_latex(command) == line,
+            "'" + command + "' gives '" + starmath_to_latex(command) + "', not '" + line + "'");
+    const std::string inside = starmath_to_latex("sum from " + command + " to n y");
+    require(inside == "\\sum_{" + line + "}^{n}y",
+            "'" + command + "' is parted in the sum '" + inside + "'");
+  }
+}
+
 // A group after the name of a function shows where it ends, whatever scripts
 // the name has and wherever it stands.
 void verify_functions_hold_the_group_after_them() {
@@ -745,7 +768,9 @@ void verify_long_commands_take_linear_time() {
         " + a", " cdot a", "^a", " lsub a", " newline a", " a", " left ( a right )",
         " boper + a", " \"a b\"", " %alpha", " {", " }", " (", " )", "'", "\u00b2",
         " '", " \u00b2", " ' \u00b2", " ' lsub 1", "\u00b2 over a", " lsub a ^ b",
-        " {\u00b2}", " \"\u00b2+\"", " csup a", " sin {a}"}) {
+        " {\u00b2}", " \"\u00b2+\"", " csup a", " sin {a}", " evaluate x from a_",
+        " evaluate x from a_1 to b", " sum from evaluate x from a_0 to sqrt",
+        "\u1d43", " color hex aabbccA"}) {
     const std::string command = "a" + repeated(unit, kRepeats);
     const std::clock_t start = std::clock();
     const std::string latex = starmath_to_latex(command);
@@ -767,6 +792,7 @@ int main() {
       verify_generated_commands_keep_their_letters,
       verify_pieces_know_their_parts,
       verify_scripts_reach_all_of_an_operand,
+      verify_limits_keep_their_scripts,
       verify_functions_hold_the_group_after_them,
       verify_deep_nesting_parses,
       verify_every_word_can_nest_deeply,

@@ -568,6 +568,26 @@ void verify_scripts_after_the_limits_of_a_line() {
   starmath("evaluate x from a_{n+1} to b", "\\left.x\\right|_{a_{n+1}}^{b}");
   starmath("evaluate x from a_bold sqrt n to b",
            "\\left.x\\right|_{a_{\\boldsymbol{\\sqrt{n}}}}^{b}");
+  starmath("evaluate x from a_(n+1) to b", "\\left.x\\right|_{a_{(n+1)}}^{b}");
+  starmath("evaluate x from a_left ( n right ) to b",
+           "\\left.x\\right|_{a_{\\left(n\\right)}}^{b}");
+  starmath("evaluate x from a_color red 0 to b", "\\left.x\\right|_{a_{0}}^{b}");
+  starmath("evaluate x from a_nroot 3 n to b", "\\left.x\\right|_{a_{\\sqrt[3]{n}}}^{b}");
+  starmath("evaluate x from a_2max to b", "\\left.x\\right|_{a_{2\\max}}^{b}");
+  starmath("evaluate x from a_(n+1)", "{\\left.x\\right|_{a}}_{(n+1)}");
+  // A limit after the script is that of the sum when it has none yet, as the
+  // core reads it, and of the line when one more follows or the sum has both.
+  starmath("sum from evaluate x from a_0 to n y",
+           "\\sum_{{\\left.x\\right|_{a}}_{0}}^{n}y");
+  starmath("sum from evaluate x from a_0 to a_1 to n y",
+           "\\sum_{\\left.x\\right|_{a_{0}}^{a_{1}}}^{n}y");
+  starmath("sum from evaluate x from a to b_1 to n y",
+           "\\sum_{{\\left.x\\right|_{a}^{b}}_{1}}^{n}y");
+  starmath("sum to k from evaluate x from a_0 to a_1 y",
+           "\\sum_{\\left.x\\right|_{a_{0}}^{a_{1}}}^{k}y");
+  // What was read to find the limit counts where it stands.
+  starmath("sum from evaluate x from a_0 to sqrt n^2 y",
+           "\\sum_{{\\left.x\\right|_{a}}_{0}}^{\\sqrt{n^{2}}}y");
 }
 
 void verify_settings_take_only_their_numbers() {

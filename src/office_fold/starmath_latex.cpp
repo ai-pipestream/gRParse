@@ -45,6 +45,7 @@ class StarMathConverter {
     bool scaled = false;   // "right" ends it.
     bool bracket = false;  // A closing bracket ends it.
     bool limit = false;    // "from" and "to" end it.
+    bool waits = false;    // The construct they end it for can take another.
   };
 
   const StarMathToken& token() const { return tokens_[at_]; }
@@ -302,15 +303,17 @@ class StarMathConverter {
   LatexPiece scripted(LatexPiece base, int depth, Limits limits = Limits::kLoose) {
     LatexPiece out;
     LatexScripts scripts;
+    const auto slot_at = [&](std::string_view place) -> std::optional<LatexPiece>& {
+      // The limits of a line stand beside it, not under it.
+      if (limits == Limits::kLine) place = place == "under" ? "_" : "^";
+      return script_slot(place, &scripts);
+    };
     int again = 0;
     bool of_limits = false;
     while (at_script(limits)) {
       const bool limit = at(Group::kLimit);
       const std::string_view place = token().latex;
-      // The limits of a line stand beside it, not under it.
-      std::optional<LatexPiece>& slot =
-          script_slot(limits != Limits::kLine ? place : place == "under" ? "_" : "^",
-                      &scripts);
+      std::optional<LatexPiece>& slot = slot_at(place);
       if (slot.has_value()) {
         // A construct around this one may still wait for the limit.
         if (limit && scope_.limit) break;
@@ -326,16 +329,17 @@ class StarMathConverter {
       advance();
       if (!limit) {
         slot = script_operand(depth + 1);
-      } else if (limits == Limits::kLine) {
-        slot = up_to_limit([&] { return script_operand(depth + 1); });
-        of_limits = of_limits || limit_after_scripts();
-        if (of_limits) {
-          slot = up_to_limit([&] {
-            return with_characters(scripted(std::move(*slot), depth + 1), depth + 1);
-          });
-        }
       } else {
-        slot = up_to_limit([&] { return relation(depth + 1); });
+        const bool around = scope_.limit && scope_.waits;
+        const bool waits = !slot_at(place == "under" ? "over" : "under").has_value();
+        slot = up_to_limit(waits, [&] {
+          if (limits != Limits::kLine) return relation(depth + 1);
+          LatexPiece operand = script_operand(depth + 1);
+          of_limits = of_limits ||
+                      ((waits || !around) && limit_after_scripts(depth + 1, around));
+          if (!of_limits) return operand;
+          return with_characters(scripted(std::move(operand), depth + 1), depth + 1);
+        });
       }
       // The function that ends a script has no group after it.
       function_end_ = std::string::npos;
@@ -357,8 +361,9 @@ class StarMathConverter {
 
   // What is read up to the next limit, which belongs to a construct around it.
   template <typename Read>
-  LatexPiece up_to_limit(const Read& read) {
+  LatexPiece up_to_limit(bool waits, const Read& read) {
     const Scope around = scope_;
+    scope_.waits = waits || (scope_.limit && scope_.waits);
     scope_.limit = true;
     LatexPiece operand = read();
     scope_ = around;
@@ -367,38 +372,67 @@ class StarMathConverter {
 
   // Whether the scripts here end at another limit of the line. The core gives
   // a script after a limit to the line and its limits, and has no reading for
-  // a limit after that. The scripts are the limit's own then.
-  bool limit_after_scripts() const {
-    if (scope_.limit) return false;
-    const auto word = [this](size_t at) {
-      return tokens_[at].kind == Kind::kNumber || tokens_[at].kind == Kind::kIdentifier;
-    };
-    size_t at = at_;
-    while (true) {
-      if (script_characters(tokens_[at])) {
-        at++;
-        continue;
-      }
-      if (tokens_[at].group != Group::kPower) break;
-      // One operand: a group, or a word behind its signs.
-      at++;
-      while (tokens_[at].group == Group::kSign || tokens_[at].group == Group::kUnary ||
-             tokens_[at].group == Group::kAttribute) {
-        at++;
-      }
-      if (tokens_[at].key == "{") at = tokens_[at].partner;
-      while (word(at) && word(at + 1) && tokens_[at].end == tokens_[at + 1].begin) at++;
-      if (tokens_[at].kind != Kind::kEnd) at++;
+  // a limit after that. The scripts are the limit's own then. A construct
+  // around the line that has a place for the limit gets it, unless one more
+  // follows.
+  bool limit_after_scripts(int depth, bool around) {
+    const size_t begin = at_;
+    pass_scripts(depth);
+    bool follows = at_ > begin && at(Group::kLimit);
+    if (follows && around) {
+      advance();
+      pass_operand(depth);
+      pass_scripts(depth);
+      follows = at(Group::kLimit);
     }
-    return at > at_ && tokens_[at].group == Group::kLimit;
+    at_ = begin;
+    return follows;
+  }
+
+  void pass_scripts(int depth) {
+    const size_t begin = at_;
+    while (at(Group::kPower) || at_script_character()) {
+      if (const auto known = passed_.find(at_); known != passed_.end()) {
+        at_ = known->second;
+        break;
+      }
+      const bool operand = at(Group::kPower);
+      advance();
+      if (operand) pass_operand(depth);
+    }
+    if (at_ > begin) passed_.emplace(begin, at_);
+  }
+
+  // Reads an operand and keeps it for the one who comes to its place later, so
+  // that nothing inside is read twice.
+  void pass_operand(int depth) {
+    skip_alignment();
+    const size_t begin = at_;
+    if (const auto known = operands_.find(begin); known != operands_.end()) {
+      at_ = known->second.end;
+      return;
+    }
+    // In a script the letters and numbers that touch are one operand.
+    const bool letters = at_letters() || at_operator();
+    LatexPiece piece = term(depth, true);
+    if (!letters) operands_.emplace(begin, Operand{at_, std::move(piece)});
+  }
+
+  void skip_alignment() {
+    while (at(Group::kAlignment) || at("nospace") || (at("right") && !scope_.scaled)) {
+      advance();
+    }
   }
 
   // One operand without the scripts after it; empty where an operator or the
   // end of the expression stands in its place.
   LatexPiece term(int depth, bool in_script = false) {
-    while (at(Group::kAlignment) || at("nospace") ||
-           (at("right") && !scope_.scaled)) {
-      advance();
+    skip_alignment();
+    if (const auto known = operands_.find(at_); known != operands_.end()) {
+      at_ = known->second.end;
+      LatexPiece piece = std::move(known->second.piece);
+      operands_.erase(known);
+      return piece;
     }
     if (closes() || at_script()) return {};
     if (at_operator()) {
@@ -529,7 +563,7 @@ class StarMathConverter {
     }
     if (take("evaluate")) {
       LatexPiece out = wrapped(
-          "\\left.", up_to_limit([&] { return operand(depth + 1); }), "\\right|");
+          "\\left.", up_to_limit(true, [&] { return operand(depth + 1); }), "\\right|");
       if (!at(Group::kLimit)) return out;
       out = scripted(std::move(out), depth, Limits::kLine);
       // A later script in the place of a limit that is not there would be it.
@@ -855,6 +889,14 @@ class StarMathConverter {
   size_t function_end_ = std::string::npos;
   // The group that stands there.
   size_t function_operand_ = std::string::npos;
+  // Operands that were passed before their turn, and where the scripts end
+  // that were, by the place they start at.
+  struct Operand {
+    size_t end = 0;
+    LatexPiece piece;
+  };
+  std::map<size_t, Operand> operands_;
+  std::map<size_t, size_t> passed_;
   Scope scope_;
 };
 
