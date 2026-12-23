@@ -994,8 +994,11 @@ surface.post(
     // Per-record preview assembly: reset by record_start, fed by
     // payload_chunk, flushed by record_end.
     let preview = null;
+    let finished = false;
     const send = (value) => response.write(`${JSON.stringify(value)}\n`);
     const finish = () => {
+      if (finished) return;
+      finished = true;
       send({ type: "done", records, payloadBytes, elapsedMs: Date.now() - startedAt });
       response.end();
     };
@@ -1442,9 +1445,10 @@ surface.post(
 
 app.use(UI_BASE || "/", surface);
 
-app.listen(PORT, () => {
+const listening = app.listen(PORT, (error) => {
+  if (error) throw error;
   const base = UI_BASE ? `${UI_BASE}/` : "/";
-  console.log(`gRParse web demo on http://localhost:${PORT}${base} -> ${TARGET}`);
+  console.log(`gRParse web demo on http://localhost:${listening.address().port}${base} -> ${TARGET}`);
   if (shellMode) {
     console.log(`demo shell tabs: ${registry.map((entry) => `${entry.name} (${entry.grpcAddr} -> ${entry.uiUrl})`).join(", ")}`);
   }
