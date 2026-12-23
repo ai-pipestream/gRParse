@@ -47,33 +47,49 @@ def states_span(prov: dict[str, Any]) -> bool:
     return isinstance(span, list) and len(span) == 2 and span[0] < span[1]
 
 
+def placed_words(text: str, spans: list[tuple[int, int, int]]) -> tuple[list[str], list[str]]:
+    """The words of a text that a (page, start, end) span touches, and those that none does. A span that
+    is off by a letter, or that leaves out the letter two joined parts met at, still touches its words."""
+    marked = list(text)
+    for _, start, end in spans:
+        for at in range(max(start, 0), min(end, len(text))):
+            if not text[at].isspace():
+                marked[at] = "\0"
+    found = [(word, "\0" in mark) for word, mark in zip(text.split(), "".join(marked).split(), strict=True)]
+    return [word for word, placed in found if placed], [word for word, placed in found if not placed]
+
+
 def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
-    """An item's text per page. A run over a page break splits by charspan when every prov states one;
-    a later page's charspans that restart at 0 are shifted past the earlier part. Characters outside
-    all of them are on no page (0)."""
+    """An item's text per page. A run over a page break splits by charspan; a later page's charspans that
+    restart at 0 are shifted past the earlier part. Words no charspan touches stand at the place that
+    states none, and on no page (0) when every place that is left states one."""
     provs = item.get("prov") or []
-    text = item.get("orig") or item.get("text") or ""
+    orig = item.get("orig") or item.get("text") or ""
+    text = item.get("text") or orig
     pages = sorted({int(p.get("page_no") or 0) for p in provs})
-    whole = {pages[0] if pages else 0: item.get("text") or text}
-    if not provs or not all(states_span(p) for p in provs):
-        return whole
-    pieces: dict[int, list[str]] = defaultdict(list)
+    spans: list[tuple[int, int, int]] = []
     offset, last_page, high = 0, None, 0
-    left = list(text)
-    for prov in provs:
+    for prov in filter(states_span, provs):
         page, (start, end) = int(prov.get("page_no") or 0), prov["charspan"]
         if last_page is not None and page != last_page and start + offset < high:
             offset = high + 1
         last_page = page
         high = max(high, end + offset)
-        part = slice(start + offset, end + offset)
-        pieces[page].append(text[part])
-        left[part] = " " * len(text[part])
-    adrift = "".join(left).strip()
-    if not adrift and len(pages) == 1:
-        return whole
-    if adrift:
-        pieces[0].append(adrift)
+        spans.append((page, start + offset, end + offset))
+    # Charspans count the characters of `orig`, or those of `text` where it was repaired and they were moved along.
+    cut = text if high == len(text) != len(orig) else orig
+    placed, lost = placed_words(cut, spans)
+    if not placed or (not lost and len(pages) == 1):
+        return {pages[0] if pages else 0: text}
+    pieces: dict[int, list[str]] = defaultdict(list)
+    if len(pages) == 1:
+        pieces[pages[0]] = placed
+    else:
+        for page, start, end in spans:
+            pieces[page].append(cut[start:end])
+    if lost:
+        rest = next((int(p.get("page_no") or 0) for p in provs if not states_span(p)), 0)
+        pieces[rest].extend(lost)
     return {page: " ".join(parts) for page, parts in pieces.items()}
 
 

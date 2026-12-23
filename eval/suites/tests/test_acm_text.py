@@ -74,19 +74,55 @@ def test_an_item_over_a_page_break_splits_by_charspan_even_when_spans_restart() 
     assert words.item_pages(doc([], pages=2), item) == {1: "first part", 2: "second part"}
 
 
+def over_places(text: str, places: list[tuple[int, list[int]]], orig: str | None = None) -> dict:
+    """An item whose places are (page, charspan) pairs, one below the other."""
+    item = text_item("text", text, (0, 0, 1, 1)) | {"orig": orig or text}
+    item["prov"] = [prov((100, 50 + 60 * at, 900, 100 + 60 * at), *place) for at, place in enumerate(places)]
+    return item
+
+
 def test_words_no_charspan_covers_count_on_no_page() -> None:
-    item = text_item("text", "alpha beta gamma", (0, 0, 1, 1))
-    second, third = prov((100, 50, 900, 100), 2, [6, 10]), prov((100, 50, 900, 100), 3, [11, 16])
-    item["prov"] = [second, third]
+    item = over_places("alpha beta gamma", [(2, [6, 10]), (3, [11, 16])])
     assert words.page_words(doc([item], pages=3)) == {0: {"alpha": 1}, 2: {"beta": 1}, 3: {"gamma": 1}}
-    item["prov"] = [second]
+    item = over_places("alpha beta gamma", [(2, [6, 10])])
+    assert words.page_words(doc([item], pages=3)) == {0: {"alpha": 1, "gamma": 1}, 2: {"beta": 1}}
+    # Two boxes for the same words are the same words.
+    item = over_places("alpha beta gamma", [(2, [6, 10]), (2, [6, 10])])
     assert words.page_words(doc([item], pages=3)) == {0: {"alpha": 1, "gamma": 1}, 2: {"beta": 1}}
 
 
+def test_charspans_count_the_text_they_were_written_for() -> None:
+    # A word parted at a line's end was put together again, so the text is shorter than what was found.
+    repaired = "values losses premiums and commissions"
+    found = "val- ues losses prem- iums and commis- sions"
+    spans = [(1, [0, 6]), (1, [7, 13]), (1, [14, 22]), (1, [23, 38])]
+    assert words.item_pages(doc([]), over_places(repaired, spans, found)) == {1: repaired}
+    over_a_break = [(1, [0, 13]), (2, [14, 38])]
+    assert words.item_pages(doc([], pages=2), over_places(repaired, over_a_break, found)) == {
+        1: "values losses", 2: "premiums and commissions"}
+    # A list item's marker is left out of its text, and its charspans count what was found with it.
+    marked = [(1, [0, 3]), (2, [4, 14])]
+    assert words.item_pages(doc([], pages=2), over_places("first part", marked, "(a) first part")) == {
+        1: "(a)", 2: "first part"}
+
+
+def test_a_letter_between_two_charspans_is_no_lost_word() -> None:
+    # Two lines were joined inside a word, and the charspans leave room for a blank there.
+    text = "fix an imbalance here"
+    assert words.item_pages(doc([]), over_places(text, [(1, [0, 10]), (1, [11, 21])])) == {1: text}
+    assert words.item_pages(doc([], pages=2), over_places(text, [(1, [0, 10]), (2, [11, 21])])) == {
+        1: "fix an imb", 2: "lance here"}
+
+
 def test_an_empty_charspan_states_nothing_and_loses_no_words() -> None:
-    item = text_item("text", "first part second part", (0, 0, 1, 1))
-    item["prov"] = [prov((100, 900, 900, 950), 1, [0, 0]), prov((100, 50, 900, 100), 2, [0, 0])]
-    assert words.item_pages(doc([], pages=2), item) == {1: "first part second part"}
+    text = "first part second part"
+    silent = over_places(text, [(1, [0, 0]), (2, [0, 0])])
+    assert words.item_pages(doc([], pages=2), silent) == {1: text}
+    # What the places that do state their characters leave out stands at the one that does not.
+    half_silent = over_places(text, [(1, [0, 0]), (2, [11, 22])])
+    assert words.item_pages(doc([], pages=2), half_silent) == {1: "first part", 2: "second part"}
+    # A charspan that no character of the item is in states nothing either.
+    assert words.item_pages(doc([], pages=2), over_places(text, [(2, [40, 60])])) == {2: text}
 
 
 def test_table_cells_count_as_words_and_body_text_inside_a_table_leaks() -> None:
