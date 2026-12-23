@@ -2,6 +2,7 @@
 // as LaTeX that every engine can set.
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -103,7 +104,31 @@ void verify_combining_marks() {
   starmath("Gro\u0308ße", "\\text{Größe}");
   starmath("\"Gro\u0308ße\"", "\\text{Größe}");
   starmath("A =\u0338 B", "A \\neq B");
-  starmath("5\u0304", "5\\bar{}");
+  starmath("1/3 = 0.3\u0305", "1/3=0.\\overline{3}");
+  starmath("\u00B5\u0302 = x\u0304", "\\hat{\\mu}=\\bar{x}");
+  starmath("\u2202\u0304 f", "\\bar{\\partial}f");
+  starmath("ŷ\u0304", "\\bar{\\hat{y}}");
+  starmath("x\u0338", "\\cancel{x}");
+  starmath("a = \u0304", "a=\\bar{}");
+}
+
+// Math fonts have other letters in the places of these.
+void verify_signs_of_text() {
+  starmath("P(“heads”) = 0.5", "P(\\text{“}heads\\text{”})=0.5");
+  starmath("«oui»", "\\text{«}oui\\text{»}");
+  starmath("₩5000", "\\text{₩}5000");
+}
+
+// A word has no length limit.
+void verify_a_long_word_takes_no_time() {
+  for (const std::string letter : {"a", "ð", "ä", "a\u0304", "\u0304"}) {
+    std::string word;
+    for (int i = 0; i < 100'000; i++) word += letter;
+    const auto begin = std::chrono::steady_clock::now();
+    require(!grparse::office_fold::starmath_to_latex(word).empty(), "the word is kept");
+    require(std::chrono::steady_clock::now() - begin < std::chrono::seconds(5),
+            "100,000 times " + letter + " takes too long");
+  }
 }
 
 void verify_names_of_functions() {
@@ -134,6 +159,8 @@ int main() {
       verify_blanks_beside_brackets,
       verify_letters_with_accents,
       verify_combining_marks,
+      verify_signs_of_text,
+      verify_a_long_word_takes_no_time,
       verify_names_of_functions,
       verify_an_unfilled_equation,
   });

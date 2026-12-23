@@ -316,6 +316,14 @@ class Scanner {
     return at;
   }
 
+  // The end of the marks from here, which are drawn on what they follow.
+  size_t end_of_marks(size_t at) const {
+    for (size_t next = at; next < command_.size(); at = next) {
+      if (!combining_mark(next_code_point(command_, &next))) break;
+    }
+    return at;
+  }
+
   bool digit_at(size_t at) const {
     return at < command_.size() && ascii_digit(command_[at]);
   }
@@ -463,7 +471,7 @@ class Scanner {
       return;
     }
     if (const size_t end = end_of_number(); end > at_) {
-      add(Kind::kNumber, at_, end);
+      add(Kind::kNumber, at_, end_of_marks(end));
       return;
     }
     if (const size_t end = end_of_name(at_, false); end > at_) {
@@ -489,7 +497,7 @@ class Scanner {
       const auto more = script_character(next_code_point(command_, &next));
       if (!more.has_value() || more->kind != script->kind) break;
     }
-    add(Kind::kCharacter, at_, end);
+    add(Kind::kCharacter, at_, script.has_value() ? end : end_of_marks(end));
   }
 
   // Finds the partner of every brace. A closing one that has none does

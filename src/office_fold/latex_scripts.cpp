@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include "grparse/office_fold/latex_accents.h"
 #include "grparse/office_fold/latex_symbols.h"
@@ -134,6 +136,12 @@ size_t end_of_accents(std::string_view utf8, size_t at) {
 // Whether the character is a letter that math fonts do not have.
 bool foreign_letter(char32_t c) {
   return c >= 0x80 && word_letter(c) && !needs_math(c) && !has_command(c);
+}
+
+// Whether the character is a sign of written text that math fonts do not have,
+// or have another letter for: quotes, an accent by itself, a currency.
+bool text_sign(char32_t c) {
+  return std::u32string_view(U"“”„‟‘‚‛«»‹›´₩").contains(c);
 }
 
 // What cannot be parted from here on: one of the runs, or one character.
@@ -309,6 +317,17 @@ LatexPiece upright(std::string_view letters) {
   return piece;
 }
 
+// One character that is no part of a word.
+LatexPiece letter_piece(char32_t c) {
+  LatexPiece piece = character_piece(c);
+  if (!foreign_letter(c) && !text_sign(c)) return piece;
+  std::string latex = accented_latex(c);
+  if (latex.empty()) return upright(piece.text);
+  piece.text = std::move(latex);
+  piece.nesting = 1;
+  return piece;
+}
+
 // Three letters are a word, which text has all letters for, and so are fewer
 // that math has no way to write. Others are the names of variables.
 void append_letters(std::string_view utf8, int count, LatexPiece* out) {
@@ -319,25 +338,25 @@ void append_letters(std::string_view utf8, int count, LatexPiece* out) {
   }
   if (!variables) return append_piece(upright(utf8), out);
   for (size_t at = 0; at < utf8.size();) {
-    const size_t begin = at;
-    const char32_t c = next_code_point(utf8, &at);
-    LatexPiece piece = character_piece(c);
-    if (foreign_letter(c)) {
-      piece.text = accented_latex(c);
-      piece.nesting = 1;
-      if (piece.text.empty()) piece = upright(utf8.substr(begin, at - begin));
-    }
-    append_piece(std::move(piece), out);
+    append_piece(letter_piece(next_code_point(utf8, &at)), out);
   }
 }
 
 // The character with the marks that follow it.
 LatexPiece accented(LatexPiece base, std::string_view marks) {
+  std::vector<std::string_view> commands;
   for (size_t at = 0; at < marks.size();) {
-    const std::string_view command = accent_command(next_code_point(marks, &at));
-    base.text = std::string(command) + "{" + std::string(trim_latex(base.text)) + "}";
-    base.nesting++;
+    commands.push_back(accent_command(next_code_point(marks, &at)));
   }
+  std::string text;
+  for (const std::string_view command : commands | std::views::reverse) {
+    text += command;
+    text += '{';
+  }
+  text += trim_latex(base.text);
+  text.append(commands.size(), '}');
+  base.text = std::move(text);
+  base.nesting += static_cast<int>(commands.size());
   base.unit = true;
   base.spaced = false;
   return base;
@@ -347,13 +366,19 @@ LatexPiece accented(LatexPiece base, std::string_view marks) {
 
 LatexPiece math_piece(std::string_view utf8) {
   LatexPiece out;
+  // Up to here every letter is one of the math fonts.
+  size_t plain_end = 0;
   for (size_t at = 0; at < utf8.size();) {
-    if (const Letters letters = letters_from(utf8, at); letters.foreign) {
-      append_letters(utf8.substr(at, letters.end - at), letters.count, &out);
-      at = letters.end;
-      continue;
-    }
     const size_t begin = at;
+    if (at >= plain_end) {
+      const Letters letters = letters_from(utf8, at);
+      plain_end = at = letters.end;
+      if (letters.foreign) {
+        append_letters(utf8.substr(begin, at - begin), letters.count, &out);
+        continue;
+      }
+      at = begin;
+    }
     const char32_t c = next_code_point(utf8, &at);
     if (!accent_command(c).empty()) {
       // It has nothing to stand on.
@@ -361,13 +386,13 @@ LatexPiece math_piece(std::string_view utf8) {
       continue;
     }
     if (const size_t end = end_of_accents(utf8, at); end > at) {
-      append_piece(accented(character_piece(c), utf8.substr(at, end - at)), &out);
+      append_piece(accented(letter_piece(c), utf8.substr(at, end - at)), &out);
       at = end;
       continue;
     }
     const auto script = script_character(c);
     if (!script.has_value()) {
-      append_piece(character_piece(c), &out);
+      append_piece(letter_piece(c), &out);
       continue;
     }
     // Neighbours of one kind are one script.
