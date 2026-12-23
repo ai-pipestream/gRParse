@@ -19,8 +19,9 @@ char32_t next_code_point(std::string_view utf8, size_t* at);
 // character LaTeX reserves escaped, and any other character as it is.
 void append_math_character(char32_t c, std::string* out);
 
-// Whether the character is a sign, such as an operator or an arrow, that LaTeX
-// has in math only.
+// Whether the character is one that LaTeX has in math only: an operator, an
+// arrow, a letter of a mathematical alphabet, or a raised or lowered digit.
+// Greek letters are not among them, as they are also those of words.
 bool needs_math(char32_t c);
 
 // A character that is a script of what stands before it: a superscript or

@@ -288,7 +288,12 @@ char32_t next_code_point(std::string_view utf8, size_t* at) {
 }
 
 bool needs_math(char32_t c) {
-  return c >= 0x2190 && symbols().contains(c);
+  // Arrows, operators and brackets, and what extends them.
+  const bool sign = (c >= 0x2190 && c < 0x2400) || (c >= 0x27C0 && c < 0x2800) ||
+                    (c >= 0x2900 && c < 0x2B00);
+  const bool styled = c >= 0x1D400 && c < 0x1D800;
+  return sign || styled || (c >= 0x2000 && script_character(c).has_value()) ||
+         (c >= 0x2100 && (symbols().contains(c) || spellings().contains(c)));
 }
 
 std::optional<ScriptCharacter> script_character(char32_t c) {

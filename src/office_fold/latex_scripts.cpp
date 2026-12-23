@@ -74,6 +74,60 @@ bool greek_word_letter(char32_t c) {
          (c >= 0x3CA && c < 0x3CF) || c >= 0x1F00;
 }
 
+// Greek letters side by side.
+struct GreekLetters {
+  size_t end = 0;
+  // Whether they are a word and no symbols: three of them that are not all
+  // capitals, or two with one that comes in words only.
+  bool word = false;
+};
+
+GreekLetters greek_letters(std::string_view utf8, size_t at) {
+  GreekLetters letters;
+  letters.end = at;
+  int count = 0;
+  bool small = false;
+  bool of_words = false;
+  for (size_t next = at; next < utf8.size(); letters.end = next) {
+    const char32_t c = next_code_point(utf8, &next);
+    if (!greek_letter(c)) break;
+    count++;
+    small = small || c >= 0x3B1;
+    of_words = of_words || greek_word_letter(c);
+  }
+  letters.word = (count > 2 && small) || (count > 1 && of_words);
+  return letters;
+}
+
+// Where the characters end that text cannot hold; the start when there are
+// none.
+size_t end_of_math(std::string_view utf8, size_t at) {
+  while (at < utf8.size()) {
+    size_t next = at;
+    if (!needs_math(next_code_point(utf8, &next))) {
+      const GreekLetters greek = greek_letters(utf8, at);
+      if (greek.word || greek.end == at) break;
+      next = greek.end;
+    }
+    at = next;
+  }
+  return at;
+}
+
+// Adds characters to upright text, a reserved one as its escape.
+void append_text(std::string_view characters, std::string* text) {
+  if (characters == "\\") {
+    *text += "\\textbackslash{}";
+  } else if (characters == "^") {
+    *text += "\\textasciicircum{}";
+  } else if (characters == "~") {
+    *text += "\\textasciitilde{}";
+  } else {
+    if (std::string_view("#$%&_{}").contains(characters)) *text += '\\';
+    *text += characters;
+  }
+}
+
 LatexPiece script_piece(const ScriptCharacter& script, std::string content) {
   LatexPiece piece;
   if (script.kind == '\'') {
@@ -213,72 +267,56 @@ LatexPiece math_piece(std::string_view utf8) {
 }
 
 LatexPiece text_piece(std::string_view utf8) {
-  LatexPiece piece;
-  piece.nesting = 1;
-  piece.text = "\\text{";
-  bool space = false;
-  for (size_t at = 0; at < utf8.size(); at++) {
-    size_t next = at;
-    if (const char32_t sign = next_code_point(utf8, &next); needs_math(sign)) {
-      // A sign that text cannot hold stands between two texts.
-      if (piece.text.ends_with("\\text{")) {
-        piece.text.resize(piece.text.size() - 6);
-      } else {
-        piece.text += '}';
-      }
-      append_math_character(sign, &piece.text);
-      piece.text += "\\text{";
-      piece.unit = false;
-      space = false;
-      at = next - 1;
+  LatexPiece out;
+  std::string text;
+  const auto end_text = [&] {
+    if (text.empty()) return;
+    LatexPiece piece;
+    piece.text = "\\text{" + std::exchange(text, std::string()) + "}";
+    piece.nesting = 1;
+    append_piece(std::move(piece), &out);
+  };
+  for (size_t at = 0; at < utf8.size();) {
+    // What text cannot hold stands between two texts.
+    if (const size_t end = end_of_math(utf8, at); end > at) {
+      end_text();
+      append_piece(math_piece(utf8.substr(at, end - at)), &out);
+      at = end;
       continue;
     }
-    const char c = utf8[at];
-    const bool blank = c == ' ' || c == '\t' || c == '\n';
-    if (blank && space) continue;
-    space = blank;
-    if (std::string_view("#$%&_{}").contains(c)) piece.text += '\\';
-    if (c == '\\') {
-      piece.text += "\\textbackslash{}";
-    } else if (c == '^') {
-      piece.text += "\\textasciicircum{}";
-    } else if (c == '~') {
-      piece.text += "\\textasciitilde{}";
-    } else {
-      // The rest of a character of several bytes comes along.
-      piece.text += blank ? std::string_view(" ") : utf8.substr(at, next - at);
-      at = next - 1;
+    if (std::string_view(" \t\n").contains(utf8[at])) {
+      if (!text.ends_with(' ')) text += ' ';
+      at++;
+      continue;
     }
+    // The letters of a Greek word stay together.
+    size_t end = at;
+    next_code_point(utf8, &end);
+    end = std::max(end, greek_letters(utf8, at).end);
+    append_text(utf8.substr(at, end - at), &text);
+    at = end;
   }
-  if (!piece.unit && piece.text.ends_with("\\text{")) {
-    piece.text.resize(piece.text.size() - 6);
-  } else {
-    piece.text += '}';
-  }
-  return piece;
+  end_text();
+  return as_item(std::move(out));
 }
 
 LatexPiece quoted_piece(std::string_view utf8) {
   int letters = 0;
-  // Greek letters side by side are a word when there are three of them, or
-  // one that symbols do not have.
-  int greek = 0;
-  bool greek_word = false;
   bool words = false;
   // Whether a character other than a space came, and then a space.
   bool started = false;
   bool space = false;
   for (size_t at = 0; at < utf8.size() && !words;) {
+    const GreekLetters greek = greek_letters(utf8, at);
     const char32_t c = next_code_point(utf8, &at);
+    at = std::max(at, greek.end);
     letters = word_letter(c) ? letters + 1 : 0;
-    greek = greek_letter(c) ? greek + 1 : 0;
-    greek_word = greek > 0 && (greek_word || greek_word_letter(c));
     const bool blank = c == U' ' || c == U'\t' || c == U'\n' || c == U'\u00a0';
-    words = letters > 1 || greek > 2 || (greek > 1 && greek_word) || (space && !blank);
+    words = letters > 1 || greek.word || (space && !blank);
     started = started || !blank;
     space = started && blank;
   }
-  return as_item(words ? text_piece(utf8) : math_piece(utf8));
+  return words ? text_piece(utf8) : as_item(math_piece(utf8));
 }
 
 std::string closed_text(const LatexPiece& piece) {

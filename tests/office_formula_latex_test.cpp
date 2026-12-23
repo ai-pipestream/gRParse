@@ -598,6 +598,32 @@ void verify_quoted_words_of_other_scripts() {
   starmath("\"→ to\"", "\\rightarrow \\text{ to}");
 }
 
+// Text holds letters and the signs of prose. What LaTeX has in math only
+// stands between two texts.
+void verify_math_signs_leave_text() {
+  starmath("\"for x ∈ ℝ\"", "\\text{for x } \\in \\text{ }\\mathbb{R}");
+  starmath("\"for all ℏ\"", "\\text{for all } \\hbar");
+  starmath("\"a ⟦b⟧ c\"", "\\text{a }[\\![\\text{b}]\\!]\\text{ c}");
+  starmath("\"set ℋ or 𝔸\"", "\\text{set }\\mathcal{H}\\text{ or }\\mathbb{A}");
+  // These have no command, and stay characters of the formula.
+  starmath("\"a ≔ b\"", "\\text{a }≔\\text{ b}");
+  starmath("\"a ⩴ b\"", "\\text{a }⩴\\text{ b}");
+  // Digits side by side are one script, and scripts have the text as a base.
+  starmath("\"for x₄ ≥ 0\"", "\\text{for x}_{4}\\text{ } \\geq \\text{ 0}");
+  starmath("\"ab₄₅⁶\"", "\\text{ab}_{45}^{6}");
+  starmath("\"5′ long\"", "\\text{5}'\\text{ long}");
+  starmath("\"for x ∈ ℝ\" ^ 2",
+           "{\\text{for x } \\in \\text{ }\\mathbb{R}}^{2}");
+  // Text has the signs of prose and the raised digits of the first codes.
+  starmath("\"• 5 µm² … § 5 ±1 °C\"", "\\text{• 5 µm² … § 5 ±1 °C}");
+  // A Greek letter outside of a word is a symbol, and so are capitals.
+  starmath("\"angle α or β\"", "\\text{angle } \\alpha \\text{ or } \\beta");
+  starmath("\"10 kΩ\"", "\\text{10 k} \\Omega");
+  starmath("\"όπου α > 0\"", "\\text{όπου } \\alpha \\text{ > 0}");
+  starmath("\"ΑΒΓ\"", "ΑΒ \\Gamma");
+  starmath("\"Άνω\"", "\\text{Άνω}");
+}
+
 void verify_characters_and_symbol_names() {
   starmath("a ≤ b ≥ c", "a \\leq b \\geq c");
   starmath("a %tendto b", "a \\rightarrow b");
@@ -753,6 +779,7 @@ int main() {
       verify_settings_take_only_their_numbers,
       verify_double_brackets,
       verify_quoted_words_of_other_scripts,
+      verify_math_signs_leave_text,
       verify_characters_and_symbol_names,
       verify_broken_starmath,
       verify_formula_item,
