@@ -1,5 +1,7 @@
-# The protobuf contracts: staged under their import paths, compiled by one
-# protoc step, and built into grparse_proto.
+# The protobuf contracts every build shares: staged under their import paths,
+# compiled by protoc, and built into grparse_proto. google.rpc.Status, from
+# gRPC's own tree, has a protoc step of its own; so does each optional leg's
+# contract, in the leg's file.
 
 set(GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(STAGED_PROTO_DIR "${CMAKE_CURRENT_BINARY_DIR}/proto")
@@ -249,7 +251,7 @@ add_custom_command(
           collectors/opennlp_document.proto collectors/opennlp_annotations.proto
           protoc grpc_cpp_plugin
   VERBATIM)
-# STATIC explicitly, same reason as grparse_core below.
+# STATIC explicitly, same reason as grparse_core in CMakeLists.txt.
 # google.rpc.Status, the gRPC rich-error envelope. A rejection carries its
 # typed detail (OptionRejection) packed in Status.details, the encoding every
 # gRPC client library decodes; the schema comes from grpc's own googleapis.

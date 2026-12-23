@@ -101,8 +101,8 @@ struct PreparedOutcome {
   grpc::Status structure_status;
 };
 
-// StreamProcessDocument's reactor: one upload in chunks, its pages out as each
-// collector finishes them. The members are defined by responsibility in the
+// StreamProcessDocument's reactor: one upload in chunks, its pages out as they
+// are ready. The members are defined by responsibility in the
 // document_stream_*.cpp files named beside their declarations.
 class DocumentStreamReactor final
     : public grpc::ServerBidiReactor<pipestream::parse::v1::DocumentChunk,
@@ -445,7 +445,7 @@ class DocumentStreamReactor final
   std::vector<Warning> assembly_warnings_;
   // The AcroForm widget step of a PDF. The bytes are held from the CV
   // run's submission until its pages are recognized and the widget leg
-  // takes them; the leg's answer waits here for settle_fold_locked. `ran`:
+  // takes them; the leg's answer waits here for settle_fold_assembly. `ran`:
   // the step's result is on the stream (folded into the fast path's
   // Document or into the CV pages' repair event, or said as a typed
   // warning), so it is not named as left out.
@@ -460,7 +460,7 @@ class DocumentStreamReactor final
   // collector Document or the streamed pages' fold that no event could
   // deliver its additions for): the complete event names the step. The
   // fold the CV pages' post leg prepared and enriched, and what the leg
-  // said, wait here for settle_fold_locked.
+  // said, wait here for settle_fold_assembly.
   bool enrichment_left_out_ = false;
   std::optional<PreparedFold> prepared_fold_;
   std::vector<Warning> fold_enrichment_warnings_;

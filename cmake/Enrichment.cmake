@@ -1,9 +1,10 @@
 # ---- chart derender leg: grpc-enrich contract, module, and chart tests ------
 # Appended as one block. The enrich contract is vendored like every collector
 # contract (collectors/README.md) and compiled by its own protoc step so the
-# staged document.proto it imports is the one generated above; the stubs join
-# grparse_proto, the leg joins grparse_core, and the tests join the grparse
-# suite with the same timeout and label as the list above.
+# staged document.proto it imports is the one cmake/Contracts.cmake generates;
+# the stubs join grparse_proto, the leg joins grparse_core, and the tests join
+# the grparse suite with the same timeout and label as the list in
+# CMakeLists.txt.
 file(MAKE_DIRECTORY "${STAGED_PROTO_DIR}/ai/pipestream/enrich/v1")
 configure_file(collectors/enrich_service.proto
   "${STAGED_PROTO_DIR}/ai/pipestream/enrich/v1/enrich_service.proto" COPYONLY)

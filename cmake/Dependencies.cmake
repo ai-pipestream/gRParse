@@ -1,9 +1,10 @@
-# The third-party code the build fetches or finds, each pinned: RapidOcrOnnx
-# and its patches, ONNX Runtime, the decoders, the tokenizers, gRPC. The
-# libraries built straight from them are here too: miniz, and rapidocr with the
-# provider hook its patched nets call. scripts/deps-hash.sh hashes the pins of
-# CMakeLists.txt and then of cmake/ in name order, so a new name or a new order
-# here orphans every published seed.
+# The third-party code every build fetches or finds, pinned where it is
+# fetched: RapidOcrOnnx and its patches, ONNX Runtime, the decoders, the
+# tokenizers, gRPC. The libraries built straight from them are here too: miniz,
+# and rapidocr with the provider hook its patched nets call. scripts/deps-hash.sh
+# hashes the pins of CMakeLists.txt and then of cmake/ in name order, so a new
+# order here, or a file name that sorts elsewhere among the files with pins,
+# orphans every published seed.
 
 include(FetchContent)
 
