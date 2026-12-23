@@ -169,24 +169,37 @@ jobs:
           echo "$cid" > "$RUNNER_TEMP/sanitizer-container"
           docker cp "$PWD/." "$cid:/src"
           docker cp "$RUNNER_TEMP/ccache/." "$cid:/ccache"
+          : > "$RUNNER_TEMP/sanitizer-started"
           docker start -a "$cid"
       - name: Take the compile cache out of the container
         # Its own step, so that a run stopped at the time limit keeps what it
         # compiled: copied at the end of the step above, the cache of such a
         # run was saved empty, and the next run started from nothing again.
+        # `kept` is set only for a whole copy that holds a compiled object
+        # (ccache names those *R). Anything less is not saved, because the
+        # newest cache is the one the next run restores.
+        id: compile-cache
         if: ${{ always() }}
+        timeout-minutes: 10
         run: |
-          if [ ! -f "$RUNNER_TEMP/sanitizer-container" ]; then
+          if [ ! -s "$RUNNER_TEMP/sanitizer-container" ]; then
             echo "The container was never created; there is no cache to take."
             exit 0
           fi
           cid=$(cat "$RUNNER_TEMP/sanitizer-container")
           trap 'docker rm -f "$cid" >/dev/null' EXIT
+          if [ ! -f "$RUNNER_TEMP/sanitizer-started" ]; then
+            echo "The build never started; there is nothing new to keep."
+            exit 0
+          fi
           docker stop -t 5 "$cid" >/dev/null
           rm -rf "$RUNNER_TEMP/ccache"
           docker cp "$cid:/ccache" "$RUNNER_TEMP/ccache"
+          if [ -n "$(find "$RUNNER_TEMP/ccache" -name '*R' -type f -print -quit)" ]; then
+            echo "kept=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Save the sanitizer compile cache
-        if: ${{ always() }}
+        if: ${{ always() && steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
