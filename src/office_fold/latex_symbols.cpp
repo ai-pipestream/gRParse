@@ -167,6 +167,7 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'∶', ":"}, {U'∷', "::"}, {U'│', "|"}, {U'║', " \\Vert "}, {U'╱', "/"},
       {U'∛', "{}^{3}\\surd "}, {U'∜', "{}^{4}\\surd "},
       {U'Å', "\\mathring{A}"}, {U'\u212b', "\\mathring{A}"},
+      {U'≙', "\\mathrel{\\hat{=}}"},
       {U'\u2126', "\\Omega"}, {U'\u212a', "K"},
       // The upright letters of a differential and of constants
       {U'ⅅ', "D"}, {U'ⅆ', "d"}, {U'ⅇ', "e"}, {U'ⅈ', "i"}, {U'ⅉ', "j"},
@@ -368,7 +369,7 @@ bool needs_math(char32_t c) {
   const bool sign = (c >= 0x2190 && c < 0x2400) || (c >= 0x27C0 && c < 0x2800) ||
                     (c >= 0x2900 && c < 0x2B00);
   const bool styled = c >= 0x1D400 && c < 0x1D800;
-  return sign || styled || (c >= 0x100 && script_character(c).has_value()) ||
+  return sign || styled || (c >= 0x100 && c != U'’' && script_character(c).has_value()) ||
          (c >= 0x2100 && has_command(c));
 }
 
@@ -411,7 +412,7 @@ std::optional<ScriptCharacter> script_character(char32_t c) {
       {U'₆', {'_', "6"}}, {U'₇', {'_', "7"}}, {U'₈', {'_', "8"}},
       {U'₉', {'_', "9"}}, {U'₊', {'_', "+"}}, {U'₋', {'_', "-"}},
       {U'₌', {'_', "="}}, {U'₍', {'_', "("}}, {U'₎', {'_', ")"}},
-      {U'\'', {'\'', "'"}}, {U'′', {'\'', "'"}}, {U'″', {'\'', "''"}},
+      {U'\'', {'\'', "'"}}, {U'’', {'\'', "'"}}, {U'′', {'\'', "'"}}, {U'″', {'\'', "''"}},
       {U'‴', {'\'', "'''"}},
       // Raised letters
       {U'ᵃ', {'^', "a"}}, {U'ᵇ', {'^', "b"}}, {U'ᶜ', {'^', "c"}},

@@ -119,7 +119,7 @@ Run script_run(std::string_view utf8, size_t at) {
   Run run{.end = at, .text = true};
   for (size_t next = at; next < utf8.size(); run.end = next) {
     const char32_t c = next_code_point(utf8, &next);
-    if (c == U'\'' || !script_character(c).has_value()) break;
+    if (c == U'\'' || c == U'’' || !script_character(c).has_value()) break;
     run.text = run.text && !needs_math(c);
   }
   return run;
@@ -141,7 +141,8 @@ bool foreign_letter(char32_t c) {
 // Whether the character is a sign of written text that math fonts do not have,
 // or have another letter for: quotes, an accent by itself, a currency.
 bool text_sign(char32_t c) {
-  return std::u32string_view(U"“”„‟‘‚‛«»‹›´₩").contains(c);
+  return std::u32string_view(U"“”„‟‘‚‛«»‹›´¨¯¦¤¡¿").contains(c) ||
+         (c >= 0x20A0 && c < 0x20D0 && c != U'€');
 }
 
 // What cannot be parted from here on: one of the runs, or one character.

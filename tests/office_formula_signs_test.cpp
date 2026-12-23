@@ -110,6 +110,7 @@ void verify_combining_marks() {
   starmath("ŷ\u0304", "\\bar{\\hat{y}}");
   starmath("x\u0338", "\\cancel{x}");
   starmath("a = \u0304", "a=\\bar{}");
+  starmath("a =\u0302 b", "a\\mathrel{\\hat{=}}b");
 }
 
 // Math fonts have other letters in the places of these.
@@ -117,6 +118,15 @@ void verify_signs_of_text() {
   starmath("P(“heads”) = 0.5", "P(\\text{“}heads\\text{”})=0.5");
   starmath("«oui»", "\\text{«}oui\\text{»}");
   starmath("₩5000", "\\text{₩}5000");
+  starmath("₱5000", "\\text{₱}5000");
+}
+
+// Autocorrection turns a typed apostrophe into a curly one.
+void verify_curly_apostrophes_are_primes() {
+  starmath("f’(x)", "f'(x)");
+  starmath("f’’(x) = 2", "f''(x)=2");
+  starmath("x’_1^2", "x_{1}^{\\prime2}");
+  starmath("\"don’t stop\"", "\\text{don’t stop}");
 }
 
 // A word has no length limit.
@@ -160,6 +170,7 @@ int main() {
       verify_letters_with_accents,
       verify_combining_marks,
       verify_signs_of_text,
+      verify_curly_apostrophes_are_primes,
       verify_a_long_word_takes_no_time,
       verify_names_of_functions,
       verify_an_unfilled_equation,
