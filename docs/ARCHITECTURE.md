@@ -334,7 +334,8 @@ are the stable include paths; the units below sit behind them.
 
 - `src/main.cpp` wires the server; every environment read lives in
   `src/server_config.{h,cpp}` (names, defaults and messages are the contract).
-- Unary and streaming surfaces: `src/document_parser_service.cpp` (unary),
+- Unary and streaming surfaces: `src/document_parser_service.cpp` (unary;
+  the chunk and task RPCs and the call reactors are in `src/parser_service/`),
   `src/document_streaming_service.cpp` (its RPCs; the reactors they start are
   in `src/streaming/`: `document_stream_reactor` for one document, a file
   per step of its life, `source_stream_reactor` for a batch of sources),
@@ -353,9 +354,12 @@ are the stable include paths; the units below sit behind them.
   `bookmark_levels`.
 - Enrichment: `src/chart_derender.cpp` (the call) over `src/chart_derender/`:
   `candidates` (what is sent), `annotation_folds` (what comes back).
+- Remote PDF backend: `src/remote_page_source.cpp` (channels, the factory)
+  over `src/remote_page_source/`: the parse stream, and the page source in
+  three parts, its session, its text and its raster.
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
   `src/collectors/collector_support.{h,cpp}` (stream drain, status text,
-  deadlines).
+  deadlines). The lol-html leg's fold is in `src/collectors/lol_html/`.
 - Office fold: `DoclingMapper` (`src/docling_map.cpp`) routes office stream
   events to `src/office_fold/`: `arena` (the growing Document and its append
   primitives), one fold per plane (`page_fold`, `writer_fold`, `shape_fold`,
