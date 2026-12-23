@@ -334,7 +334,8 @@ are the stable include paths; the units below sit behind them.
 
 - `src/main.cpp` wires the server; every environment read lives in
   `src/server_config.{h,cpp}` (names, defaults and messages are the contract).
-- Unary and streaming surfaces: `src/document_parser_service.cpp` (unary),
+- Unary and streaming surfaces: `src/document_parser_service.cpp` (unary;
+  the chunk and task RPCs and the call reactors are in `src/parser_service/`),
   `src/document_streaming_service.cpp` (its RPCs; the reactors they start are
   in `src/streaming/`: `document_stream_reactor` for one document, a file
   per step of its life, `source_stream_reactor` for a batch of sources),

@@ -189,6 +189,9 @@ add_library(grparse_core STATIC
   src/service_identity.cpp
   src/structure_validation.cpp
   src/document_parser_service.cpp
+  src/parser_service/chunk_rpcs.cpp
+  src/parser_service/rpc_support.cpp
+  src/parser_service/task_rpcs.cpp
   src/document_streaming_service.cpp
   src/streaming/document_stream_cv.cpp
   src/streaming/document_stream_finish.cpp
