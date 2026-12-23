@@ -47,7 +47,7 @@ if(GRPARSE_SANITIZE)
   # MessageDifferencer header instantiates them. Translation units that include
   # that header build without the three checks.
   if(GRPARSE_SANITIZE MATCHES "undefined")
-    file(GLOB GRPARSE_DIFFERENCER_SOURCES
+    file(GLOB_RECURSE GRPARSE_DIFFERENCER_SOURCES
       "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
     foreach(source IN LISTS GRPARSE_DIFFERENCER_SOURCES)
@@ -775,6 +775,8 @@ include(cmake/FormKeyingFold.cmake)
 include(cmake/GoldenCorpus.cmake)
 
 include(cmake/RepositoryTarget.cmake)
+
+include(cmake/TestCases.cmake)
 
 # Tier labels for every test above, the compose-stack suites, and the
 # check that keeps each test in exactly one tier (#244).
