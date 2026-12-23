@@ -79,8 +79,10 @@ def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
     orig = item.get("orig") or item.get("text") or ""
     text = item.get("text") or orig
     # Charspans count the characters of `orig`, or those of `text` where it was repaired and they were moved along.
-    counted = max((orig, text), key=lambda found: fit(found, read_places(found, provs)[0]))
+    counted = orig if orig == text else max((orig, text), key=lambda found: fit(found, read_places(found, provs)[0]))
     spans, rest = read_places(counted, provs)
+    if len(spans) == 1 and spans[0][0] <= 0 and spans[0][1] >= len(counted):
+        return {spans[0][2]: text}
     page_of: list[int | None] = [None] * len(counted)
     reach = 0
     for start, end, page in sorted(spans):
@@ -98,12 +100,12 @@ def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
             pieces[pages[0]].append(word)
             continue
         # A letter that no charspan has goes with the one after it.
-        page, parts = pages[-1], {}
+        page, parts = pages[-1], defaultdict(list)
         for letter, own in zip(reversed(word), reversed(letters), strict=True):
             page = page if own is None else own
-            parts[page] = letter + parts.get(page, "")
+            parts[page].append(letter)
         for page, part in parts.items():
-            pieces[page].append(part)
+            pieces[page].append("".join(reversed(part)))
     if len(pieces) <= 1:
         return {next(iter(pieces), rest): text}
     return {page: " ".join(found) for page, found in pieces.items()}
