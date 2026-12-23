@@ -3,7 +3,7 @@
 Each directory here is a byte-identical copy of one sibling repository's
 proto include tree, laid out as `<repo>/<include-root>/...` (the same
 shape the shell's resolver probes for a sibling checkout, so the image
-copies them to `/` and nothing in `server.js` changes). The list of trees
+copies them to `/` and the resolver in `../peers.js` finds them there). The list of trees
 comes from `../peers.js`; `../sync-peer-protos.sh` writes them and
 `../sync-peer-protos.sh --check` names anything that drifted.
 
