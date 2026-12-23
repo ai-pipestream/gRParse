@@ -123,7 +123,7 @@ target_link_libraries(fuzz_content_sniff PUBLIC fuzz_flags)
 add_executable(cfb-fuzzer cfb_fuzzer.cpp)
 target_link_libraries(cfb-fuzzer PRIVATE fuzz_content_sniff fuzz_flags)
 
-# miniz at the release the top-level CMakeLists.txt pins, for the gzip head
+# miniz at the release cmake/Dependencies.cmake pins, for the gzip head
 # the MediaWiki probe opens; instrumented like the code under test so the
 # fuzzer sees coverage inside the inflater.
 include(FetchContent)
@@ -158,7 +158,7 @@ add_executable(confluence-storage-fuzzer
 target_link_libraries(confluence-storage-fuzzer PRIVATE fuzz_protos fuzz_flags)
 
 # ---- base64 differential ---------------------------------------------------
-# simdutf at the tag the top-level CMakeLists.txt pins, instrumented like the
+# simdutf at the tag cmake/Dependencies.cmake pins, instrumented like the
 # code under test so the fuzzer sees coverage inside the vector kernels.
 set(SIMDUTF_TESTS OFF CACHE BOOL "" FORCE)
 set(SIMDUTF_TOOLS OFF CACHE BOOL "" FORCE)

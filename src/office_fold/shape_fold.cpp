@@ -16,6 +16,21 @@ namespace grparse::office_fold {
 
 namespace {
 
+// One line of 18 point text, for shapes that do not say how large theirs is.
+constexpr double kLineTwips = 360;
+constexpr double kTwipsPerPoint = 20;
+
+// One line of the shape's largest type.
+double line_height(const officev1::SlideShape& shape) {
+  double points = 0;
+  for (const officev1::SlideTextParagraph& paragraph : shape.paragraphs()) {
+    for (const officev1::TextRun& run : paragraph.runs()) {
+      points = std::max(points, static_cast<double>(run.size_pt()));
+    }
+  }
+  return points > 0 ? points * kTwipsPerPoint : kLineTwips;
+}
+
 // The path a child of this group carries: the parent's path with the
 // group's own paint order appended.
 std::string child_group_path(const std::string& group_path, int z_order) {
@@ -107,10 +122,16 @@ void ShapeFold::add_outline_paragraphs(const officev1::SlideShape& shape,
                                        const std::string& parent,
                                        docv1::ContentLayer layer,
                                        int prov_page, const ShapeBox& box) {
+  // The lines of one placeholder are one list. The caller saw text in the
+  // shape, so the list is never empty.
+  const std::string list_ref =
+      arena_.add_group(parent, docv1::GROUP_LABEL_LIST, std::string(), layer)
+          ->self_ref();
+  line_height_[list_ref] = line_height(shape);
   for (const officev1::SlideTextParagraph& paragraph : shape.paragraphs()) {
     if (blank_paragraph(paragraph)) continue;
     TextHandle handle = arena_.add_text(
-        TextKind::kList, docv1::DOC_ITEM_LABEL_LIST_ITEM, layer, parent);
+        TextKind::kList, docv1::DOC_ITEM_LABEL_LIST_ITEM, layer, list_ref);
     fill_from_runs(paragraph.runs(), handle);
     set_shape_meta(shape.shape_type(), std::string(),
                    handle.base->mutable_shape());
@@ -141,6 +162,7 @@ void ShapeFold::add_shape_text(const officev1::SlideShape& shape,
     handle = arena_.add_text(TextKind::kText, docv1::DOC_ITEM_LABEL_TEXT, layer,
                              parent);
   }
+  line_height_[handle.ref] = line_height(shape);
   std::string text;
   long long length = 0;
   for (const officev1::SlideTextParagraph& paragraph : shape.paragraphs()) {
@@ -223,6 +245,16 @@ void ShapeFold::order_slides() {
   struct Placed {
     docv1::RefItem ref;
     TopDownBox box;
+    // One line of its text; none for a picture or a table.
+    std::optional<double> line;
+  };
+  // How far apart two tops on one row can be: half a line of the smaller
+  // type, or half the lower shape where that is less. A tall shape has many
+  // lines, so its height does not widen the row.
+  const auto row_slack = [](const Placed& a, const Placed& b) {
+    const double line = std::min(a.line.value_or(b.line.value_or(kLineTwips)),
+                                 b.line.value_or(a.line.value_or(kLineTwips)));
+    return 0.5 * std::min({a.box.height(), b.box.height(), line});
   };
   for (const auto& [index, group_ref] : slide_group_) {
     docv1::GroupItem* group = arena_.group_by_ref(group_ref);
@@ -232,7 +264,9 @@ void ShapeFold::order_slides() {
       const std::optional<ItemPlacement> placement =
           item_placement(document, child.ref(), heights);
       if (placement.has_value()) {
-        placed.push_back({child, placement->box});
+        const auto line = line_height_.find(child.ref());
+        placed.push_back({child, placement->box,
+                          line == line_height_.end() ? std::nullopt : std::optional(line->second)});
       } else {
         unplaced.push_back(child);
       }
@@ -240,20 +274,26 @@ void ShapeFold::order_slides() {
     if (placed.size() < 2) continue;
     std::ranges::stable_sort(placed, {},
                              [](const Placed& p) { return p.box.top; });
-    // Shapes on one row read left to right: a later-starting shape whose
-    // top sits within half a line of its neighbour's, and which lies wholly
-    // to its left, comes first.
-    for (bool swapped = true; swapped;) {
-      swapped = false;
-      for (size_t i = 0; i + 1 < placed.size(); i++) {
-        const TopDownBox& a = placed[i].box;
-        const TopDownBox& b = placed[i + 1].box;
-        const double half_line = 0.5 * std::min(a.height(), b.height());
-        if (b.right <= a.left && b.top - a.top < half_line) {
-          std::swap(placed[i], placed[i + 1]);
-          swapped = true;
+    // Shapes on one row read left to right. A row goes on for as long as the
+    // next top is near the one before it.
+    for (size_t from = 0; from < placed.size();) {
+      size_t to = from + 1;
+      while (to < placed.size() && placed[to].box.top - placed[to - 1].box.top <
+                                       row_slack(placed[to - 1], placed[to])) {
+        to++;
+      }
+      // A shape wholly to the left of the one before it comes first; shapes
+      // that share a column keep the order of their tops.
+      for (bool swapped = true; swapped;) {
+        swapped = false;
+        for (size_t i = from; i + 1 < to; i++) {
+          if (placed[i + 1].box.right <= placed[i].box.left) {
+            std::swap(placed[i], placed[i + 1]);
+            swapped = true;
+          }
         }
       }
+      from = to;
     }
     group->clear_children();
     for (Placed& p : placed) *group->add_children() = std::move(p.ref);

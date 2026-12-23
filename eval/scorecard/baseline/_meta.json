@@ -992,6 +992,24 @@
    "reason": "2b691dd: Form 8949 in the corpus, ruled table read from printed rules (#565)",
    "service": "gRParse grparse-0.3.0-openvino",
    "timestamp": "2026-12-13T07:31:27+00:00"
+  },
+  {
+   "documents": [
+    "pptx-notes"
+   ],
+   "partial": true,
+   "reason": "An outline's lines are one list group",
+   "service": "gRParse grparse-0.3.0-cpu",
+   "timestamp": "2026-12-23T09:01:44+00:00"
+  },
+  {
+   "documents": [
+    "html-entities"
+   ],
+   "partial": true,
+   "reason": "computed by hand, not recorded from a run: the Markdown of an HTML page no longer starts with its <title>, which is furniture",
+   "service": "",
+   "timestamp": "2026-12-23T09:10:00+00:00"
   }
  ],
  "manifest": "eval/scorecard/corpus.json",

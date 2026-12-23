@@ -27,12 +27,12 @@ Scanned pages run OCR on the CPU at roughly 10 to 30 s a page on a 4-core machin
 
 - Architecture (runtime split, anti-seesaw pipeline, offset contract): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Collector strategy (gRPC-first fleet, coordination, stream joining): [docs/COLLECTORS.md](docs/COLLECTORS.md)
-- Epics & tasks (C++ vs Java ownership, milestones): [docs/EPICS.md](docs/EPICS.md)
+- Epics & tasks (C++ vs Java ownership, milestones): [docs/EPICS.md](docs/EPICS.md), tracked as [epic issues](https://github.com/ai-pipestream/gRParse/issues?q=is%3Aissue+label%3Aepic)
 - The full stack (every collector, their UIs, CUDA and OpenVINO images, local builds): `compose.stack.yaml`, [Run](#run) below, [CPU-only hosts](#cpu-only-hosts-multi-arch), [Intel GPUs](#intel-gpus-openvino)
 
 **Speed thesis:** pipelined pages, warm ORT session pools, selective OCR, and early page emission keep CPU and GPU busy.
 
-gRParse turns PDF pages and raster images into text with the maintained C++ [RapidOcrOnnx](https://github.com/RapidAI/RapidOcrOnnx) implementation. It targets NVIDIA CUDA through ONNX Runtime. The host was detected with an NVIDIA GeForce RTX 4080 SUPER; the included container exposes it with Compose's `gpus: all` setting.
+gRParse turns PDF pages and raster images into text with the maintained C++ [RapidOcrOnnx](https://github.com/RapidAI/RapidOcrOnnx) implementation. The image models run on native TensorRT on NVIDIA GPUs ([below](#nvidia-gpus-tensorrt)), on Level Zero on Intel GPUs ([below](#intel-gpus-openvino)) and on ONNX Runtime on the CPU; `GRPARSE_ORT_EP` selects which. Compose's `gpus: all` setting exposes an NVIDIA GPU to the container.
 
 ## Architecture
 
@@ -1227,10 +1227,13 @@ identical run to run; spreadsheets skip that enrichment. Office charts map to
 one `CHART` picture with a bound `TableItem` (series as columns, categories
 as row headers, typed numeric cells, a caption from the chart title), sheet
 tables carry `column_header` and `row_section` marks and merged spans, an
-HTML page's `<title>` is the `TITLE` item, and a deck's first title
-placeholder is the title while later slide titles are section headers. The
-origin mimetype is resolved from the declared type, then magic bytes and zip
-entries, then the extension, with the evidence stamped on the origin.
+HTML page's `<title>` is a `TITLE` item in the furniture layer, and a deck's
+first title placeholder is the title while later slide titles are section
+headers. The lines of one outline placeholder are one `LIST` group. Comments on
+cells are in the `NOTES` layer like speaker notes; a threaded comment under
+Excel's English notice for older programs is one item for each comment of the
+thread. The origin mimetype is resolved from the declared type, then magic
+bytes and zip entries, then the extension, with the evidence on the origin.
 `GRPARSE_DATA_LOG=on` prints one line per data change and
 `grparse_data_changes_total` counts them; the figures the office CV
 enrichment added and anchored count under

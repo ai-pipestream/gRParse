@@ -165,7 +165,7 @@ def sheet_document() -> dict[str, Any]:
 def html_document() -> dict[str, Any]:
     b = Builder("text/html", "page.html", collectors=("markup",))
     markup = [{"collector": {"collector": "markup"}}]
-    b.text("title", "Page Title", source=markup)
+    b.text("title", "Page Title", source=markup, layer="furniture")
     b.text("section_header", "Intro", level=1, source=markup)
     b.text("text", "Body prose.", source=markup)
     b.text("section_header", "Details", level=2, source=markup)
@@ -224,7 +224,7 @@ def deck_document() -> dict[str, Any]:
     b.text("text", "Speaker notes", one, layer="notes")
     two = b.group("SLIDE", "Second")
     b.text("section_header", "Second", two, page=2, box=(720, 432, 13679, 2231), level=1)
-    b.text("list_item", "a bullet", two, page=2, box=(720, 2520, 13679, 9646))
+    b.text("list_item", "a bullet", b.group("LIST", "", two), page=2, box=(720, 2520, 13679, 9646))
     return b.build()
 
 
