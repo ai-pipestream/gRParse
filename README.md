@@ -2042,7 +2042,8 @@ and no network. They are
 ns/op is the time to the first `PageData`, items/s is pages per second over
 the whole stream), `assembly_200_pages`, `fold_and_delta`, `render_exports`,
 `sniff_corpus` (every file in `tests/golden/corpus`), `base64_10mib` and
-`chunk_long_line` (the hybrid chunker over a 15,000-word line). Each case prints one line, `name ns/op items/s` and its ratio to
+`chunk_long_line` (the hybrid chunker over a 15,000-word line). Each case
+prints one line, `name ns/op items/s` and its ratio to
 `tests/bench/baseline.textproto`. That file is a typed `BenchBaseline`
 (`tests/bench/bench_baseline.proto`) in protobuf text format.
 

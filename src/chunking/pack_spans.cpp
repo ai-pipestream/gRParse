@@ -11,9 +11,177 @@ namespace {
 // How far a count may fall when a unit is added. Under a tokenizer whose
 // tokens can span a space, one more word can let the words before it join
 // into fewer tokens, so a prefix that fits can follow one that does not.
-// A search that lands past such a prefix is walked back over the counts
-// this close to the budget.
 constexpr int kCountDip = 8;
+
+// The search for a piece's end may count this many code points for each one
+// that growing the piece unit by unit has counted.
+constexpr std::size_t kSearchShare = 4;
+
+// A piece expected to hold at most this many units is grown one by one,
+// which counts less than the search and its proof do for so few.
+constexpr std::size_t kGrownUnits = 32;
+
+// Finds the end of the piece that starts at unit `first`: the last unit
+// before the first one that takes the piece over the budget.
+//
+// Growing the piece one unit at a time finds it for any counter, but costs
+// the square of the piece, so only short pieces are grown to their end. For
+// the others the search looks for a unit that fits where the next does not,
+// starting where the counts of the units alone add up to the budget, and then
+// proves that every shorter piece fits too. The proof assumes what
+// pack_spans.h states about the counter. Growing goes on beside the search
+// for a fixed share of its cost, so a counter that defeats the search costs
+// at most 1 + kSearchShare times what growing alone does.
+class EndSearch {
+ public:
+  EndSearch(const std::vector<Span>& units, const std::vector<int>& unit_tokens,
+            std::size_t first, int budget, const SpanCounter& tokens_in)
+      : units_(units),
+        unit_tokens_(unit_tokens),
+        first_(first),
+        budget_(budget),
+        tokens_in_(tokens_in),
+        grown_(first),
+        grown_tokens_(unit_tokens[first]) {}
+
+  std::size_t last_that_fits() {
+    const std::size_t start = guess();
+    if (start - first_ < kGrownUnits) {
+      // Twice as many, in case the units count for less together than alone.
+      while (grown_ - first_ < 2 * kGrownUnits) {
+        if (!grow()) return grown_;
+      }
+    }
+    return search(start) ? fits_ : grown_;
+  }
+
+ private:
+  Span span(std::size_t from, std::size_t last) const {
+    return {units_[from].begin, units_[last].end};
+  }
+
+  // Adds one unit to the grown piece. False when it has reached its end.
+  bool grow() {
+    if (grown_ + 1 == units_.size()) return false;
+    const Span next = span(first_, grown_ + 1);
+    grown_cost_ += next.size();
+    const int tokens = tokens_in_(next);
+    if (tokens > budget_) return false;
+    ++grown_;
+    grown_tokens_ = tokens;
+    return true;
+  }
+
+  // Counts the units from `from` to `last` for the search, after growing far
+  // enough to pay for it. False when growing has found the end.
+  bool count(std::size_t from, std::size_t last, int* tokens) {
+    const Span wanted = span(from, last);
+    searched_cost_ += wanted.size();
+    while (searched_cost_ > kSearchShare * grown_cost_) {
+      if (!grow()) return false;
+    }
+    *tokens = tokens_in_(wanted);
+    return true;
+  }
+
+  // The unit where the counts of the units alone add up to the budget, at
+  // most `budget` units on, which only units without tokens reach.
+  std::size_t guess() const {
+    const std::size_t end =
+        std::min(units_.size(), first_ + 1 + static_cast<std::size_t>(budget_));
+    std::size_t last = first_;
+    long total = unit_tokens_[first_];
+    while (last + 1 < end && total + unit_tokens_[last + 1] <= budget_) {
+      total += unit_tokens_[++last];
+    }
+    return last;
+  }
+
+  // Sets fits_ to the end of the piece. False when growing found it first.
+  bool search(std::size_t start) {
+    fits_ = grown_;
+    fits_tokens_ = grown_tokens_;
+    over_ = units_.size();
+    return bracket(start) && prove();
+  }
+
+  // Counts the piece that ends at `last` and moves fits_ or over_ there.
+  bool probe(std::size_t last) {
+    int tokens = 0;
+    if (!count(first_, last, &tokens)) return false;
+    if (tokens > budget_) {
+      over_ = last;
+    } else {
+      fits_ = last;
+      fits_tokens_ = tokens;
+    }
+    return true;
+  }
+
+  // Moves fits_ and over_ next to each other: doubling away from `start`,
+  // then bisecting.
+  bool bracket(std::size_t start) {
+    if (start > fits_ && !probe(start)) return false;
+    const bool up = start <= fits_;
+    for (std::size_t step = 1; over_ - fits_ > 1; step *= 2) {
+      const std::size_t next = up ? std::min(over_ - 1, fits_ + step)
+                                  : over_ - std::min(step, over_ - fits_ - 1);
+      if (!probe(next)) return false;
+      if ((fits_ == next) != up) break;
+    }
+    while (over_ - fits_ > 1) {
+      if (!probe(fits_ + (over_ - fits_) / 2)) return false;
+    }
+    return true;
+  }
+
+  // Walks back from fits_ to the grown piece. A piece that leaves n * 8
+  // tokens of the budget proves that those up to n units shorter fit, so the
+  // steps get longer as the count gets smaller. A piece found over the budget
+  // on the way moves the end before it.
+  bool prove() {
+    std::size_t last = fits_;
+    int tokens = fits_tokens_;
+    while (last > grown_) {
+      if (!skip_units_without_tokens(&last)) return false;
+      if (tokens > budget_) fits_ = std::max(grown_, last - 1);
+      const std::size_t proven =
+          tokens > budget_ ? 0 : static_cast<std::size_t>((budget_ - tokens) / kCountDip);
+      if (last <= grown_ + proven + 1) break;
+      last -= proven + 1;
+      if (!count(first_, last, &tokens)) return false;
+    }
+    return true;
+  }
+
+  // Moves `last` back over a run of units that count as nothing, each alone
+  // and all together: the count is taken to be the same without them.
+  bool skip_units_without_tokens(std::size_t* last) {
+    std::size_t before = *last;
+    while (before > grown_ && unit_tokens_[before] == 0) --before;
+    if (*last - before < 2) return true;
+    int tokens = 0;
+    if (!count(before + 1, *last, &tokens)) return false;
+    if (tokens == 0) *last = before;
+    return true;
+  }
+
+  const std::vector<Span>& units_;
+  const std::vector<int>& unit_tokens_;
+  std::size_t first_;
+  int budget_;
+  const SpanCounter& tokens_in_;
+
+  // Every piece that ends at or before grown_ is known to fit.
+  std::size_t grown_;
+  int grown_tokens_;
+  std::size_t grown_cost_ = 0;
+  std::size_t searched_cost_ = 0;
+
+  std::size_t fits_ = 0;
+  int fits_tokens_ = 0;
+  std::size_t over_ = 0;
+};
 
 // Packs consecutive units, each of which fits the budget on its own.
 class UnitPacker {
@@ -31,7 +199,8 @@ class UnitPacker {
   // Emits the pieces of the units added so far. The next unit starts a piece.
   void drain() {
     for (std::size_t first = 0; first < units_.size();) {
-      const std::size_t last = last_that_fits(first);
+      const std::size_t last =
+          EndSearch(units_, unit_tokens_, first, budget_, tokens_in_).last_that_fits();
       const Span piece = trim({units_[first].begin, units_[last].end});
       if (!piece.empty()) pieces_.push_back(piece);
       first = last + 1;
@@ -41,63 +210,6 @@ class UnitPacker {
   }
 
  private:
-  int count(std::size_t first, std::size_t last) const {
-    return tokens_in_({units_[first].begin, units_[last].end});
-  }
-
-  // The unit where the counts of the units alone add up to the budget.
-  std::size_t guess(std::size_t first) const {
-    std::size_t last = first;
-    long total = unit_tokens_[first];
-    while (last + 1 < units_.size() && total + unit_tokens_[last + 1] <= budget_) {
-      total += unit_tokens_[++last];
-    }
-    return last;
-  }
-
-  // The last unit before the first one that takes the piece starting at
-  // `first` over the budget, as long as counts fall by no more than
-  // kCountDip as units are added. The search starts at the guess, doubles away
-  // from it and bisects, so it counts a few pieces' worth of text where one
-  // count for each unit added would cost the square of the piece.
-  std::size_t last_that_fits(std::size_t first) const {
-    std::size_t fits = first;
-    std::size_t over = units_.size();
-    int fits_count = 0;
-    const auto fits_at = [&](std::size_t last) {
-      const int counted = count(first, last);
-      if (counted > budget_) {
-        over = last;
-        return false;
-      }
-      fits = last;
-      fits_count = counted;
-      return true;
-    };
-    const std::size_t start = guess(first);
-    if (start == first || fits_at(start)) {
-      for (std::size_t step = 1; over - fits > 1; step *= 2) {
-        if (!fits_at(std::min(over - 1, fits + step))) break;
-      }
-    } else {
-      for (std::size_t step = 1; over - fits > 1; step *= 2) {
-        if (fits_at(over - std::min(step, over - fits - 1))) break;
-      }
-    }
-    while (over - fits > 1) fits_at(fits + (over - fits) / 2);
-
-    int counted = fits_count;
-    for (std::size_t last = fits; last > first + 1 && counted > budget_ - kCountDip;) {
-      // A unit that counts as nothing alone leaves the count as it is, so a
-      // long run of them is not counted again for each.
-      const bool counts = unit_tokens_[last] > 0;
-      --last;
-      if (counts) counted = count(first, last);
-      if (counted > budget_) fits = last - 1;
-    }
-    return fits;
-  }
-
   Span trim(Span span) const {
     while (span.begin < span.end && is_wordish_whitespace(points_[span.begin])) ++span.begin;
     while (span.end > span.begin && is_wordish_whitespace(points_[span.end - 1])) --span.end;

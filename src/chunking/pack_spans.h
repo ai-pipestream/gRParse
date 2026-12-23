@@ -5,9 +5,12 @@
 // names, so the cuts are fixed: a piece grows by whole units, sentences
 // first and words inside a sentence that is over budget on its own, and ends
 // before the first unit that takes its count over the budget. The search for
-// that unit allows for a count that falls by up to 8 tokens as a unit is
-// added, and takes a unit with no tokens of its own to add none; past a
-// deeper fall a piece may end later.
+// that unit assumes two things about the counter. Adding one unit lowers a
+// count by at most 8 tokens; falls of several units may add up. And a run of
+// units that counts as nothing, each unit alone and all of them together,
+// adds nothing to the units before it. With a counter that breaks either, a
+// piece may end later. For any counter, the code points counted to find the
+// ends stay within 5 times those of growing each piece unit by unit.
 #ifndef GRPARSE_CHUNKING_PACK_SPANS_H
 #define GRPARSE_CHUNKING_PACK_SPANS_H
 

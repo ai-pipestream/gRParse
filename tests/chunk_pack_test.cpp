@@ -1,8 +1,9 @@
 // Packing for the hybrid split (src/chunking/pack_spans.h): the pieces are
 // the ones a packer that grows a piece one unit at a time gives, also for a
-// counter that falls a little as a unit is added, and neither the packing nor the split around it costs the square
-// of the text. Cost is counted in bytes allocated, which hold every string
-// handed to the tokenizer and every copy of a chunk, so no case times
+// counter that falls a little as a unit is added, and neither the packing nor
+// the split around it costs the square of the text. Cost is counted in code
+// points handed to the counter, or in bytes allocated, which hold every
+// string handed to the tokenizer and every copy of a chunk, so no case times
 // anything.
 #include <algorithm>
 #include <cstddef>
@@ -13,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "../src/chunking/chunker.h"
@@ -36,6 +38,20 @@ std::size_t allocated_bytes = 0;
 [[gnu::noinline]] void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
   allocated_bytes += size;
   return std::malloc(size == 0 ? 1 : size);
+}
+[[gnu::noinline]] void* operator new(std::size_t size, std::align_val_t alignment) {
+  allocated_bytes += size;
+  const auto step = static_cast<std::size_t>(alignment);
+  // aligned_alloc takes a multiple of the alignment.
+  const std::size_t whole = (std::max<std::size_t>(size, 1) + step - 1) / step * step;
+  if (void* block = std::aligned_alloc(step, whole)) return block;
+  throw std::bad_alloc();
+}
+[[gnu::noinline]] void operator delete(void* block, std::align_val_t) noexcept {
+  std::free(block);
+}
+[[gnu::noinline]] void operator delete(void* block, std::size_t, std::align_val_t) noexcept {
+  std::free(block);
 }
 [[gnu::noinline]] void operator delete(void* block, const std::nothrow_t&) noexcept {
   std::free(block);
@@ -271,6 +287,105 @@ void verify_an_early_unit_over_budget_ends_the_piece() {
   require_same_pieces(text, kBudget, tokens_in, false, points, "a flat count");
 }
 
+// "a. " once for each count after the first: `counts[n]` is the count of n
+// units from the start of a piece.
+void require_same_pieces_for_counts(const std::vector<int>& counts, int budget,
+                                    std::string_view counter_name) {
+  const std::string text = repeated("a. ", counts.size() - 1);
+  const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
+  const SpanCounter tokens_in = [&counts](const Span& span) { return counts[span.size() / 3]; };
+  require_same_pieces(text, budget, tokens_in, false, points, counter_name);
+}
+
+// The counts 0 to `units`, then `rest`. A piece of few units is grown one by
+// one, so a case for the search needs a long start that fits.
+std::vector<int> after_units_of_one_token(int units, const std::vector<int>& rest) {
+  std::vector<int> counts;
+  for (int unit = 0; unit <= units; ++unit) counts.push_back(unit);
+  counts.insert(counts.end(), rest.begin(), rest.end());
+  return counts;
+}
+
+// Falls of up to eight tokens each add up: a prefix far under the budget can
+// follow one that is over it.
+void verify_falls_that_add_up_do_not_move_a_cut() {
+  require_same_pieces_for_counts({0, 7, 14, 18, 24, 16, 17, 14, 7, 5}, 19, "falls that add up");
+  require_same_pieces_for_counts(
+      after_units_of_one_token(50, {58, 66, 58, 51, 43, 36, 28, 21, 13, 5}), 60,
+      "falls that add up in a long piece");
+  for (std::uint64_t seed = 1; seed <= 5000; ++seed) {
+    Sequence next(seed);
+    std::vector<int> counts = {0, 1};
+    const std::size_t units = 2 + next.below(120);
+    // Some counters mostly rise, some mostly fall.
+    const std::size_t steps = 9 + next.below(12);
+    while (counts.size() <= units) {
+      counts.push_back(std::max(1, counts.back() + static_cast<int>(next.below(steps)) - 8));
+    }
+    require_same_pieces_for_counts(counts, 5 + static_cast<int>(next.below(120)),
+                                   "random falls that add up");
+  }
+}
+
+// A unit that counts as nothing alone can count next to others.
+void verify_a_unit_without_tokens_alone_can_count_in_a_piece() {
+  require_same_pieces_for_counts({0, 0, 11, 9}, 10, "a unit without tokens alone");
+  // Two or more units count one less than there are, the 42nd takes the piece
+  // over the budget, and the count then stays below it.
+  std::vector<int> counts = {0};
+  for (int units = 1; units <= 42; ++units) counts.push_back(units - 1);
+  counts.resize(90, 37);
+  require_same_pieces_for_counts(counts, 40, "many units without tokens alone");
+}
+
+// Whatever the counter does, finding the ends costs no more than a few times
+// what growing the pieces unit by unit does.
+void verify_no_counter_makes_the_search_cost_more_than_growing() {
+  constexpr int kBudget = 64;
+  const std::vector<char32_t> points = grparse::chunking::decode_utf8(repeated("a. ", 2000));
+  // One early unit over the budget, then a count that stays at the budget;
+  // `alone` is what a unit counts by itself.
+  for (const int alone : {0, 1}) {
+    std::size_t counted = 0;
+    const SpanCounter tokens_in = [&counted, alone](const Span& span) {
+      counted += span.size();
+      const int units = static_cast<int>(span.size() / 3);
+      if (units == 1) return alone;
+      if (units < 10) return units;
+      return units == 10 ? kBudget + 1 : kBudget;
+    };
+    const auto expected = pack_one_unit_at_a_time(points, kBudget, tokens_in, false);
+    const std::size_t growing = std::exchange(counted, 0);
+    const auto actual = pack_spans(points, kBudget, tokens_in, false);
+    require(actual.size() == expected.size(),
+            std::format("{} pieces where {} are expected", actual.size(), expected.size()));
+    require(counted <= 5 * growing,
+            std::format("{} code points counted where growing counts {}", counted, growing));
+  }
+}
+
+// Growing is the cheapest way to pack pieces of a few units, so those must
+// cost no more than it.
+void verify_short_pieces_cost_no_more_than_growing() {
+  const std::vector<char32_t> points = grparse::chunking::decode_utf8(repeated("a. ", 2000));
+  std::size_t counted = 0;
+  const SpanCounter tokens_in = [&counted](const Span& span) {
+    counted += span.size();
+    return static_cast<int>(span.size() / 3);
+  };
+  for (const int budget : {2, 8, 32}) {
+    counted = 0;
+    const auto expected = pack_one_unit_at_a_time(points, budget, tokens_in, false);
+    const std::size_t growing = std::exchange(counted, 0);
+    const auto actual = pack_spans(points, budget, tokens_in, false);
+    require(actual.size() == expected.size(),
+            std::format("{} pieces where {} are expected", actual.size(), expected.size()));
+    require(counted <= growing,
+            std::format("{} code points counted at budget {} where growing counts {}", counted,
+                        budget, growing));
+  }
+}
+
 // Words that count as nothing (a tokenizer may drop them) all fit one piece,
 // and finding its end must not recount it for each of them.
 void verify_words_without_tokens_cost_no_more_than_others() {
@@ -320,8 +435,10 @@ double allocated_per_byte(const std::string& text, int max_tokens, std::string_v
 
 void verify_a_long_line_is_not_tokenized_once_for_each_word() {
   setenv("GRPARSE_CHUNK_TOKENIZER", tiny_tokenizer().c_str(), 1);
+  // Growing the pieces word by word allocates about 470 times the text here,
+  // the search about 110.
   const double cost = allocated_per_byte(repeated("hello world abc ", 1000), 512, "hf/1");
-  require(cost < 80, std::format("a long line allocates {:.0f} times its length", cost));
+  require(cost < 160, std::format("a long line allocates {:.0f} times its length", cost));
 }
 
 void verify_the_parts_of_a_long_item_do_not_copy_its_text() {
@@ -337,6 +454,10 @@ int main() {
       {verify_pieces_are_those_of_growing_unit_by_unit,
        verify_a_count_that_falls_does_not_move_a_cut,
        verify_an_early_unit_over_budget_ends_the_piece,
+       verify_falls_that_add_up_do_not_move_a_cut,
+       verify_a_unit_without_tokens_alone_can_count_in_a_piece,
+       verify_no_counter_makes_the_search_cost_more_than_growing,
+       verify_short_pieces_cost_no_more_than_growing,
        verify_words_without_tokens_cost_no_more_than_others,
        verify_a_long_line_is_not_tokenized_once_for_each_word,
        verify_the_parts_of_a_long_item_do_not_copy_its_text});

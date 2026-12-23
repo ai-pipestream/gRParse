@@ -1703,10 +1703,10 @@ if(BUILD_TESTING)
 endif()
 
 # ---- performance regression tier (#251) --------------------------------------
-# grparse-bench times seven cases over fixed in-memory fixtures (no models, no
-# network) and compares them with tests/bench/baseline.textproto, a typed
-# BenchBaseline in a test-only proto read with TextFormat, like the storage
-# fixture's config above. It carries the `bench` tier label
+# grparse-bench times seven cases over fixed fixtures, in memory or in the
+# repository (nothing to download, no network), and compares them with
+# tests/bench/baseline.textproto, a typed BenchBaseline in a test-only proto
+# read with TextFormat, like the storage fixture's config above. It carries the `bench` tier label
 # (cmake/TestTiers.cmake), so the image builds compile it with grparse-tests
 # but never run it; it skips (77) unless GRPARSE_BENCH_ENFORCE=1, which the
 # nightly sets, turns a case slower than baseline x 1.5 into a failure.
