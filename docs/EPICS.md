@@ -76,7 +76,7 @@ Device pools target **NVIDIA CUDA and Intel Arc B70 (OpenVINO EP)** — not CUDA
 | D2 | Word→cell assignment v0 (geometry-only) | C++ |
 | D3 | Table structure ONNX (SLANet/TATR-class) | C++ |
 | D4 | Emit compatible table JSON | C++ |
-| D5 | Native tables shortcut (POI when no geometry needed) | **Java** |
+| D5 | Native tables shortcut | retired: office tables come from the collectors with their source cells |
 
 **Fast:** net only on table crops; CPU cell-fill overlaps next GPU page.  
 **Milestone:** M4 · **Depends:** C
@@ -99,12 +99,24 @@ Device pools target **NVIDIA CUDA and Intel Arc B70 (OpenVINO EP)** — not CUDA
 
 ---
 
-## Epic F — Office bridge, diskless (Java + ops)
+## Epic F — Collector scatter-gather (gRParse coordinates)
 
-**Goal:** Office bytes → structure or PDF bytes without durable disk.
+**Goal:** Office and other formats go to collector services; their typed streams merge additively into one `Document`.
 
 | ID | Task | Layer |
 |---|---|---|
+| F1 | POI collector | not planned as filed (#36); a new leg is proposed in #208 |
+| F2 | Pooled Office→PDF | retired |
+| F3 | PDF bytes → gRParse gRPC bridge | retired |
+| F4 | Optional same-host memfd (only if profiling demands) | C++ |
+| F5 | Escalation policy (`need_geometry`) | retired |
+
+Routing plus additive merge replaced F2, F3 and F5: no code path makes a PDF from office bytes in order to parse them.
+See [COLLECTORS.md](COLLECTORS.md) and [ARCHITECTURE.md, Office path](ARCHITECTURE.md#office-path-collector-services-not-inside-this-process).
+
+**Milestone:** M5
+
+---|---|---|
 | F1 | POI fast path (DOCX/PPTX/XLSX) | **Java** |
 | F2 | Pooled Office→PDF (stream API, TMPDIR=tmpfs) | **Java** |
 | F3 | PDF bytes → gRParse gRPC (chunked; no temp PDF on disk) | **Java** |
@@ -157,7 +169,7 @@ Device pools target **NVIDIA CUDA and Intel Arc B70 (OpenVINO EP)** — not CUDA
 |---|---|---|
 | I1 | Document JSON schema doc (**low priority** — gRPC toJSON is enough) | docs |
 | I2 | Compatibility fixtures (light; only what tests need) | C++/Java |
-| I3 | Protos home (`parser-protos`, landed 2026-09-04) | ops |
+| I3 | Protos home ([plan](#protos-home)) | ops |
 | I4 | README refresh (architecture + epic links; speed thesis; CUDA + Intel EP) | docs |
 | I5 | Keep docs/ARCHITECTURE.md and docs/EPICS.md in sync with issues | docs |
 
@@ -169,8 +181,30 @@ Device pools target **NVIDIA CUDA and Intel Arc B70 (OpenVINO EP)** — not CUDA
 2. **M2** — G2/G3 + H2 (offsets → highlight spike)
 3. **M3** — C (layout)
 4. **M4** — D then E (tables, pictures)
-5. **M5** — F (office)
+5. **M5** — F (collectors)
 6. **M6** — G4 + H3 (decoration + heatmaps)
+
+## Protos home
+
+Each contract has one owner. Everyone else keeps a byte-identical copy.
+
+| Contract | Home now | Later |
+|---|---|---|
+| `document.proto` | this repo, repository root | stays here until a move is planned as one fleet sweep |
+| `parse.proto`, `parse_types.proto`, `parse_stream.proto` | this repo, repository root | stay here: gRParse serves them |
+| `ai.protomolt.parse.pdf.v1` (PDF backends) | [parser-protos](https://github.com/ai-pipestream/parser-protos); same bytes in `backends/` | settled |
+| Collector contracts | the collector's own repo; copies in `collectors/`, and `office_service.proto` at the root | stay with their owners |
+
+No forced rename and no single big move. If a shared home for `document.proto` is ever chosen, it is a change of location, not of package or field numbers.
+
+Checklist for a contract change or move:
+
+- [ ] The change is additive: no reused field number, no renamed package (`scripts/buf-breaking-gate.py`).
+- [ ] The owner's copy merges first.
+- [ ] Every other copy is re-copied byte for byte.
+- [ ] Every moved copy has its new commit in `collectors/PINS.tsv`.
+- [ ] `sh scripts/test/vendored-protos-test.sh` passes.
+- [ ] The web demo's peer copies agree (`./examples/web-demo/sync-peer-protos.sh --check`).
 
 ## Explicit non-epics
 

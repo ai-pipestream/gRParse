@@ -27,12 +27,12 @@ Scanned pages run OCR on the CPU at roughly 10 to 30 s a page on a 4-core machin
 
 - Architecture (runtime split, anti-seesaw pipeline, offset contract): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Collector strategy (gRPC-first fleet, coordination, stream joining): [docs/COLLECTORS.md](docs/COLLECTORS.md)
-- Epics & tasks (C++ vs Java ownership, milestones): [docs/EPICS.md](docs/EPICS.md)
+- Epics & tasks (C++ vs Java ownership, milestones): [docs/EPICS.md](docs/EPICS.md), tracked as [epic issues](https://github.com/ai-pipestream/gRParse/issues?q=is%3Aissue+label%3Aepic)
 - The full stack (every collector, their UIs, CUDA and OpenVINO images, local builds): `compose.stack.yaml`, [Run](#run) below, [CPU-only hosts](#cpu-only-hosts-multi-arch), [Intel GPUs](#intel-gpus-openvino)
 
 **Speed thesis:** pipelined pages, warm ORT session pools, selective OCR, and early page emission keep CPU and GPU busy.
 
-gRParse turns PDF pages and raster images into text with the maintained C++ [RapidOcrOnnx](https://github.com/RapidAI/RapidOcrOnnx) implementation. It targets NVIDIA CUDA through ONNX Runtime. The host was detected with an NVIDIA GeForce RTX 4080 SUPER; the included container exposes it with Compose's `gpus: all` setting.
+gRParse turns PDF pages and raster images into text with the maintained C++ [RapidOcrOnnx](https://github.com/RapidAI/RapidOcrOnnx) implementation. The image models run on native TensorRT on NVIDIA GPUs ([below](#nvidia-gpus-tensorrt)), on Level Zero on Intel GPUs ([below](#intel-gpus-openvino)) and on ONNX Runtime on the CPU; `GRPARSE_ORT_EP` selects which. Compose's `gpus: all` setting exposes an NVIDIA GPU to the container.
 
 ## Architecture
 
