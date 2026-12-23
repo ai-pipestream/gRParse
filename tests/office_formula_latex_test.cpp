@@ -676,6 +676,8 @@ void verify_settings_take_only_their_numbers() {
   starmath("color hex FF00FFA", "");
   starmath("color hex FF00FFA x", "x");
   starmath("color hex 00ff00a", "ff00a");
+  starmath("color hex abcde", "abcde");
+  starmath("color hex FFFab x", "abx");
   starmath("color #00ff00a", "ff00a");
   starmath("color hex 00ff00cos x", "ff00\\cos x");
   // Without a colour the capitals are what the formula shows.
@@ -728,6 +730,9 @@ void verify_raised_and_lowered_letters() {
   starmath("xₙ₊₁", "x_{n+1}");
   starmath("xᵢ₂", "x_{i2}");
   starmath("Aᵀ²", "A^{T2}");
+  starmath("\"Aᵀ\"", "A^{T}");
+  starmath("\"mass mᵢ\"", "\\text{mass m}_{i}");
+  starmath("\"for α²′\"", "\\text{for } {\\alpha^{2}}'");
   starmath("sinₙ x", "\\sin_{n} x");
   starmath("{x+y}ᵀ", "{x+y}^{T}");
   starmath("e⁻ᵏᵗ over 2", "\\frac{e^{-kt}}{2}");
@@ -735,6 +740,7 @@ void verify_raised_and_lowered_letters() {
   starmath("x_aᵢ b", "x_{a_{i}}b");
   starmath("x_aᵝ b", "x_{a^{\\beta}}b");
   starmath("x_a° b", "x_{a}^{\\circ}b");
+  starmath("x_a″ b", "x_{a}''b");
 }
 
 // Math has no other spaces, and nothing at all for a mark that draws nothing.
@@ -752,6 +758,18 @@ void verify_spaces_and_marks_leave_no_character() {
   starmath("a ↔\ufe0f b", "a \\leftrightarrow b");
   starmath("\"a\u2060b\"", "\\text{ab}");
   starmath("\"if\ufeff x\"", "\\text{if x}");
+  // A space that keeps a line together does so in text.
+  starmath("\"Fig.\u00a05 a\"", "\\text{Fig.\u00a05 a}");
+  for (const std::string space : {"\t", "\u00a0", "\u1680", "\u2000", "\u200a", "\u202f",
+                                  "\u205f", "\u3000"}) {
+    starmath("x" + space + "+" + space + "\"5" + space + "\"", "x+5");
+  }
+  for (const std::string mark :
+       {"\u00ad", "\u200b", "\u200e", "\u200f", "\u202a", "\u202e", "\u2060", "\u2061",
+        "\u2064", "\u206f", "\ufe00", "\ufe0f", "\ufeff"}) {
+    starmath("x" + mark + "+\"" + mark + "5\"", "x+5");
+    starmath("\"for" + mark + " x\"", "\\text{for x}");
+  }
 }
 
 void verify_quoted_words_of_other_scripts() {
@@ -764,6 +782,14 @@ void verify_quoted_words_of_other_scripts() {
   starmath("\"ϰϱϵ\"", "\\varkappa \\varrho \\epsilon");
   starmath("\"αβϕ\"", "\\alpha \\beta \\phi");
   starmath("\"ϑς\"", "\\vartheta \\varsigma");
+  starmath("\"ϖς\"", "\\varpi \\varsigma");
+  starmath("\"ϰς\"", "\\varkappa \\varsigma");
+  starmath("\"ϱς\"", "\\varrho \\varsigma");
+  starmath("\"ϵς\"", "\\epsilon \\varsigma");
+  // An accent makes a word of them all the same.
+  starmath("\"ϕύση\"", "\\text{ϕύση}");
+  // An apostrophe is one of words where the characters around it are scripts.
+  starmath("\"noₙ'\"", "\\text{no}_{n}\\text{'}");
   starmath("\"αϑβ\"", "\\alpha \\vartheta \\beta");
   // Text has no large operators and no arrows.
   starmath("\"sum ∑ of ⋃\"", "\\text{sum } \\sum \\text{ of } \\bigcup");
