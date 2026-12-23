@@ -3,8 +3,10 @@
 # run exactly once, only one shard's executables exist at a time, a failing
 # test or a shard that selects the wrong tests fails the run, a shard that does
 # not build stops it, and the Sanitizer battery calls the script instead of
-# building every test executable at once. Run from the repository root. Fake
-# ctest, ninja and cmake stand in for the build, so it needs none.
+# building every test executable at once. Also runs the battery's own steps from
+# the workflow file, to pin that the compile cache outlives a run that fails or
+# is stopped at the time limit. Run from the repository root. Fake ctest, ninja,
+# cmake and docker stand in for the build, so it needs none.
 set -eu
 
 script=scripts/run-sanitizer-shards.sh
@@ -170,5 +172,158 @@ if grep -qE 'cmake --build /build --target grparse-tests|ctest --test-dir /build
   echo "FAIL: $workflow still builds every test executable at once" >&2
   fail=1
 fi
+
+# step NAME FILE: writes the shell of one workflow step to FILE, and its
+# condition to FILE.if; a step that is not there leaves both empty.
+step() {
+  python3 - "$workflow" "$1" "$2" <<'PY'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+name = "      - name: " + sys.argv[2]
+body, condition, in_run = [], "", False
+for line in lines[lines.index(name) + 1:] if name in lines else []:
+    if line.startswith("      - "):
+        break
+    if in_run and line and not line.startswith(" " * 10):
+        in_run = False
+    if in_run:
+        body.append(line[10:])
+    elif line.startswith("        if: "):
+        condition = line[len("        if: "):]
+    in_run = in_run or line == "        run: |"
+with open(sys.argv[3], "w", encoding="utf-8") as out:
+    out.write("".join(line + "\n" for line in body))
+with open(sys.argv[3] + ".if", "w", encoding="utf-8") as out:
+    out.write(condition)
+PY
+}
+
+# A container is a directory here. Starting one compiles an object into its
+# cache (named as ccache names a result) unless FAKE_EMPTY is set, then ends
+# with FAKE_STATUS, or never when FAKE_HANG is set. FAKE_COPY_FAILS names the
+# copy that fails half way: in-source, in-cache or out.
+cat >"$bin/docker" <<'FAKE'
+#!/bin/sh
+box="$FAKE_DIR/container"
+command="$1"
+shift
+half_way() {
+  [ "${FAKE_COPY_FAILS:-}" = "$1" ] || return 0
+  mkdir -p "$2"
+  : >"$2/partR"
+  exit 1
+}
+case "$command" in
+  create) mkdir -p "$box/src"; echo container ;;
+  cp)
+    case "$2" in
+      container:/src) half_way in-source "$box/src"; cp -R "$1" "$box/src" ;;
+      container:/ccache) half_way in-cache "$box/ccache"; cp -R "$1" "$box/ccache" ;;
+      *)
+        [ "$1" = container:/ccache ] || { echo "fake docker cp: $*" >&2; exit 1; }
+        [ -e "$box/stopped" ] || { echo "fake docker: copied from a running container" >&2; exit 1; }
+        half_way out "$2"
+        cp -R "$box/ccache" "$2" ;;
+    esac ;;
+  start)
+    [ "$*" = "-a container" ] || { echo "fake docker start: $*" >&2; exit 1; }
+    [ -n "${FAKE_EMPTY:-}" ] || echo object >"$box/ccache/objectR"
+    echo "$$" >"$FAKE_DIR/started"
+    [ -z "${FAKE_HANG:-}" ] || exec sleep 60
+    exit "${FAKE_STATUS:-0}" ;;
+  stop) [ "$*" = "-t 5 container" ] && : >"$box/stopped" ;;
+  rm) [ "$*" = "-f container" ] && rm -r "$box" ;;
+  *) echo "fake docker: $command" >&2; exit 1 ;;
+esac
+FAKE
+chmod +x "$bin/docker"
+step "Configure, build and run the suite under ASan/UBSan/LSan" "$work/build.sh"
+step "Take the compile cache out of the container" "$work/take.sh"
+step "Save the sanitizer compile cache" "$work/save.sh"
+mkdir -p "$work/checkout"
+
+# battery [VAR=value ...]: the two steps as the runner runs them, the second one
+# whatever became of the first, from a runner that restored one cached object.
+# With FAKE_HANG the build is killed once its container runs. Sets rc and
+# taken, their exit codes, and kept, the output the save step looks at.
+battery() {
+  rm -rf "$work/runner" "$work/container" "$work/started"
+  mkdir -p "$work/runner/ccache"
+  echo restored >"$work/runner/ccache/restoredR"
+  : >"$work/output"
+  set -- FAKE_DIR="$work" PATH="$bin:$PATH" SEED_IMAGE=seed RUNNER_TEMP="$work/runner" \
+    GITHUB_OUTPUT="$work/output" "$@"
+  rc=0
+  (cd "$work/checkout" && exec env "$@" bash -e "$work/build.sh") >"$work/log" 2>&1 &
+  build_pid=$!
+  case "$*" in
+    *FAKE_HANG=*)
+      tries=0
+      while [ ! -s "$work/started" ] && [ "$tries" -lt 100 ]; do
+        sleep 0.1
+        tries=$((tries + 1))
+      done
+      kill -KILL "$build_pid" 2>/dev/null || true
+      [ ! -s "$work/started" ] || kill -KILL "$(cat "$work/started")" 2>/dev/null || true ;;
+  esac
+  wait "$build_pid" 2>/dev/null || rc=$?
+  taken=0
+  env "$@" bash -e "$work/take.sh" >>"$work/log" 2>&1 || taken=$?
+  kept=$(cat "$work/output")
+}
+
+# after NAME RC TAKEN KEPT OBJECTS: what one battery run has to leave behind.
+after() {
+  check "$1: the build step's exit code" "$2" "$rc"
+  check "$1: the cache step's exit code" "$3" "$taken"
+  check "$1: what the save step is told" "$4" "$kept"
+  [ -z "$4" ] || check "$1: the objects in the cache" "$5" \
+    "$(find "$work/runner/ccache" -name '*R' | sed 's|.*/||' | sort | tr '\n' ' ')"
+  check "$1: the container is removed" 0 "$([ -d "$work/container" ] && echo 1 || echo 0)"
+}
+
+# A run that passes, fails or is stopped keeps the cache it restored and what
+# it compiled.
+battery
+after "passing run" 0 0 kept=true "objectR restoredR "
+battery FAKE_STATUS=1
+after "failing run" 1 0 kept=true "objectR restoredR "
+battery FAKE_HANG=1
+after "stopped run" 137 0 kept=true "objectR restoredR "
+
+# A cache that is not whole is never saved: the build did not start, the cache
+# was only half way into the container, or half way out of it.
+battery FAKE_COPY_FAILS=in-source
+after "no source" 1 0 ""
+battery FAKE_COPY_FAILS=in-cache
+after "half a cache in" 1 0 ""
+battery FAKE_COPY_FAILS=out
+after "half a cache out" 0 1 ""
+
+# Nor is one without a compiled object.
+rm -rf "$work/runner" "$work/container"
+mkdir -p "$work/runner"
+: >"$work/output"
+for script_run in build take; do
+  (cd "$work/checkout" && env FAKE_DIR="$work" FAKE_EMPTY=1 PATH="$bin:$PATH" SEED_IMAGE=seed \
+    RUNNER_TEMP="$work/runner" GITHUB_OUTPUT="$work/output" bash -e "$work/$script_run.sh") >"$work/log" 2>&1 ||
+    { echo "FAIL: nothing compiled: $script_run failed" >&2; fail=1; }
+done
+check "nothing compiled: what the save step is told" "" "$(cat "$work/output")"
+
+# A job that failed before it had a container has no cache to take.
+rm -rf "$work/runner"
+mkdir -p "$work/runner"
+taken=0
+env FAKE_DIR="$work" PATH="$bin:$PATH" RUNNER_TEMP="$work/runner" GITHUB_OUTPUT="$work/output" \
+  bash -e "$work/take.sh" >"$work/log" 2>&1 || taken=$?
+check "no container: the cache step's exit code" 0 "$taken"
+check "no container: what the save step is told" "" "$(cat "$work/output")"
+
+# When the runner runs them: the cache step always, the save step only for a
+# cache worth restoring.
+check "the cache step's condition" '${{ always() }}' "$(cat "$work/take.sh.if")"
+check "the save step's condition" \
+  "\${{ always() && steps.compile-cache.outputs.kept == 'true' }}" "$(cat "$work/save.sh.if")"
 
 exit "$fail"
