@@ -63,6 +63,32 @@ void verify_starmath() {
   starmath("a ~ b %% a comment", "a\\ b");
 }
 
+// The Word import writes a space as a quoted one, and it is drawn. Math sets
+// its own space around a sign and drops the characters.
+void verify_a_blank_parts_two_operands() {
+  starmath("Net\" \"Profit\" \"Margin\"=\" {Net\" \"Income} over {Total\" \"Revenue}",
+           "Net\\ Profit\\ Margin=\\frac{Net\\ Income}{Total\\ Revenue}");
+  starmath("{5\" \"m\" \"s} ^ {\"-\"1}", "{5\\ m\\ s}^{-1}");
+  starmath("x\" \"if\" \"y\">\"0", "x\\ if\\ y>0");
+  starmath("x\" \"\"=\"\" \"y\" \"+\" \"z", "x=y+z");
+  starmath("{x\" \"} y {\" \"z}", "x\\ y\\ z");
+  starmath("%alpha\" \"\" \"x", "\\alpha\\ x");
+  starmath("x\" \"^2 y", "x\\ {}^{2}y");
+  starmath("sin\" \"{x+y}", "\\sin(x+y)");
+  starmath("{a} over {\" \"}", "\\frac{a}{}");
+  starmath("\" x\"y", "xy");
+}
+
+// The core has these for letters, but draws them apart from what follows.
+void verify_functions_the_core_does_not_know() {
+  starmath("sec {x} = {1} over {cos {x}}", "\\sec(x)=\\frac{1}{\\cos(x)}");
+  starmath("det {A+B}", "\\det(A+B)");
+  starmath("a mod n", "a\\operatorname{mod} n");
+  starmath("csch^2 x", "\\operatorname{csch}^{2} x");
+  starmath("x_det", "x_{det}");
+  starmath("secs {x}", "secsx");
+}
+
 // A sign takes the operand after it, scripts and all, so it never stands for
 // the whole operand of what comes before.
 void verify_a_sign_takes_its_operand() {
@@ -911,6 +937,8 @@ void verify_broken_starmath() {
 int main() {
   return grparse_test::run_test_main("office_formula_latex_test", "ok", {
       verify_starmath,
+      verify_a_blank_parts_two_operands,
+      verify_functions_the_core_does_not_know,
       verify_a_sign_takes_its_operand,
       verify_limits_hold_relations,
       verify_a_function_is_only_its_name,

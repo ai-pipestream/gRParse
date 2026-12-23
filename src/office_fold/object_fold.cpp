@@ -19,9 +19,15 @@ namespace {
 std::string formula_text(const std::string& command) {
   std::string latex = starmath_to_latex(command);
   if (!latex.empty()) return latex;
-  // Braces alone hold nothing to show.
-  if (command.find_first_not_of("{} \t\r\n") == std::string::npos) return {};
-  return closed_text(quoted_piece(clean_utf8(command)));
+  const std::string clean = clean_utf8(command);
+  // Braces alone hold nothing to show, and neither does a quoted blank.
+  bool shows = false;
+  for (size_t at = 0; at < clean.size() && !shows;) {
+    const char32_t c = next_code_point(clean, &at);
+    shows = !is_space(c) && !draws_nothing(c) && c != U'\r' && c != U'{' && c != U'}' && c != U'"';
+  }
+  if (!shows) return {};
+  return closed_text(quoted_piece(clean));
 }
 
 }  // namespace

@@ -160,6 +160,11 @@ LatexPiece script_piece(const ScriptCharacter& script, std::string content) {
 
 LatexPiece character_piece(char32_t c) {
   LatexPiece piece;
+  if (is_space(c) && c != 0x2003 && c != 0x2009) {
+    piece.blank_before = piece.blank_after = true;
+    return piece;
+  }
+  piece.spaced = std::u32string_view(U"=+-−±×·÷<>≤≥≠≈≡∼→⇒∈∪∩").contains(c);
   append_math_character(c, &piece.text);
   piece.limits = takes_limits(trim_latex(piece.text));
   piece.unit = !piece.text.starts_with("\\frac") && !piece.text.starts_with('{');
@@ -355,14 +360,20 @@ void join_latex(std::string_view next, std::string* out) {
 }
 
 void append_piece(LatexPiece next, LatexPiece* out) {
-  // Math ignores a space, so a piece that is nothing else is no piece.
-  if (trim_latex(next.text).empty()) return;
+  // Math ignores a space, so a piece that is nothing else is no piece. A blank
+  // waits for what comes after it: scripts reach what stands before it.
+  if (trim_latex(next.text).empty()) {
+    out->blank_after = out->blank_after || next.blank_before;
+    if (out->text.empty()) out->blank_before = out->blank_after;
+    return;
+  }
   if (out->text.empty()) {
+    next.blank_before = next.blank_before || out->blank_before;
     *out = std::move(next);
     return;
   }
   out->nesting = std::max(out->nesting, next.nesting);
-  const size_t begin = out->text.size();
+  size_t begin = out->text.size();
   if (next.hanging != 0) {
     // The scripts follow their base without a space.
     trim_end(&out->text);
@@ -389,6 +400,10 @@ void append_piece(LatexPiece next, LatexPiece* out) {
     if (out->function) {
       while (text.starts_with(' ')) text.remove_prefix(1);
       if (!starts_with_bracket(text) && !out->text.ends_with(' ')) out->text += ' ';
+    } else if ((out->blank_after || next.blank_before) && !out->spaced && !(next.spaced && next.tail == 0)) {
+      trim_end(&out->text);
+      out->text += "\\ ";
+      begin = out->text.size();
     }
     join_latex(text, &out->text);
   }
@@ -409,10 +424,13 @@ void append_piece(LatexPiece next, LatexPiece* out) {
   out->bracketed = false;
   out->function = next.function;
   out->limits = false;
+  out->blank_after = next.blank_after;
+  out->spaced = next.spaced;
 }
 
 void append_operator(LatexPiece sign, LatexPiece* out) {
   if (sign.text.empty() && out->text.empty()) return;
+  if (out->text.empty()) out->blank_before = false;
   // An operator is no script of the operand before it.
   if (sign.hanging != 0) sign.text.insert(0, "{}");
   join_latex(sign.text, &out->text);
@@ -424,6 +442,8 @@ void append_operator(LatexPiece sign, LatexPiece* out) {
   out->bracketed = false;
   out->function = false;
   out->limits = false;
+  out->blank_after = false;
+  out->spaced = true;
 }
 
 LatexPiece wrapped(std::string_view open, const LatexPiece& inside,
@@ -446,12 +466,14 @@ LatexPiece take_last(LatexPiece* row) {
   last.nesting = row->nesting;
   last.unit = row->tail_unit;
   last.function = std::exchange(row->function, false);
+  last.blank_after = std::exchange(row->blank_after, false);
   row->text.resize(row->tail);
   row->tail = kNoTail;
   return last;
 }
 
 LatexPiece as_item(LatexPiece piece) {
+  if (piece.tail != 0) piece.spaced = false;
   // Scripts alone are still those of what stands before them.
   if (piece.hanging == 0) piece.tail = 0;
   if (!only_primes(piece)) piece.primes = 0;
@@ -474,6 +496,8 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
     out.text.insert(0, "{}");
     out.hanging = 0;
   }
+  // A blank that is a base stands before its scripts.
+  if (out.text.empty()) out.blank_after = false;
   if (out.limits || out.text.empty()) {
     if (!scripts.sub.has_value()) scripts.sub.swap(scripts.under);
     if (!scripts.super.has_value()) scripts.super.swap(scripts.over);

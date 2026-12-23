@@ -517,9 +517,13 @@ class StarMathConverter {
     LatexPiece out;
     size_t end = 0;
     do {
-      append_piece(at(Group::kFunction) ? function_piece(std::string(token().key))
-                   : at(Kind::kNumber)  ? number_piece(token().text)
-                                        : math_piece(token().text),
+      // The core knows fewer functions by name than LaTeX does. In a script
+      // the letters are those of a name.
+      const bool named = at(Group::kFunction) ||
+                         (!in_script && !function_command(token().text).empty());
+      append_piece(named               ? function_piece(std::string(token().text))
+                   : at(Kind::kNumber) ? number_piece(token().text)
+                                       : math_piece(token().text),
                    &out);
       end = token().end;
       advance();

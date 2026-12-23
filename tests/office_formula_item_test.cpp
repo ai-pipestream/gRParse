@@ -95,7 +95,7 @@ void verify_formula_without_latex_keeps_the_command() {
 // An equation nobody filled in is no formula that could not be read. The
 // object is still listed.
 void verify_an_empty_equation_is_no_item() {
-  for (const std::string command : {"{ }", "", " {{} {}}\n"}) {
+  for (const std::string command : {"{ }", "", " {{} {}}\n", "\" \"", "{\" \"} \"\""}) {
     const docv1::Document document = fold(command);
     require(document.texts_size() == 0 && document.body().children_size() == 0,
             "an equation without content is no item: '" + command + "'");
