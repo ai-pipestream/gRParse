@@ -18,9 +18,8 @@ namespace {
 using SteadyClock = std::chrono::steady_clock;
 
 constexpr uint64_t kMib = 1024 * 1024;
-// How much free memory has to change to be worth another trim or a line in the
-// log.
-constexpr uint64_t kWorthwhile = 64 * kMib;
+// A trim that brought less than this is not logged.
+constexpr uint64_t kWorthSaying = 64 * kMib;
 
 int64_t milliseconds_since(SteadyClock::time_point start) {
   return std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - start).count();
@@ -231,15 +230,16 @@ void HostMemoryRelief::relieve() {
   const std::optional<uint64_t> before = available_();
   if (!before.has_value() || *before >= options_.page_bytes) return;
   const bool rested = !trimmed_at_.has_value() || SteadyClock::now() - *trimmed_at_ >= rest_;
-  const bool fell = *before + kWorthwhile <= free_after_trim_;
+  const bool fell = *before < free_after_trim_ - free_after_trim_ / 8;
   if (!rested && !fell) return;
   trim_();
   const uint64_t after = available_().value_or(*before);
   trimmed_at_ = SteadyClock::now();
   free_after_trim_ = after;
-  if (after >= *before + kWorthwhile) {
-    std::println("gRParse: {} MiB of memory free, {} MiB after handing back what was unused", *before / kMib,
-                 after / kMib);
+  if (after > *before && after - *before >= kWorthSaying) {
+    const std::string line = std::format("gRParse: {} MiB of memory free, {} MiB after handing back what was unused",
+                                         *before / kMib, after / kMib);
+    std::fprintf(stderr, "%s\n", line.c_str());
   }
 }
 

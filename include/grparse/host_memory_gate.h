@@ -166,7 +166,7 @@ class HostMemoryRelief final {
   // Without `available` it reads available_host_memory; `trim` returns unused
   // heap memory, malloc_trim unless a test says otherwise. While the host
   // stays short there is one trim every `rest`, so that the heap's locks are
-  // not kept busy for nothing, and one more as soon as clearly less is free
+  // not kept busy for nothing, and one more as soon as an eighth less is free
   // than after the last.
   explicit HostMemoryRelief(HostMemoryOptions options, HostMemoryGate::Probe available = {}, Trim trim = {},
                             std::chrono::milliseconds rest = std::chrono::seconds(5));

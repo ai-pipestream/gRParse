@@ -140,7 +140,7 @@ Env knobs:
   before failing (default 300; include/grparse/host_memory_gate.h).
   While less than `GRPARSE_PAGE_MEMORY_MIB` is free, the server also hands
   back heap memory it no longer uses, for the other processes on the host:
-  every five seconds, and at once when 64 MiB less is free than after the
+  every five seconds, and at once when an eighth less is free than after the
   last time.
 - `GRPARSE_PDF_PAGE_BYTES_PER_PIXEL`, `GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL=<0..4096>`
   — a page larger than `GRPARSE_PAGE_MEMORY_MIB` covers asks for its pixels

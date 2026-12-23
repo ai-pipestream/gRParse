@@ -302,7 +302,7 @@ void verify_unused_memory_goes_back_only_while_the_host_is_short() {
     require(soon([&] { return trims == 1; }), "too little is free");
     require(looked(5), "it keeps looking while it rests");
     require_equal(trims.load(), 1, "it rests after a trim, though the host is still short");
-    available = 20 * kMib;
+    available = 45 * kMib;
     require(looked(5), "it keeps looking");
     require_equal(trims.load(), 1, "a little less is free: it still rests");
   }  // and ends at once, not after the hour
@@ -317,17 +317,47 @@ void verify_unused_memory_goes_back_only_while_the_host_is_short() {
 // A document is still in progress when the host gets short, so the first trim
 // brings nothing. Then it is done, and a converter in another process starts.
 void verify_a_converter_that_grows_after_a_trim_is_not_left_alone() {
-  std::atomic<uint64_t> available{700 * kMib};
+  std::atomic<uint64_t> available{0};
+  std::atomic<int> looks{0};
   std::atomic<int> trims{0};
   HostMemoryOptions opts = options(60s);
   opts.page_bytes = 768 * kMib;
-  const grparse::HostMemoryRelief relief(
-      opts, [&] { return std::optional<uint64_t>(available.load()); }, [&] { ++trims; }, 1h);
-  require(soon([&] { return trims == 1; }), "too little is free");
-  available = 600 * kMib;
-  require(soon([&] { return trims == 2; }), "less is free than after that trim: another one, without the rest");
-  available = 500 * kMib;
-  require(soon([&] { return trims == 3; }), "and again");
+  const auto probe = [&] {
+    ++looks;
+    return std::optional<uint64_t>(available.load());
+  };
+  // Every reading from here on sees `free`; the second one is after the trim.
+  const auto trimmed_at = [&](uint64_t free, int times) {
+    available = free;
+    if (!soon([&] { return trims == times; })) return false;
+    const int from = looks;
+    return soon([&, from] { return looks >= from + 2; });
+  };
+  available = 700 * kMib;
+  const grparse::HostMemoryRelief relief(opts, probe, [&] { ++trims; }, 1h);
+  require(trimmed_at(700 * kMib, 1), "too little is free");
+  require(trimmed_at(600 * kMib, 2), "less is free than after that trim: another one, without the rest");
+  require(trimmed_at(40 * kMib, 3), "and again");
+  require(trimmed_at(30 * kMib, 4), "also when little is left");
+  require(trimmed_at(0, 5), "and when nothing is");
+  const int from = looks;
+  require(soon([&] { return looks >= from + 5; }), "it keeps looking");
+  require_equal(trims.load(), 5, "nothing changed: it rests");
+}
+
+void verify_a_reading_of_everything_is_not_a_fall() {
+  constexpr uint64_t kAll = std::numeric_limits<uint64_t>::max();
+  std::atomic<int> looks{0};
+  std::atomic<int> trims{0};
+  HostMemoryOptions opts = options(60s);
+  opts.page_bytes = kAll;
+  const auto probe = [&] {
+    ++looks;
+    return std::optional<uint64_t>(kAll - 1);
+  };
+  const grparse::HostMemoryRelief relief(opts, probe, [&] { ++trims; }, 1h);
+  require(soon([&] { return looks >= 10; }), "it keeps looking");
+  require_equal(trims.load(), 1, "the same reading every time: one trim");
 }
 
 void verify_a_failure_does_not_end_the_server() {
@@ -344,11 +374,12 @@ void verify_a_failure_does_not_end_the_server() {
   require(soon([&] { return trims >= 3; }), "it goes on after a reading and a trim that failed");
 }
 
-void verify_relief_without_callbacks_uses_the_real_ones() {
+void verify_relief_without_a_reading_of_its_own_uses_the_real_one() {
+  std::atomic<int> trims{0};
   HostMemoryOptions opts = options(60s);
   opts.page_bytes = std::numeric_limits<uint64_t>::max();  // always short
-  const grparse::HostMemoryRelief relief(opts, {}, {}, 1ms);
-  std::this_thread::sleep_for(50ms);
+  const grparse::HostMemoryRelief relief(opts, {}, [&] { ++trims; }, 1ms);
+  require(soon([&] { return trims >= 2; }), "the real reading is below the limit");
 }
 
 // Not under the sanitizers that bring an allocator of their own: malloc_trim
@@ -376,7 +407,9 @@ void verify_the_host_gets_what_a_finished_document_left() {
     if (i % 1000 != 999) blocks[i].reset();
   }
   require(resident_now() + 50 * kMib > full, "glibc keeps what the document freed");
-  const grparse::HostMemoryRelief relief(options(60s), [] { return std::optional<uint64_t>(50 * kMib); });
+  HostMemoryOptions opts = options(60s);
+  opts.page_bytes = std::numeric_limits<uint64_t>::max();  // always short
+  const grparse::HostMemoryRelief relief(opts);  // the real reading and the real trim
   require(soon([&] { return resident_now() + 150 * kMib < full; }), "the host has it back");
 }
 #endif
@@ -401,7 +434,8 @@ int main() {
       verify_unused_memory_goes_back_only_while_the_host_is_short,
       verify_a_converter_that_grows_after_a_trim_is_not_left_alone,
       verify_a_failure_does_not_end_the_server,
-      verify_relief_without_callbacks_uses_the_real_ones,
+      verify_a_reading_of_everything_is_not_a_fall,
+      verify_relief_without_a_reading_of_its_own_uses_the_real_one,
 #if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
       verify_the_host_gets_what_a_finished_document_left,
 #endif
