@@ -551,7 +551,7 @@ class CanonicalJsonRenderer : public render::CanonicalJsonParts {
       writer_.member_int("cell_id", cell.cell_id());
       writer_.member_string("text", cell.text());
       writer_.member_string("orig", cell.orig());
-      if (cell.has_prov()) {
+      if (cell.prov().has_bbox()) {
         writer_.key("prov");
         emit_prov(cell.prov());
       }

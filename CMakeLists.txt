@@ -284,6 +284,7 @@ if(BUILD_TESTING)
     barcode-decoder-test
     base64-test
     call-executor-test
+    canonical-json-provenance-test
     canonical-json-test
     chunking-test
     chunk-hf-tokenizer-test
