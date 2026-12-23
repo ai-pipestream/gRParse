@@ -845,30 +845,30 @@ def _norm(text: str) -> str:
     return normalize_text(text).lower()
 
 
-@check("headings", "html and markdown: at most one title; the title item is the source's <title> (or front-matter "
-                   "title) or its first-level heading; every source heading appears in order with its level, a "
+@check("headings", "html and markdown: at most one shown title, a first-level heading or the front-matter title; an "
+                   "html <title> is the one furniture title; every source heading appears in order with its level, a "
                    "first-level heading allowed to be the title",
        applies=lambda ctx: has_view(ctx) and ctx.family in ("html", "markdown"))
 def headings(ctx: ObjectContext) -> list[Failure]:
     view = ctx.view
     failures = []
-    titles = view.titles()
-    if len(titles) > 1:
-        failures.append(_fail("headings", "more than one title item",
-                              titles=_cap([snippet(view.text(t)) for t in titles])))
     source = ctx.facts.headings
-    declared = _norm(ctx.facts.title or "")
-    title_texts = {declared} - {""}
-    if source is not None:
-        title_texts |= {_norm(text) for level, text in source if level == 1}
+    shown, named = view.shown_titles(), [t for t in view.titles() if view.content_layer(t) == "furniture"]
+    if len(shown) > 1:
+        failures.append(_fail("headings", "more than one title item", titles=_cap([snippet(view.text(t)) for t in shown])))
     if ctx.facts.title is not None or source is not None:
-        for title in titles:
-            if _norm(view.text(title)) not in title_texts:
-                failures.append(_fail("headings", "title item is neither the source title nor a first-level heading",
-                                      title=snippet(view.text(title)), source_title=ctx.facts.title))
-        if not titles and title_texts:
-            failures.append(_fail("headings", "source declares a title but no title item was emitted",
-                                  candidates=_cap(sorted(title_texts))))
+        declared = {_norm(ctx.facts.title or "")} - {""}
+        # Only an html <title> names the page without being shown.
+        hidden = declared if ctx.family == "html" else set()
+        if sorted(_norm(view.text(t)) for t in named) != sorted(hidden):
+            failures.append(_fail("headings", "the furniture title items are not the html <title> once",
+                                  titles=_cap([snippet(view.text(t)) for t in named]), source_title=ctx.facts.title))
+        first = {_norm(text) for level, text in source or () if level == 1} | (declared - hidden)
+        for title in (t for t in shown if _norm(view.text(t)) not in first):
+            failures.append(_fail("headings", "title item is neither the source title nor a first-level heading",
+                                  title=snippet(view.text(title)), source_title=ctx.facts.title))
+        if first and not shown and not named:
+            failures.append(_fail("headings", "source declares a title but no title item was emitted", candidates=_cap(sorted(first))))
     if source is None:
         return failures
     heads = view.headings()

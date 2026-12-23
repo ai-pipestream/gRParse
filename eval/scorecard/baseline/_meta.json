@@ -1004,6 +1004,15 @@
   },
   {
    "documents": [
+    "html-entities"
+   ],
+   "partial": true,
+   "reason": "computed by hand, not recorded from a run: the Markdown of an HTML page no longer starts with its <title>, which is furniture",
+   "service": "",
+   "timestamp": "2026-12-23T09:10:00+00:00"
+  },
+  {
+   "documents": [
     "docx-sample3"
    ],
    "partial": true,
