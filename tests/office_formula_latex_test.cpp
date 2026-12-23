@@ -58,6 +58,11 @@ void verify_starmath() {
   starmath("matrix {a # b ## c # d}", "\\begin{matrix}a&b\\\\c&d\\end{matrix}");
   starmath("stack {a # b}", "\\begin{aligned}a\\\\b\\end{aligned}");
   starmath("stack { x = 1 }", "x=1");
+  starmath("stack { a + b } ^ 2", "{a+b}^{2}");
+  starmath("stack { a + b } ²", "{a+b}^{2}");
+  starmath("stack { a + b } '", "{a+b}'");
+  starmath("stack { a + b } ' ^ 2", "{a+b}^{\\prime2}");
+  starmath("stack { a + } ²", "{a+}^{2}");
   starmath("a newline b", "\\begin{aligned}a\\\\b\\end{aligned}");
   starmath("vec v + widehat {ab}", "\\vec{v}+\\widehat{ab}");
   starmath("bold color red size 12 nitalic x", "\\boldsymbol{x}");
@@ -514,6 +519,16 @@ void verify_a_function_holds_the_group_after_it() {
   starmath("bold sin {x+y}", "\\boldsymbol{\\sin}(x+y)");
   starmath("1 over sin² {x+y}", "\\frac{1}{\\sin^{2}}(x+y)");
   starmath("sin color red {x+y} dx", "\\sin(x+y)dx");
+  starmath("sin nospace {x+y}", "\\sin(x+y)");
+  starmath("sin alignc color red {x+y}", "\\sin(x+y)");
+  starmath("sin bold {x+y} + 1", "\\sin \\boldsymbol{(x+y)}+1");
+  starmath("sin { \" \" } {x+y}", "\\sin(x+y)");
+  starmath("sin { \" \" }", "\\sin");
+  starmath("{bold sin} {x+y}", "\\boldsymbol{\\sin}(x+y)");
+  starmath("{bold sin}^2 {x+y}", "\\boldsymbol{\\sin}^{2}(x+y)");
+  starmath("bold x {x+y}", "\\boldsymbol{x}x+y");
+  starmath("evaluate sin {x+y}", "\\left.\\sin\\right|(x+y)");
+  starmath("binom a sin {x+y}", "\\genfrac{}{}{0pt}{}{a}{\\sin}(x+y)");
   // Here the group is the operand of something else.
   starmath("x^-sin {y+z}", "x^{-\\sin}y+z");
   starmath("int from sin {x+y} dx", "\\int_{\\sin}x+ydx");

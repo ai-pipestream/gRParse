@@ -693,11 +693,16 @@ void verify_functions_hold_the_group_after_them() {
   static const std::vector<std::string> kBefore = {
       "", "- ", "a + ", "1 over ", "int ", "sum from 0 to 1 ", "bold ", "sqrt ",
       "{int x} cdot ", "hat bold ", "color red "};
-  static const std::vector<std::string> kNames = {"sin", "func f", "log", "{sin}", "func {g}"};
+  static const std::vector<std::string> kNames = {"sin",    "func f",     "log",
+                                                  "{sin}",  "{bold sin}", "func {g}",
+                                                  "{- hat log}"};
   static const std::vector<std::string> kScripts = {
       " \u00b2", " '", " ^ 2", " _ 1", " csub a", " csup a", " lsub 3",
       " \"\u00b2\u2081\""};
   static const std::vector<std::string> kInBraces = {"", "", " {\u00b2}", " {'}"};
+  static const std::vector<std::string> kBetween = {
+      "", "", " nospace", " alignc", " color red", " size +2 alignl nospace", " { \" \" }",
+      " {}", " bold", " nospace bold bold"};
   static const std::vector<std::string> kAfter = {"", " dx", " = 1", " ^ 2", " \u00b2", " '"};
   const auto any = [](Numbers* numbers, const std::vector<std::string>& of) {
     return of[numbers->below(static_cast<uint32_t>(of.size()))];
@@ -706,7 +711,8 @@ void verify_functions_hold_the_group_after_them() {
   for (int i = 0; i < 20000; i++) {
     std::string command = any(&numbers, kBefore) + any(&numbers, kNames);
     for (uint32_t left = numbers.below(4); left > 0; left--) command += any(&numbers, kScripts);
-    command += any(&numbers, kInBraces) + " {x + y}" + any(&numbers, kAfter);
+    command += any(&numbers, kInBraces) + any(&numbers, kBetween) + " {x + y}" +
+               any(&numbers, kAfter);
     const std::string latex = starmath_to_latex(command);
     require(latex.contains("(x+y)"),
             "'" + command + "' does not show its group in '" + latex + "'");

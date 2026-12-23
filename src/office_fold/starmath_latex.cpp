@@ -129,8 +129,10 @@ class StarMathConverter {
       // A group right after the name of a function is its operand, unless it
       // is empty or holds nothing but scripts of the name.
       const bool named = function_end_ == at_;
-      while (at(Group::kFont)) skip_font();
-      if (named && at("{")) function_operand_ = at_;
+      skip_settings();
+      size_t group = at_;
+      while (tokens_[group].key == "bold") group++;
+      if (named && tokens_[group].key == "{") function_operand_ = group;
       LatexPiece next = relation(depth);
       if (named && (next.text.empty() || (next.hanging != 0 && next.tail == 0))) {
         function_end_ = at_;
@@ -528,7 +530,11 @@ class StarMathConverter {
       case Group::kAttribute: {
         const std::string open = std::string(token().latex) + "{";
         advance();
-        return wrapped(open, power(depth + 1), "}");
+        const LatexPiece inside = power(depth + 1);
+        LatexPiece out = wrapped(open, inside, "}");
+        // The name of a function is still one with a mark on it.
+        out.function = inside.function;
+        return out;
       }
       case Group::kFont:
         while (at(Group::kFont)) skip_font();
@@ -824,7 +830,17 @@ class StarMathConverter {
     take("}");
     scope_ = around;
     if (matrix) return environment("matrix", rows);
-    return cells == 1 ? cell : environment("aligned", rows);
+    return cells == 1 ? as_item(std::move(cell)) : environment("aligned", rows);
+  }
+
+  // Fonts and alignments, which leave no trace between two operands.
+  void skip_settings() {
+    size_t before = 0;
+    do {
+      before = at_;
+      while (at(Group::kFont)) skip_font();
+      skip_alignment();
+    } while (at_ != before);
   }
 
   // A colour, a size or a font: how a formula is set, not what it says.
