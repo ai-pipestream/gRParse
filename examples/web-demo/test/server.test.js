@@ -98,7 +98,7 @@ test("the image's check fails for every file of the server that is missing", { t
   await fs.symlink(path.join(demo, "node_modules"), path.join(copy, "node_modules"));
   const env = { PATH: process.env.PATH, TMPDIR: copy, GRPARSE_PROTO_DIR: path.resolve(demo, "..", "..") };
   const check = async () => {
-    const run = spawn(process.execPath, ["server.js", "--check-protos"], { cwd: copy, env, stdio: ["ignore", "ignore", "pipe"] });
+    const run = spawn(process.execPath, ["server.js", "--check-protos"], { cwd: copy, env, stdio: ["ignore", "ignore", "pipe"], timeout: 30_000 });
     let errors = "";
     run.stderr.setEncoding("utf8").on("data", (text) => { errors += text; });
     const [code] = await once(run, "close");
