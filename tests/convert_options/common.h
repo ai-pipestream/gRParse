@@ -1,6 +1,7 @@
 #pragma once
 
-// What the option cases share: how a request is refused, and the field a refusal names.
+// What the option cases share: how a request is refused and the field a
+// refusal names, and the chart options and policy they start from.
 
 #include <map>
 #include <string>

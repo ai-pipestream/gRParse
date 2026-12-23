@@ -345,6 +345,14 @@ are the stable include paths; the units below sit behind them.
   steps, and the identity every parse carries),
   `src/parse_support.{h,cpp}`, `src/collector_endpoints.cpp` (channels and
   their message limits).
+- Repair pass: `src/document_repair.cpp` (the entry point and its counters)
+  over `src/document_repair/`: `running_furniture`, `hyphenation`,
+  `continuations`, `text_retirement`.
+- Heading levels: `src/heading_hierarchy.cpp` (the pass) over
+  `src/heading_hierarchy/`: `heading_numbering`, `heading_levels`,
+  `bookmark_levels`.
+- Enrichment: `src/chart_derender.cpp` (the call) over `src/chart_derender/`:
+  `candidates` (what is sent), `annotation_folds` (what comes back).
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
   `src/collectors/collector_support.{h,cpp}` (stream drain, status text,
   deadlines).
