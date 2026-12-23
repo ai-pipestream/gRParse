@@ -647,7 +647,7 @@ void verify_a_recolored_copy_is_new() {
   // Shown in gray or washed out the picture is drawn too: a changed copy is one more.
   const cv::Rect lower(20, 220, 200, 160);
   cv::Mat picture = green.clone();
-  picture.colRange(300, 400) += cv::Scalar::all(60);
+  picture.colRange(100, 400) += cv::Scalar::all(60);
   cv::Mat changed = picture.clone();
   cv::rectangle(changed, {250, 20, 12, 12}, cv::Scalar::all(250), -1);
   for (const int wash : {0, 90}) {

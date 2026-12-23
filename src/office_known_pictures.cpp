@@ -147,12 +147,39 @@ struct Match {
   cv::Point at;
 };
 
+// The picture with each of its shades as the page shows it on average, which
+// is what grayscale, washout and the like do to it.
+cv::Mat toned_like(const cv::Mat& shown, const cv::Mat& gray) {
+  std::array<double, 256> sums{};
+  std::array<int, 256> counts{};
+  for (int y = 0; y < gray.rows; ++y) {
+    const uint8_t* from = gray.ptr<uint8_t>(y);
+    const uint8_t* to = shown.ptr<uint8_t>(y);
+    for (int x = 0; x < gray.cols; ++x) {
+      sums[from[x]] += to[x];
+      ++counts[from[x]];
+    }
+  }
+  cv::Mat shades(1, 256, CV_8UC1, cv::Scalar::all(0));
+  for (int i = 0; i < 256; ++i) {
+    if (counts[i] > 0) shades.at<uint8_t>(0, i) = cv::saturate_cast<uint8_t>(sums[i] / counts[i]);
+  }
+  cv::Mat toned;
+  cv::LUT(gray, shades, toned);
+  return toned;
+}
+
 Match best_match(const cv::Mat& shown, const cv::Mat& picture) {
-  cv::Mat scores;
-  cv::matchTemplate(shown, picture, scores, cv::TM_CCOEFF_NORMED);
-  Match best;
-  cv::minMaxLoc(scores, nullptr, &best.correlation, nullptr, &best.at);
-  return best;
+  const auto match = [&shown](const cv::Mat& image) {
+    cv::Mat scores;
+    cv::matchTemplate(shown, image, scores, cv::TM_CCOEFF_NORMED);
+    Match best;
+    cv::minMaxLoc(scores, nullptr, &best.correlation, nullptr, &best.at);
+    return best;
+  };
+  const Match best = match(picture);
+  if (best.correlation >= kFirstCorrelation) return best;
+  return match(toned_like(shown(cv::Rect(best.at, picture.size())), picture));
 }
 
 // How far each pixel is out of the range that the other image has around it.
@@ -211,28 +238,6 @@ double worst_square(const cv::Mat& shown, const cv::Mat& picture) {
   // The outermost pixel is the page's as much as the picture's, and the two
   // after it can still differ more than the rest.
   return std::max(worst_inside(3), worst_inside(1) * kSameDifference / kSameEdgeDifference);
-}
-
-// The picture with each of its shades as the page shows it on average, which
-// is what grayscale, washout and the like do to it.
-cv::Mat toned_like(const cv::Mat& shown, const cv::Mat& gray) {
-  std::array<double, 256> sums{};
-  std::array<int, 256> counts{};
-  for (int y = 0; y < gray.rows; ++y) {
-    const uint8_t* from = gray.ptr<uint8_t>(y);
-    const uint8_t* to = shown.ptr<uint8_t>(y);
-    for (int x = 0; x < gray.cols; ++x) {
-      sums[from[x]] += to[x];
-      ++counts[from[x]];
-    }
-  }
-  cv::Mat shades(1, 256, CV_8UC1, cv::Scalar::all(0));
-  for (int i = 0; i < 256; ++i) {
-    if (counts[i] > 0) shades.at<uint8_t>(0, i) = cv::saturate_cast<uint8_t>(sums[i] / counts[i]);
-  }
-  cv::Mat toned;
-  cv::LUT(gray, shades, toned);
-  return toned;
 }
 
 // How far the page is from a picture, 1 for something else: from the picture
