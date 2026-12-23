@@ -17,9 +17,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_L
 endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Everything links statically into the two binaries; the only shared libraries
-# the runtime image stages are ONNX Runtime's (imported below).  Pinned OFF
-# because gRPC 1.83.0's CMake flips the default when it is left unset, which
-# produced a green build whose server could not load its own libraries.
+# the runtime image stages are ONNX Runtime's (cmake/Dependencies.cmake).
+# Pinned OFF because gRPC 1.83.0's CMake flips the default when it is left
+# unset, which produced a green build whose server could not load its own
+# libraries.
 set(BUILD_SHARED_LIBS OFF)
 
 option(GRPARSE_WERROR "Treat warnings in gRParse code as errors" OFF)
@@ -717,9 +718,9 @@ endif()
 # grparse-bench times six cases over fixed in-memory fixtures (no models, no
 # network) and compares them with tests/bench/baseline.textproto, a typed
 # BenchBaseline in a test-only proto read with TextFormat, like the storage
-# fixture's config above. It carries the `bench` tier label
-# (cmake/TestTiers.cmake), so the image builds compile it with grparse-tests
-# but never run it; it skips (77) unless GRPARSE_BENCH_ENFORCE=1, which the
+# fixture's config (cmake/Storage.cmake). It carries the `bench` tier
+# label (cmake/TestTiers.cmake), so the image builds compile it with
+# grparse-tests but never run it; it skips (77) unless GRPARSE_BENCH_ENFORCE=1, which the
 # nightly sets, turns a case slower than baseline x 1.5 into a failure.
 # bench-baseline-test is a unit test: the baseline parses and names every
 # case. The source tree's path is a define of those two translation units
