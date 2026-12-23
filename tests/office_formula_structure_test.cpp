@@ -7,17 +7,22 @@
 #include <cstdint>
 #include <ctime>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "grparse/office_fold/latex_scripts.h"
 #include "grparse/office_fold/starmath_latex.h"
 #include "grparse/office_fold/starmath_tokens.h"
 #include "support/check.h"
 
 namespace {
 
+using grparse::office_fold::LatexPiece;
+using grparse::office_fold::LatexScripts;
 using grparse::office_fold::starmath_to_latex;
 using grparse_test::require;
 
@@ -33,6 +38,10 @@ class LatexReader {
     items(End::kFormula, false);
     return problem_;
   }
+
+  // The items outside of any group, each with its scripts. Letters and digits
+  // side by side are one.
+  int count() const { return count_; }
 
  private:
   enum class End { kFormula, kBrace, kRight, kEnvironment };
@@ -73,16 +82,28 @@ class LatexReader {
     }
   }
 
+  // What a group leaves for the scripts after it. TeX drops the braces around
+  // a lone accent, whose scripts are then those of the item.
+  struct Group {
+    bool accent = false;
+    bool sub = false;
+    bool super = false;
+  };
+
   // The items of one group. Only the cells of an environment take "&" and a
   // row break.
   void items(End end, bool cells) {
     bool base = false;    // Whether something stands before a script.
     bool sub = false;     // The scripts the base has.
     bool super = false;
+    bool accent = false;  // Whether the base is an accent.
+    bool word = false;    // Whether the base is a letter or a digit.
+    int count = 0;
     bool row_start = cells;
     while (problem_.empty()) {
       if (at_end()) {
         if (end != End::kFormula) fail("the source breaks off in a group");
+        count_ = count;
         return;
       }
       const char c = next();
@@ -95,6 +116,7 @@ class LatexReader {
       if (c == '}') {
         if (end != End::kBrace) return fail("a brace that closes nothing");
         at_++;
+        group_ = {.accent = accent && count == 1, .sub = sub, .super = super};
         return;
       }
       if (std::string_view("$#%~").contains(c)) return fail("a reserved character");
@@ -109,6 +131,7 @@ class LatexReader {
         bool& taken = c == '_' ? sub : super;
         if (taken) return fail("a second script of one kind");
         taken = true;
+        word = false;
         if (c == '\'') {
           while (take("'")) continue;
         } else {
@@ -139,12 +162,18 @@ class LatexReader {
         return;
       }
       base = true;
-      sub = super = false;
+      sub = super = accent = false;
+      const bool goes_on = word;
+      word = std::isalnum(static_cast<unsigned char>(c)) != 0;
+      if (!word || !goes_on) count++;
       if (c == '{') {
         at_++;
         items(End::kBrace, false);
+        accent = group_.accent;
+        sub = accent && group_.sub;
+        super = accent && group_.super;
       } else if (c == '\\') {
-        command();
+        accent = command();
       } else {
         at_++;
       }
@@ -208,7 +237,11 @@ class LatexReader {
     if (problem_.empty() && !take(name + "}")) fail("an end of another environment");
   }
 
-  void command() {
+  // Whether the command is an accent.
+  bool command() {
+    static const std::set<std::string_view> kAccents = {
+        "hat", "widehat", "tilde", "widetilde", "bar", "vec", "dot", "ddot",
+        "acute", "grave", "breve", "check", "mathring"};
     // Commands with arguments, by the number of groups that must follow.
     static const std::map<std::string_view, int> kArguments = {
         {"frac", 2}, {"overset", 2}, {"underset", 2}, {"genfrac", 6},
@@ -249,7 +282,8 @@ class LatexReader {
     const std::string_view name = latex_.substr(begin, at_ - begin);
     if (name.empty()) {
       if (!std::string_view("{}#$%&_|,! ").contains(next()) || at_end()) {
-        return fail("a backslash that escapes nothing");
+        fail("a backslash that escapes nothing");
+        return false;
       }
       at_++;
     } else if (name == "left") {
@@ -257,8 +291,11 @@ class LatexReader {
       items(End::kRight, false);
       if (problem_.empty() && take("\\right")) delimiter();
     } else if (name == "begin") {
-      if (!take("{")) return fail("a begin without its name");
-      environment();
+      if (take("{")) {
+        environment();
+      } else {
+        fail("a begin without its name");
+      }
     } else if (name == "text") {
       text();
     } else if (name == "sqrt") {
@@ -272,6 +309,7 @@ class LatexReader {
     } else if (!kSymbols.contains(name)) {
       fail("the command " + std::string(name));
     }
+    return kAccents.contains(name);
   }
 
   // The degree ends at the first closing bracket outside of a group. Inside a
@@ -302,6 +340,8 @@ class LatexReader {
 
   std::string_view latex_;
   size_t at_ = 0;
+  int count_ = 0;
+  Group group_;
   std::string problem_;
 };
 
@@ -322,7 +362,8 @@ void verify_the_reader_rejects_broken_latex() {
       "\\sqrt[{\\begin{matrix}a&b\\end{matrix}}]{x}",
       "\\text{a$b}", "\\text{a{b}}", "\\text{a", "a#b", "a%", "a$b", "\\nosuch",
       "a\\", "\\lbracex", "\xff", "a\xc3", "\xc0\x80", "\xed\xa0\x80",
-      "\xf7\xbf\xbf\xbf", std::string("a\0b", 3), "\\operatorname{f^2}"};
+      "\xf7\xbf\xbf\xbf", std::string("a\0b", 3), "\\operatorname{f^2}",
+      "{\\hat{x}^{2}}'", "a{{\\bar{x}}_{1}}_{2}", "{\\vec{x}'}^{2}"};
   for (const std::string& latex : kBroken) {
     require(!LatexReader(latex).problem().empty(), "'" + latex + "' passes as LaTeX");
   }
@@ -330,7 +371,8 @@ void verify_the_reader_rejects_broken_latex() {
            "", "a_{1}^{2}", "x''_{0}", "{}^{2}a", "\\sqrt[{[n]}]{x}",
            "\\sqrt[{{\\begin{matrix}a&b\\end{matrix}}}]{x}",
            "\\left(\\begin{matrix}a&b\\\\{}[c]\\end{matrix} \\middle| x\\right.",
-           "\\text{100\\% \\textasciicircum{} a}", "\\alpha β"}) {
+           "\\text{100\\% \\textasciicircum{} a}", "\\alpha β", "{\\hat{x}^{2}{}}'",
+           "{\\hat{x}_{1}}^{2}", "{\\hat{x}^{2}a}'", "\\boldsymbol{\\hat{x}^{2}}^{3}"}) {
     require(LatexReader(latex).problem().empty(),
             "'" + latex + "' does not pass: " + LatexReader(latex).problem());
   }
@@ -400,7 +442,8 @@ const std::vector<std::string>& words() {
       "\u00bd", "\u2103", "\U0001d465", "!", "@", ",", "none", "lbrace", "langle",
       "rangle", "lline", "rline", "lrline", "\"\u00b2+\"", "{\u00b2}", "{a over b}",
       "ldbracket", "rdbracket", "setN", "infinity", "circ", "times",
-      "and", "\n"};
+      "and", "\n", "\"\u00b2a\"", "\"\u2081'\"", "\"a+x'\"", "oper \u00b3",
+      "10\u00b2"};
   return kWords;
 }
 
@@ -440,6 +483,183 @@ void verify_generated_commands_keep_their_letters() {
     for (const char c : command) written += c == 'Q' ? 1 : 0;
     for (const char c : latex) kept += c == 'Q' ? 1 : 0;
     require(written == kept, "'" + command + "' lost a letter in '" + latex + "'");
+  }
+}
+
+// Any piece the rules of joining can make of these, in this many steps.
+LatexPiece generated_piece(Numbers* numbers, uint32_t steps) {
+  using namespace grparse::office_fold;
+  static const std::vector<std::string> kTexts = {
+      "x", "\u03b1", "10", "ab", "\u00b2", "\u2081", "'", "\u00b2a", "\u2081'",
+      "a+x'", "x\u00b2", "for x\u2084 \u2265 0", "=", "\u2211"};
+  LatexPiece piece = quoted_piece(kTexts[numbers->below(static_cast<uint32_t>(kTexts.size()))]);
+  if (numbers->below(8) == 0) {
+    piece = math_piece("f");
+    piece.function = true;
+  }
+  while (steps > 0) {
+    const uint32_t rest = numbers->below(steps);
+    LatexPiece other = generated_piece(numbers, rest);
+    steps -= rest + 1;
+    switch (numbers->below(8)) {
+      case 0: append_operator(std::move(other), &piece); break;
+      case 1: piece = as_item(std::move(piece)); break;
+      case 2: piece = wrapped("\\hat{", piece, "}"); break;
+      case 3: {
+        LatexScripts scripts;
+        std::optional<LatexPiece>* const places[] = {
+            &scripts.sub, &scripts.super, &scripts.under,
+            &scripts.over, &scripts.left_sub, &scripts.left_super};
+        *places[numbers->below(6)] = std::move(other);
+        piece = with_scripts(std::move(piece), std::move(scripts));
+        break;
+      }
+      default: append_piece(std::move(other), &piece);
+    }
+  }
+  return piece;
+}
+
+// The kinds of scripts the source starts with.
+unsigned scripts_at_start(std::string_view latex) {
+  unsigned kinds = 0;
+  for (size_t at = 0; at < latex.size();) {
+    if (latex[at] == '\'') {
+      kinds |= grparse::office_fold::kSuperscript;
+      at++;
+      continue;
+    }
+    if (latex[at] != '^' && latex[at] != '_') break;
+    kinds |= latex[at] == '^' ? grparse::office_fold::kSuperscript
+                              : grparse::office_fold::kSubscript;
+    int depth = 0;
+    do {
+      at++;
+      if (latex[at] == '\\') {
+        at++;
+      } else if (latex[at] == '{') {
+        depth++;
+      } else if (latex[at] == '}') {
+        depth--;
+      }
+    } while (depth > 0);
+    at++;
+  }
+  return kinds;
+}
+
+// What a piece says of its text is so: the places it names are whole parts,
+// the scripts at its start are the ones it has there, and any script after it
+// goes to all of its last item and to nothing before that.
+void require_consistent(const LatexPiece& piece) {
+  using namespace grparse::office_fold;
+  const std::string about = " in '" + piece.text + "'";
+  const auto parses = [](const std::string& latex) {
+    const std::string closed = (scripts_at_start(latex) != 0 ? "{}" : "") + latex;
+    return LatexReader(closed).problem().empty();
+  };
+  require(parses(piece.text), "a piece that does not parse" + about);
+  require(piece.hanging == scripts_at_start(piece.text), "unknown scripts at the start" + about);
+  require(piece.primes <= 0 ||
+              piece.text.ends_with(std::string(static_cast<size_t>(piece.primes), '\'')),
+          "primes that are not at the end" + about);
+  if (piece.tail == kNoTail) return;
+  const std::string before = piece.text.substr(0, piece.tail);
+  std::string last = piece.text.substr(piece.tail);
+  require(parses(before) && parses(last), "a last item that starts inside of another" + about);
+  for (const std::string_view script : {"'", "\u00b2", "\u2081"}) {
+    LatexPiece more = piece;
+    append_piece(math_piece(script), &more);
+    require(parses(more.text), "a script that does not fit, '" + more.text + "'," + about);
+  }
+  // Cutting the last item off and putting it back changes nothing.
+  LatexPiece row = piece;
+  append_piece(take_last(&row), &row);
+  require(row.text == piece.text && row.taken == piece.taken && row.primes == piece.primes &&
+              row.function == piece.function && row.tail == piece.tail,
+          "a last item that is not the same after it was cut off" + about);
+  // Primes go into the script of the one item they stand on, which may have
+  // left scripts on an empty base in front of it.
+  if (piece.tail == 0 && piece.primes > 0) {
+    last.resize(last.size() - static_cast<size_t>(piece.primes));
+    if (last.empty() || scripts_at_start(last) != 0) last.insert(0, "{}");
+    LatexReader base(last);
+    require(base.problem().empty() && (base.count() == 1 || last.starts_with("{}")),
+            "primes of the last item that count for all" + about);
+  }
+}
+
+void verify_pieces_know_their_parts() {
+  Numbers numbers(618);
+  for (int i = 0; i < 60000; i++) {
+    require_consistent(generated_piece(&numbers, numbers.below(8)));
+  }
+}
+
+// An operand that is one to the core: a group, a quoted text or a number.
+std::string generated_operand(Numbers* numbers) {
+  static const std::vector<std::string> kWhole = {
+      "10", "3.14", "1,5", "10\u00b2", "\"a+x'\"", "\"a+b\"", "\"for x\u2084\"",
+      "\"a \u2264 b\"", "x", "{x}", "{hat x}", "{x'}", "{a+x'}", "{sin}"};
+  while (numbers->below(3) != 0) {
+    const std::string group = "{" + generated(numbers, {}) + "}";
+    // Only when the outer braces are a pair. Scripts that start a group are
+    // those of what stands before it, so it is not whole.
+    const auto tokens = grparse::office_fold::starmath_tokens(group);
+    const std::string latex = starmath_to_latex(group);
+    if (tokens[0].partner + 2 == tokens.size() && tokens[tokens.size() - 2].key == "}" &&
+        !latex.empty() && !latex.starts_with("{}")) {
+      return group;
+    }
+  }
+  return kWhole[numbers->below(static_cast<uint32_t>(kWhole.size()))];
+}
+
+// Scripts after an operand reach all of it, whatever it holds and also when a
+// raised digit came between.
+void verify_scripts_reach_all_of_an_operand() {
+  Numbers numbers(3);
+  for (int i = 0; i < 20000; i++) {
+    const std::string operand = generated_operand(&numbers);
+    for (const std::string& base : {operand, operand + " \u00b2"}) {
+      const std::string plain = starmath_to_latex(base);
+      const std::string centred = starmath_to_latex(base + " csup Q");
+      // An operator takes the script as its limit.
+      require(centred == "\\overset{Q}{" + plain + "}" || centred == plain + "^{Q}" ||
+                  centred == "{" + plain + "}^{Q}",
+              "'" + centred + "' is not all of '" + plain + "' under its script");
+    }
+    const std::string plain = starmath_to_latex(operand);
+    const std::string raised = starmath_to_latex(operand + " ^ Q");
+    require(raised == plain + "^{Q}" || raised == "{" + plain + "}^{Q}" ||
+                raised == "{" + plain + "{}}^{Q}",
+            "'" + raised + "' is not '" + plain + "' with a script");
+  }
+}
+
+// A group after the name of a function shows where it ends, whatever scripts
+// the name has and wherever it stands.
+void verify_functions_hold_the_group_after_them() {
+  static const std::vector<std::string> kBefore = {
+      "", "- ", "a + ", "1 over ", "int ", "sum from 0 to 1 ", "bold ", "sqrt ",
+      "{int x} cdot ", "hat bold ", "color red "};
+  static const std::vector<std::string> kNames = {"sin", "func f", "log", "{sin}", "func {g}"};
+  static const std::vector<std::string> kScripts = {
+      " \u00b2", " '", " ^ 2", " _ 1", " csub a", " csup a", " lsub 3",
+      " \"\u00b2\u2081\""};
+  static const std::vector<std::string> kInBraces = {"", "", " {\u00b2}", " {'}"};
+  static const std::vector<std::string> kAfter = {"", " dx", " = 1", " ^ 2", " \u00b2", " '"};
+  const auto any = [](Numbers* numbers, const std::vector<std::string>& of) {
+    return of[numbers->below(static_cast<uint32_t>(of.size()))];
+  };
+  Numbers numbers(4);
+  for (int i = 0; i < 20000; i++) {
+    std::string command = any(&numbers, kBefore) + any(&numbers, kNames);
+    for (uint32_t left = numbers.below(4); left > 0; left--) command += any(&numbers, kScripts);
+    command += any(&numbers, kInBraces) + " {x + y}" + any(&numbers, kAfter);
+    const std::string latex = starmath_to_latex(command);
+    require(latex.contains("(x+y)"),
+            "'" + command + "' does not show its group in '" + latex + "'");
   }
 }
 
@@ -518,6 +738,9 @@ int main() {
       verify_a_table_of_commands_parses,
       verify_generated_commands_parse,
       verify_generated_commands_keep_their_letters,
+      verify_pieces_know_their_parts,
+      verify_scripts_reach_all_of_an_operand,
+      verify_functions_hold_the_group_after_them,
       verify_deep_nesting_parses,
       verify_every_word_can_nest_deeply,
       verify_tokens_know_their_place,

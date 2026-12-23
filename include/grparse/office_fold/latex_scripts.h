@@ -81,6 +81,9 @@ void append_operator(LatexPiece sign, LatexPiece* out);
 LatexPiece wrapped(std::string_view open, const LatexPiece& inside,
                    std::string_view close);
 
+// The piece as one item: scripts that follow belong to all of it.
+LatexPiece as_item(LatexPiece piece);
+
 // Cuts the last item off the row, for scripts that belong to it alone. Empty
 // where the row ends in an operator.
 LatexPiece take_last(LatexPiece* row);

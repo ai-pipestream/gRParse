@@ -361,7 +361,6 @@ void verify_the_commands_of_a_word_import() {
   starmath("\"where \\\"x\\\" is\"", "\\text{where \"x\" is}");
 }
 
-// What does not follow the grammar still ends, and keeps what it says.
 // The core draws raised and lowered digits and primes as characters of their
 // own. In LaTeX they need what they are written after as their base.
 void verify_script_characters_stay_with_their_base() {
@@ -422,6 +421,48 @@ void verify_scripts_reach_all_of_their_base() {
   starmath("{² + x} ^ 2", "{{}^{2}+x}^{2}");
   // The brace goes behind the space sign, which is a backslash and a space.
   starmath("~α' \"²+\"", "\\ {\\alpha'}^{2}+");
+  // The primes of one term are not those of the whole text.
+  starmath("\"a+x'\" ^ 2", "{a+x'}^{2}");
+  starmath("\"a+b'\" ' ^ 2", "{a+b'}^{\\prime2}");
+}
+
+// A script that stands alone goes on what is before it, together with the
+// ones that follow it there.
+void verify_scripts_alone_join_the_ones_after_them() {
+  starmath("x^2 {₁ \"²a\"}", "{x^{2}}_{1}^{2}a");
+  starmath("x' {₁ \"²+\"}", "{x'}_{1}^{2}+");
+  starmath("x^2 {₁ \"'a\"}", "{x^{2}}_{1}'a");
+  starmath("x^2 {₁ oper ³ y}", "{x^{2}}_{1}^{3} y");
+  starmath("x_1 {² \"₁a\"}", "{x_{1}}^{2}_{1}a");
+  starmath("y {₁ \"²a\"}", "y_{1}^{2}a");
+}
+
+// The core reads a raised digit after a number as one of its digits. After a
+// letter it is a sign of its own.
+void verify_a_number_is_one_base() {
+  starmath("10²^3", "{10^{2}}^{3}");
+  starmath("10²'", "{10^{2}}'");
+  starmath("10² lsub a", "{}_{a}10^{2}");
+  starmath("10² csup a", "\\overset{a}{10^{2}}");
+  starmath("10.5²'", "{10.5^{2}}'");
+  starmath("b + 3.14² csup a", "b+\\overset{a}{3.14^{2}}");
+  starmath("ab² csup c", "a\\overset{c}{b^{2}}");
+  starmath("ρgh²", "\\rho gh^{2}");
+}
+
+// TeX drops the braces around a lone accent, which would leave two scripts of
+// one kind on it.
+void verify_an_accent_keeps_its_scripts() {
+  starmath("{hat x}^2 '", "{\\hat{x}^{2}{}}'");
+  starmath("bar x² ^ 3", "{\\bar{x}^{2}{}}^{3}");
+  starmath("{hat x}_1 _2", "{\\hat{x}_{1}{}}_{2}");
+  starmath("a + {circle x}^2 ' ^ 3", "a+{\\mathring{x}^{2}{}}^{\\prime3}");
+  starmath("{hat {x^2}}^2 _1 ^3", "{\\hat{x^{2}}_{1}^{2}{}}^{3}");
+  // Braces hold these.
+  starmath("{hat x}_1 ^2", "\\hat{x}_{1}^{2}");
+  starmath("{{hat x}^2 + 1} ^ 3", "{\\hat{x}^{2}+1}^{3}");
+  starmath("{{hat x}^2 y} '", "{\\hat{x}^{2}y}'");
+  starmath("{overline x}^2 '", "{\\overline{x}^{2}}'");
 }
 
 // Braces draw nothing, so the brackets show what the function holds.
@@ -439,8 +480,35 @@ void verify_a_function_holds_the_group_after_it() {
   starmath("sin {(x)} = 0", "\\sin(x)=0");
   // The group is only a part of the operand where a fraction goes on with it.
   starmath("sin {x} over 2", "\\sin \\frac{x}{2}");
-  // The integral ends at the name, and the group is a term after it.
-  starmath("int sin {x dx}", "\\int \\sin xdx");
+  // One item with scripts shows its end, and several need the brackets.
+  starmath("sin {x + y} ^ 2", "\\sin(x+y)^{2}");
+  starmath("sin {x + y} ²", "\\sin(x+y)^{2}");
+  starmath("sin {10} ^ 2", "\\sin 10^{2}");
+  // The brackets of the core's own stay the only ones where they match.
+  starmath("sin {[x]}", "\\sin[x]");
+  starmath("sin {[x)}", "\\sin([x))");
+  // The operator in front ends at the name, and the group is a term after it.
+  starmath("int sin {x dx}", "\\int \\sin(xdx)");
+  starmath("int from 0 to 1 sin {x+y} dx", "\\int_{0}^{1}\\sin(x+y)dx");
+  starmath("sum prod cos^2 {x+y}", "\\sum \\prod \\cos^{2}(x+y)");
+  starmath("bold sin {x+y}", "\\boldsymbol{\\sin}(x+y)");
+  starmath("1 over sin² {x+y}", "\\frac{1}{\\sin^{2}}(x+y)");
+  starmath("sin color red {x+y} dx", "\\sin(x+y)dx");
+  // Here the group is the operand of something else.
+  starmath("x^-sin {y+z}", "x^{-\\sin}y+z");
+  starmath("int from sin {x+y} dx", "\\int_{\\sin}x+ydx");
+  starmath("a overbrace sin {x+y}", "\\overbrace{a}^{\\sin}x+y");
+  starmath("nroot sin {x+y}", "\\sqrt[\\sin]{x+y}");
+}
+
+void verify_scripts_leave_the_function_its_group() {
+  starmath("sin {²}", "\\sin^{2}");
+  starmath("sin {'}", "\\sin'");
+  starmath("sin {²} {x+y}", "\\sin^{2}(x+y)");
+  starmath("- sin ² _ 1 {x + y}", "-\\sin^{2}_{1}(x+y)");
+  starmath("- sin ' ^ 2 {x + y}", "-\\sin^{\\prime2}(x+y)");
+  starmath("- func f ² _ 1 {x + y}", "-\\operatorname{f}^{2}_{1}(x+y)");
+  starmath("sin csub a {x + y}", "\\underset{a}{\\sin}(x+y)");
 }
 
 void verify_limits_end_where_the_core_ends_them() {
@@ -453,6 +521,26 @@ void verify_limits_end_where_the_core_ends_them() {
   starmath("int from 0 to lim from {n} n f", "\\int_{0}^{\\lim_{n}n}f");
   starmath("sum from evaluate x from 0 to 1 to n y",
            "\\sum_{\\left.x\\right|_{0}^{1}}^{n}y");
+}
+
+// The core gives a script after the limits to the line with them.
+void verify_scripts_after_the_limits_of_a_line() {
+  starmath("evaluate {F(x)} from {a} to {b} ^ 2", "{\\left.F(x)\\right|_{a}^{b}}^{2}");
+  starmath("evaluate {F(x)} from a to b_1", "{\\left.F(x)\\right|_{a}^{b}}_{1}");
+  starmath("evaluate x from 0 to 1 _ 2", "{\\left.x\\right|_{0}^{1}}_{2}");
+  starmath("evaluate x^2 from a^2", "\\left.x^{2}\\right|_{a}^{2}");
+  starmath("evaluate x from 0 csup 2", "\\overset{2}{\\left.x\\right|_{0}}");
+  starmath("evaluate x from 0 from 1", "{\\left.x\\right|_{0}}_{1}");
+  starmath("sum from evaluate x from a_0 to n y",
+           "\\sum_{{\\left.x\\right|_{a}}_{0}}^{n}y");
+  // It has no reading for a limit after such a script, which shows that the
+  // scripts are those of the limits.
+  starmath("evaluate x from a_0 to a_1", "\\left.x\\right|_{a_{0}}^{a_{1}}");
+  starmath("evaluate x^2 from a^2 to b^2", "\\left.x^{2}\\right|_{a^{2}}^{b^{2}}");
+  starmath("evaluate x from a' to b'", "\\left.x\\right|_{a'}^{b'}");
+  starmath("evaluate x from a ² to b ²", "\\left.x\\right|_{a^{2}}^{b^{2}}");
+  starmath("evaluate x from 2a_-1 to b", "\\left.x\\right|_{2a_{-1}}^{b}");
+  starmath("evaluate x to b_2i from a", "\\left.x\\right|_{a}^{b_{2i}}");
 }
 
 void verify_settings_take_only_their_numbers() {
@@ -513,6 +601,10 @@ void verify_quoted_words_of_other_scripts() {
 void verify_characters_and_symbol_names() {
   starmath("a ≤ b ≥ c", "a \\leq b \\geq c");
   starmath("a %tendto b", "a \\rightarrow b");
+  starmath("a ⊂ b ⊃ c", "a \\subset b \\supset c");
+  starmath("a %strictlylessthan b %strictlygreaterthan c", "a \\ll b \\gg c");
+  // Names that are not the core's own have one spelling.
+  starmath("MAX MIN NORM", "MAXMINNORM");
   starmath("%zeta %eta %RHO %SIGMA", "\\zeta \\eta Ρ \\Sigma");
   starmath("𝛂𝛃𝛀", "\\boldsymbol{\\alpha}\\boldsymbol{\\beta}\\boldsymbol{\\Omega}");
   // One letter of each alphabet of the block, in its order.
@@ -528,6 +620,7 @@ void verify_characters_and_symbol_names() {
   starmath("ℯℊℴ", "ego");
 }
 
+// What does not follow the grammar still ends, and keeps what it says.
 void verify_broken_starmath() {
   starmath("", "");
   starmath("{ a + ", "a+");
@@ -650,8 +743,13 @@ int main() {
       verify_the_commands_of_a_word_import,
       verify_script_characters_stay_with_their_base,
       verify_scripts_reach_all_of_their_base,
+      verify_scripts_alone_join_the_ones_after_them,
+      verify_a_number_is_one_base,
+      verify_an_accent_keeps_its_scripts,
       verify_a_function_holds_the_group_after_it,
+      verify_scripts_leave_the_function_its_group,
       verify_limits_end_where_the_core_ends_them,
+      verify_scripts_after_the_limits_of_a_line,
       verify_settings_take_only_their_numbers,
       verify_double_brackets,
       verify_quoted_words_of_other_scripts,

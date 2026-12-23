@@ -1,6 +1,7 @@
 #include "grparse/office_fold/latex_scripts.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <utility>
 
@@ -118,6 +119,35 @@ std::string script_text(const LatexPiece& piece) {
   return only_primes(piece) ? raised_primes(piece.primes) : closed_text(piece);
 }
 
+// Whether the source is one accent and its scripts. TeX drops braces around
+// that, and the scripts after them would be second ones.
+bool lone_accent(std::string_view latex) {
+  static constexpr std::array<std::string_view, 13> kAccents = {
+      "\\hat{",   "\\widehat{", "\\tilde{", "\\widetilde{", "\\bar{",
+      "\\vec{",   "\\dot{",     "\\ddot{",  "\\acute{",     "\\grave{",
+      "\\breve{", "\\check{",   "\\mathring{"};
+  if (std::ranges::none_of(kAccents, [latex](std::string_view accent) {
+        return latex.starts_with(accent);
+      })) {
+    return false;
+  }
+  int depth = 0;
+  for (size_t at = latex.find('{'); at < latex.size(); at++) {
+    const char c = latex[at];
+    if (c == '\\') {
+      if (depth == 0) return false;
+      at++;
+    } else if (c == '{') {
+      depth++;
+    } else if (c == '}') {
+      depth--;
+    } else if (depth == 0 && c != '^' && c != '_' && c != '\'') {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Readies the end of the row for scripts of these kinds: braces around the
 // last item where they would reach only a part of it or be second ones, and
 // an empty base where nothing stands before them.
@@ -135,7 +165,9 @@ void open_for_scripts(unsigned scripts, LatexPiece* out) {
   if (!taken && (unit || plain_run(std::string_view(out->text).substr(out->tail)))) {
     return;
   }
-  out->text.insert(out->tail, "{");
+  const size_t begin = std::min(out->text.find_first_not_of(' ', out->tail), out->text.size());
+  if (taken && lone_accent(std::string_view(out->text).substr(begin))) out->text += "{}";
+  out->text.insert(begin, "{");
   out->text += '}';
   out->nesting++;
   out->taken = 0;
@@ -155,7 +187,6 @@ void stack(std::string_view command, const LatexPiece& script, LatexPiece* out) 
   out->taken = 0;
   out->primes = 0;
   out->unit = true;
-  out->function = false;
 }
 
 }  // namespace
@@ -247,7 +278,7 @@ LatexPiece quoted_piece(std::string_view utf8) {
     started = started || !blank;
     space = started && blank;
   }
-  return words ? text_piece(utf8) : math_piece(utf8);
+  return as_item(words ? text_piece(utf8) : math_piece(utf8));
 }
 
 std::string closed_text(const LatexPiece& piece) {
@@ -290,11 +321,11 @@ void append_piece(LatexPiece next, LatexPiece* out) {
       return;
     }
     open_for_scripts(next.hanging, out);
+    if (out->hanging != 0 && out->tail == 0) out->hanging |= next.hanging;
     out->text += next.text;
     if (next.tail == 0) {
       // Nothing but scripts: the last item is the same one with them.
       out->taken |= next.taken;
-      if (out->hanging != 0 && out->tail == 0) out->hanging |= next.hanging;
       out->primes = next.primes;
       out->bracketed = false;
       out->limits = false;
@@ -361,10 +392,17 @@ LatexPiece take_last(LatexPiece* row) {
   last.primes = std::exchange(row->primes, 0);
   last.nesting = row->nesting;
   last.unit = row->tail_unit;
+  last.function = std::exchange(row->function, false);
   row->text.resize(row->tail);
   row->tail = kNoTail;
-  row->function = false;
   return last;
+}
+
+LatexPiece as_item(LatexPiece piece) {
+  // Scripts alone are still those of what stands before them.
+  if (piece.hanging == 0) piece.tail = 0;
+  if (!only_primes(piece)) piece.primes = 0;
+  return piece;
 }
 
 bool only_script_characters(std::string_view utf8) {
@@ -405,18 +443,21 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
     out.text.resize(out.text.size() - static_cast<size_t>(out.primes));
     out.taken &= ~kSuperscript;
   }
+  // The scripts belong to all of the base, not to its last item.
+  out.tail = 0;
   if (out.hanging != 0) {
     if ((out.taken & wanted) == 0) {
       out.hanging |= wanted;
     } else {
+      // A second one of a kind stands on an empty base of its own.
+      out.tail = out.text.size();
       out.text += "{}";
       out.taken = 0;
+      out.unit = false;
     }
   } else if (out.text.empty()) {
     if (wanted != 0) out.text = "{}";
   } else if (wanted != 0) {
-    // The scripts belong to all of the base, not to its last item.
-    out.tail = 0;
     open_for_scripts(wanted, &out);
   }
   if (scripts.sub.has_value()) add_script("_", *scripts.sub, &out);
@@ -430,9 +471,8 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
     add_script("^", *scripts.super, &out);
   }
   out.taken |= wanted;
-  out.tail = 0;
   if (wanted != 0) {
-    out.unit = true;
+    (out.tail == 0 ? out.unit : out.tail_unit) = true;
     out.primes = 0;
   }
   out.bracketed = false;
