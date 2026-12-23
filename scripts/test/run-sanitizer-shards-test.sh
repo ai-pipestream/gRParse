@@ -3,8 +3,10 @@
 # run exactly once, only one shard's executables exist at a time, a failing
 # test or a shard that selects the wrong tests fails the run, a shard that does
 # not build stops it, and the Sanitizer battery calls the script instead of
-# building every test executable at once. Run from the repository root. Fake
-# ctest, ninja and cmake stand in for the build, so it needs none.
+# building every test executable at once. Also runs the battery's own steps from
+# the workflow file, to pin that the compile cache outlives a run that fails or
+# is stopped at the time limit. Run from the repository root. Fake ctest, ninja,
+# cmake and docker stand in for the build, so it needs none.
 set -eu
 
 script=scripts/run-sanitizer-shards.sh
@@ -170,5 +172,90 @@ if grep -qE 'cmake --build /build --target grparse-tests|ctest --test-dir /build
   echo "FAIL: $workflow still builds every test executable at once" >&2
   fail=1
 fi
+
+# step NAME FILE: writes the shell of one workflow step to FILE; a step that is
+# not there leaves an empty file.
+step() {
+  python3 - "$workflow" "$1" >"$2" <<'PY'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+name = "      - name: " + sys.argv[2]
+if name in lines:
+    rest = lines[lines.index(name) + 1:]
+    for line in rest[rest.index("        run: |") + 1:]:
+        if line and not line.startswith(" " * 10):
+            break
+        print(line[10:])
+PY
+}
+
+# A container is a directory here. Starting one writes a compiled object to its
+# cache, then ends with FAKE_STATUS, or never when FAKE_HANG is set.
+cat >"$bin/docker" <<'FAKE'
+#!/bin/sh
+command="$1"
+shift
+case "$command" in
+  create) mkdir -p "$FAKE_DIR/container/ccache" "$FAKE_DIR/container/src"; echo container ;;
+  cp)
+    from="$1" to="$2"
+    case "$from" in container:*) from="$FAKE_DIR/container${from#container:}" ;; esac
+    case "$to" in container:*) to="$FAKE_DIR/container${to#container:}" ;; esac
+    cp -R "$from" "$to" ;;
+  start)
+    echo object >"$FAKE_DIR/container/ccache/object"
+    : >"$FAKE_DIR/started"
+    [ -z "${FAKE_HANG:-}" ] || exec sleep 60
+    exit "${FAKE_STATUS:-0}" ;;
+  stop) [ -d "$FAKE_DIR/container" ] ;;
+  rm) rm -rf "$FAKE_DIR/container" ;;
+  *) echo "fake docker: $command" >&2; exit 1 ;;
+esac
+FAKE
+chmod +x "$bin/docker"
+step "Configure, build and run the suite under ASan/UBSan/LSan" "$work/build.sh"
+step "Take the compile cache out of the container" "$work/take.sh"
+mkdir -p "$work/checkout"
+
+# battery STATUS_OR_HANG: the two steps as the runner runs them, the second one
+# whatever became of the first. Sets rc and taken, their exit codes.
+battery() {
+  rm -rf "$work/runner" "$work/container" "$work/started"
+  mkdir -p "$work/runner"
+  rc=0
+  if [ "$1" = hang ]; then
+    (cd "$work/checkout" && exec env FAKE_DIR="$work" FAKE_HANG=1 PATH="$bin:$PATH" SEED_IMAGE=seed \
+      RUNNER_TEMP="$work/runner" setsid bash -e "$work/build.sh") &
+    pid=$!
+    while [ ! -e "$work/started" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+    kill -KILL "-$pid"
+    wait "$pid" 2>/dev/null || rc=$?
+  else
+    (cd "$work/checkout" && env FAKE_DIR="$work" FAKE_STATUS="$1" PATH="$bin:$PATH" SEED_IMAGE=seed \
+      RUNNER_TEMP="$work/runner" bash -e "$work/build.sh") || rc=$?
+  fi
+  taken=0
+  env FAKE_DIR="$work" PATH="$bin:$PATH" RUNNER_TEMP="$work/runner" bash -e "$work/take.sh" \
+    >"$work/log" 2>&1 || taken=$?
+}
+
+for how in 0 1 hang; do
+  battery "$how"
+  want=$how
+  [ "$how" != hang ] || want=137
+  check "battery ($how): the build step's exit code" "$want" "$rc"
+  check "battery ($how): the cache is taken" 0 "$taken"
+  check "battery ($how): the cache holds what was compiled" object \
+    "$(cat "$work/runner/ccache/object" 2>/dev/null || true)"
+  check "battery ($how): the container is removed" 0 "$([ -d "$work/container" ] && echo 1 || echo 0)"
+done
+
+# A job that failed before it had a container has no cache to take.
+rm -rf "$work/runner"
+mkdir -p "$work/runner"
+taken=0
+env FAKE_DIR="$work" PATH="$bin:$PATH" RUNNER_TEMP="$work/runner" bash -e "$work/take.sh" \
+  >"$work/log" 2>&1 || taken=$?
+check "no container: the step passes" 0 "$taken"
 
 exit "$fail"
