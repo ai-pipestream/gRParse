@@ -338,13 +338,15 @@ class Scanner {
     if (end > at_ && end < command_.size() &&
         (command_[end] == 'e' || command_[end] == 'E')) {
       size_t exponent = end + 1;
-      if (exponent < command_.size() &&
-          (command_[exponent] == '+' || command_[exponent] == '-')) {
-        exponent++;
-      }
+      const bool sign = exponent < command_.size() &&
+                        (command_[exponent] == '+' || command_[exponent] == '-');
+      if (sign) exponent++;
       if (digit_at(exponent)) {
         end = exponent;
         while (digit_at(end)) end++;
+      } else if (sign) {
+        // In front of a sign the letter alone is a part of the number.
+        end++;
       }
     }
     return end;
@@ -356,7 +358,9 @@ class Scanner {
   }
 
   // The digits after "hex", which the words after them may touch. The core
-  // reads capitals. The six digits of a colour may be small letters too.
+  // takes every capital and digit there is, and reports an error where those
+  // are no hexadecimal number of a colour. The colour is six digits then,
+  // which may be small letters, and also where no other digit follows six.
   void hex_digits() {
     const std::string_view key = tokens_.back().key;
     const bool mark = key == "hex" || key == "#";
@@ -364,11 +368,20 @@ class Scanner {
     if (key != "hex" && !(of_color && mark)) return;
     if (!skip_blanks()) return;
     size_t end = at_;
-    while (hex_digit_at(end) && end < at_ + 6) end++;
-    if (!of_color || end < at_ + 6 || hex_digit_at(end)) {
-      end = at_;
-      while (hex_digit_at(end) && std::islower(static_cast<unsigned char>(command_[end])) == 0) {
-        end++;
+    bool hexadecimal = true;
+    while (digit_at(end) || (end < command_.size() && command_[end] >= 'A' &&
+                             command_[end] <= 'Z')) {
+      hexadecimal = hexadecimal && hex_digit_at(end);
+      end++;
+    }
+    if (of_color) {
+      size_t six = at_;
+      while (six < at_ + 6 && hex_digit_at(six)) six++;
+      const bool read = hexadecimal && end > at_;
+      if (six == at_ + 6 && (!read || !hex_digit_at(six))) {
+        end = six;
+      } else if (!read) {
+        end = at_;
       }
     }
     if (end == at_) return;

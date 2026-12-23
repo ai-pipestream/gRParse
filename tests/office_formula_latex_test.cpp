@@ -588,10 +588,43 @@ void verify_settings_take_only_their_numbers() {
   starmath("font sans x font y", "xy");
   // Small letters are digits only as the six of a colour.
   starmath("hex abcdef", "\\text{hex}abcdef");
-  starmath("color hex abcdefa x", "abcdefax");
+  starmath("color hex abcdefa x", "ax");
+  starmath("color hex aabbcccos x", "\\cos x");
+  starmath("color hex aabbccfrac 1 2", "\\frac{1}{2}");
+  // The core reports an error where the capitals are no number, so the colour
+  // is six digits.
+  starmath("color hex FF00FFCOS x", "\\cos x");
+  starmath("color hex FF00FFABS x", "\\left|x\\right|");
+  starmath("color hex 12COS x", "\\cos x");
+  // Where they are one, it reads all of them and nothing else.
+  starmath("color hex FF00FFA", "");
+  starmath("color hex FF00FFA x", "x");
+  starmath("color hex 00ff00a", "ff00a");
+  starmath("color #00ff00a", "ff00a");
+  starmath("color hex 00ff00cos x", "ff00\\cos x");
+  // Without a colour the capitals are what the formula shows.
+  starmath("hex FFA + 1", "FFA+1");
+  starmath("hex 1E5cos x", "1E5\\cos x");
+  starmath("hex FFSIN x", "FFSINx");
   // A mark that parts cells is none of a colour.
   starmath("matrix {color hex FF0000 # ABsin}", "\\begin{matrix}&ABsin\\end{matrix}");
   starmath("matrix {color #FF0000 a # ABsin}", "\\begin{matrix}a&ABsin\\end{matrix}");
+}
+
+// The core reads a number with its exponent as one, as "2e3" and "2e+1" are.
+// An "e" in front of a sign is its last letter, any other one a name.
+void verify_an_exponent_is_part_of_its_number() {
+  starmath("1 over 2e3", "\\frac{1}{2e3}");
+  starmath("2e+1 over 3", "\\frac{2e+1}{3}");
+  starmath("2E-1 over 2", "\\frac{2E-1}{2}");
+  starmath("x ^ 2e+1", "x^{2e+1}");
+  starmath("sqrt 2e+1", "\\sqrt{2e+1}");
+  starmath("1 over 2e+x", "\\frac{1}{2e}+x");
+  starmath("1 over 2.5e-", "\\frac{1}{2.5e}-");
+  starmath("1 over 2e x", "\\frac{1}{2}ex");
+  starmath("1 over 2 e+1", "\\frac{1}{2}e+1");
+  starmath("2 e + 1 over 3", "2e+\\frac{1}{3}");
+  starmath("size 12e+x over 2", "\\frac{+x}{2}");
 }
 
 void verify_double_brackets() {
@@ -809,6 +842,7 @@ int main() {
       verify_limits_end_where_the_core_ends_them,
       verify_scripts_after_the_limits_of_a_line,
       verify_settings_take_only_their_numbers,
+      verify_an_exponent_is_part_of_its_number,
       verify_double_brackets,
       verify_quoted_words_of_other_scripts,
       verify_math_signs_leave_text,
