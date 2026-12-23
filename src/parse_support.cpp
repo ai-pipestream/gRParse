@@ -182,14 +182,17 @@ CollectorOutcome run_remote_collector(
       // An HTML page's <title> and a WebVTT file's WEBVTT header description
       // are the document's title (Docling WebVTTDocumentBackend adds vtt.title
       // as a body TitleItem); the collector records them on source_meta.title.
+      // A page does not show its <title>, so that one is furniture.
       // Whole documents only: an epub chapter's title is the chapter's, and
       // the book folds those on its own.
       if (outcome.success) {
         const auto fmt = markup_format_for(filename, content_type);
-        if (fmt == pipestream::markup::v1::MARKUP_FORMAT_HTML ||
-            fmt == pipestream::markup::v1::MARKUP_FORMAT_VTT ||
-            outcome.document.origin().mimetype() == "text/vtt") {
-          promote_source_title(&outcome.document);
+        if (fmt == pipestream::markup::v1::MARKUP_FORMAT_HTML) {
+          promote_source_title(&outcome.document,
+                               pipestream::document::v1::CONTENT_LAYER_FURNITURE);
+        } else if (fmt == pipestream::markup::v1::MARKUP_FORMAT_VTT ||
+                   outcome.document.origin().mimetype() == "text/vtt") {
+          promote_source_title(&outcome.document, pipestream::document::v1::CONTENT_LAYER_BODY);
         }
       }
       return outcome;

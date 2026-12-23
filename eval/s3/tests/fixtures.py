@@ -165,7 +165,7 @@ def sheet_document() -> dict[str, Any]:
 def html_document() -> dict[str, Any]:
     b = Builder("text/html", "page.html", collectors=("markup",))
     markup = [{"collector": {"collector": "markup"}}]
-    b.text("title", "Page Title", source=markup)
+    b.text("title", "Page Title", source=markup, layer="furniture")
     b.text("section_header", "Intro", level=1, source=markup)
     b.text("text", "Body prose.", source=markup)
     b.text("section_header", "Details", level=2, source=markup)
