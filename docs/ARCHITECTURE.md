@@ -370,7 +370,9 @@ are the stable include paths; the units below sit behind them.
 - Tests: `tests/<unit>_test.cpp`, plain executables over
   `tests/support/check.h` (`require`, `require_equal`, `run_test_main`) and
   `tests/support/document_builder.h`; registered in blocks in
-  `CMakeLists.txt` under the `grparse` label.
+  `CMakeLists.txt` under the `grparse` label. `streaming_service_test.cpp`
+  runs the cases of `tests/streaming_service/`, a file per subject
+  (`cmake/TestCases.cmake`).
 - Build: `CMakeLists.txt` lists the core sources and the tests. The files it
   includes from `cmake/` hold a subject each: `Dependencies` (what every build
   fetches or finds, and the libraries that sit right on it: `miniz`,
