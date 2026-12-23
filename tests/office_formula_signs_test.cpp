@@ -127,6 +127,10 @@ void verify_variables_next_to_others() {
   starmath("\"x\u0307 is\"", "\\dot{x}\\text{ is}");
   starmath("\"vārds\"", "\\text{vārds}");
   starmath("%beta\u0302 = %omega\u20D7", "\\hat{\\beta}=\\vec{\\omega}");
+  // The letters before a mark are no word of the core.
+  starmath("P = maẋ", "P=ma\\dot{x}");
+  starmath("wp\u0302", "w\\hat{p}");
+  starmath("2gt\u0307 + e^{in\u0302}", "2g\\dot{t}+e^{i\\hat{n}}");
   starmath("Ångstrom", "\\text{Ångstrom}");
   starmath("hız = ħk", "\\text{hız}= \\hbar k");
 }

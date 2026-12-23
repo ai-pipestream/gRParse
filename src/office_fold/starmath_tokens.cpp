@@ -488,8 +488,10 @@ class Scanner {
       const std::string key = lowered(name);
       // The words that are not the core's own have one spelling.
       const bool own = key != "max" && key != "min";
-      if ((own || key == name) && add_keyword(key, end)) return;
-      add(Kind::kIdentifier, at_, end_of_letters(end));
+      // With a mark on its last letter or the next it is no word of the core.
+      const size_t whole = end_of_letters(end);
+      if (whole == end && (own || key == name) && add_keyword(key, end)) return;
+      add(Kind::kIdentifier, at_, whole);
       return;
     }
     for (const std::string_view sign : kLongSigns) {

@@ -167,7 +167,7 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'∶', ":"}, {U'∷', "::"}, {U'│', "|"}, {U'║', " \\Vert "}, {U'╱', "/"},
       {U'∛', "{}^{3}\\surd "}, {U'∜', "{}^{4}\\surd "},
       {U'Å', "\\mathring{A}"}, {U'\u212b', "\\mathring{A}"},
-      {U'≙', "\\mathrel{\\hat{=}}"},
+      {U'≙', "\\mathrel{\\hat{=}}"}, {U'≟', "\\overset{?}{=}"},
       {U'\u2126', "\\Omega"}, {U'\u212a', "K"},
       // The upright letters of a differential and of constants
       {U'ⅅ', "D"}, {U'ⅆ', "d"}, {U'ⅇ', "e"}, {U'ⅈ', "i"}, {U'ⅉ', "j"},
