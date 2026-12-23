@@ -625,6 +625,23 @@ void verify_a_copy_with_a_line_at_its_edge_is_new() {
   }
 }
 
+// A copy in another color of the same gray is another figure.
+void verify_a_recolored_copy_is_new() {
+  const cv::Rect anchor(380, 420, 200, 160);
+  const cv::Rect figure(20, 20, 200, 160);
+  const auto colored = [](const cv::Scalar& color) {
+    cv::Mat image = chart(1);
+    image.setTo(color, image != cv::Scalar::all(255));
+    return image;
+  };
+  const cv::Mat green = colored({71, 173, 112});
+  for (const auto& [shown, added] : {std::pair{green, 0}, std::pair{colored({49, 125, 237}), 1}}) {
+    docv1::Document document = drawn_page({{shown, figure}});
+    add_known(png_of(green), anchor, &document);
+    require_equal(enrich_with({figure}, &document).pictures_added, added, "only the recolored copy is added");
+  }
+}
+
 // Reading pictures takes time as well: past a page's share of it the figures
 // stay, also one that a later picture would have been found to be.
 void verify_reading_many_large_pictures_ends() {
@@ -653,6 +670,10 @@ void verify_a_page_of_large_photos_is_known() {
     std::vector<unsigned char> jpeg;
     require(cv::imencode(".jpg", large, jpeg), "the photo encodes as JPEG");
     photos.emplace_back(jpeg.begin(), jpeg.end());
+    // Turned a quarter by its tag, which the page does not follow.
+    constexpr char kTurned[] =
+        "\xFF\xE1\x00\x22" "Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+    if (i % 2 == 1) photos.back().insert(2, kTurned, 36);
   }
   docv1::Document document = drawn_page(drawings);
   for (const std::string& photo : photos) add_known(photo, anchor, &document);
@@ -946,6 +967,7 @@ int main() {
       verify_a_chart_with_another_value_is_new,
       verify_a_changed_copy_of_a_moved_picture_stays,
       verify_a_copy_with_a_line_at_its_edge_is_new,
+      verify_a_recolored_copy_is_new,
       verify_reading_many_large_pictures_ends,
       verify_a_page_of_large_photos_is_known,
       verify_a_transparent_picture_on_a_dark_page_is_known,

@@ -66,11 +66,13 @@ bool same_size(const TopDownBox& a, const TopDownBox& b) {
   return near(a.width(), b.width()) && near(a.height(), b.height());
 }
 
-// The image as gray pixels on paper of that shade, or nothing when it is not held in
-// the document, is too large or is in a format that is not read here. Only
+// The image in color on paper of that color, or nothing when it is not held in
+// the document, is too large or is in a format that is not read here. The page
+// shows a photo as it is stored: the office core does not turn it by its tag. Only
 // wanted_pixels of it are of use: a photo with four times as many is read at
 // half its size, which takes less than half the work.
-cv::Mat gray_on_paper(const docv1::PictureItem& picture, int paper, double wanted_pixels, double* work) {
+cv::Mat image_on_paper(const docv1::PictureItem& picture, const cv::Vec3b& paper, double wanted_pixels,
+                       double* work) {
   const HeldImage held = held_image(picture.image());
   if (held.hold != ImageHold::kBytes ||
       held.bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
@@ -85,7 +87,7 @@ cv::Mat gray_on_paper(const docv1::PictureItem& picture, int paper, double wante
                        const_cast<char*>(held.bytes.data()));
   cv::Mat image;
   try {
-    image = cv::imdecode(buffer, halved ? cv::IMREAD_REDUCED_GRAYSCALE_2 | cv::IMREAD_IGNORE_ORIENTATION
+    image = cv::imdecode(buffer, halved ? cv::IMREAD_REDUCED_COLOR_2 | cv::IMREAD_IGNORE_ORIENTATION
                                        : cv::IMREAD_UNCHANGED);
   } catch (const cv::Exception&) {
     // The document keeps its image as it is; there is only nothing to compare.
@@ -94,45 +96,49 @@ cv::Mat gray_on_paper(const docv1::PictureItem& picture, int paper, double wante
   if (image.empty()) return {};
   if (image.depth() == CV_16U) image.convertTo(image, CV_8U, 1.0 / 257);
   if (image.depth() != CV_8U) return {};
-  cv::Mat gray;
-  if (image.channels() == 1) return image;
-  if (image.channels() == 3) {
-    cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
-    return gray;
+  cv::Mat color;
+  if (image.channels() == 1) {
+    cv::cvtColor(image, color, cv::COLOR_GRAY2BGR);
+    return color;
   }
+  if (image.channels() == 3) return image;
   if (image.channels() != 4) return {};
-  cv::cvtColor(image, gray, cv::COLOR_BGRA2GRAY);
-  for (int y = 0; y < gray.rows; ++y) {
-    uint8_t* out = gray.ptr<uint8_t>(y);
+  color.create(image.size(), CV_8UC3);
+  for (int y = 0; y < color.rows; ++y) {
+    cv::Vec3b* out = color.ptr<cv::Vec3b>(y);
     const cv::Vec4b* in = image.ptr<cv::Vec4b>(y);
-    for (int x = 0; x < gray.cols; ++x) {
+    for (int x = 0; x < color.cols; ++x) {
       const int alpha = in[x][3];
-      out[x] = static_cast<uint8_t>((out[x] * alpha + paper * (255 - alpha)) / 255);
+      for (int c = 0; c < 3; ++c) {
+        out[x][c] = static_cast<uint8_t>((in[x][c] * alpha + paper[c] * (255 - alpha)) / 255);
+      }
     }
   }
-  return gray;
+  return color;
 }
 
 // The picture at the size it has on the render, or nothing when there is
 // nothing to compare: a picture of one color is found everywhere and nowhere.
 // Takes the pixels it reads from work.
 cv::Mat as_drawn(const docv1::PictureItem& picture, const TopDownBox& known,
-                 double twips_per_pixel, int paper, double* work) {
+                 double twips_per_pixel, const cv::Vec3b& paper, double* work) {
   const int width = static_cast<int>(std::lround(known.width() / twips_per_pixel));
   const int height = static_cast<int>(std::lround(known.height() / twips_per_pixel));
   // No page is as large as this.
   constexpr int kLargestSide = 20'000;
   if (width < kSmallestSide || height < kSmallestSide || width > kLargestSide || height > kLargestSide) return {};
   const double drawn_pixels = width * static_cast<double>(height);
-  const cv::Mat gray = gray_on_paper(picture, paper, drawn_pixels, work);
-  if (gray.empty()) return {};
+  const cv::Mat image = image_on_paper(picture, paper, drawn_pixels, work);
+  if (image.empty()) return {};
   *work -= kReadShare * drawn_pixels;
   cv::Mat drawn;
-  cv::resize(gray, drawn, {width, height}, 0, 0,
-             width < gray.cols ? cv::INTER_AREA : cv::INTER_LINEAR);
+  cv::resize(image, drawn, {width, height}, 0, 0,
+             width < image.cols ? cv::INTER_AREA : cv::INTER_LINEAR);
+  cv::Mat gray;
+  cv::cvtColor(drawn, gray, cv::COLOR_BGR2GRAY);
   cv::Scalar mean;
   cv::Scalar deviation;
-  cv::meanStdDev(drawn, mean, deviation);
+  cv::meanStdDev(gray, mean, deviation);
   return deviation[0] < 1 ? cv::Mat() : drawn;
 }
 
@@ -166,23 +172,27 @@ cv::Mat out_of_range(const cv::Mat& image, const cv::Mat& other) {
 }
 
 // The largest difference between the page and the picture in any square, as a
-// share of the picture's contrast. The page may show the picture lighter or
-// darker as a whole.
+// share of the picture's contrast: in gray, or in the color where they differ
+// most. The page may show the picture lighter or darker as a whole.
 double worst_square(const cv::Mat& shown, const cv::Mat& picture) {
   cv::Mat page;
   cv::Mat wanted;
   shown.convertTo(page, CV_32F);
   picture.convertTo(wanted, CV_32F);
-  const double page_mean = cv::mean(page)[0];
-  page -= page_mean;
-  wanted -= cv::mean(wanted)[0];
+  cv::subtract(page, cv::mean(page), page);
+  cv::subtract(wanted, cv::mean(wanted), wanted);
   const double spread = wanted.dot(wanted);
   const double gain = spread > 0 ? page.dot(wanted) / spread : 0;
   wanted *= gain;
-  double darkest = 0;
-  double lightest = 0;
-  cv::minMaxLoc(wanted, &darkest, &lightest);
-  const double contrast = lightest - darkest;
+  double contrast = 0;
+  for (int c = 0; c < wanted.channels(); ++c) {
+    cv::Mat channel;
+    cv::extractChannel(wanted, channel, c);
+    double darkest = 0;
+    double lightest = 0;
+    cv::minMaxLoc(channel, &darkest, &lightest);
+    contrast = std::max(contrast, lightest - darkest);
+  }
   if (gain <= 0 || contrast < 1) return 1;
   cv::Mat difference;
   cv::max(out_of_range(page, wanted), out_of_range(wanted, page), difference);
@@ -193,7 +203,7 @@ double worst_square(const cv::Mat& shown, const cv::Mat& picture) {
     cv::blur(inner, squares, {kSquare, kSquare}, {-1, -1},
              cv::BORDER_REFLECT_101 | cv::BORDER_ISOLATED);
     double worst = 0;
-    cv::minMaxLoc(squares, nullptr, &worst);
+    cv::minMaxLoc(squares.reshape(1), nullptr, &worst);
     return worst / contrast;
   };
   // The outermost pixel is the page's as much as the picture's, and the two
@@ -217,7 +227,9 @@ double difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv
   if (around.width < picture.cols || around.height < picture.rows) return 1;
   *work -= std::max(kFirstLookPixels, kReadShare * around.area());
   cv::Mat shown;
+  cv::Mat gray;
   cv::cvtColor(raster(around), shown, cv::COLOR_BGR2GRAY);
+  cv::cvtColor(picture, gray, cv::COLOR_BGR2GRAY);
 
   const double scale = std::min(1.0, kFirstSide / std::max(picture.cols, picture.rows));
   const auto smaller = [scale](const cv::Mat& image, cv::Size least) {
@@ -228,15 +240,19 @@ double difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv
                0, 0, cv::INTER_AREA);
     return small;
   };
-  const cv::Mat small_picture = smaller(picture, {4, 4});
+  const cv::Mat small_picture = smaller(gray, {4, 4});
   if (best_match(smaller(shown, small_picture.size()), small_picture).correlation <
       kFirstCorrelation) {
     return 1;
   }
   *work -= picture.cols * static_cast<double>(picture.rows);
-  const Match match = best_match(shown, picture);
+  const Match match = best_match(shown, gray);
   if (match.correlation < kFirstCorrelation) return 1;
-  return worst_square(shown(cv::Rect(match.at, picture.size())), picture);
+  const cv::Rect at(match.at, picture.size());
+  const double in_gray = worst_square(shown(at), gray);
+  if (in_gray > kLikeDifference) return in_gray;
+  // Two colors of a chart can be the same gray.
+  return std::max(in_gray, worst_square(raster(around)(at), picture));
 }
 
 }  // namespace
@@ -305,7 +321,7 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
   std::vector<std::vector<size_t>> drawings(known_.size());
   // The matched pictures at the size they are drawn.
   std::vector<cv::Mat> images(known_.size());
-  std::optional<int> paper;
+  std::optional<cv::Vec3b> paper;
   // Pictures of one size that are too many or too large are not told apart in
   // time: the figures stay.
   double work = kMaxWorkPixels;
@@ -317,9 +333,10 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
       if (!same_size(known.box, detections[d])) continue;
       if (image.empty()) {
         if (!paper.has_value()) {
-          cv::Mat gray;
-          cv::cvtColor(raster, gray, cv::COLOR_BGR2GRAY);
-          paper = paper_shade(gray);
+          std::array<cv::Mat, 3> colors;
+          cv::split(raster, colors.data());
+          paper = cv::Vec3b(static_cast<uint8_t>(paper_shade(colors[0])), static_cast<uint8_t>(paper_shade(colors[1])),
+                            static_cast<uint8_t>(paper_shade(colors[2])));
         }
         image = as_drawn(*known.picture, known.box, twips_per_pixel, *paper, &work);
         if (image.empty() || work < 0) return;
