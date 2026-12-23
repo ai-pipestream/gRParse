@@ -133,10 +133,6 @@ add_library(grparse_core STATIC
   src/render/picture_image.cpp
   src/render/vtt_renderer.cpp
   src/render/latex_renderer.cpp
-  src/chunking/token_counter.cpp
-  src/chunking/sentence_rules.cpp
-  src/chunking/heading_content.cpp
-  src/chunking/chunker.cpp
   src/collectors/asr_audio_fold.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
@@ -704,12 +700,12 @@ if(BUILD_TESTING)
 endif()
 
 # ---- performance regression tier (#251) --------------------------------------
-# grparse-bench times six cases over fixed in-memory fixtures (no models, no
-# network) and compares them with tests/bench/baseline.textproto, a typed
-# BenchBaseline in a test-only proto read with TextFormat, like the storage
-# fixture's config above. It carries the `bench` tier label
-# (cmake/TestTiers.cmake), so the image builds compile it with grparse-tests
-# but never run it; it skips (77) unless GRPARSE_BENCH_ENFORCE=1, which the
+# grparse-bench times seven cases over fixed fixtures, in memory or in the
+# repository (nothing to download, no network), and compares them with
+# tests/bench/baseline.textproto, a typed BenchBaseline in a test-only proto
+# read with TextFormat, like the storage fixture's config above. It carries
+# the `bench` tier label (cmake/TestTiers.cmake), so the image builds compile
+# it with grparse-tests but never run it; it skips (77) unless GRPARSE_BENCH_ENFORCE=1, which the
 # nightly sets, turns a case slower than baseline x 1.5 into a failure.
 # bench-baseline-test is a unit test: the baseline parses and names every
 # case. The source tree's path is a define of those two translation units
@@ -748,6 +744,7 @@ if(BUILD_TESTING)
     LABELS grparse TIMEOUT ${GRPARSE_TEST_TIMEOUT})
 endif()
 
+include(cmake/Chunking.cmake)
 include(cmake/Embeddings.cmake)
 include(cmake/LevelZero.cmake)
 include(cmake/TensorRt.cmake)
