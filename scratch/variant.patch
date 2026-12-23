@@ -1,0 +1,70 @@
+diff --git a/src/streaming/document_stream_legs.cpp b/src/streaming/document_stream_legs.cpp
+index ab06979e..183d75d2 100644
+--- a/src/streaming/document_stream_legs.cpp
++++ b/src/streaming/document_stream_legs.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ // The collector legs: how each is queued, and what a finished one delivers.
+ 
+ #include "document_stream_reactor.h"
+@@ -399,6 +400,7 @@ void DocumentStreamReactor::on_collector_done(pipestream::parse::v1::Collector c
+     if (transfer_observer_ && transfer_observer_->before_transfer) {
+       transfer_observer_->before_transfer();
+     }
++    if (std::getenv("REAL_COPY")) *collector_document->mutable_document() = outcome.document; else
+     *collector_document->mutable_document() = std::move(outcome.document);
+     if (transfer_observer_ && transfer_observer_->after_transfer) {
+       transfer_observer_->after_transfer();
+diff --git a/tests/streaming_service/large_document_cases.cpp b/tests/streaming_service/large_document_cases.cpp
+index 5c245525..d894d991 100644
+--- a/tests/streaming_service/large_document_cases.cpp
++++ b/tests/streaming_service/large_document_cases.cpp
+@@ -253,7 +253,13 @@ void verify_collector_document_moves_into_its_event() {
+     transfer_baseline = __sanitizer_get_current_allocated_bytes();
+   };
+ #endif
++  std::atomic<uint64_t> heap_before{0};
++  std::atomic<uint64_t> heap_growth{0};
++  const auto live_heap = [] { const auto info = mallinfo2(); return uint64_t{info.uordblks + info.hblkhd}; };
++  transfer_observer->before_transfer = [&] { heap_before = live_heap(); };
+   transfer_observer->after_transfer = [&] {
++    const uint64_t now = live_heap();
++    heap_growth = now > heap_before ? now - heap_before : 0;
+ #if defined(__SANITIZE_ADDRESS__)
+     const uint64_t live = __sanitizer_get_current_allocated_bytes();
+     transfer_growth.store(live > transfer_baseline ? live - transfer_baseline : 0);
+@@ -300,6 +306,7 @@ void verify_collector_document_moves_into_its_event() {
+   std::this_thread::sleep_for(500ms);
+   const uint64_t peak = proc_status_bytes("VmHWM");
+   const uint64_t growth = peak > baseline ? peak - baseline : 0;
++  const bool sent_in_time = transfer_observations.load() == 1;
+ #endif
+   int collector_documents = 0;
+   int pages = 0;
+@@ -347,6 +354,7 @@ void verify_collector_document_moves_into_its_event() {
+ #else
+   std::println("collector-document emission: peak RSS growth {} bytes, Document serialized {} bytes",
+                growth, serialized);
++  std::println("PROBE heap growth {} sent_in_time {}", heap_growth.load(), sent_in_time);
+   require(growth < serialized * 19 / 10,
+           std::format("emitting the collector document grew the peak RSS by {} bytes, at least "
+                       "1.9x the Document's {} serialized bytes: the Document was copied into its "
+diff --git a/tests/streaming_service_test.cpp b/tests/streaming_service_test.cpp
+index 30a5f2f3..467dd040 100644
+--- a/tests/streaming_service_test.cpp
++++ b/tests/streaming_service_test.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ // Runs every case of tests/streaming_service/ in one process, in this order.
+ 
+ #include "streaming_service/cases.h"
+@@ -8,6 +9,9 @@
+ using namespace streaming_service_test;
+ 
+ int main() {
++  if (std::getenv("CASE_ALONE")) {
++    return grparse_test::run_test_main("case-alone", {[] { verify_collector_document_moves_into_its_event(); }});
++  }
+   return grparse_test::run_test_main("streaming-service-test", {
+       [] {
+         // Remote services on: the parity checks send Docling's
