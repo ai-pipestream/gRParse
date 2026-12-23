@@ -85,6 +85,8 @@ class CellPictureCalamineService final : public calaminev1::CalamineService::Ser
       {.column = 1},                       // inside B3
   };
   std::vector<double> dates{};  // in D3 and on
+  bool dates_from_1904 = false;
+  bool dates_are_totals = false;
   bool merged = false;          // A3 and B3 are one area
   bool hidden_second_sheet = false;
   calaminev1::WorkbookFormat format = calaminev1::WORKBOOK_FORMAT_XLSX;
@@ -132,7 +134,12 @@ class CellPictureCalamineService final : public calaminev1::CalamineService::Ser
       row->set_row_index(2);
       row->add_values()->set_string_value("apple");
       for (int i = 0; i < 2; ++i) row->add_values()->set_error(calaminev1::CELL_ERROR_TYPE_VALUE);
-      for (const double date : dates) row->add_values()->mutable_date_time()->set_value(date);
+      for (const double date : dates) {
+        calaminev1::ExcelDateTime* time = row->add_values()->mutable_date_time();
+        time->set_value(date);
+        time->set_is_1904(dates_from_1904);
+        if (dates_are_totals) time->set_datetime_type(calaminev1::EXCEL_DATE_TIME_TYPE_TIME_DELTA);
+      }
       stream->Write(event);
       if (two_sheets) {
         event.mutable_range()->set_sheet_index(1);
@@ -459,19 +466,38 @@ void verify_dates_that_are_rounded_up_are_named() {
           "to the moment they mean");
 }
 
-// A day of quarter hours added up ends a hair under midnight, and dates of the
-// last century are displayed with a digit more than today's.
+// A day of quarter hours added up ends a hair under midnight, and dates are
+// displayed with more digits the nearer they are to 1970.
 void verify_the_ends_of_a_day_and_older_dates_are_named() {
   CellPictureCalamineService service;
   // 24:00 as 96 quarter hours, the typed 24:00, then 1996-05-18 16:51 and
-  // 2024-05-18 16:51, each with fifteen digits and with all of them.
+  // 2024-05-18 16:51, each with fifteen digits and with all of them, and
+  // 1970-12-22 08:24, which all of them do not reach.
   service.dates = {0.9999999999999986, 1.0,           35203.7020833333,
-                   35203 + 1011 / 1440.0, 45430.7020833333, 45430 + 1011 / 1440.0};
+                   35203 + 1011 / 1440.0, 45430.7020833333, 45430 + 1011 / 1440.0,
+                   25924 + 504 / 1440.0};
   ServerFixture server(&service);
   const auto outcome = grparse::collect_calamine_document(server.channel(), "bytes");
-  require(outcome.rounded_up_dates == grparse::RoundedUpDates{{0, {{2, 3}, {2, 5}}}},
-          "the added up midnight and the short date of 1996 are displayed cut off");
+  require(outcome.rounded_up_dates == grparse::RoundedUpDates{{0, {{2, 3}, {2, 5}, {2, 9}}}},
+          "the added up midnight, the short date of 1996 and the one of 1970 are displayed cut off");
   require(cell(outcome.document, 0, 5).text() == "1996-05-18 16:51:00", "to the minute it means");
+
+  // A total of 24 hours is displayed as that, a clock's midnight is not.
+  CellPictureCalamineService total;
+  total.dates = {0.9999999999999986};
+  total.dates_are_totals = true;
+  ServerFixture total_server(&total);
+  require(grparse::collect_calamine_document(total_server.channel(), "bytes").rounded_up_dates.empty(),
+          "the total of a day is displayed right");
+
+  // The one of 1970 in the date system that starts in 1904.
+  CellPictureCalamineService other;
+  other.dates = {24462 + 504 / 1440.0};
+  other.dates_from_1904 = true;
+  ServerFixture other_server(&other);
+  const auto from_1904 = grparse::collect_calamine_document(other_server.channel(), "bytes");
+  require(from_1904.rounded_up_dates == grparse::RoundedUpDates{{0, {{2, 3}}}}, "also counted from 1904");
+  require(cell(from_1904.document, 0, 3).text() == "1970-12-22 08:24:00", "the same moment");
 }
 
 // A cell that a merged area covers is dropped, and the dates after it are still
