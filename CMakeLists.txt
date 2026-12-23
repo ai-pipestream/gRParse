@@ -219,6 +219,7 @@ add_library(grparse_core STATIC
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
   src/pdf_catalog.cpp
+  src/pdf_links.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
   src/ocr_lone_glyph.cpp
@@ -693,6 +694,7 @@ if(BUILD_TESTING)
     load-normalization-test
     pdf-form-widgets-test
     pdf-catalog-test
+    pdf-links-test
     render-determinism-test
     render-map-order-test
     renderer-base-test

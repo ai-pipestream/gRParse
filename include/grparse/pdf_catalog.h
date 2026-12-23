@@ -14,12 +14,19 @@
 
 namespace grparse {
 
-// One link region in the document's own page space (top-left origin, the
-// frame CV provenance boxes use). Exactly one of `uri` and `dest_page_no`
-// is set: an external URI, or a one-based destination page.
+// One link of a page, over the words it was put on or, when those are not
+// known, over a box. Exactly one of `uri` and `dest_page_no` is set: an
+// external URI, or a one-based destination page.
 struct PdfHyperlinkRegion {
   int page_no = 0;
+  // In the page space whose size PdfPageCatalog::size states, whichever
+  // origin the box names. Unset when the words are known.
   ai::pipestream::document::v1::BoundingBox bbox;
+  // The words the link is on, and some of the text that stands before and
+  // after them.
+  std::string words;
+  std::string before;
+  std::string after;
   std::string uri;
   int dest_page_no = 0;
 };
@@ -71,20 +78,15 @@ void lend_pdf_catalog(const ai::pipestream::document::v1::Document& from,
 
 // Applies `catalog` onto a CV Document: fill-if-empty for outline,
 // attachments, anchors and DocumentMeta fields; page_label / media_size /
-// user_unit when unset; hyperlink bbox join onto InlineSpan and pictures.
+// user_unit when unset; hyperlinks onto InlineSpan and pictures. A link that
+// names its words goes on those words, when its page has them in one place
+// only. Any other goes on each run and picture whose middle its box covers.
 void apply_pdf_catalog(const PdfCatalog& catalog,
                        ai::pipestream::document::v1::Document* document);
 
 // The same page fields and hyperlink join, on one streamed PageData.
 void apply_pdf_catalog_to_page(const PdfCatalog& catalog,
                                ai::pipestream::parse::v1::PageData* page);
-
-// Joins link regions onto CV text runs: a run is covered when its box
-// centre lies inside the annotation rectangle. External URIs become
-// InlineSpan.hyperlink; internal destinations become InlineSpan.target
-// `#/pages/N`.
-void join_pdf_hyperlinks(const std::vector<PdfHyperlinkRegion>& links,
-                         ai::pipestream::document::v1::Document* document);
 
 // One Parse call for HYPERLINKS, OUTLINE, DOC_METADATA, ATTACHMENTS and
 // ENCRYPTION_INFO, with the same content-addressed handshake the form-field
