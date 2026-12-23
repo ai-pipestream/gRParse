@@ -14,7 +14,8 @@ import { expectNoGrpcError, linesOfType, postNdjson } from "../lib/bridges";
 import { corpusFile } from "../lib/corpus";
 
 // The protobuf-JSON shape of the few Document fields the chart derender
-// case reads (examples/web-demo/server.js decodes with defaults on).
+// case reads (examples/web-demo/server/grparse-clients.js decodes with
+// defaults on).
 interface PictureJson {
   label?: string;
   image?: { uri?: string } | null;
