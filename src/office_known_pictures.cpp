@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -29,13 +30,25 @@ constexpr double kFirstSide = 96;
 constexpr double kFirstCorrelation = 0.8;
 
 // The side of the squares, in pixels of the render, in which the page has to
-// show the picture everywhere: about a line of text.
-constexpr int kSquare = 13;
+// show the picture everywhere: about a character.
+constexpr int kSquare = 5;
 
-// How far the page may be from the picture in any square, as a share of the
-// picture's own contrast. The same picture, scaled by another program, stays
-// under 0.07; one changed word in a diagram is over 0.14.
-constexpr double kSquareDifference = 0.09;
+// The smallest side of a picture that is compared: a smaller one has too
+// little in it to be told by.
+constexpr int kSmallestSide = 13;
+
+// How far the page is from the picture in its worst square, as a share of the
+// picture's own contrast. The same picture, scaled by another program, is
+// mostly under the first; another line or word in it is over it, and other
+// figures are over the second. One digit for another in a small label can be
+// under the first too.
+constexpr double kSameDifference = 0.07;
+constexpr double kLikeDifference = 0.2;
+
+// The pixels that one page's comparisons may take, about a second of work. A
+// comparison that ends with the first look counts as the first number.
+constexpr double kFirstLookPixels = 10'000;
+constexpr double kMaxWorkPixels = 32'000'000;
 
 // The largest picture that is read for a comparison: its pixels are not part
 // of the memory the page's render was admitted with.
@@ -94,10 +107,9 @@ cv::Mat as_drawn(const docv1::PictureItem& picture, const TopDownBox& known,
                  double twips_per_pixel, int paper) {
   const int width = static_cast<int>(std::lround(known.width() / twips_per_pixel));
   const int height = static_cast<int>(std::lround(known.height() / twips_per_pixel));
-  // One smaller than a square has too little in it to be told by, and no page
-  // is as large as the other limit.
+  // No page is as large as this.
   constexpr int kLargestSide = 20'000;
-  if (width < kSquare || height < kSquare || width > kLargestSide || height > kLargestSide) return {};
+  if (width < kSmallestSide || height < kSmallestSide || width > kLargestSide || height > kLargestSide) return {};
   const cv::Mat gray = gray_on_paper(picture, paper);
   if (gray.empty()) return {};
   cv::Mat drawn;
@@ -122,39 +134,58 @@ Match best_match(const cv::Mat& shown, const cv::Mat& picture) {
   return best;
 }
 
+// How far each pixel is out of the range that the other image has around it.
+// Two programs scale a thin line differently, and to another pixel.
+cv::Mat out_of_range(const cv::Mat& image, const cv::Mat& other) {
+  cv::Mat low;
+  cv::Mat high;
+  cv::erode(other, low, {});
+  cv::dilate(other, high, {});
+  const cv::Mat above = image - high;
+  const cv::Mat below = low - image;
+  cv::Mat outside;
+  cv::max(above, below, outside);
+  // Inside the range both are negative.
+  cv::threshold(outside, outside, 0, 0, cv::THRESH_TOZERO);
+  return outside;
+}
+
 // The largest difference between the page and the picture in any square, as a
 // share of the picture's contrast. The page may show the picture lighter or
 // darker as a whole.
 double worst_square(const cv::Mat& shown, const cv::Mat& picture) {
   cv::Mat page;
   cv::Mat wanted;
-  // Two programs scale thin lines differently by a pixel or so.
-  cv::GaussianBlur(shown, page, {5, 5}, 0);
-  cv::GaussianBlur(picture, wanted, {5, 5}, 0);
-  page.convertTo(page, CV_32F);
-  wanted.convertTo(wanted, CV_32F);
+  shown.convertTo(page, CV_32F);
+  picture.convertTo(wanted, CV_32F);
   const double page_mean = cv::mean(page)[0];
-  const double wanted_mean = cv::mean(wanted)[0];
-  const cv::Mat page_part = page - page_mean;
-  const cv::Mat wanted_part = wanted - wanted_mean;
-  const double spread = wanted_part.dot(wanted_part);
-  const double gain = spread > 0 ? page_part.dot(wanted_part) / spread : 0;
+  page -= page_mean;
+  wanted -= cv::mean(wanted)[0];
+  const double spread = wanted.dot(wanted);
+  const double gain = spread > 0 ? page.dot(wanted) / spread : 0;
+  wanted *= gain;
   double darkest = 0;
   double lightest = 0;
   cv::minMaxLoc(wanted, &darkest, &lightest);
-  const double contrast = gain * (lightest - darkest);
-  if (contrast < 1) return 1;
-  cv::Mat difference = cv::abs(page_part - gain * wanted_part);
-  cv::blur(difference, difference, {kSquare, kSquare});
+  const double contrast = lightest - darkest;
+  if (gain <= 0 || contrast < 1) return 1;
+  cv::Mat difference;
+  cv::max(out_of_range(page, wanted), out_of_range(wanted, page), difference);
+  // At the edge the page beside the picture shines through.
+  constexpr int kEdge = 3;
+  const cv::Mat inner =
+      difference(cv::Rect(kEdge, kEdge, difference.cols - 2 * kEdge, difference.rows - 2 * kEdge));
+  cv::Mat squares;
+  cv::blur(inner, squares, {kSquare, kSquare}, {-1, -1}, cv::BORDER_REFLECT_101 | cv::BORDER_ISOLATED);
   double worst = 0;
-  cv::minMaxLoc(difference, nullptr, &worst);
+  cv::minMaxLoc(squares, nullptr, &worst);
   return worst / contrast;
 }
 
-// Whether the page shows the picture at the detection, whose box can be off
-// by a little.
-bool shows(const cv::Mat& raster, const TopDownBox& detected, const cv::Mat& picture,
-           double twips_per_pixel) {
+// How far the page at the detection, whose box can be off by a little, is from
+// the picture: 1 for something else. Takes the pixels it looks at from work.
+double difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv::Mat& picture,
+                     double twips_per_pixel, double* work) {
   const double slack_x = 2 * kEdgeShare * picture.cols + 1;
   const double slack_y = 2 * kEdgeShare * picture.rows + 1;
   const int left = static_cast<int>(std::floor(detected.left / twips_per_pixel - slack_x));
@@ -164,7 +195,8 @@ bool shows(const cv::Mat& raster, const TopDownBox& detected, const cv::Mat& pic
   const cv::Rect around =
       cv::Rect(left, top, right - left, bottom - top) & cv::Rect(0, 0, raster.cols, raster.rows);
   // A picture that hangs over the edge of the page is not shown whole.
-  if (around.width < picture.cols || around.height < picture.rows) return false;
+  if (around.width < picture.cols || around.height < picture.rows) return 1;
+  *work -= kFirstLookPixels;
   cv::Mat shown;
   cv::cvtColor(raster(around), shown, cv::COLOR_BGR2GRAY);
 
@@ -180,11 +212,12 @@ bool shows(const cv::Mat& raster, const TopDownBox& detected, const cv::Mat& pic
   const cv::Mat small_picture = smaller(picture, {4, 4});
   if (best_match(smaller(shown, small_picture.size()), small_picture).correlation <
       kFirstCorrelation) {
-    return false;
+    return 1;
   }
+  *work -= picture.cols * static_cast<double>(picture.rows);
   const Match match = best_match(shown, picture);
-  return match.correlation >= kFirstCorrelation &&
-         worst_square(shown(cv::Rect(match.at, picture.size())), picture) <= kSquareDifference;
+  if (match.correlation < kFirstCorrelation) return 1;
+  return worst_square(shown(cv::Rect(match.at, picture.size())), picture);
 }
 
 }  // namespace
@@ -241,24 +274,48 @@ bool OfficeKnownPictures::at_place(const TopDownBox& detected) {
   return found;
 }
 
-bool OfficeKnownPictures::drawn_at(const TopDownBox& detected, const cv::Mat& raster,
-                                   double twips_per_pixel) {
-  for (Known& known : known_) {
-    if (known.seen || !same_size(known.box, detected)) continue;
-    if (!known.read) {
-      if (!paper_.has_value()) {
-        cv::Mat gray;
-        cv::cvtColor(raster, gray, cv::COLOR_BGR2GRAY);
-        paper_ = paper_shade(gray);
+std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> detections,
+                                                const cv::Mat& raster, double twips_per_pixel) const {
+  std::vector<bool> is_known(detections.size(), false);
+  // What each detection looks like, and what looks like each picture.
+  std::vector<std::vector<size_t>> pictures(detections.size());
+  std::vector<std::vector<size_t>> places(known_.size());
+  std::optional<int> paper;
+  double work = kMaxWorkPixels;
+  for (size_t k = 0; k < known_.size(); ++k) {
+    const Known& known = known_[k];
+    cv::Mat drawn;
+    bool read = false;
+    for (size_t d = 0; !known.seen && d < detections.size(); ++d) {
+      if (!same_size(known.box, detections[d])) continue;
+      if (!read) {
+        if (!paper.has_value()) {
+          cv::Mat gray;
+          cv::cvtColor(raster, gray, cv::COLOR_BGR2GRAY);
+          paper = paper_shade(gray);
+        }
+        drawn = as_drawn(*known.picture, known.box, twips_per_pixel, *paper);
+        read = true;
       }
-      known.drawn = as_drawn(*known.picture, known.box, twips_per_pixel, *paper_);
-      known.read = true;
+      if (drawn.empty()) break;
+      const double difference = difference_at(raster, detections[d], drawn, twips_per_pixel, &work);
+      // So many pictures of one size are not told apart in time: the figures stay.
+      if (work < 0) return std::vector<bool>(detections.size(), false);
+      if (difference > kLikeDifference) continue;
+      pictures[d].push_back(k);
+      places[k].push_back(d);
+      if (difference <= kSameDifference) is_known[d] = true;
     }
-    if (known.drawn.empty() || !shows(raster, detected, known.drawn, twips_per_pixel)) continue;
-    known.seen = true;
-    return true;
   }
-  return false;
+  for (size_t d = 0; d < detections.size(); ++d) {
+    std::vector<size_t> alike;
+    for (const size_t k : pictures[d]) alike.insert(alike.end(), places[k].begin(), places[k].end());
+    std::ranges::sort(alike);
+    const auto doubles = std::ranges::unique(alike);
+    alike.erase(doubles.begin(), doubles.end());
+    if (alike.size() > pictures[d].size()) is_known[d] = false;
+  }
+  return is_known;
 }
 
 }  // namespace grparse

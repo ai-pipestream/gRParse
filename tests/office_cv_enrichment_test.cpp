@@ -554,6 +554,35 @@ void verify_a_chart_with_another_value_is_new() {
   require_equal(enrich_with({figure}, &document).pictures_added, 1, "the chart with another value is added");
 }
 
+// A changed copy of a moved picture is a figure of its own: with another bar
+// it is told by its pixels. With one digit changed it is not, and then both
+// stay, because the document has one such picture and the page two.
+void verify_a_changed_copy_of_a_moved_picture_stays() {
+  const cv::Rect anchor(380, 420, 200, 160);
+  const cv::Rect upper(20, 20, 200, 160);
+  const cv::Rect lower(20, 220, 200, 160);
+  const auto labeled = [](const std::string& label) {
+    cv::Mat image = chart(1);
+    cv::putText(image, label, {250, 30}, cv::FONT_HERSHEY_SIMPLEX, 0.7, cv::Scalar::all(60), 1);
+    return image;
+  };
+  cv::Mat bar = labeled("72.4");
+  cv::rectangle(bar, {5, 60, 38, 260}, cv::Scalar(0, 192, 255), -1);
+  for (const auto& [copy, known] : {std::pair{bar, 1}, std::pair{labeled("12.4"), 0}}) {
+    docv1::Document document = drawn_page({{labeled("72.4"), upper}, {copy, lower}});
+    add_known(png_of(labeled("72.4")), anchor, &document);
+    const auto report = enrich_with({upper, lower}, &document);
+    require_equal(report.pictures_deduplicated, known, "the moved picture is known where it can be told");
+    require_equal(document.pictures(document.pictures_size() - 1).prov(0).bbox().t(), 2200.0,
+                  "the changed copy is added");
+  }
+  // Drawn twice, and in the document twice: both are known.
+  docv1::Document document = drawn_page({{chart(1), upper}, {chart(1), lower}});
+  add_known(png_of(chart(1)), anchor, &document);
+  add_known(png_of(chart(1)), anchor, &document);
+  require_equal(enrich_with({upper, lower}, &document).pictures_deduplicated, 2, "both are known");
+}
+
 // What shows through a transparent picture is the page's own color.
 void verify_a_transparent_picture_on_a_dark_page_is_known() {
   const cv::Rect anchor(20, 20, 200, 160);
@@ -675,6 +704,15 @@ void verify_detections_over_formulas_are_dropped() {
   place(600, 3200, 400, 200, base->mutable_prov());
   lines.mutable_body()->add_children()->set_ref("#/texts/0");
   require_equal(enrich_with({thin}, &lines).pictures_added, 1, "the diagram in thin lines was added");
+
+  // The same boxes with nothing between them.
+  cv::Mat apart(36, 140, CV_8UC3, cv::Scalar::all(255));
+  cv::rectangle(apart, {65, 8, 20, 20}, cv::Scalar::all(0));
+  cv::rectangle(apart, {100, 8, 20, 20}, cv::Scalar::all(0));
+  docv1::Document pair = drawn_page({{apart, thin}, {glyphs, {60, 320, 40, 20}}});
+  *pair.mutable_texts() = lines.texts();
+  pair.mutable_body()->add_children()->set_ref("#/texts/0");
+  require_equal(enrich_with({thin}, &pair).pictures_added, 1, "the boxes beside a formula were added");
 
   // A line through the whole detection is a table's rule, not a diagram.
   cv::Mat ruled(36, 140, CV_8UC3, cv::Scalar::all(255));
@@ -830,6 +868,7 @@ int main() {
       verify_a_figure_of_a_known_pictures_size_is_new,
       verify_a_diagram_with_another_word_is_new,
       verify_a_chart_with_another_value_is_new,
+      verify_a_changed_copy_of_a_moved_picture_stays,
       verify_a_transparent_picture_on_a_dark_page_is_known,
       verify_a_slide_picture_is_known_at_its_place_only,
       verify_each_moved_picture_is_matched_to_its_own_pixels,

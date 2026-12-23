@@ -120,9 +120,9 @@ constexpr int kInkContrast = 8;
 constexpr double kInkBesideFormulas = 0.2;
 
 // The longest side of one connected stroke of that ink, in heights of the
-// tallest formula. A character of an equation's number is under one; the
-// lines that join a diagram's boxes are not.
-constexpr double kStrokeBesideFormulas = 1.5;
+// tallest formula. A character of an equation's number is under one; a
+// diagram's box or line is not.
+constexpr double kStrokeBesideFormulas = 1.0;
 
 // Whether a detection is a formula, or a column of them, seen as a figure:
 // next to nothing is drawn in it beside the formulas with their center in it.
@@ -167,7 +167,7 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
     const cv::Rect stroke(strokes.at<int>(i, cv::CC_STAT_LEFT), strokes.at<int>(i, cv::CC_STAT_TOP),
                           strokes.at<int>(i, cv::CC_STAT_WIDTH), strokes.at<int>(i, cv::CC_STAT_HEIGHT));
     if (stroke.x == 0 || stroke.y == 0 || stroke.br().x == ink.cols || stroke.br().y == ink.rows) continue;
-    if (std::max(stroke.width, stroke.height) > kStrokeBesideFormulas * tallest) return false;
+    if (std::max(stroke.width, stroke.height) >= kStrokeBesideFormulas * tallest) return false;
   }
   return true;
 }
@@ -358,7 +358,6 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
   const double page_height = page.size().height();
   OfficeKnownPictures known(*document, page_number, page_height);
   const std::vector<TopDownBox> formulas = existing_formula_boxes(*document, page_number, page_height);
-  std::vector<TopDownBox> taken;
   const std::vector<TopDownBox> tables = existing_table_boxes(*document, page_number, page_height);
   const auto page_box = [scale](const LayoutRegion& region) {
     return TopDownBox{region.left * scale, region.top * scale, region.right * scale,
@@ -366,26 +365,30 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
   };
   // A slide has no anchors: its pictures are placed where they are drawn.
   const bool on_slide = parent != "#/body";
-  // Every detection at a known picture's place first, so that only what is
-  // left over of the known ones is looked for elsewhere.
+  // Everything that is at a place the document knows first, so that only what
+  // is left over is looked for among the pictures drawn elsewhere.
   std::vector<LayoutRegion> elsewhere;
+  std::vector<TopDownBox> taken;
   for (LayoutRegion& region : regions) {
-    if (known.at_place(page_box(region))) {
-      ++report->pictures_deduplicated;
-    } else {
-      elsewhere.push_back(std::move(region));
-    }
-  }
-  for (auto& region : elsewhere) {
     const TopDownBox box = page_box(region);
-    if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); }) ||
+    if (known.at_place(box) ||
+        std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); }) ||
         std::ranges::any_of(tables, [&box](const TopDownBox& table) { return mostly_table(table, box); }) ||
-        only_formulas(formulas, box, raster, clip_region(region, raster.cols, raster.rows), scale) ||
-        (!on_slide && known.drawn_at(box, raster, scale))) {
+        only_formulas(formulas, box, raster, clip_region(region, raster.cols, raster.rows), scale)) {
       ++report->pictures_deduplicated;
       continue;
     }
     taken.push_back(box);
+    elsewhere.push_back(std::move(region));
+  }
+  const std::vector<bool> drawn =
+      on_slide ? std::vector<bool>(taken.size(), false) : known.drawn_at(taken, raster, scale);
+  for (size_t i = 0; i < elsewhere.size(); ++i) {
+    LayoutRegion& region = elsewhere[i];
+    if (drawn[i]) {
+      ++report->pictures_deduplicated;
+      continue;
+    }
     const cv::Mat crop = crop_region(raster, region);
     if (crop.empty()) continue;
     if (enrichment.classifier != nullptr) {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <optional>
+#include <span>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -30,30 +30,25 @@ class OfficeKnownPictures {
   // Whether a known picture is placed where the detection is.
   bool at_place(const TopDownBox& detected);
 
-  // Whether the detection is a known picture that is drawn away from its
-  // place: one of the detection's size, with no detection of that size at its
-  // place, whose own pixels are what the page shows at the detection. Another
-  // figure can have the same size, so the size alone says nothing. A picture
-  // whose image cannot be read is not compared, and the detection stays a
-  // figure. `twips_per_pixel` takes the raster to the page's space; it and
-  // the raster are the same in every call.
-  bool drawn_at(const TopDownBox& detected, const cv::Mat& raster, double twips_per_pixel);
+  // Which of the page's other detections are known pictures that are drawn
+  // away from their place: one of the detection's size, with no detection of
+  // that size at its place, whose own pixels are what the page shows at the
+  // detection. Another figure can have the same size, so the size alone says
+  // nothing, and where more detections look like a picture than there are such
+  // pictures, one of them is another figure and none is told to be known. A
+  // picture whose image cannot be read is not compared, and the detection
+  // stays a figure. `twips_per_pixel` takes the raster to the page's space.
+  std::vector<bool> drawn_at(std::span<const TopDownBox> detections, const cv::Mat& raster,
+                             double twips_per_pixel) const;
 
  private:
   struct Known {
     TopDownBox box;
     const ai::pipestream::document::v1::PictureItem* picture = nullptr;
-    // A detection of its size was found at its place, or it was found
-    // elsewhere.
+    // A detection of its size was found at its place.
     bool seen = false;
-    // Its image in gray, at its size on the render, read when it is first
-    // compared.
-    bool read = false;
-    cv::Mat drawn;
   };
   std::vector<Known> known_;
-  // The page's paper, found when the first picture is read.
-  std::optional<int> paper_;
 };
 
 }  // namespace grparse
