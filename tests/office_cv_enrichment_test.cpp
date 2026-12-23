@@ -383,6 +383,83 @@ void verify_detections_over_a_native_table_are_dropped() {
           "only the lower figure was added");
 }
 
+// A detector that reports the picture boxes it is given, in render pixels.
+class FixedDetector final : public grparse::RegionDetector {
+ public:
+  explicit FixedDetector(std::vector<cv::Rect> boxes) : boxes_(std::move(boxes)) {}
+  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
+    std::vector<grparse::LayoutRegion> regions;
+    for (const cv::Rect& box : boxes_) {
+      grparse::LayoutRegion region;
+      region.label = "picture";
+      region.left = box.x;
+      region.top = box.y;
+      region.right = box.x + box.width;
+      region.bottom = box.y + box.height;
+      regions.push_back(region);
+    }
+    return regions;
+  }
+
+ private:
+  std::vector<cv::Rect> boxes_;
+};
+
+void place(int left, int top, int width, int height,
+           google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>* prov) {
+  docv1::ProvenanceItem* entry = prov->Add();
+  entry->set_page_no(1);
+  entry->mutable_bbox()->set_l(left);
+  entry->mutable_bbox()->set_t(top);
+  entry->mutable_bbox()->set_r(left + width);
+  entry->mutable_bbox()->set_b(top + height);
+  entry->mutable_bbox()->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
+}
+
+// Two pictures of a group are both placed at the group's anchor, so the
+// second one is drawn where the document says there is none. Its size gives
+// it away; a figure of another size is still new.
+void verify_a_picture_drawn_beside_its_anchor_is_known() {
+  docv1::Document document = office_document_with_qr_page(222, 2220);
+  for (int i = 0; i < 2; ++i) {
+    auto* own = document.add_pictures();
+    own->set_self_ref("#/pictures/" + std::to_string(i));
+    own->mutable_parent()->set_ref("#/body");
+    place(100, 100, 500, 400, own->mutable_prov());
+    document.mutable_body()->add_children()->set_ref(own->self_ref());
+  }
+  // The whole group is boxed too, which finds neither of the two.
+  FixedDetector detector({{10, 10, 109, 42}, {70, 11, 49, 41}, {10, 10, 50, 40}, {10, 100, 90, 40},
+                          {130, 11, 50, 40}});
+  grparse::OfficeCvEnrichment enrichment;
+  enrichment.detector = &detector;
+  const grparse::OfficeCvReport report = grparse::enrich_office_document(enrichment, &document);
+  require_equal(report.pictures_deduplicated, 3, "each known picture is one detection, beside the group");
+  require_equal(report.pictures_added, 2, "a figure of another size, and a third of the same, are new");
+}
+
+// A column of formulas boxed as one figure is no picture; a figure with a
+// formula somewhere in it is.
+void verify_detections_over_formulas_are_dropped() {
+  docv1::Document document = office_document_with_qr_page(222, 2220);
+  for (int i = 0; i < 4; ++i) {
+    auto* base = document.add_texts()->mutable_formula()->mutable_base();
+    base->set_self_ref("#/texts/" + std::to_string(i));
+    base->mutable_parent()->set_ref("#/body");
+    base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
+    // Three in a column, and one alone.
+    place(300, i < 3 ? 100 + i * 200 : 1500, 200, 160, base->mutable_prov());
+    document.mutable_body()->add_children()->set_ref(base->self_ref());
+  }
+  FixedDetector detector({{20, 9, 60, 58}, {10, 100, 150, 100}});
+  grparse::OfficeCvEnrichment enrichment;
+  enrichment.detector = &detector;
+  const grparse::OfficeCvReport report = grparse::enrich_office_document(enrichment, &document);
+  require(report.pictures_deduplicated == 1 && report.pictures_added == 1,
+          "the column of formulas is dropped, the figure with one in it stays");
+  require_equal(document.pictures(0).prov(0).bbox().t(), 1000.0, "the lower figure was added");
+}
+
 // A PNG whose header states `width` x `height` pixels and nothing after it:
 // enough for the pixel cap to read, not enough to decode.
 std::string png_header_only(uint32_t width, uint32_t height) {
@@ -524,6 +601,8 @@ int main() {
       verify_deck_figures_join_their_slide,
       verify_detections_dedupe_against_existing_pictures,
       verify_detections_over_a_native_table_are_dropped,
+      verify_a_picture_drawn_beside_its_anchor_is_known,
+      verify_detections_over_formulas_are_dropped,
       verify_pages_without_usable_images_are_skipped,
       verify_a_render_in_the_data_field_is_read,
       verify_oversized_body_group_ref_is_skipped,

@@ -5,6 +5,7 @@
 // and the end-of-stream sequence. Every fold it dispatches to lives under
 // src/office_fold.
 #include "grparse/docling_map.h"
+#include "grparse/document_assembly.h"
 
 #include <string>
 
@@ -105,6 +106,8 @@ void DoclingMapper::on_status(const officev1::RenderStatus& status) {
   sheets_.cut_tables_to_used_ranges();
   sheets_.mark_header_rows();
   writer_.anchor_trailing_pictures();
+  // A list item belongs to a list; without one its readers make one up.
+  if (arena_.document_type() == "text") group_list_items(&arena_.document());
   writer_.place_headers_footers();
   forms_.place_form();
   // Anchors resolve only once the whole body has streamed past: a comment

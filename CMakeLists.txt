@@ -1623,6 +1623,7 @@ if(BUILD_TESTING)
     sheet-header-band-test
     workbook-cells-test
     docling-map-trailing-pictures-test
+    office-text-lists-test
     docling-map-office-layout-test
     collector-route-by-bytes-test
     content-sniff-precedence-test
