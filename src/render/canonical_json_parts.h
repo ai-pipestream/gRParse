@@ -133,15 +133,15 @@ class CanonicalJsonParts {
     writer_.end_object();
   }
 
+  // Writes a provenance entry, which the dialect defines as a box on a page:
+  // a reader refuses the whole document over one entry without a box. The
+  // callers leave out what has none (a sheet's grid, a chart nobody placed, a
+  // paragraph whose runs were never found) rather than write zeros for it.
   void emit_prov(const docv1::ProvenanceItem& prov) {
     writer_.begin_object();
     writer_.member_int("page_no", prov.page_no());
-    // Geometry-less provenance (a sheet grid, an unplaced chart) omits the
-    // bbox entirely rather than presenting zeros as a real rectangle.
-    if (prov.has_bbox()) {
-      writer_.key("bbox");
-      emit_bbox(prov.bbox());
-    }
+    writer_.key("bbox");
+    emit_bbox(prov.bbox());
     writer_.key("charspan");
     emit_span(prov.charspan().start(), prov.charspan().end());
     writer_.end_object();
@@ -151,7 +151,9 @@ class CanonicalJsonParts {
       const google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>& provs) {
     writer_.key("prov");
     writer_.begin_array();
-    for (const auto& prov : provs) emit_prov(prov);
+    for (const auto& prov : provs) {
+      if (prov.has_bbox()) emit_prov(prov);
+    }
     writer_.end_array();
   }
 

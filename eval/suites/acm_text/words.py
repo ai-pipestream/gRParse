@@ -4,6 +4,8 @@
   candidate also has on that page (recall) and the candidate's words the
   reference also has (precision), as multisets. Every text item counts (body,
   furniture, figure text, captions, footnotes, formulas) and every table cell.
+  What an export places on no page is held together as page 0, so leaving a
+  place out does not take the words out of the count.
 - leaked words: words of candidate text items (captions excluded) whose box
   centre lies inside one of the candidate's own table boxes on the same page,
   i.e. table content emitted a second time, or instead, as body text.
@@ -39,26 +41,91 @@ def parent_ref(item: dict[str, Any]) -> str:
     return str((item.get("parent") or {}).get("$ref") or "")
 
 
-def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
-    """An item's text per page. A run over a page break splits by charspan when every prov has one;
-    a later page's charspans that restart at 0 are shifted past the earlier part."""
-    provs = item.get("prov") or []
-    text = item.get("orig") or item.get("text") or ""
-    pages = sorted({int(p.get("page_no") or 0) for p in provs})
-    if len(pages) <= 1:
-        return {pages[0]: item.get("text") or text} if pages else {}
-    if not all(isinstance(p.get("charspan"), list) and len(p["charspan"]) == 2 for p in provs):
-        return {pages[0]: item.get("text") or text}
-    pieces: dict[int, list[str]] = defaultdict(list)
+def read_places(text: str, provs: list[dict[str, Any]]) -> tuple[list[tuple[int, int, int]], int | None]:
+    """The (start, end, page) of each place whose charspan has characters of the text in it, and the page of
+    the first place that states none. A later page's charspans that restart at 0 are shifted past the earlier
+    part."""
+    spans: list[tuple[int, int, int]] = []
+    silent: list[int] = []
     offset, last_page, high = 0, None, 0
     for prov in provs:
-        page, (start, end) = int(prov.get("page_no") or 0), prov["charspan"]
-        if last_page is not None and page != last_page and start + offset < high:
-            offset = high + 1
-        last_page = page
-        high = max(high, end + offset)
-        pieces[page].append(text[start + offset:end + offset])
-    return {page: " ".join(parts) for page, parts in pieces.items()}
+        page, charspan = int(prov.get("page_no") or 0), prov.get("charspan")
+        start, end = charspan if isinstance(charspan, list) and len(charspan) == 2 else (0, 0)
+        shift = high + 1 if last_page not in (None, page) and start + offset < high else offset
+        start, end = start + shift, end + shift
+        if max(start, 0) >= min(end, len(text)):
+            silent.append(page)
+            continue
+        offset, last_page, high = shift, page, max(high, end)
+        spans.append((start, end, page))
+    return spans, silent[0] if silent else None
+
+
+def fit(text: str, spans: list[tuple[int, int, int]]) -> tuple[int, bool]:
+    """How well charspans fit a text: how many of their ends stand inside no word of it, and whether they
+    reach its end."""
+    def between_words(at: int) -> bool:
+        return at in (0, len(text)) or (0 < at < len(text) and (text[at - 1].isspace() or text[at].isspace()))
+
+    ends = [at for start, end, _ in spans for at in (start, end)]
+    return sum(map(between_words, ends)), max(ends, default=0) == len(text)
+
+
+def counted_text(orig: str, text: str, provs: list[dict[str, Any]]) -> str:
+    """The one of `orig` and `text` that an item's charspans count the characters of: `orig`, as a list item's
+    do, or `text` where that was repaired and they were moved along."""
+    if orig == text:
+        return orig
+    spans, _ = read_places(text, provs)
+    # Two lines have a blank between them until a repair joins the word that was parted there.
+    if {start for start, _, _ in spans} & {end for _, end, _ in spans}:
+        return text
+    return max((orig, text), key=lambda found: fit(found, read_places(found, provs)[0]))
+
+
+def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
+    """An item's words per page, each of them once. An item on one page stands there whole, and one without a
+    place on no page (0). Over several pages a word stands on the page of the charspan that has it, or a part
+    of it, and is parted only where two pages have parts of it. A word that no charspan has stands at the
+    first place that states no characters, or else with the word after it."""
+    provs = item.get("prov") or []
+    orig = item.get("orig") or item.get("text") or ""
+    text = item.get("text") or orig
+    pages = [int(prov.get("page_no") or 0) for prov in provs]
+    if len(set(pages)) < 2:
+        return {next(iter(pages), 0): text}
+    counted = counted_text(orig, text, provs)
+    spans, silent = read_places(counted, provs)
+    page_of: list[int | None] = [None] * len(counted)
+    reach = 0
+    for start, end, page in sorted(spans):
+        start, end = max(start, reach), min(end, len(counted))
+        if start < end:
+            page_of[start:end] = [page] * (end - start)
+            reach = end
+    pieces: list[tuple[int | None, str]] = []
+    at = 0
+    for word in counted.split():
+        at = counted.index(word, at)
+        letters, at = page_of[at:at + len(word)], at + len(word)
+        own = [page for page in letters if page is not None] or [silent]
+        if len(set(own)) == 1:
+            pieces.append((own[0], word))
+            continue
+        # A letter that no charspan has goes with the one after it.
+        page, parts = own[-1], defaultdict(list)
+        for letter, has in zip(reversed(word), reversed(letters), strict=True):
+            page = page if has is None else has
+            parts[page].append(letter)
+        pieces.extend((page, "".join(reversed(part))) for page, part in parts.items())
+    page = next((page for page, _ in reversed(pieces) if page is not None), pages[0])
+    found: dict[int, list[str]] = defaultdict(list)
+    for has, piece in reversed(pieces):
+        page = page if has is None else has
+        found[page].append(piece)
+    if len(found) < 2:
+        return {page: text}
+    return {page: " ".join(reversed(part)) for page, part in found.items()}
 
 
 def page_words(doc: dict[str, Any]) -> dict[int, Counter[str]]:
@@ -68,11 +135,9 @@ def page_words(doc: dict[str, Any]) -> dict[int, Counter[str]]:
         for page, text in item_pages(doc, item).items():
             out[page].update(words(text))
     for table in doc.get("tables") or []:
-        located = first_page_box(doc, table)
-        if located is None:
-            continue
+        page = int(next(iter(table.get("prov") or []), {}).get("page_no") or 0)
         for cell in (table.get("data") or {}).get("table_cells") or []:
-            out[located[0]].update(words(cell.get("text") or ""))
+            out[page].update(words(cell.get("text") or ""))
     return out
 
 
