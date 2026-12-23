@@ -616,6 +616,7 @@ void verify_math_signs_leave_text() {
            "{\\text{for x } \\in \\text{ }\\mathbb{R}}^{2}");
   // Text has the signs of prose and the raised digits of the first codes.
   starmath("\"• 5 µm² … § 5 ±1 °C\"", "\\text{• 5 µm² … § 5 ±1 °C}");
+  starmath("\"5\u2009000\u202fkm\u200b long\"", "\\text{5 000 km long}");
   // A Greek letter outside of a word is a symbol, and so are capitals.
   starmath("\"angle α or β\"", "\\text{angle } \\alpha \\text{ or } \\beta");
   starmath("\"10 kΩ\"", "\\text{10 k} \\Omega");

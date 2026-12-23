@@ -114,6 +114,18 @@ size_t end_of_math(std::string_view utf8, size_t at) {
   return at;
 }
 
+// The spaces of text, which has one width for all but the one that keeps a
+// line together.
+bool text_space(char32_t c) {
+  return c == U' ' || c == U'\t' || c == U'\n' || (c >= 0x2000 && c < 0x200B) ||
+         c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+// Marks that draw nothing and that LaTeX has no text for.
+bool draws_nothing(char32_t c) {
+  return c == 0x200B || (c >= 0x2060 && c < 0x2065) || c == 0xFEFF;
+}
+
 // Adds characters to upright text, a reserved one as its escape.
 void append_text(std::string_view characters, std::string* text) {
   if (characters == "\\") {
@@ -284,16 +296,15 @@ LatexPiece text_piece(std::string_view utf8) {
       at = end;
       continue;
     }
-    if (std::string_view(" \t\n").contains(utf8[at])) {
-      if (!text.ends_with(' ')) text += ' ';
-      at++;
-      continue;
-    }
-    // The letters of a Greek word stay together.
     size_t end = at;
-    next_code_point(utf8, &end);
-    end = std::max(end, greek_letters(utf8, at).end);
-    append_text(utf8.substr(at, end - at), &text);
+    const char32_t c = next_code_point(utf8, &end);
+    if (text_space(c)) {
+      if (!text.ends_with(' ')) text += ' ';
+    } else if (!draws_nothing(c)) {
+      // The letters of a Greek word stay together.
+      end = std::max(end, greek_letters(utf8, at).end);
+      append_text(utf8.substr(at, end - at), &text);
+    }
     at = end;
   }
   end_text();
