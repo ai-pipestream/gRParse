@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "grparse/office_fold/latex_scripts.h"
+#include "grparse/office_fold/latex_symbols.h"
 #include "grparse/office_fold/starmath_latex.h"
 #include "grparse/office_fold/starmath_tokens.h"
 #include "support/check.h"
@@ -486,12 +487,25 @@ void verify_generated_commands_keep_their_letters() {
   }
 }
 
+// A script goes to all of its base: the source of the base is in the result as
+// it was, or it ended in primes that went into the superscript right after it.
+void require_whole_base(const LatexPiece& base, const LatexPiece& out) {
+  const std::string text(grparse::office_fold::trim_latex(base.text));
+  if (out.text.contains(text)) return;
+  const std::string rest = text.substr(0, text.size() - static_cast<size_t>(base.primes));
+  require(base.primes > 0 && out.text.starts_with(rest) &&
+              (out.text.substr(rest.size()).starts_with('_') ||
+               out.text.substr(rest.size()).starts_with("^{\\prime")),
+          "'" + text + "' is in parts in '" + out.text + "'");
+}
+
 // Any piece the rules of joining can make of these, in this many steps.
 LatexPiece generated_piece(Numbers* numbers, uint32_t steps) {
   using namespace grparse::office_fold;
   static const std::vector<std::string> kTexts = {
       "x", "\u03b1", "10", "ab", "\u00b2", "\u2081", "'", "\u00b2a", "\u2081'",
-      "a+x'", "x\u00b2", "for x\u2084 \u2265 0", "=", "\u2211"};
+      "a+x'", "x\u00b2", "for x\u2084 \u2265 0", "=", "\u2211", " ", "' ",
+      " \u00b2", "x'", "x\u2081'"};
   LatexPiece piece = quoted_piece(kTexts[numbers->below(static_cast<uint32_t>(kTexts.size()))]);
   if (numbers->below(8) == 0) {
     piece = math_piece("f");
@@ -510,8 +524,19 @@ LatexPiece generated_piece(Numbers* numbers, uint32_t steps) {
         std::optional<LatexPiece>* const places[] = {
             &scripts.sub, &scripts.super, &scripts.under,
             &scripts.over, &scripts.left_sub, &scripts.left_super};
-        *places[numbers->below(6)] = std::move(other);
+        const uint32_t first = numbers->below(6);
+        *places[first] = std::move(other);
+        // Several places of one base may have a script.
+        for (uint32_t i = 0; i < 6; i++) {
+          if (i != first && numbers->below(i < 2 ? 2 : 6) == 0) {
+            *places[i] = generated_piece(numbers, 0);
+          }
+        }
+        const bool beside = !scripts.under && !scripts.over && !scripts.left_sub &&
+                            !scripts.left_super;
+        const LatexPiece base = piece;
         piece = with_scripts(std::move(piece), std::move(scripts));
+        if (beside) require_whole_base(base, piece);
         break;
       }
       default: append_piece(std::move(other), &piece);
@@ -560,6 +585,8 @@ void require_consistent(const LatexPiece& piece) {
   };
   require(parses(piece.text), "a piece that does not parse" + about);
   require(piece.hanging == scripts_at_start(piece.text), "unknown scripts at the start" + about);
+  require(piece.text.empty() || !grparse::office_fold::trim_latex(piece.text).empty(),
+          "a piece of nothing but spaces" + about);
   require(piece.primes <= 0 ||
               piece.text.ends_with(std::string(static_cast<size_t>(piece.primes), '\'')),
           "primes that are not at the end" + about);

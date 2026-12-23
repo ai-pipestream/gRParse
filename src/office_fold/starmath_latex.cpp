@@ -625,7 +625,7 @@ class StarMathConverter {
     }
     if (at_script(Limits::kOperator)) {
       out = scripted(std::move(out), depth, Limits::kOperator);
-    } else {
+    } else if (!out.text.empty()) {
       out.text = std::string(trim_latex(out.text)) + " ";
       out.limits = false;
     }

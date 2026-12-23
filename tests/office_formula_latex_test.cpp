@@ -459,6 +459,7 @@ void verify_an_accent_keeps_its_scripts() {
   starmath("{hat x}_1 _2", "{\\hat{x}_{1}{}}_{2}");
   starmath("a + {circle x}^2 ' ^ 3", "a+{\\mathring{x}^{2}{}}^{\\prime3}");
   starmath("{hat {x^2}}^2 _1 ^3", "{\\hat{x^{2}}_{1}^{2}{}}^{3}");
+  starmath("{hat x}_1 ' _ 2 ^ 3", "{\\hat{x}_{1}'{}}_{2}^{3}");
   // Braces hold these.
   starmath("{hat x}_1 ^2", "\\hat{x}_{1}^{2}");
   starmath("{{hat x}^2 + 1} ^ 3", "{\\hat{x}^{2}+1}^{3}");
@@ -466,6 +467,20 @@ void verify_an_accent_keeps_its_scripts() {
   starmath("{{hat x}^2 \\}^2} '", "{\\hat{x}^{2}\\}^{2}}'");
   starmath("{hat \\}}^2 '", "{\\hat{\\}}^{2}{}}'");
   starmath("{overline x}^2 '", "{\\overline{x}^{2}}'");
+}
+
+// Primes share the superscript of their base only where nothing parts the two.
+void verify_primes_stay_on_their_base() {
+  starmath("x_1 ' ^ 3", "x_{1}^{\\prime3}");
+  starmath("x_1 ' _ 2 ^ 3", "{x_{1}'}_{2}^{3}");
+  starmath("x {₁' _ 2 ^ 3}", "x_{1}'{}_{2}^{3}");
+  starmath("x {₁' ^ 3}", "x_{1}^{\\prime3}");
+  starmath("x' lsub a ^ 2", "{}_{a}x^{\\prime2}");
+  starmath("x' lsub a lsub b ^ 2", "{}_{b}{{}_{a}x'}^{2}");
+  // A space beside them is nothing to the script.
+  starmath("x ^ \"' \"", "x^{\\prime}");
+  starmath("x ^ {' \" \"}", "x^{\\prime}");
+  starmath("oper <?> \"²a\"", "{}^{2}a");
 }
 
 // Braces draw nothing, so the brackets show what the function holds.
@@ -900,6 +915,7 @@ int main() {
       verify_scripts_alone_join_the_ones_after_them,
       verify_a_number_is_one_base,
       verify_an_accent_keeps_its_scripts,
+      verify_primes_stay_on_their_base,
       verify_a_function_holds_the_group_after_it,
       verify_scripts_leave_the_function_its_group,
       verify_limits_end_where_the_core_ends_them,

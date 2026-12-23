@@ -355,14 +355,10 @@ void join_latex(std::string_view next, std::string* out) {
 }
 
 void append_piece(LatexPiece next, LatexPiece* out) {
-  if (next.text.empty()) return;
-  if (trim_latex(out->text).empty()) {
+  // Math ignores a space, so a piece that is nothing else is no piece.
+  if (trim_latex(next.text).empty()) return;
+  if (out->text.empty()) {
     *out = std::move(next);
-    return;
-  }
-  if (trim_latex(next.text).empty()) {
-    // Math ignores a space, so scripts reach what stands before it.
-    join_latex(next.text, &out->text);
     return;
   }
   out->nesting = std::max(out->nesting, next.nesting);
@@ -416,6 +412,7 @@ void append_piece(LatexPiece next, LatexPiece* out) {
 }
 
 void append_operator(LatexPiece sign, LatexPiece* out) {
+  if (sign.text.empty() && out->text.empty()) return;
   // An operator is no script of the operand before it.
   if (sign.hanging != 0) sign.text.insert(0, "{}");
   join_latex(sign.text, &out->text);
@@ -493,8 +490,10 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
   const unsigned wanted = (scripts.sub.has_value() ? kSubscript : 0) |
                           (scripts.super.has_value() ? kSuperscript : 0);
   std::string shared;
-  if (out.primes > 0 && out.tail == 0 && scripts.super.has_value()) {
-    // Primes and a superscript share the one script a base can have.
+  if (out.primes > 0 && out.tail == 0 && scripts.super.has_value() &&
+      (out.taken & wanted & ~kSuperscript) == 0) {
+    // Primes and a superscript share the one script a base can have. When the
+    // base gets braces for a second subscript, the primes stay inside.
     shared = raised_primes(out.primes);
     out.text.resize(out.text.size() - static_cast<size_t>(out.primes));
     out.taken &= ~kSuperscript;
@@ -546,6 +545,8 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
     out.text = std::move(front.text);
     out.nesting = std::max(out.nesting, front.nesting) + 1;
     out.unit = false;
+    // The primes are now those of a part.
+    out.primes = 0;
   }
   return out;
 }
