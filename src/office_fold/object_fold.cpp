@@ -1,8 +1,10 @@
 #include "grparse/office_fold/object_fold.h"
 
 #include <cstdlib>
+#include <utility>
 
 #include "grparse/office_fold/shape_fold.h"
+#include "grparse/office_fold/starmath_latex.h"
 #include "grparse/office_fold/value_convert.h"
 
 namespace grparse::office_fold {
@@ -13,12 +15,16 @@ std::string ObjectFold::add_formula(const officev1::EmbeddedObject& object,
                                     docv1::ContentLayer layer) {
   TextHandle handle = arena_.add_text(
       TextKind::kFormula, docv1::DOC_ITEM_LABEL_FORMULA, layer, parent);
-  handle.base->set_text(object.formula());
+  // A formula item's text is LaTeX; the command it came from stays in orig.
+  std::string latex = starmath_to_latex(object.formula());
+  if (latex.empty()) latex = object.formula();
+  const auto length = static_cast<long long>(latex.size());
+  handle.base->set_text(std::move(latex));
   handle.base->set_orig(object.formula());
   attachments_.register_object(object, handle.ref);
   arena_.add_prov(handle.base->mutable_prov(), object.page_index(),
                   box.page_local, box.l, box.t, box.r, box.b, 0,
-                  static_cast<long long>(object.formula().size()));
+                  length);
   return handle.ref;
 }
 

@@ -894,6 +894,8 @@ add_library(grparse_core STATIC
   src/office_fold/form_fold.cpp
   src/office_fold/grid_cells.cpp
   src/office_fold/integrity_check.cpp
+  src/office_fold/latex_scripts.cpp
+  src/office_fold/latex_symbols.cpp
   src/office_fold/object_fold.cpp
   src/office_fold/page_fold.cpp
   src/office_fold/run_text.cpp
@@ -901,6 +903,7 @@ add_library(grparse_core STATIC
   src/office_fold/shape_meta.cpp
   src/office_fold/sheet_fold.cpp
   src/office_fold/sheet_header_band.cpp
+  src/office_fold/starmath_latex.cpp
   src/office_fold/value_convert.cpp
   src/office_fold/writer_fold.cpp
   src/document_merge.cpp
@@ -1624,6 +1627,7 @@ if(BUILD_TESTING)
     workbook-cells-test
     docling-map-trailing-pictures-test
     docling-map-office-layout-test
+    office-formula-latex-test
     collector-route-by-bytes-test
     content-sniff-precedence-test
     document-collectors-status-test

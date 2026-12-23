@@ -1630,7 +1630,7 @@ void verify_every_extraction_gap_of_a_text_document_is_a_typed_warning() {
   require_gap(mapper, "chart-lost", kCut, 1, chart);
   require_gap(mapper, "tabular-lost", kCut, 1, chart);
   require_gap(mapper, "frame-lost", kCut, 1, text_ref(document, "cut frame"));
-  require_gap(mapper, "formula-lost", kCut, 1, text_ref(document, "E = m c^2"));
+  require_gap(mapper, "formula-lost", kCut, 1, text_ref(document, "E=mc^{2}"));
   require(!text_ref(document, "cut header").empty(), "the cut header line is an item");
   require_gap(mapper, "header-lost", kCut, std::nullopt, text_ref(document, "cut header"));
   require_gap(mapper, "blank-line-lost", kCut, std::nullopt, "");
@@ -2021,7 +2021,7 @@ void verify_header_footer_objects_are_furniture() {
   const auto text_item = [&](const std::string& text) -> const docv1::TextItemBase* {
     for (const docv1::BaseTextItem& item : document.texts()) {
       if (item.has_text() && item.text().base().text() == text) return &item.text().base();
-      if (item.has_formula() && item.formula().base().text() == text) {
+      if (item.has_formula() && item.formula().base().orig() == text) {
         return &item.formula().base();
       }
     }
