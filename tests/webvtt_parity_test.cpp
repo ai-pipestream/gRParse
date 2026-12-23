@@ -4,6 +4,7 @@
 // GRPARSE_E2E_MARKUP_TARGET names a running grpc-markup process, also drives
 // all four WebVTT fixtures end to end through DocumentParserService.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <memory>
@@ -88,6 +89,9 @@ class FakeWebVttMarkupService final : public markupv1::MarkupParseService::Servi
   markupv1::MarkupFormat seen_format = markupv1::MARKUP_FORMAT_UNSPECIFIED;
   bool seen_emit_document = false;
   std::string seen_bytes;
+  // An HTML request is answered with a page of this title and <h1>.
+  std::string page_title;
+  std::string page_h1;
 
   grpc::Status ParseMarkup(
       grpc::ServerContext* /*context*/,
@@ -102,6 +106,8 @@ class FakeWebVttMarkupService final : public markupv1::MarkupParseService::Servi
       }
       if (!request.chunk().empty()) seen_bytes.append(request.chunk());
     }
+
+    if (seen_format == markupv1::MARKUP_FORMAT_HTML) return write_page(stream);
 
     docv1::Document doc;
     doc.set_schema_name("docling_document_v2");
@@ -125,19 +131,50 @@ class FakeWebVttMarkupService final : public markupv1::MarkupParseService::Servi
     stream->Write(status_event);
     return grpc::Status::OK;
   }
+
+ private:
+  grpc::Status write_page(
+      grpc::ServerReaderWriter<markupv1::ParseMarkupResponse, markupv1::ParseMarkupRequest>* stream)
+      const {
+    markupv1::ParseMarkupResponse event;
+    docv1::Document& doc = *event.mutable_document();
+    doc.mutable_origin()->set_mimetype("text/html");
+    doc.mutable_source_meta()->set_title(page_title);
+    doc.mutable_body()->set_self_ref("#/body");
+    const auto add = [&doc](docv1::TextItemBase* base, docv1::DocItemLabel label,
+                            const std::string& text) {
+      base->set_self_ref("#/texts/" + std::to_string(doc.texts_size() - 1));
+      base->mutable_parent()->set_ref("#/body");
+      base->set_label(label);
+      base->set_content_layer(docv1::CONTENT_LAYER_BODY);
+      base->set_text(text);
+      doc.mutable_body()->add_children()->set_ref(base->self_ref());
+    };
+    if (!page_h1.empty()) {
+      add(doc.add_texts()->mutable_title()->mutable_base(), docv1::DOC_ITEM_LABEL_TITLE, page_h1);
+    }
+    add(doc.add_texts()->mutable_text()->mutable_base(), docv1::DOC_ITEM_LABEL_TEXT, "prose");
+    stream->Write(event);
+    markupv1::ParseMarkupResponse trailer;
+    trailer.mutable_status();
+    stream->Write(trailer);
+    return grpc::Status::OK;
+  }
 };
 
-parsev1::ConvertDocumentResponse convert_vtt(parsev1::ParseService::Stub& stub,
-                                             const std::string& filename,
-                                             const std::string& vtt) {
+parsev1::ConvertDocumentResponse convert(parsev1::ParseService::Stub& stub,
+                                         const std::string& filename, const std::string& bytes,
+                                         parsev1::InputFormat format) {
   parsev1::ConvertSourceRequest req;
   auto* file = req.mutable_request()->add_sources()->mutable_file();
   file->set_filename(filename);
-  file->set_base64_string(grparse::encode_base64(vtt.data(), vtt.size()));
+  file->set_base64_string(grparse::encode_base64(bytes.data(), bytes.size()));
   auto* options = req.mutable_request()->mutable_options();
-  options->add_from_formats(parsev1::INPUT_FORMAT_VTT);
+  options->add_from_formats(format);
   options->add_to_formats(parsev1::OUTPUT_FORMAT_TEXT);
-  options->add_to_formats(parsev1::OUTPUT_FORMAT_VTT);
+  options->add_to_formats(format == parsev1::INPUT_FORMAT_VTT ? parsev1::OUTPUT_FORMAT_VTT
+                                                              : parsev1::OUTPUT_FORMAT_MARKDOWN);
+  options->add_to_formats(parsev1::OUTPUT_FORMAT_CHUNKS);
 
   parsev1::ConvertSourceResponse resp;
   grpc::ClientContext ctx;
@@ -145,6 +182,11 @@ parsev1::ConvertDocumentResponse convert_vtt(parsev1::ParseService::Stub& stub,
   const grpc::Status status = stub.ConvertSource(&ctx, req, &resp);
   require(status.ok(), "ConvertSource succeeds: " + status.error_message());
   return resp.response();
+}
+
+parsev1::ConvertDocumentResponse convert_vtt(parsev1::ParseService::Stub& stub,
+                                             const std::string& filename, const std::string& vtt) {
+  return convert(stub, filename, vtt, parsev1::INPUT_FORMAT_VTT);
 }
 
 void verify_loopback_vtt_warnings_whitespace_and_export() {
@@ -196,6 +238,60 @@ void verify_loopback_vtt_warnings_whitespace_and_export() {
               response.document().exports().vtt().contains("<v Ann>hello\n  \nworld\n </v>") &&
               response.document().exports().vtt().contains("00:00:03.000 --> 00:00:04.000\nlater\nafter end"),
           "OUTPUT_FORMAT_VTT serializes promoted title and cues without dropping payloads");
+}
+
+// The title of an HTML page names the document but is not part of what the
+// page shows: it leads the body tree in the furniture layer, beside whatever
+// heading the page has, and stays out of the page's content.
+void verify_loopback_html_title_is_furniture() {
+  FakeWebVttMarkupService fake_markup;
+  BoundService markup_server(&fake_markup);
+
+  grparse::CollectorTargets targets;
+  targets.markup = markup_server.target();
+  UnusedRecognizer recognizer;
+  grparse::PageScheduler scheduler(
+      recognizer, {1, 2, 1, 2, 1, 1, 1},
+      [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+        return std::make_shared<UnusedPageSource>();
+      });
+  grparse::DocumentParserService parser(
+      scheduler, std::make_shared<grparse::CollectorEndpoints>(targets));
+  BoundService parse_server(&parser);
+  auto channel = grpc::CreateChannel(parse_server.target(), grpc::InsecureChannelCredentials());
+  auto stub = parsev1::ParseService::NewStub(channel);
+
+  for (const bool page_has_h1 : {false, true}) {
+    fake_markup.page_title = "A Page Title";
+    fake_markup.page_h1 = page_has_h1 ? "The Heading" : "";
+    const auto response =
+        convert(*stub, "page.html", "<html></html>", parsev1::INPUT_FORMAT_HTML);
+    require(response.status() == parsev1::CONVERSION_STATUS_SUCCESS, "the page converts");
+    const docv1::Document& doc = response.document().doc();
+    require_equal(doc.texts_size(), page_has_h1 ? 3 : 2, "the title joins the page's own items");
+    const auto& title = doc.texts(doc.texts_size() - 1);
+    require_equal(title.title().base().text(), std::string("A Page Title"), "the page's title");
+    require(title.title().base().content_layer() == docv1::CONTENT_LAYER_FURNITURE,
+            "an HTML <title> is furniture");
+    require_equal(doc.body().children(0).ref(), title.title().base().self_ref(),
+                  "the title leads the body tree");
+    require_equal(response.document().exports().md(),
+                  std::string(page_has_h1 ? "# The Heading\n\nprose" : "prose"),
+                  "the page's content does not show its title");
+    for (const parsev1::Chunk& chunk : response.chunks()) {
+      require(!chunk.text().contains("A Page Title") &&
+                  !std::ranges::contains(chunk.headings(), "A Page Title"),
+              "no chunk holds the page's title");
+    }
+    require(response.chunks_size() > 0, "the page has a chunk");
+    // The text stream holds every text item, furniture too, in arena order.
+    require_equal(response.document().exports().text(),
+                  std::string(page_has_h1 ? "The Heading\nprose\nA Page Title"
+                                          : "prose\nA Page Title"),
+                  "the text stream ends with the title");
+    require_equal(doc.source_meta().title(), std::string("A Page Title"),
+                  "the metadata keeps the title");
+  }
 }
 
 void verify_live_grpc_markup_e2e(const std::string& markup_target) {
@@ -320,6 +416,7 @@ void verify_live_grpc_markup_e2e(const std::string& markup_target) {
 int main() {
   return grparse_test::run_test_main("webvtt-parity-test", "all WebVTT parity checks passed", {[] {
     verify_loopback_vtt_warnings_whitespace_and_export();
+    verify_loopback_html_title_is_furniture();
     const char* live_target = std::getenv("GRPARSE_E2E_MARKUP_TARGET");
     if (live_target != nullptr && *live_target != '\0') {
       verify_live_grpc_markup_e2e(live_target);

@@ -100,6 +100,12 @@ class _HeadingReader(HTMLParser):
     value from a tag."""
 
     _SKIP = frozenset({"script", "style", "template", "textarea", "noscript"})
+    # The tags that close an open <svg>, by the parsing rules of the WHATWG
+    # specification: HTML goes on behind a drawing nobody closed.
+    _ENDS_DRAWING = frozenset(
+        "b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i "
+        "img li listing menu meta nobr ol p pre ruby s small span strong strike sub sup table tt "
+        "u ul var".split())
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -108,19 +114,45 @@ class _HeadingReader(HTMLParser):
         self._open: tuple[int, list[str]] | None = None
         self._title: list[str] | None = None
         self._skip = 0
+        # The <svg> and <foreignObject> elements open here. A <title> right in
+        # an svg names the drawing; what a foreignObject holds is the page's.
+        self._drawing: list[str] = []
+
+    def _in_drawing(self) -> bool:
+        return self._drawing[-1:] == ["svg"]
+
+    def _track_drawing(self, tag: str) -> None:
+        if tag == "svg" or (tag == "foreignobject" and self._drawing):
+            self._drawing.append(tag)
+        elif tag in self._ENDS_DRAWING:
+            while self._in_drawing():
+                self._drawing.pop()
+
+    def _close_drawing(self, tag: str) -> None:
+        if tag in self._drawing:
+            while self._drawing.pop() != tag:
+                pass
+        elif tag in self._ENDS_DRAWING:
+            self._track_drawing(tag)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in self._SKIP:
             self._skip += 1
-        elif self._skip == 0 and len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+        elif self._skip:
+            return
+        self._track_drawing(tag)
+        if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
             self._open = (int(tag[1]), [])
-        elif tag == "title" and self.title is None:
+        elif tag == "title" and self.title is None and not self._in_drawing():
             self._title = []
 
     def handle_endtag(self, tag: str) -> None:
         if tag in self._SKIP:
             self._skip = max(0, self._skip - 1)
-        elif self._open is not None and tag == f"h{self._open[0]}":
+            return
+        if self._skip == 0:
+            self._close_drawing(tag)
+        if self._open is not None and tag == f"h{self._open[0]}":
             level, parts = self._open
             self.headings.append((level, " ".join("".join(parts).split())))
             self._open = None
