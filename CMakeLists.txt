@@ -157,6 +157,16 @@ add_library(grparse_core STATIC
   src/gzip_head.cpp
   src/mediawiki_input.cpp
   src/source_parse.cpp
+  src/source_parse/collector_plan.cpp
+  src/source_parse/cv_collector.cpp
+  src/source_parse/heading_options.cpp
+  src/source_parse/option_checks.cpp
+  src/source_parse/option_resolution.cpp
+  src/source_parse/parse_identity.cpp
+  src/source_parse/parse_inputs.cpp
+  src/source_parse/picture_description_options.cpp
+  src/source_parse/post_merge.cpp
+  src/source_parse/vlm_option_checks.cpp
   src/conversion_outputs.cpp
   src/task_registry.cpp
   src/vlm_custom_options.cpp

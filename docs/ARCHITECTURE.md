@@ -338,7 +338,10 @@ are the stable include paths; the units below sit behind them.
   `src/document_streaming_service.cpp` (its RPCs; the reactors they start are
   in `src/streaming/`: `document_stream_reactor` for one document, a file
   per step of its life, `source_stream_reactor` for a batch of sources),
-  `src/source_parse.{h,cpp}` (the per-source pipeline both share),
+  `src/source_parse.{h,cpp}` (the per-source pipeline both share; its parts
+  are in `src/source_parse/`: the option checks, a file per group of fields,
+  what the options resolve to, the sources read into one input, the
+  collectors planned for it, and the merged document's last steps),
   `src/parse_support.{h,cpp}`, `src/collector_endpoints.cpp` (channels and
   their message limits).
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
