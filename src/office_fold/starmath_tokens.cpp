@@ -114,7 +114,7 @@ const std::map<std::string_view, Keyword>& keywords() {
       {"maj", {Group::kLargeOperator, "\\sum"}},
       {"oper", {Group::kLargeOperator, ""}},
       // Signs in front of an operand
-      {"abs", {Group::kUnary, ""}}, {"norm", {Group::kUnary, ""}},
+      {"abs", {Group::kUnary, ""}},
       {"sqrt", {Group::kUnary, ""}}, {"nroot", {Group::kUnary, ""}},
       {"fact", {Group::kUnary, "!"}}, {"neg", {Group::kUnary, "\\neg"}},
       {"uoper", {Group::kUnary, ""}},
@@ -319,20 +319,28 @@ class Scanner {
     return at < command_.size() && ascii_digit(command_[at]);
   }
 
-  // The end of the number from here; the same place when there is none. The
-  // core reads a run that starts with a dot as one, digits or not.
+  // The end of the number from here; the same place when there is none. It has
+  // one dot, which may be its first or last character, and commas between
+  // digits. The core reads several dots at the start as a number too.
   size_t end_of_number() const {
     size_t end = at_;
-    if (command_[end] == '.') {
+    if (command_.substr(at_).starts_with("..")) {
       while (end < command_.size() && (command_[end] == '.' || digit_at(end))) end++;
-      return end - at_ > 1 ? end : at_;
+      return end;
     }
-    while (digit_at(end) || (end > at_ && end < command_.size() &&
-                             (command_[end] == '.' || command_[end] == ',') &&
-                             digit_at(end + 1))) {
-      end++;
+    bool dot = false;
+    bool digits = false;
+    for (; end < command_.size(); end++) {
+      if (digit_at(end)) {
+        digits = true;
+      } else if (command_[end] == '.' && !dot) {
+        dot = true;
+      } else if (command_[end] != ',' || !digits || !digit_at(end + 1)) {
+        break;
+      }
     }
-    if (end > at_ && end < command_.size() &&
+    if (!digits) return at_;
+    if (end < command_.size() &&
         (command_[end] == 'e' || command_[end] == 'E')) {
       size_t exponent = end + 1;
       const bool sign = exponent < command_.size() &&
@@ -461,7 +469,7 @@ class Scanner {
       const std::string_view name = command_.substr(at_, end - at_);
       const std::string key = lowered(name);
       // The words that are not the core's own have one spelling.
-      const bool own = key != "max" && key != "min" && key != "norm";
+      const bool own = key != "max" && key != "min";
       if ((own || key == name) && add_keyword(key, end)) return;
       add(Kind::kIdentifier, at_, end);
       return;

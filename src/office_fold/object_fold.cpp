@@ -26,7 +26,7 @@ std::string formula_text(const std::string& command) {
     const char32_t c = next_code_point(clean, &at);
     shows = !is_space(c) && !draws_nothing(c) && c != U'\r' && c != U'{' && c != U'}' && c != U'"';
   }
-  if (!shows) return {};
+  if (!shows || starmath_is_unfilled(clean)) return {};
   return closed_text(quoted_piece(clean));
 }
 

@@ -43,7 +43,7 @@ void verify_starmath() {
   starmath("sin^2 x + 1", "\\sin^{2} x+1");
   starmath("func f(x)", "\\operatorname{f}(x)");
   starmath("nroot 3 x + sqrt 2", "\\sqrt[3]{x}+\\sqrt{2}");
-  starmath("abs {x} <= norm y", "\\left|x\\right| \\leq \\left\\|y\\right\\|");
+  starmath("abs {x} <= norm y", "\\left|x\\right| \\leq \\operatorname{norm} y");
   starmath("left lbrace a mline b right none", "\\left\\{a \\middle| b\\right.");
   starmath("\\(2x\"+\"1\\)", "(2x+1)");
   starmath("{x+y} underbrace {two}", "\\underbrace{x+y}_{two}");
@@ -87,6 +87,25 @@ void verify_functions_the_core_does_not_know() {
   starmath("csch^2 x", "\\operatorname{csch}^{2} x");
   starmath("x_det", "x_{det}");
   starmath("secs {x}", "secsx");
+  starmath("norm = sqrt {x^2}", "\\operatorname{norm}=\\sqrt{x^{2}}");
+  starmath("x over norm_2", "\\frac{x}{\\operatorname{norm}_{2}}");
+}
+
+// The core counts one dot at either end to the number, and its exponent.
+void verify_a_dot_at_the_end_of_a_number() {
+  starmath(".5e-2 over 3", "\\frac{.5e-2}{3}");
+  starmath("x^.5e-2", "x^{.5e-2}");
+  starmath("1 over 2.", "\\frac{1}{2.}");
+  starmath("1.e2 over 3", "\\frac{1.e2}{3}");
+  starmath("1.2.3 over 4", "1.2\\frac{.3}{4}");
+  starmath("1, over 3", "1\\frac{,}{3}");
+  starmath("size .5e-2 x", "x");
+  starmath("size 12. x", "x");
+  starmath("color rgb 255,0,0 1 + 2", "1+2");
+  starmath("color rgba 255,0,0,128 5", "5");
+  starmath("color rgb 255, 0, 0 5", "5");
+  starmath("sin bold nitalic {x+y}", "\\sin \\boldsymbol{(x+y)}");
+  starmath("sin bold color red {x+y}", "\\sin \\boldsymbol{(x+y)}");
 }
 
 // A sign takes the operand after it, scripts and all, so it never stands for
@@ -939,6 +958,7 @@ int main() {
       verify_starmath,
       verify_a_blank_parts_two_operands,
       verify_functions_the_core_does_not_know,
+      verify_a_dot_at_the_end_of_a_number,
       verify_a_sign_takes_its_operand,
       verify_limits_hold_relations,
       verify_a_function_is_only_its_name,

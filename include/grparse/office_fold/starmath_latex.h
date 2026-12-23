@@ -11,4 +11,8 @@ namespace grparse::office_fold {
 // can be read; one that says nothing gives an empty string.
 std::string starmath_to_latex(std::string_view command);
 
+// Whether the command has groups to fill in, and settings for them, but nothing
+// in them.
+bool starmath_is_unfilled(std::string_view command);
+
 }  // namespace grparse::office_fold

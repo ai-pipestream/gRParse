@@ -383,7 +383,7 @@ std::string function_command(std::string_view name) {
       "limsup"};
   static const std::set<std::string_view> kOperators = {
       "arccot", "arcosh", "arcoth", "argmax", "argmin", "arsinh", "artanh",
-      "csch",   "mod",    "sech",   "sgn"};
+      "csch",   "mod",    "norm",   "sech",   "sgn"};
   if (kNames.contains(name)) return "\\" + std::string(name);
   if (kOperators.contains(name)) {
     return "\\operatorname{" + std::string(name) + "}";

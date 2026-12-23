@@ -38,6 +38,15 @@ class StarMathConverter {
 
   std::string convert() { return closed_text(lines(0)); }
 
+  // Whether the command is nothing but settings and groups without content.
+  bool only_settings() {
+    if (at(Kind::kEnd)) return false;
+    do {
+      skip_settings();
+    } while (take("{") || take("}"));
+    return at(Kind::kEnd);
+  }
+
  private:
   // A construct that takes limits after what is read now: an operator, or a
   // line behind "evaluate". A script after the limit of a line ends the line,
@@ -139,9 +148,7 @@ class StarMathConverter {
       // is empty or holds nothing but scripts of the name.
       const bool named = function_end_ == at_;
       skip_settings();
-      size_t group = at_;
-      while (tokens_[group].key == "bold") group++;
-      if (named && tokens_[group].key == "{") function_operand_ = group;
+      if (named) find_function_operand();
       LatexPiece next = relation(depth);
       if (named && (next.text.empty() || (next.hanging != 0 && next.tail == 0))) {
         function_end_ = at_;
@@ -491,11 +498,11 @@ class StarMathConverter {
   }
 
   // Whether the core reads the token as plain letters or a number. It has no
-  // words for the three names here, which are clear in front of an operand
+  // words for the two names here, which are clear in front of an operand
   // but only the letters of a name in a script, as in v_max.
   bool at_letters() const {
     return token().kind == Kind::kNumber || token().kind == Kind::kIdentifier ||
-           at("max") || at("min") || at("norm") || at_script_letter();
+           at("max") || at("min") || at_script_letter();
   }
 
   // Raised and lowered digits and letters, which are numbers and parts of
@@ -660,7 +667,6 @@ class StarMathConverter {
       return out;
     }
     if (take("abs")) return wrapped("\\left|", power(depth + 1), "\\right|");
-    if (take("norm")) return wrapped("\\left\\|", power(depth + 1), "\\right\\|");
     std::string open = "\\sqrt";
     int nesting = 0;
     if (take("nroot")) {
@@ -875,6 +881,14 @@ class StarMathConverter {
     return cells == 1 ? as_item(std::move(cell)) : environment("aligned", rows);
   }
 
+  // The group that comes next, which may be bold.
+  void find_function_operand() {
+    const size_t begin = at_;
+    while (take("bold")) skip_settings();
+    if (at("{")) function_operand_ = at_;
+    at_ = begin;
+  }
+
   // Fonts and alignments, which leave no trace between two operands.
   void skip_settings() {
     size_t before = 0;
@@ -912,7 +926,11 @@ class StarMathConverter {
     advance();
     if (name == "dvip" && at_color_name()) advance();
     const int values = name == "rgb" ? 3 : name == "rgba" ? 4 : 0;
-    for (int i = 0; i < values && skip_number(); i++) {
+    for (int i = 0; i < values; i++) {
+      // Values with commas between them are one number to the scanner.
+      const auto commas = std::ranges::count(token().text, ',');
+      if (!skip_number()) return;
+      i += static_cast<int>(commas);
       if (i + 1 < values && token().text == ",") advance();
     }
   }
@@ -930,12 +948,10 @@ class StarMathConverter {
     return out;
   }
 
-  // A number of a size or a colour, with a dot at its end.
+  // A number of a size or a colour.
   bool skip_number() {
     if (!at(Kind::kNumber)) return false;
-    const size_t end = token().end;
     advance();
-    if (token().begin == end && token().text == ".") advance();
     return true;
   }
 
@@ -963,6 +979,11 @@ class StarMathConverter {
 std::string starmath_to_latex(std::string_view command) {
   const std::string clean = clean_utf8(command);
   return StarMathConverter(clean).convert();
+}
+
+bool starmath_is_unfilled(std::string_view command) {
+  const std::string clean = clean_utf8(command);
+  return StarMathConverter(clean).only_settings();
 }
 
 }  // namespace grparse::office_fold
