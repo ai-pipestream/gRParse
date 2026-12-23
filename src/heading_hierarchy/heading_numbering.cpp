@@ -22,6 +22,20 @@ using namespace headings;
 
 namespace {
 
+bool is_digit(char c) { return c >= '0' && c <= '9'; }
+
+bool has_letter(std::string_view text) { return std::ranges::any_of(text, is_letter); }
+
+int word_count(std::string_view text) {
+  int words = 0;
+  bool in_word = false;
+  for (const char c : text) {
+    if (!is_space(c) && !in_word) ++words;
+    in_word = !is_space(c);
+  }
+  return words;
+}
+
 // The first numbering group of a heading; longer runs are years or ids.
 constexpr size_t kMaximumNumberDigits = 3;
 constexpr int kMaximumRomanValue = 40;
