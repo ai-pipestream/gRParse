@@ -2977,8 +2977,8 @@ message HybridChunkerOptions {
   // "wordish/1". Unset with a model's tokenizer it is the longest input the
   // model takes, less the special tokens the model puts around every input;
   // the server reads that limit beside the tokenizer.json, and rejects the
-  // request with INVALID_ARGUMENT when the model states none. ChunkerSettings
-  // returns the number that was used.
+  // request with INVALID_ARGUMENT when the model states none it can use.
+  // ChunkerSettings returns the number that was used.
   optional int32 max_tokens = 3;
   // The token counter max_tokens and Chunk.num_tokens are measured with. One
   // of:
@@ -3053,14 +3053,16 @@ message Chunk {
   optional int64 end_offset = 12;
   // The exact boundary-rule version this chunk was produced under. Identical
   // input bytes and an identical digest guarantee identical chunk bytes (for
-  // "hf/1" that guarantee is per tokenizer.json: the digest names the
-  // counter, not the model file the deployment resolved it to).
+  // "hf/1" and for a model's name that guarantee is per tokenizer.json: the
+  // digest repeats the tokenizer option, not the file the deployment resolved
+  // it to).
   //
   //   hierarchical: "grparse-hier/2"
   //   hybrid:       "grparse-hybrid/2;tok=T;sent=sentence/1;
   //                  max_tokens=N;merge_peers=B"
-  //                 (one line on the wire, T "wordish/1" or "hf/1",
-  //                  N decimal, B "true" or "false")
+  //                 (one line on the wire, T the tokenizer option:
+  //                  "wordish/1", "hf/1" or a model's name, N the budget
+  //                  the chunks were cut to, decimal, B "true" or "false")
   string rules_digest = 13;
   // The chunk's metadata, typed:
   //   "min_confidence"  double, the weakest OCR confidence among the chunk's

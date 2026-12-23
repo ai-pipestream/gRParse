@@ -225,22 +225,30 @@ std::string hf_tokenizer_dir() {
   return models_dir();
 }
 
-std::optional<std::string> confine_request_tokenizer_path(std::string_view requested) {
+std::optional<std::filesystem::path> resolve_in_tokenizer_dir(
+    const std::filesystem::path& requested) {
   namespace fs = std::filesystem;
-  if (requested.empty()) return std::nullopt;
   std::error_code error;
   const fs::path dir = fs::canonical(hf_tokenizer_dir(), error);
   if (error) return std::nullopt;
-  fs::path candidate{std::string(requested)};
-  if (candidate.is_relative()) candidate = dir / candidate;
-  // Symlinks and ".." resolve before the containment test, so neither can
-  // step outside the directory.
-  const fs::path resolved = fs::canonical(candidate, error);
+  // An absolute path takes the place of the directory here. Symlinks and ".."
+  // resolve before the containment test, so none of them can step outside.
+  const fs::path resolved = fs::canonical(dir / requested, error);
   if (error) return std::nullopt;
   const auto [dir_end, _] = std::mismatch(dir.begin(), dir.end(), resolved.begin(), resolved.end());
-  if (dir_end != dir.end() || resolved == dir) return std::nullopt;
-  if (!fs::is_regular_file(resolved, error) || error) return std::nullopt;
-  return resolved.string();
+  if (dir_end != dir.end()) return std::nullopt;
+  return resolved;
+}
+
+std::optional<std::string> confine_request_tokenizer_path(std::string_view requested) {
+  if (requested.empty()) return std::nullopt;
+  const std::optional<std::filesystem::path> resolved =
+      resolve_in_tokenizer_dir(std::filesystem::path(std::string(requested)));
+  std::error_code error;
+  if (!resolved.has_value() || !std::filesystem::is_regular_file(*resolved, error) || error) {
+    return std::nullopt;
+  }
+  return resolved->string();
 }
 
 namespace {
@@ -329,8 +337,9 @@ grpc::Status read_tokenizer_file(std::string_view path, std::string* out) {
   std::error_code error;
   const std::filesystem::path file{std::string(path)};
   if (!std::filesystem::is_regular_file(file, error) || error) {
-    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                        "tokenizer file '" + std::string(path) + "' is not a readable regular file");
+    return grpc::Status(
+        grpc::StatusCode::INVALID_ARGUMENT,
+        "tokenizer file '" + std::string(path) + "' is not a readable regular file");
   }
   const std::uintmax_t size = std::filesystem::file_size(file, error);
   if (error || size > kMaximumTokenizerBytes) {

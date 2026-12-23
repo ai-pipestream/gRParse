@@ -166,19 +166,21 @@ std::vector<ai::pipestream::parse::v1::Chunk> chunk_hierarchical(
 
 // The hybrid chunker: the hierarchical chunks, then peer merging under the
 // token budget, then a sentence-wise split of anything still over it.
-// `options` must have passed validate_hybrid_options (hybrid_options.h),
-// which also says what a request can leave out; a counter that still fails
-// to load (its file changed after validation) is an INTERNAL error rather
-// than a silent fallback to wordish/1 counts. `omissions` is filled
-// as chunk_hierarchical fills it: the hybrid passes regroup the walk's
-// chunks and leave nothing more out.
+// `options` must have passed validate_hybrid_options (hybrid_options.h). The
+// tokenizer they name is built here, and one that does not build is an error
+// (settle_hybrid_options's), never a silent fallback to wordish/1 counts.
+// `omissions` is filled as chunk_hierarchical fills it: the hybrid passes
+// regroup the walk's chunks and leave nothing more out. `ran_with`, unless
+// null, gets the options with the budget the chunks were cut to, which a
+// request can leave to the model.
 grpc::Status chunk_hybrid(
     const ai::pipestream::document::v1::Document& document,
     const OffsetTable& offsets,
     const ai::pipestream::parse::v1::HybridChunkerOptions& options,
     std::string_view filename,
     std::vector<ai::pipestream::parse::v1::Chunk>* out,
-    ai::pipestream::parse::v1::RenderOmissions* omissions = nullptr);
+    ai::pipestream::parse::v1::RenderOmissions* omissions = nullptr,
+    ai::pipestream::parse::v1::HybridChunkerOptions* ran_with = nullptr);
 
 }  // namespace grparse::chunking
 

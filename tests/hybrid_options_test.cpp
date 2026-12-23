@@ -6,13 +6,14 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../src/chunking/chunker.h"
@@ -35,6 +36,7 @@ using grparse_test::require_equal;
 namespace {
 
 constexpr std::string_view kModel = "acme/tiny-embedder";
+constexpr std::string_view kFolder = "acme--tiny-embedder";
 constexpr std::string_view kLimit = "sentence_bert_config.json";
 constexpr std::string_view kFallbackLimit = "tokenizer_config.json";
 
@@ -75,13 +77,15 @@ std::string tokenizer_with_special_tokens() {
   return json.replace(at, kNone.size(), kAround);
 }
 
-// The tokenizer directory of one case, empty but for what the case writes.
+// The tokenizer directory of one case, empty but for what the case writes,
+// and a directory beside it that is out of a request's reach.
 class TokenizerDirectory {
  public:
   TokenizerDirectory() {
     fs::remove_all(root_);
-    fs::create_directories(root_);
-    setenv("GRPARSE_TOKENIZER_DIR", root_.c_str(), 1);
+    fs::create_directories(root());
+    fs::create_directories(outside());
+    setenv("GRPARSE_TOKENIZER_DIR", root().c_str(), 1);
     unsetenv("GRPARSE_CHUNK_TOKENIZER");
     unsetenv("GRPARSE_MODELS_DIR");
   }
@@ -92,8 +96,11 @@ class TokenizerDirectory {
   TokenizerDirectory(const TokenizerDirectory&) = delete;
   TokenizerDirectory& operator=(const TokenizerDirectory&) = delete;
 
+  fs::path root() const { return root_ / "tokenizers"; }
+  fs::path outside() const { return root_ / "outside"; }
+
   fs::path write(const fs::path& name, std::string_view content) const {
-    const fs::path path = root_ / name;
+    const fs::path path = root() / name;
     fs::create_directories(path.parent_path());
     std::ofstream(path, std::ios::binary) << content;
     return path;
@@ -116,35 +123,71 @@ parsev1::HybridChunkerOptions counting_with(std::string_view tokenizer) {
   return options;
 }
 
+parsev1::HybridChunkerOptions within(int max_tokens, parsev1::HybridChunkerOptions options) {
+  options.set_max_tokens(max_tokens);
+  return options;
+}
+
+parsev1::HybridChunkerOptions counting_with_file(std::string_view path) {
+  parsev1::HybridChunkerOptions options = counting_with("hf/1");
+  options.set_tokenizer_path(path);
+  return options;
+}
+
 // The budget `options` settle on.
 int budget(parsev1::HybridChunkerOptions options) {
-  const grpc::Status status = settle_hybrid_options(&options);
+  const grpc::Status validated = validate_hybrid_options(options);
+  require(validated.ok(), "the options are valid: " + validated.error_message());
+  TokenCounter counter;
+  const grpc::Status status = settle_hybrid_options(&options, &counter);
   require(status.ok(), "the options settle: " + status.error_message());
   require(options.has_max_tokens(), "settled options state their budget");
   require(validate_hybrid_options(options).ok(), "settled options are valid options");
   return options.max_tokens();
 }
 
+// What a request with `options` is told before its document is parsed.
 std::string refusal(parsev1::HybridChunkerOptions options) {
   const grpc::Status validated = validate_hybrid_options(options);
-  const grpc::Status settled = settle_hybrid_options(&options);
+  require(validated.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+          "the options are refused as INVALID_ARGUMENT: " + validated.error_message());
+  TokenCounter counter;
+  const grpc::Status settled = settle_hybrid_options(&options, &counter);
   require(settled.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
-          "the options are refused as INVALID_ARGUMENT: " + settled.error_message());
-  require_equal(validated.error_message(), settled.error_message(),
-                "a request is refused before the parse with the same words");
-  return settled.error_message();
+          "and would be refused later too: " + settled.error_message());
+  require_equal(settled.error_message(), validated.error_message(), "with the same words");
+  return validated.error_message();
+}
+
+// What becomes of options that only turn out not to work when the tokenizer
+// is built. The check before the parse runs on the thread a call arrives on
+// and leaves building it to the worker, so it lets these pass.
+grpc::Status refusal_when_built(parsev1::HybridChunkerOptions options) {
+  const grpc::Status validated = validate_hybrid_options(options);
+  require(validated.ok(), "the tokenizer is not built to check a request: " +
+                              validated.error_message());
+  TokenCounter counter;
+  const grpc::Status settled = settle_hybrid_options(&options, &counter);
+  require(!settled.ok(), "the options do not settle");
+  return settled;
+}
+
+// `message` with the value it repeats taken out.
+std::string without(std::string message, const std::string& value) {
+  const std::string quoted = "'" + value + "'";
+  const size_t at = message.rfind(quoted);
+  require(at != std::string::npos, "the refusal repeats '" + value + "': " + message);
+  return message.erase(at, quoted.size());
 }
 
 // A model takes 256 tokens with [CLS] and [SEP] among them, and a chunk's
 // count has neither, so 254 are left for its text.
 void verify_a_named_model_gives_the_budget() {
   const TokenizerDirectory directory;
-  directory.model("acme--tiny-embedder", kLimit, R"({"max_seq_length": 256})");
+  directory.model(kFolder, kLimit, R"({"max_seq_length": 256})");
   require_equal(budget(counting_with(kModel)), 254, "the model's limit less its special tokens");
 
-  auto options = counting_with(kModel);
-  options.set_max_tokens(5);
-  require_equal(budget(options), 5, "a budget the request states is kept");
+  require_equal(budget(within(5, counting_with(kModel))), 5, "a budget the request states is kept");
 
   directory.model("tiny", kLimit, R"({"max_seq_length": 128})");
   require_equal(budget(counting_with("tiny")), 126, "a model without an organization");
@@ -154,9 +197,7 @@ void verify_a_named_model_gives_the_budget() {
 void verify_hf_gives_the_budget_too() {
   const TokenizerDirectory directory;
   const fs::path requested = directory.model("mine", kLimit, R"({"max_seq_length": 64})");
-  auto options = counting_with("hf/1");
-  options.set_tokenizer_path("mine/tokenizer.json");
-  require_equal(budget(options), 62, "a path of the request");
+  require_equal(budget(counting_with_file("mine/tokenizer.json")), 62, "a path of the request");
 
   setenv("GRPARSE_CHUNK_TOKENIZER", requested.c_str(), 1);
   require_equal(budget(counting_with("hf/1")), 62, "the deployment's tokenizer");
@@ -165,46 +206,134 @@ void verify_hf_gives_the_budget_too() {
 
 void verify_where_the_limit_is_read() {
   const TokenizerDirectory directory;
-  directory.model("acme--tiny-embedder", kFallbackLimit, R"({"model_max_length": 512})");
+  directory.model(kFolder, kFallbackLimit, R"({"model_max_length": 512})");
   require_equal(budget(counting_with(kModel)), 510, "tokenizer_config.json states it");
-  directory.write(fs::path("acme--tiny-embedder") / kLimit, R"({"do_lower_case": false})");
+  directory.write(fs::path(kFolder) / kLimit, R"({"do_lower_case": false})");
   require_equal(budget(counting_with(kModel)), 510, "sentence_bert_config.json leaves it out");
-  directory.write(fs::path("acme--tiny-embedder") / kLimit, R"({"max_seq_length": null})");
+  directory.write(fs::path(kFolder) / kLimit, R"({"max_seq_length": null})");
   require_equal(budget(counting_with(kModel)), 510, "sentence_bert_config.json has null");
-  directory.write(fs::path("acme--tiny-embedder") / kLimit, R"({"max_seq_length": 32})");
+  directory.write(fs::path(kFolder) / kLimit, R"({"max_seq_length": 1000001})");
+  require_equal(budget(counting_with(kModel)), 510, "sentence_bert_config.json knows no limit");
+  directory.write(fs::path(kFolder) / kLimit, R"({"max_seq_length": 32})");
   require_equal(budget(counting_with(kModel)), 30, "sentence_bert_config.json goes first");
 }
 
 // Without a limit the budget stays the request's to state, and the refusal
-// says what is wrong with the model's files.
+// says so.
 void verify_a_model_without_a_limit_needs_a_budget() {
   struct Case {
     std::string_view config;
     std::string_view content;
-    std::string_view says;
   };
-  for (const auto& [config, content, says] : std::initializer_list<Case>{
-           {"config.json", R"({"max_position_embeddings": 512})", "states no limit"},
+  for (const auto& [config, content] : std::initializer_list<Case>{
+           {"config.json", R"({"max_position_embeddings": 512})"},
+           {kLimit, R"({"do_lower_case": false})"},
+           {kFallbackLimit, R"({"model_max_length": null})"},
            // What a tokenizer writes that knows no limit.
-           {kFallbackLimit, R"({"model_max_length": 1000000000000000019884624838656})",
-            "states no limit"},
-           {kFallbackLimit, R"({"model_max_length": 1000001})", "states no limit"},
-           {kLimit, R"({"max_seq_length": 0})", "states no limit"},
-           {kLimit, R"({"max_seq_length": -1})", "states no limit"},
-           {kLimit, R"({"max_seq_length": "256"})", "states no limit"},
-           {kLimit, R"([256])", "states no limit"},
-           {kLimit, R"({"max_seq_length": 256)", "sentence_bert_config.json is not JSON"},
-           {kLimit, R"({"max_seq_length": 2})", "none of them are left for text"},
+           {kFallbackLimit, R"({"model_max_length": 1000000000000000019884624838656})"},
+           {kFallbackLimit, R"({"model_max_length": 1000001})"},
        }) {
     const TokenizerDirectory directory;
-    directory.model("acme--tiny-embedder", config, content);
+    directory.model(kFolder, config, content);
     const std::string message = refusal(counting_with(kModel));
-    require(message.contains("max_tokens") && message.contains(says),
+    require(message.contains("max_tokens") && message.contains("states no limit"),
             std::format("{} in {} is refused with: {}", content, config, message));
+    require_equal(budget(within(7, counting_with(kModel))), 7,
+                  "with a budget the model's limit is not asked for");
+  }
+}
 
-    auto options = counting_with(kModel);
-    options.set_max_tokens(7);
-    require_equal(budget(options), 7, "with a budget the model's limit is not asked for");
+// A model whose limit is there and cannot be used is not a model without one.
+// The other file may well state more than the model takes, so it is not asked
+// instead.
+void verify_a_limit_that_cannot_be_used_is_refused() {
+  const auto refuses = [](const TokenizerDirectory& directory, const std::string& what) {
+    const fs::path tokenizer = directory.root() / kFolder / "tokenizer.json";
+    const std::string message = refusal(counting_with(kModel));
+    require(message.contains("max_tokens") && message.contains(kLimit),
+            what + " is refused with: " + message);
+    require_equal(refusal(counting_with_file(tokenizer.string())), message,
+                  what + " beside a file of the request");
+    require_equal(budget(within(7, counting_with(kModel))), 7,
+                  "with a budget the model's limit is not asked for");
+    return message;
+  };
+  for (const std::string_view content :
+       {R"({"max_seq_length": 256.0})", R"({"max_seq_length": "256"})", R"({"max_seq_length": 0})",
+        R"({"max_seq_length": -5})", R"({"max_seq_length": true})", R"({"max_seq_length": [256]})",
+        R"([256])", R"({"max_seq_length": 256)", ""}) {
+    const TokenizerDirectory directory;
+    directory.model(kFolder, kFallbackLimit, R"({"model_max_length": 512})");
+    directory.write(fs::path(kFolder) / kLimit, content);
+    refuses(directory, std::format("the limit '{}'", content));
+  }
+
+  struct Kind {
+    std::string_view name;
+    std::function<void(const TokenizerDirectory&, const fs::path&)> put;
+  };
+  for (const auto& [name, put] : std::initializer_list<Kind>{
+           {"a link that leads nowhere",
+            [](const auto&, const fs::path& at) { fs::create_symlink("nothing.json", at); }},
+           {"a link to itself",
+            [](const auto&, const fs::path& at) { fs::create_symlink(at.filename(), at); }},
+           {"a directory", [](const auto&, const fs::path& at) { fs::create_directory(at); }},
+           {"a FIFO",
+            [](const auto&, const fs::path& at) {
+              require(::mkfifo(at.c_str(), S_IRUSR | S_IWUSR) == 0, "the FIFO is made");
+            }},
+           {"a link that leads out of the tokenizer directory",
+            [](const TokenizerDirectory& directory, const fs::path& at) {
+              const fs::path elsewhere = directory.outside() / "limit.json";
+              std::ofstream(elsewhere) << R"({"max_seq_length": 256})";
+              fs::create_symlink(elsewhere, at);
+            }},
+       }) {
+    const TokenizerDirectory directory;
+    const fs::path tokenizer =
+        directory.model(kFolder, kFallbackLimit, R"({"model_max_length": 512})");
+    put(directory, directory.root() / kFolder / kLimit);
+    const std::string message = refuses(directory, std::string(name));
+
+    // The deployment's own files may be anywhere, and are as usable or not.
+    setenv("GRPARSE_CHUNK_TOKENIZER", tokenizer.c_str(), 1);
+    if (name.contains("out of")) {
+      require_equal(budget(counting_with("hf/1")), 254, "the deployment's own link leads anywhere");
+    } else {
+      require_equal(refusal(counting_with("hf/1")), message,
+                    std::string(name) + " beside the deployment's own file");
+    }
+    unsetenv("GRPARSE_CHUNK_TOKENIZER");
+  }
+}
+
+// A request may name a link outside the tokenizer directory that leads into
+// it, but not learn what else is beside that link.
+void verify_a_limit_is_not_looked_for_outside() {
+  const TokenizerDirectory directory;
+  const fs::path inside = directory.model("mine", "config.json", "{}");
+  const fs::path link = directory.outside() / "tokenizer.json";
+  fs::create_symlink(inside, link);
+  const std::string nothing_there = refusal(counting_with_file(link.string()));
+  std::ofstream(directory.outside() / kLimit) << R"({"max_seq_length": 256})";
+  require_equal(refusal(counting_with_file(link.string())), nothing_there,
+                "a file outside reads the same whether it is there or not");
+  require_equal(budget(within(7, counting_with_file(link.string()))), 7, "the link can be used");
+}
+
+// How much room a limit leaves is known when the tokenizer is built.
+void verify_a_limit_leaves_room_for_text() {
+  const TokenizerDirectory directory;
+  directory.model(kFolder, kLimit, R"({"max_seq_length": 3})");
+  require_equal(budget(counting_with(kModel)), 1, "one token is room enough");
+  for (const std::string_view full : {R"({"max_seq_length": 2})", R"({"max_seq_length": 1})"}) {
+    directory.write(fs::path(kFolder) / kLimit, full);
+    const grpc::Status status = refusal_when_built(counting_with(kModel));
+    require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+            "a budget of the request mends it");
+    require(status.error_message().contains("max_tokens") &&
+                status.error_message().contains("none of them are left for text"),
+            "the refusal says why: " + status.error_message());
   }
 }
 
@@ -221,17 +350,11 @@ void verify_the_built_in_counter_needs_a_budget() {
 // about the files of the server.
 void verify_other_names_are_refused_alike() {
   const TokenizerDirectory directory;
-  directory.model("acme--tiny-embedder", kLimit, R"({"max_seq_length": 256})");
+  directory.model(kFolder, kLimit, R"({"max_seq_length": 256})");
   directory.write("tokenizer.json", tokenizer_with_special_tokens());
   directory.write("broken/tokenizer.json", "{");
   const auto words = [](const std::string& name) {
-    auto options = counting_with(name);
-    options.set_max_tokens(64);
-    std::string message = refusal(options);
-    const std::string quoted = "'" + name + "'";
-    const size_t at = message.rfind(quoted);
-    require(at != std::string::npos, "the refusal repeats the name: " + message);
-    return message.erase(at, quoted.size());
+    return without(refusal(within(64, counting_with(name))), name);
   };
   const std::string reference = words("nobody/nothing");
   require(reference.contains("wordish/1") && reference.contains("hf/1") &&
@@ -245,19 +368,88 @@ void verify_other_names_are_refused_alike() {
     require_equal(words(name), reference, "the refusal of '" + name + "'");
   }
   require_equal(words(std::string(97, 'a')), reference, "the refusal of a name that is too long");
+
+  // A model is read inside the tokenizer directory, and one that a link leads
+  // out of it is no more there than one that is missing.
+  std::ofstream(directory.outside() / "tokenizer.json") << tokenizer_with_special_tokens();
+  std::ofstream(directory.outside() / kLimit) << R"({"max_seq_length": 256})";
+  fs::create_directory_symlink(directory.outside(), directory.root() / "acme--folder");
+  fs::create_directory(directory.root() / "acme--file");
+  fs::create_symlink(directory.outside() / "tokenizer.json",
+                     directory.root() / "acme--file/tokenizer.json");
+  directory.write(fs::path("acme--file") / kLimit, R"({"max_seq_length": 256})");
+  for (const std::string name : {"acme/folder", "acme/file"}) {
+    require_equal(words(name), reference, "the refusal of '" + name + "', which leads outside");
+    require_equal(without(refusal(counting_with(name)), name), reference, "and without a budget");
+  }
+}
+
+// A file that is JSON and no tokenizer is found out when the tokenizer is
+// built, and is refused as if it were not there.
+void verify_a_broken_tokenizer_is_refused_like_a_missing_one() {
+  const TokenizerDirectory directory;
+  const fs::path broken = directory.write("acme--broken/tokenizer.json", "{}");
+  directory.write(fs::path("acme--broken") / kLimit, R"({"max_seq_length": 256})");
+  const std::string name = "acme/broken";
+  const std::string missing_name = "acme/missing";
+  const std::string path = broken.string();
+  const std::string missing_path = (directory.root() / "missing.json").string();
+  for (const bool budgeted : {false, true}) {
+    const auto options = [budgeted](const parsev1::HybridChunkerOptions& unbudgeted) {
+      return budgeted ? within(64, unbudgeted) : unbudgeted;
+    };
+    const grpc::Status named = refusal_when_built(options(counting_with(name)));
+    require(named.error_code() == grpc::StatusCode::INVALID_ARGUMENT, "the request named it");
+    require_equal(without(named.error_message(), name),
+                  without(refusal(options(counting_with(missing_name))), missing_name),
+                  "a broken model reads like a missing one");
+    const grpc::Status requested = refusal_when_built(options(counting_with_file(path)));
+    require(requested.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
+            "the request named this file too");
+    require_equal(without(requested.error_message(), path),
+                  without(refusal(options(counting_with_file(missing_path))), missing_path),
+                  "a broken file reads like a missing one");
+
+    // No request can mend the deployment's own.
+    setenv("GRPARSE_CHUNK_TOKENIZER", path.c_str(), 1);
+    const grpc::Status own = refusal_when_built(options(counting_with("hf/1")));
+    unsetenv("GRPARSE_CHUNK_TOKENIZER");
+    require(own.error_code() == grpc::StatusCode::INTERNAL, "the deployment's to mend");
+    require(own.error_message().contains(path), "the file is named: " + own.error_message());
+  }
+}
+
+// A client gives up on a status of some 16 KB and reports that instead, so a
+// refusal repeats a value only when it can be a name.
+void verify_a_refusal_does_not_repeat_a_long_value() {
+  const TokenizerDirectory directory;
+  const std::string longest = std::string(96, 'o') + "/" + std::string(96, 'm');
+  std::string accents;
+  while (accents.size() < 6'000) accents += "\u00e9";
+  for (const auto& options : std::initializer_list<std::function<parsev1::HybridChunkerOptions(
+           const std::string&)>>{counting_with, counting_with_file}) {
+    const std::string rest = without(refusal(within(64, options(longest))), longest);
+    for (const std::string& value : {longest + "m", std::string(17'000, 'a'), accents}) {
+      constexpr std::string_view kInstead = "the one given";
+      std::string message = refusal(within(64, options(value)));
+      const size_t at = message.rfind(kInstead);
+      require(at != std::string::npos, "a long value is left out: " + message);
+      require_equal(message.erase(at, kInstead.size()), rest, "and the rest is the same");
+    }
+  }
 }
 
 void verify_a_path_goes_only_with_hf() {
   const TokenizerDirectory directory;
-  directory.model("acme--tiny-embedder", kLimit, R"({"max_seq_length": 256})");
+  directory.model(kFolder, kLimit, R"({"max_seq_length": 256})");
   auto options = counting_with(kModel);
-  options.set_tokenizer_path("acme--tiny-embedder/tokenizer.json");
+  options.set_tokenizer_path(std::string(kFolder) + "/tokenizer.json");
   require(refusal(options).contains("tokenizer_path"), "a named model takes no path besides");
 }
 
 void verify_the_counter_is_the_models() {
   const TokenizerDirectory directory;
-  directory.model("acme--tiny-embedder", kLimit, R"({"max_seq_length": 256})");
+  directory.model(kFolder, kLimit, R"({"max_seq_length": 256})");
   auto options = counting_with(kModel);
   TokenCounter counter;
   require(settle_hybrid_options(&options, &counter).ok(), "the options settle");
@@ -276,7 +468,7 @@ void verify_the_counter_is_the_models() {
 // the chunks were cut to, stated or not.
 void verify_chunks_name_the_model_and_its_budget() {
   const TokenizerDirectory directory;
-  directory.model("acme--tiny-embedder", kLimit, R"({"max_seq_length": 5})");
+  directory.model(kFolder, kLimit, R"({"max_seq_length": 5})");
   docv1::Document document;
   document.set_schema_name("docling_document_v2");
   document.mutable_body()->set_self_ref("#/body");
@@ -290,9 +482,12 @@ void verify_chunks_name_the_model_and_its_budget() {
   base->set_orig(base->text());
 
   std::vector<parsev1::Chunk> chunks;
-  const grpc::Status status =
-      grparse::chunking::chunk_hybrid(document, {}, counting_with(kModel), "doc.txt", &chunks);
+  parsev1::HybridChunkerOptions ran_with;
+  const grpc::Status status = grparse::chunking::chunk_hybrid(
+      document, {}, counting_with(kModel), "doc.txt", &chunks, nullptr, &ran_with);
   require(status.ok(), "the document is chunked: " + status.error_message());
+  require_equal(ran_with.tokenizer(), kModel, "the options come back");
+  require_equal(ran_with.max_tokens(), 3, "with the budget the request left out");
   require_equal(chunks.size(), 2u, "five tokens of text go into two chunks of three at most");
   require_equal(chunks[0].text(), "hello world abc", "the first chunk is full");
   require_equal(chunks[0].num_tokens(), 3, "with the model's five less its own two");
@@ -302,6 +497,16 @@ void verify_chunks_name_the_model_and_its_budget() {
                   "merge_peers=true",
                   "the digest");
   }
+
+  directory.write(fs::path(kFolder) / "tokenizer.json", "{}");
+  const auto broken = within(3, counting_with(kModel));
+  std::vector<parsev1::Chunk> none;
+  const grpc::Status refused =
+      grparse::chunking::chunk_hybrid(document, {}, broken, "doc.txt", &none);
+  require_equal(refused.error_message(), refusal_when_built(broken).error_message(),
+                "a tokenizer that does not build says so");
+  require(refused.error_code() == grpc::StatusCode::INVALID_ARGUMENT, "as the request's error");
+  require(none.empty(), "and gives no chunks");
 }
 
 }  // namespace
@@ -313,8 +518,13 @@ int main() {
                                          verify_hf_gives_the_budget_too,
                                          verify_where_the_limit_is_read,
                                          verify_a_model_without_a_limit_needs_a_budget,
+                                         verify_a_limit_that_cannot_be_used_is_refused,
+                                         verify_a_limit_is_not_looked_for_outside,
+                                         verify_a_limit_leaves_room_for_text,
                                          verify_the_built_in_counter_needs_a_budget,
                                          verify_other_names_are_refused_alike,
+                                         verify_a_broken_tokenizer_is_refused_like_a_missing_one,
+                                         verify_a_refusal_does_not_repeat_a_long_value,
                                          verify_a_path_goes_only_with_hf,
                                          verify_the_counter_is_the_models,
                                          verify_chunks_name_the_model_and_its_budget,

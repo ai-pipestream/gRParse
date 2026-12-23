@@ -62,6 +62,7 @@
 #define GRPARSE_CHUNKING_TOKEN_COUNTER_H
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -117,11 +118,15 @@ std::string resolve_hf_tokenizer_path(std::string_view per_request_path);
 // are the operator's and are not confined.
 std::string hf_tokenizer_dir();
 
-// The canonical path of the regular file a request's tokenizer_path names
-// inside hf_tokenizer_dir(): a relative path resolves against the
-// directory, and symlinks and ".." resolve before the containment test.
-// Absent for anything else (outside the directory, missing, not a regular
-// file), with no distinction the caller could report.
+// The canonical path of what a request names inside hf_tokenizer_dir(), the
+// directory itself included: a relative path resolves against the directory,
+// and symlinks and ".." resolve before the containment test. Absent for
+// anything outside the directory or missing.
+std::optional<std::filesystem::path> resolve_in_tokenizer_dir(
+    const std::filesystem::path& requested);
+
+// The same for the regular file a request's tokenizer_path names. Absent for
+// anything else, with no distinction the caller could report.
 std::optional<std::string> confine_request_tokenizer_path(std::string_view requested);
 
 // Reads a file of a tokenizer's model whole. One that is not a regular file,

@@ -212,10 +212,22 @@ void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server) {
           "an unknown tokenizer must be rejected");
   require(tokenizer_status.error_message().contains("wordish/1"),
           "the rejection lists what is supported: " + tokenizer_status.error_message());
+
+  // A status longer than a client takes would arrive as an error of the
+  // transport's, so a value of any length still gets this refusal.
+  foreign_tokenizer.mutable_request()->mutable_chunking_options()->set_tokenizer(
+      std::string(17'000, 'a'));
+  grpc::ClientContext long_context;
+  const grpc::Status long_status =
+      client->ChunkHybridSource(&long_context, foreign_tokenizer, &tokenizer_rejected);
+  require(long_status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              long_status.error_message().contains("wordish/1"),
+          "a long value is refused in the same way: " + long_status.error_message());
 }
 
 // A request that names a model and no budget is cut to what the model takes,
-// and the response says what that was.
+// and the response says what that was. A model whose tokenizer.json is none is
+// refused as if it were not there, and not as a failure of the server.
 void verify_hybrid_chunk_rpc_states_the_budget_of_a_model(TestServer* server) {
   namespace fs = std::filesystem;
   const char* data = std::getenv("GRPARSE_TEST_DATA_DIR");
@@ -239,8 +251,18 @@ void verify_hybrid_chunk_rpc_states_the_budget_of_a_model(TestServer* server) {
   pipestream::parse::v1::ChunkHybridSourceResponse response;
   const grpc::Status status =
       server->unary_stub()->ChunkHybridSource(&context, request, &response);
+
+  std::ofstream(model / "tokenizer.json") << "{}";
+  grpc::ClientContext broken_context;
+  broken_context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ChunkHybridSourceResponse no_chunks;
+  const grpc::Status broken =
+      server->unary_stub()->ChunkHybridSource(&broken_context, request, &no_chunks);
   unsetenv("GRPARSE_TOKENIZER_DIR");
   fs::remove_all(directory);
+  require(broken.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              broken.error_message().contains("'acme/tiny-embedder' is none of them"),
+          "a broken model is refused by its name: " + broken.error_message());
 
   require(status.ok(), "a model's name needs no budget: " + status.error_message());
   const auto& ran_with = response.response().chunker_settings().hybrid();

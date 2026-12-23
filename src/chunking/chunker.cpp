@@ -1300,18 +1300,12 @@ std::vector<parsev1::Chunk> chunk_hierarchical(const docv1::Document& document,
 grpc::Status chunk_hybrid(const docv1::Document& document, const OffsetTable& offsets,
                           const parsev1::HybridChunkerOptions& options,
                           std::string_view filename, std::vector<parsev1::Chunk>* out,
-                          parsev1::RenderOmissions* omissions) {
+                          parsev1::RenderOmissions* omissions,
+                          parsev1::HybridChunkerOptions* ran_with) {
   const ChunkOptions serialization = chunk_options_from(options);
   parsev1::HybridChunkerOptions settled = options;
   TokenCounter counter;
-  if (const grpc::Status status = settle_hybrid_options(&settled, &counter); !status.ok()) {
-    // validate_hybrid_options accepted these options before the parse
-    // started; a failure here means that the tokenizer's files changed under
-    // the request, which is the deployment's problem, not the caller's.
-    return grpc::Status(grpc::StatusCode::INTERNAL,
-                        "hf/1 tokenizer.json failed to load after validation: " +
-                            status.error_message());
-  }
+  if (grpc::Status status = settle_hybrid_options(&settled, &counter); !status.ok()) return status;
   const int max_tokens = settled.max_tokens();
   // The wire default of an unset merge_peers is on: peers merge unless the
   // caller says otherwise.
@@ -1326,6 +1320,7 @@ grpc::Status chunk_hybrid(const docv1::Document& document, const OffsetTable& of
                                          settled.has_tokenizer() ? settled.tokenizer()
                                                                  : counter.rules()),
                      counter, document);
+  if (ran_with != nullptr) *ran_with = std::move(settled);
   return grpc::Status::OK;
 }
 

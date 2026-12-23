@@ -1,6 +1,7 @@
 #include "hybrid_options.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -21,25 +22,45 @@ namespace fs = std::filesystem;
 
 constexpr std::string_view kNoBudget = "hybrid chunking requires chunking option 'max_tokens'";
 
+// The longest name the Hub gives a model, an organization and a name of 96
+// characters each.
+constexpr std::size_t kLongestName = 193;
+
 grpc::Status invalid(std::string message) {
   return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, std::move(message));
 }
 
+// `value` as a refusal repeats it. One longer than any name is left out: a
+// client takes some 16 KB of status and reports a longer one as an error of
+// its own, without the refusal.
+std::string repeated(std::string_view value) {
+  return value.size() <= kLongestName ? "'" + std::string(value) + "'" : "the one given";
+}
+
 // A file of the model a request counts with.
 struct ModelFile {
-  std::string path;
+  fs::path path;
   // The request named it, so it must be inside the tokenizer directory. A
   // path the deployment named may be anywhere.
   bool requested = false;
 
   // Where the file is, or nothing when the request may not have it.
   std::optional<std::string> resolve() const {
-    return requested ? confine_request_tokenizer_path(path) : std::optional<std::string>(path);
+    return requested ? confine_request_tokenizer_path(path.string())
+                     : std::optional<std::string>(path.string());
   }
 
-  ModelFile beside(std::string_view name) const {
-    return {(fs::path(path).parent_path() / name).string(), requested};
+  // Whether the folder has nothing by this name. A link is something,
+  // wherever it leads.
+  bool absent() const {
+    const std::optional<fs::path> folder =
+        requested ? resolve_in_tokenizer_dir(path.parent_path()) : path.parent_path();
+    std::error_code error;
+    return folder.has_value() &&
+           fs::symlink_status(*folder / path.filename(), error).type() == fs::file_type::not_found;
   }
+
+  ModelFile beside(std::string_view name) const { return {path.parent_path() / name, requested}; }
 };
 
 // The folder that holds a Hub model's files in a directory of several, or
@@ -66,9 +87,27 @@ std::optional<std::string> model_folder(std::string_view name) {
   return std::string(organization) + "--" + std::string(model);
 }
 
-// Longer than any model's input. A tokenizer that states no limit of its own
-// writes a number far beyond it.
+// Longer than any model's input. A tokenizer that knows no limit writes a
+// number far beyond it.
 constexpr std::int64_t kLongestInput = 1'000'000;
+
+// The limit that `config`, one of a model's files, states as `member`, or
+// nothing when it states none. The error says what is wrong with it.
+std::expected<std::optional<std::int64_t>, std::string> stated_limit(const json::Value& config,
+                                                                     std::string_view member) {
+  using Kind = json::Value::Kind;
+  if (config.kind != Kind::kObject) return std::unexpected("is not a JSON object");
+  const json::Value* limit = config.find(member);
+  if (limit == nullptr || limit->kind == Kind::kNull) return std::nullopt;
+  if ((limit->kind == Kind::kInteger && limit->integer > kLongestInput) ||
+      (limit->kind == Kind::kNumber && limit->number > static_cast<double>(kLongestInput))) {
+    return std::nullopt;
+  }
+  if (limit->kind != Kind::kInteger || limit->integer <= 0) {
+    return std::unexpected("has a " + std::string(member) + " that is no number of tokens");
+  }
+  return limit->integer;
+}
 
 // The longest input the model of `tokenizer` takes, its special tokens
 // included, or why that is not known.
@@ -80,24 +119,22 @@ std::expected<std::int64_t, std::string> input_limit(const ModelFile& tokenizer)
   for (const auto& [file, member] :
        {Statement{"sentence_bert_config.json", "max_seq_length"},
         Statement{"tokenizer_config.json", "model_max_length"}}) {
-    const std::string where = "the model's " + std::string(file);
-    const std::optional<std::string> path = tokenizer.beside(file).resolve();
-    std::error_code error;
-    const bool there = path.has_value() && fs::exists(*path, error);
-    if (error) return std::unexpected(where + " cannot be read: " + error.message());
-    if (!there) continue;
+    const ModelFile config = tokenizer.beside(file);
+    if (config.absent()) continue;
+    const std::string where = "the model's " + std::string(file) + " ";
+    const std::optional<std::string> path = config.resolve();
     std::string text;
-    if (!read_tokenizer_file(*path, &text).ok()) return std::unexpected(where + " cannot be read");
+    if (!path.has_value() || !read_tokenizer_file(*path, &text).ok()) {
+      return std::unexpected(where + "cannot be read");
+    }
     const json::Parsed parsed = json::parse(text, {.max_depth = 64, .max_values = 1'000'000});
     if (!parsed.ok) {
-      return std::unexpected(where + " is not JSON: " + parsed.error + " at byte " +
+      return std::unexpected(where + "is not JSON: " + parsed.error + " at byte " +
                              std::to_string(parsed.offset));
     }
-    const json::Value* limit = parsed.value.find(member);
-    if (limit != nullptr && limit->kind == json::Value::Kind::kInteger && limit->integer > 0 &&
-        limit->integer <= kLongestInput) {
-      return limit->integer;
-    }
+    const auto limit = stated_limit(parsed.value, member);
+    if (!limit.has_value()) return std::unexpected(where + limit.error());
+    if (limit->has_value()) return **limit;
   }
   return std::unexpected(
       "the model states no limit, neither as max_seq_length in sentence_bert_config.json nor as "
@@ -123,7 +160,8 @@ ModelFile tokenizer_file(const parsev1::HybridChunkerOptions& options) {
   if (options.tokenizer() != kHfTokenizerRules) {
     const std::optional<std::string> folder = model_folder(options.tokenizer());
     // No path at all resolves to no file.
-    return {folder.has_value() ? *folder + "/tokenizer.json" : std::string(), /*requested=*/true};
+    return {folder.has_value() ? fs::path(*folder) / "tokenizer.json" : fs::path(),
+            /*requested=*/true};
   }
   if (!options.tokenizer_path().empty()) return {options.tokenizer_path(), /*requested=*/true};
   return {resolve_hf_tokenizer_path(std::string_view()), /*requested=*/false};
@@ -149,16 +187,16 @@ grpc::Status refuse_tokenizer(const parsev1::HybridChunkerOptions& options, cons
                    ", " + std::string(kHfTokenizerRules) +
                    ", or the name of a Hugging Face model whose tokenizer.json is in the "
                    "tokenizer directory ($GRPARSE_TOKENIZER_DIR, defaulting to "
-                   "$GRPARSE_MODELS_DIR) as <organization>--<model>/tokenizer.json; '" +
-                   options.tokenizer() + "' is none of them");
+                   "$GRPARSE_MODELS_DIR) as <organization>--<model>/tokenizer.json; " +
+                   repeated(options.tokenizer()) + " is none of them");
   }
   if (file.requested) {
     return invalid("chunking option 'tokenizer_path' must name a well-formed tokenizer.json, a "
                    "regular file of at most " +
                    std::to_string(kMaximumTokenizerBytes >> 20) +
                    " MiB, inside the tokenizer directory ($GRPARSE_TOKENIZER_DIR, defaulting to "
-                   "$GRPARSE_MODELS_DIR); '" +
-                   options.tokenizer_path() + "' does not");
+                   "$GRPARSE_MODELS_DIR); " +
+                   repeated(options.tokenizer_path()) + " does not");
   }
   return invalid("chunking option 'tokenizer' requested hf/1 but its tokenizer.json did not "
                  "load: " +
@@ -167,44 +205,65 @@ grpc::Status refuse_tokenizer(const parsev1::HybridChunkerOptions& options, cons
                  "$GRPARSE_TOKENIZER_DIR, then $GRPARSE_CHUNK_TOKENIZER, then "
                  "$GRPARSE_MODELS_DIR/chunk/tokenizer.json with GRPARSE_MODELS_DIR "
                  "defaulting to /models; tried '" +
-                 file.path + "')");
+                 file.path.string() + "')");
+}
+
+// Says that a request without a budget gets none from its model.
+grpc::Status refuse_budget(const std::string& why) {
+  return invalid(std::string(kNoBudget) + ": " + why);
+}
+
+std::string_view tokenizer_of(const parsev1::HybridChunkerOptions& options) {
+  return options.has_tokenizer() ? std::string_view(options.tokenizer()) : kTokenizerRules;
+}
+
+// What is wrong with the options whatever files the server has.
+grpc::Status check(const parsev1::HybridChunkerOptions& options) {
+  if (options.has_max_tokens() && options.max_tokens() <= 0) {
+    return invalid("chunking option 'max_tokens' must be positive");
+  }
+  const std::string_view tokenizer = tokenizer_of(options);
+  if (!options.tokenizer_path().empty() && tokenizer != kHfTokenizerRules) {
+    return invalid("chunking option 'tokenizer_path' is meaningful only with tokenizer \"hf/1\"");
+  }
+  if (tokenizer == kTokenizerRules && !options.has_max_tokens()) {
+    return invalid(std::string(kNoBudget));
+  }
+  return grpc::Status::OK;
 }
 
 }  // namespace
 
+grpc::Status validate_hybrid_options(const parsev1::HybridChunkerOptions& options) {
+  if (const grpc::Status checked = check(options); !checked.ok()) return checked;
+  if (tokenizer_of(options) == kTokenizerRules) return grpc::Status::OK;
+  const ModelFile file = tokenizer_file(options);
+  if (const grpc::Status there = load(file, nullptr); !there.ok()) {
+    return refuse_tokenizer(options, file, there);
+  }
+  if (options.has_max_tokens()) return grpc::Status::OK;
+  const std::expected<std::int64_t, std::string> limit = input_limit(file);
+  return limit.has_value() ? grpc::Status::OK : refuse_budget(limit.error());
+}
+
 grpc::Status settle_hybrid_options(parsev1::HybridChunkerOptions* options, TokenCounter* counter) {
-  const bool budgeted = options->has_max_tokens();
-  if (budgeted && options->max_tokens() <= 0) {
-    return invalid("chunking option 'max_tokens' must be positive");
-  }
-  const std::string_view tokenizer =
-      options->has_tokenizer() ? std::string_view(options->tokenizer()) : kTokenizerRules;
-  if (!options->tokenizer_path().empty() && tokenizer != kHfTokenizerRules) {
-    return invalid("chunking option 'tokenizer_path' is meaningful only with tokenizer \"hf/1\"");
-  }
-  if (tokenizer == kTokenizerRules) {
-    if (!budgeted) return invalid(std::string(kNoBudget));
-    if (counter != nullptr) *counter = TokenCounter();
+  if (const grpc::Status checked = check(*options); !checked.ok()) return checked;
+  if (tokenizer_of(*options) == kTokenizerRules) {
+    *counter = TokenCounter();
     return grpc::Status::OK;
   }
   const ModelFile file = tokenizer_file(*options);
-  TokenCounter loaded_counter;
-  TokenCounter* const wanted = counter != nullptr || !budgeted ? &loaded_counter : nullptr;
-  if (const grpc::Status loaded = load(file, wanted); !loaded.ok()) {
-    return refuse_tokenizer(*options, file, loaded);
+  if (const grpc::Status loaded = load(file, counter); !loaded.ok()) {
+    if (file.requested) return refuse_tokenizer(*options, file, loaded);
+    return grpc::Status(grpc::StatusCode::INTERNAL,
+                        "the server's own tokenizer.json for hf/1 does not load: " +
+                            loaded.error_message());
   }
-  if (!budgeted) {
-    const std::expected<int, std::string> room = room_for_text(file, loaded_counter);
-    if (!room.has_value()) return invalid(std::string(kNoBudget) + ": " + room.error());
-    options->set_max_tokens(*room);
-  }
-  if (counter != nullptr) *counter = std::move(loaded_counter);
+  if (options->has_max_tokens()) return grpc::Status::OK;
+  const std::expected<int, std::string> room = room_for_text(file, *counter);
+  if (!room.has_value()) return refuse_budget(room.error());
+  options->set_max_tokens(*room);
   return grpc::Status::OK;
-}
-
-grpc::Status validate_hybrid_options(const parsev1::HybridChunkerOptions& options) {
-  parsev1::HybridChunkerOptions settled = options;
-  return settle_hybrid_options(&settled);
 }
 
 }  // namespace grparse::chunking

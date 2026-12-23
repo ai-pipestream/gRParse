@@ -1218,10 +1218,10 @@ grpc::Status DocumentParserService::chunk_hybrid_source(
   const auto started = std::chrono::steady_clock::now();
   const grpc::Status target_status = refuse_target(chunk_request.target(), surface);
   if (!target_status.ok()) return target_status;
-  // The budget decides every boundary, so it is settled before any work
-  // starts: the request's own, or the limit of the model it names.
-  auto chunker_options = chunk_request.chunking_options();
-  const grpc::Status option_status = chunking::settle_hybrid_options(&chunker_options);
+  // The budget decides every boundary, so a request without one, its own or
+  // the limit of the model it names, is refused before any work starts.
+  const grpc::Status option_status =
+      chunking::validate_hybrid_options(chunk_request.chunking_options());
   if (!option_status.ok()) return option_status;
   const auto embedding_status = embedder_.validate(chunk_request.embedding_options());
   if (!embedding_status.ok()) return embedding_status;
@@ -1230,14 +1230,15 @@ grpc::Status DocumentParserService::chunk_hybrid_source(
                          surface, parsed);
   if (!parse_status.ok()) return parse_status;
   pipestream::parse::v1::RenderOmissions omissions;
-  const grpc::Status chunk_status =
-      chunking::chunk_hybrid(parsed->result.document, parsed->offsets, chunker_options,
-                             parsed->filename.string(), chunks, &omissions);
+  pipestream::parse::v1::HybridChunkerOptions ran_with;
+  const grpc::Status chunk_status = chunking::chunk_hybrid(
+      parsed->result.document, parsed->offsets, chunk_request.chunking_options(),
+      parsed->filename.string(), chunks, &omissions, &ran_with);
   if (!chunk_status.ok()) return chunk_status;
   const auto embedded = embedder_.embed(chunk_request.embedding_options(),
                                         [&call] { return call.cancelled(); }, chunks);
   if (!embedded.ok()) return embedded;
-  describe_chunks(chunk_request, chunker_options, started, parsed, response);
+  describe_chunks(chunk_request, ran_with, started, parsed, response);
   if (left_something_out(omissions)) *response->mutable_chunk_omissions() = std::move(omissions);
   return grpc::Status::OK;
 }

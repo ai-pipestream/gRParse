@@ -106,7 +106,8 @@ void verify_the_pinned_model_gives_its_budget(const fs::path& models_dir) {
   setenv("GRPARSE_TOKENIZER_DIR", models_dir.string().c_str(), 1);
   parsev1::HybridChunkerOptions options;
   options.set_tokenizer("sentence-transformers/all-MiniLM-L6-v2");
-  const grpc::Status settled = grparse::chunking::settle_hybrid_options(&options);
+  grparse::chunking::TokenCounter counter;
+  const grpc::Status settled = grparse::chunking::settle_hybrid_options(&options, &counter);
   unsetenv("GRPARSE_TOKENIZER_DIR");
   require(settled.ok(), "the pinned model is found by its name: " + settled.error_message());
   require_equal(options.max_tokens(), 254, "its 256 tokens less [CLS] and [SEP]");
