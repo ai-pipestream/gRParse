@@ -6436,8 +6436,12 @@ void verify_stream_holds_a_collectors_data_uri_image_as_bytes() {
 // waits on the server side rather than in the client's transport. The
 // write's serialized bytes are one Document's worth of growth; a deep copy
 // into the event adds a second Document. Measured (CPU image, 8 runs each):
-// 1.04-1.05x the serialized size with the move, 2.30-2.32x with the copy;
-// the 1.5x line sits about 2 MB clear of either.
+// 1.04-1.05x the serialized size with the move, 2.30-2.32x with the copy.
+// An emission can also touch about 2 MB that the process needs only once: as
+// the first one in a fresh process it measured up to 1.54x with the move, and
+// a CI run reached 1.55x. The 1.9x line sits at least 1.5 MB clear of either.
+// Measuring again and taking the least would not do: a later emission can
+// reuse memory that an earlier one left, which hid a copy in 1 of 12 runs.
 void verify_collector_document_moves_into_its_event() {
   const uint64_t serialized = large_picture_document().ByteSizeLong();
   LargeDocumentInspector inspector;
@@ -6536,7 +6540,7 @@ void verify_collector_document_moves_into_its_event() {
   // Sample synchronously at the assignment, before outcome.document can be
   // destroyed. A copy must coexist with its source here; HTTP/2 backpressure
   // and thread scheduling cannot hide it. Serialization has not started yet,
-  // so allow only half a Document of incidental allocations, not the 1.5x
+  // so allow only half a Document of incidental allocations, not the 1.9x
   // RSS allowance (which includes serialized transport bytes).
   const uint64_t growth = transfer_growth.load();
   std::println("collector-document transfer: live heap growth {} bytes, Document serialized {} bytes",
@@ -6553,9 +6557,9 @@ void verify_collector_document_moves_into_its_event() {
 #else
   std::println("collector-document emission: peak RSS growth {} bytes, Document serialized {} bytes",
                growth, serialized);
-  require(growth < serialized * 3 / 2,
+  require(growth < serialized * 19 / 10,
           std::format("emitting the collector document grew the peak RSS by {} bytes, at least "
-                      "1.5x the Document's {} serialized bytes: the Document was copied into its "
+                      "1.9x the Document's {} serialized bytes: the Document was copied into its "
                       "event instead of moved", growth, serialized));
 #endif
 }
