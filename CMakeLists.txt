@@ -633,6 +633,7 @@ if(BUILD_TESTING)
     workbook-cells-test
     docling-map-trailing-pictures-test
     docling-map-office-layout-test
+    office-formula-item-test
     office-formula-latex-test
     office-formula-structure-test
     collector-route-by-bytes-test
