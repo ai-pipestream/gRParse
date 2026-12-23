@@ -1,5 +1,5 @@
 // The graph runtime's operations for a query-based detector (the layout
-// model), recorded into a plan like the rest (graph_runtime.cpp): parts of a
+// model), recorded into a plan like the rest (graph_record.cpp): parts of a
 // Split and a Gather of one index, Expand and Tile, TopK, GatherElements,
 // GridSample, and the short reductions (kernels_query.cl); and the dense
 // convolutions and linear layers of GraphOptions::split_sums (kernels_split.cl).
