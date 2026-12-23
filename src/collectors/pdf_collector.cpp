@@ -155,7 +155,9 @@ Warning cv_route_warning(const PdfClassification& classification,
                ? "; it recommended OCR over the text layer, so its extraction was not taken"
                : "; it recommended OCR for the scanned pages it named, and the other pages "
                  "keep their text layers") +
-          (forced ? "; recognition was forced on every page in place of the embedded layer"
+          (route.ocr_requested
+               ? "; the request asked for recognition on every page in place of the embedded layer"
+           : forced ? "; recognition was forced on every page in place of the embedded layer"
            : route.ocr_pages.empty()
                ? "; the CV path's own per-page heuristic decided recognition"
                : "; recognition restricted to the " + std::to_string(route.ocr_pages.size()) +
@@ -231,9 +233,10 @@ PdfRouteDecision route_pdf_by_classification(const PdfClassification& classifica
 }
 
 PdfRouteDecision route_pdf_for_request(const PdfClassification& classification,
-                                       bool needs_layout_items) {
+                                       const PdfRouteRequest& request) {
   PdfRouteDecision decision = route_pdf_by_classification(classification);
-  if (needs_layout_items) decision.fast_path = false;
+  if (request.needs_layout_items || request.forces_ocr) decision.fast_path = false;
+  decision.ocr_requested = request.forces_ocr;
   return decision;
 }
 

@@ -305,7 +305,7 @@ class DocumentStreamReactor final
   void note_preview_failures(std::vector<Warning> warnings);
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced);
   void hold_for_inspector();
-  void release_inspector_hold(const CollectorOutcome& outcome);
+  void release_inspector_hold(const CollectorOutcome& outcome, bool ocr_requested);
   void note_pdf_fallback(const CollectorOutcome& outcome);
 
   // The CV leg and the PDF catalog its pages wait for

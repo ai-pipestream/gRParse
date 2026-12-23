@@ -1,0 +1,328 @@
+// force_ocr: every page of a PDF is read off its pixels, also when the pdf
+// inspector finds its text layer good. On a unary call and on a stream, with
+// the inspector asked for no more than what the file says of itself.
+
+#include <algorithm>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <grpcpp/grpcpp.h>
+#include <opencv2/core.hpp>
+
+#include "ai/pipestream/document/v1/document.pb.h"
+#include "ai/pipestream/parse/v1/parse.grpc.pb.h"
+#include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
+#include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
+#include "grparse/base64.h"
+#include "grparse/document_geometry.h"
+#include "grparse/document_parser_service.h"
+#include "grparse/page_scheduler.h"
+#include "support/check.h"
+#include "support/document_builder.h"
+#include "support/slow_services.h"
+
+namespace docv1 = ai::pipestream::document::v1;
+namespace inspectorv1 = ai::pipestream::pdf::v1;
+namespace parsev1 = ai::pipestream::parse::v1;
+
+using namespace std::chrono_literals;
+using namespace grparse_test;
+using grparse_test::slow::in;
+using grparse_test::slow::Served;
+
+namespace {
+
+const std::string kPdf = "%PDF-good-text-layer";
+constexpr int kPages = 2;
+
+// Calls a two-page document text-based and reads "text layer of page N" on
+// each page. `fails` ends the call with an error before it says anything.
+class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
+ public:
+  explicit TextLayerInspector(bool fails = false) : fails_(fails) {}
+
+  // Keeps every call waiting for an answer until release().
+  void hold() { held_ = true; }
+  void release() { held_ = false; }
+
+  grpc::Status ParsePdf(
+      grpc::ServerContext* context,
+      grpc::ServerReaderWriter<inspectorv1::ParsePdfResponse, inspectorv1::ParsePdfRequest>*
+          stream) override {
+    bool page_documents = false;
+    for (inspectorv1::ParsePdfRequest request; stream->Read(&request);) {
+      if (request.has_options()) page_documents = request.options().emit_page_documents();
+    }
+    while (held_ && !context->IsCancelled()) std::this_thread::sleep_for(2ms);
+    if (fails_) return grpc::Status(grpc::StatusCode::INTERNAL, "the inspector broke");
+    inspectorv1::ParsePdfResponse event;
+    event.mutable_info()->set_pdf_type(inspectorv1::PDF_TYPE_TEXT_BASED);
+    event.mutable_info()->set_page_count(kPages);
+    stream->Write(event);
+    docv1::Document whole = base_document("good.pdf");
+    whole.mutable_source_meta()->set_title("what the file calls itself");
+    for (int page_no = 1; page_no <= kPages; ++page_no) {
+      const std::string text = "text layer of page " + std::to_string(page_no);
+      event.mutable_page()->set_page_no(page_no);
+      event.mutable_page()->set_markdown(text);
+      stream->Write(event);
+      const auto add_to = [&](docv1::Document* document) {
+        add_page(document, page_no, 612, 792);
+        add_paragraph(document, "#/body", text);
+        auto* base = grparse::mutable_text_base_of(
+            document->mutable_texts(document->texts_size() - 1));
+        add_prov(base->mutable_prov(), page_no, 72, 72, 540, 92);
+      };
+      add_to(&whole);
+      if (!page_documents) continue;
+      event.mutable_page_document()->set_page_no(page_no);
+      *event.mutable_page_document()->mutable_document() = base_document("good.pdf");
+      add_to(event.mutable_page_document()->mutable_document());
+      stream->Write(event);
+    }
+    *event.mutable_document() = std::move(whole);
+    stream->Write(event);
+    event.mutable_status()->set_pages_extracted(kPages);
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+
+ private:
+  const bool fails_;
+  std::atomic<bool> held_ = false;
+};
+
+// Pages with a text layer of their own; the shade of each picture is its
+// page number.
+class LayeredSource final : public grparse::PageSource {
+ public:
+  int page_count() const override { return kPages; }
+  std::optional<grparse::OcrPage> extract_digital_page(int page_no) const override {
+    return grparse::OcrPage{
+        100,
+        200,
+        {{"text layer of page " + std::to_string(page_no),
+          {{1, 2}, {90, 2}, {90, 12}, {1, 12}}}}};
+  }
+  cv::Mat render_page(int page_no) const override {
+    return cv::Mat(200, 100, CV_8UC1, cv::Scalar(page_no)).clone();
+  }
+};
+
+class PixelRecognizer final : public grparse::PageRecognizer {
+ public:
+  grparse::OcrPage extract_page(const cv::Mat& image) override {
+    return {100,
+            200,
+            {{"pixels of page " + std::to_string(image.at<unsigned char>(0, 0)),
+              {{1, 2}, {90, 2}, {90, 12}, {1, 12}},
+              0.95F}}};
+  }
+};
+
+std::shared_ptr<grparse::CollectorEndpoints> with_inspector(const Served& inspector) {
+  grparse::CollectorTargets targets;
+  targets.pdf = inspector.address();
+  return std::make_shared<grparse::CollectorEndpoints>(targets);
+}
+
+struct Stream {
+  grpc::Status status;
+  std::vector<parsev1::PageData> pages;
+  std::vector<docv1::Document> documents;
+  parsev1::DocumentComplete complete;
+};
+
+// gRParse with that inspector, those pages and that recognizer.
+struct Bench {
+  explicit Bench(bool inspector_fails = false)
+      : inspector(inspector_fails),
+        inspector_server(&inspector),
+        scheduler(recognizer, {},
+                  [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                    return std::make_shared<LayeredSource>();
+                  }),
+        endpoints(with_inspector(inspector_server)),
+        parser(scheduler, endpoints),
+        streaming(scheduler, endpoints),
+        parser_server(&parser),
+        streaming_server(&streaming) {}
+
+  grpc::Status convert(const parsev1::ConvertDocumentOptions& options,
+                       parsev1::ConvertDocumentResponse* response) {
+    parsev1::ConvertSourceRequest request;
+    auto* file = request.mutable_request()->add_sources()->mutable_file();
+    file->set_filename("good.pdf");
+    file->set_base64_string(grparse::encode_base64(kPdf.data(), kPdf.size()));
+    *request.mutable_request()->mutable_options() = options;
+    grpc::ClientContext context;
+    context.set_deadline(in(20s));
+    parsev1::ConvertSourceResponse answer;
+    const grpc::Status status = parsev1::ParseService::NewStub(parser_server.channel())
+                                    ->ConvertSource(&context, request, &answer);
+    *response = std::move(*answer.mutable_response());
+    return status;
+  }
+
+  // `on_page` hears of each page as it comes.
+  Stream stream(bool force_ocr, const std::function<void(size_t)>& on_page = {}) {
+    grpc::ClientContext context;
+    context.set_deadline(in(20s));
+    auto call = parsev1::ParseStreamingService::NewStub(streaming_server.channel())
+                    ->StreamProcessDocument(&context);
+    parsev1::DocumentChunk chunk;
+    chunk.set_document_id("good");
+    chunk.set_filename("good.pdf");
+    chunk.set_content_type("application/pdf");
+    chunk.set_data(kPdf);
+    if (force_ocr) chunk.set_force_ocr(true);
+    chunk.set_complete(true);
+    require(call->Write(chunk), "the source could not be written");
+    call->WritesDone();
+    Stream stream;
+    for (parsev1::DocumentStreamEvent event; call->Read(&event);) {
+      if (event.has_page()) {
+        stream.pages.push_back(event.page());
+        if (on_page) on_page(stream.pages.size());
+      }
+      if (event.has_collector_document()) {
+        stream.documents.push_back(event.collector_document().document());
+      }
+      if (event.has_complete()) stream.complete = event.complete();
+    }
+    stream.status = call->Finish();
+    return stream;
+  }
+
+  TextLayerInspector inspector;
+  Served inspector_server;
+  PixelRecognizer recognizer;
+  grparse::PageScheduler scheduler;
+  std::shared_ptr<grparse::CollectorEndpoints> endpoints;
+  grparse::DocumentParserService parser;
+  grparse::DocumentStreamingService streaming;
+  Served parser_server;
+  Served streaming_server;
+};
+
+// The texts of a Document or of a page event, one after the other.
+template <typename Items>
+std::string words(const Items& items) {
+  std::string all;
+  for (const docv1::BaseTextItem& item : items.texts()) {
+    all += (all.empty() ? "" : " | ") + grparse::text_base_of(item)->text();
+  }
+  return all;
+}
+
+// The one warning with this code.
+template <typename Warnings>
+std::string said(const Warnings& warnings, docv1::WarningCode code) {
+  std::vector<std::string> messages;
+  for (const auto& warning : warnings) {
+    if (warning.code() == code) messages.push_back(warning.message());
+  }
+  require_equal(messages.size(), size_t{1}, "one warning with " + docv1::WarningCode_Name(code));
+  return messages.front();
+}
+
+const std::string kAsked =
+    "pdf inspector classified the document as text-based; the request asked for recognition on "
+    "every page in place of the embedded layer";
+
+parsev1::ConvertDocumentOptions forced() {
+  parsev1::ConvertDocumentOptions options;
+  options.set_force_ocr(true);
+  return options;
+}
+
+void verify_a_forced_conversion_reads_the_pixels() {
+  Bench bench;
+  parsev1::ConvertDocumentResponse response;
+  const grpc::Status status = bench.convert(forced(), &response);
+  require(status.ok(), "the parse failed: " + status.error_message());
+  const docv1::Document& document = response.document().doc();
+  require_equal(words(document), std::string("pixels of page 1 | pixels of page 2"),
+                "both pages are recognized");
+  require_equal(said(document.warnings(), docv1::WARNING_CODE_ROUTED_TO_CV), kAsked,
+                "and the document says why its text layer was not taken");
+  require_equal(document.source_meta().title(), std::string("what the file calls itself"),
+                "what the file says of itself is kept");
+}
+
+// The request settles where the document goes, so its pages wait for nothing
+// the inspector has to say.
+void verify_a_forced_stream_reads_the_pixels_at_once() {
+  Bench bench;
+  bench.inspector.hold();
+  const Stream stream = bench.stream(/*force_ocr=*/true, [&bench](size_t pages) {
+    if (pages == kPages) bench.inspector.release();
+  });
+  require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+  require_equal(stream.pages.size(), size_t{kPages}, "each page goes out once");
+  require_equal(words(stream.pages[0]), std::string("pixels of page 1"), "page 1 is recognized");
+  require_equal(words(stream.pages[1]), std::string("pixels of page 2"), "page 2 is recognized");
+  require(stream.documents.empty(), "the inspector's own document is not sent");
+  require_equal(said(stream.complete.typed_warnings(), docv1::WARNING_CODE_ROUTED_TO_CV), kAsked,
+                "and the end says why");
+  require_equal(stream.complete.source_meta().title(), std::string("what the file calls itself"),
+                "what the file says of itself is kept");
+}
+
+void verify_a_forced_stream_outlives_the_inspector() {
+  Bench bench(/*inspector_fails=*/true);
+  const Stream stream = bench.stream(/*force_ocr=*/true);
+  require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+  require_equal(stream.pages.size(), size_t{kPages}, "both pages are recognized all the same");
+  require_equal(said(stream.complete.typed_warnings(), docv1::WARNING_CODE_COLLECTOR_FALLBACK),
+                std::string("pdf collector failed (pdf collector: the inspector broke); the CV "
+                            "path was already reading the document on the request's demand that "
+                            "every page be recognized"),
+                "and the end says what failed beside them");
+}
+
+// The same bench without the option: the text layer is what comes back.
+void verify_a_plain_request_takes_the_text_layer() {
+  Bench bench;
+  parsev1::ConvertDocumentResponse response;
+  const grpc::Status status = bench.convert({}, &response);
+  require(status.ok(), "the parse failed: " + status.error_message());
+  require_equal(words(response.document().doc()),
+                std::string("text layer of page 1 | text layer of page 2"), "a unary call");
+  const Stream stream = bench.stream(/*force_ocr=*/false);
+  require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+  require_equal(stream.documents.size(), size_t{1}, "the stream sends the inspector's document");
+  require_equal(words(stream.documents.front()),
+                std::string("text layer of page 1 | text layer of page 2"), "a stream");
+}
+
+void verify_the_model_free_pipeline_refuses_it() {
+  Bench bench;
+  parsev1::ConvertDocumentOptions options = forced();
+  options.set_pipeline(parsev1::PROCESSING_PIPELINE_NATIVE);
+  parsev1::ConvertDocumentResponse response;
+  const grpc::Status status = bench.convert(options, &response);
+  require(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              status.error_message().contains("'force_ocr'") &&
+              status.error_message().contains("NATIVE"),
+          "the two options that contradict each other are named: " + status.error_message());
+}
+
+}  // namespace
+
+int main() {
+  return run_test_main("forced-recognition-test",
+                       {
+                           verify_a_forced_conversion_reads_the_pixels,
+                           verify_a_forced_stream_reads_the_pixels_at_once,
+                           verify_a_forced_stream_outlives_the_inspector,
+                           verify_a_plain_request_takes_the_text_layer,
+                           verify_the_model_free_pipeline_refuses_it,
+                       });
+}
