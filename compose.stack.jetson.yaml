@@ -13,17 +13,19 @@
 #   - gRParse runs one page and one engine at a time,
 #   - LibreOffice converts one document at a time and may take the five
 #     minutes gRParse gives it,
-#   - the two PDF backends work on two documents at a time (others wait),
+#   - pdfium, pdf-inspector and email work on two documents at a time, and
+#     qparse on one (others wait),
 #   - speech runs the published arm64 image, which is the CPU one, with one
 #     whisper state (a request that comes meanwhile waits),
 #   - every service has a memory limit, so one that asks for too much is
 #     stopped inside its own container. The limits add up to more than the
 #     board has: they bound each service, they do not reserve memory,
-#   - when the board itself runs short, the kernel stops LibreOffice first
-#     and gRParse next, never a service outside this file,
+#   - when the board itself runs short, LibreOffice and gRParse are the first
+#     the kernel looks at (oom_score_adj),
 #   - picture descriptions and formulas go to a vision model on another
 #     machine: export ENRICH_VLM_URL (and ENRICH_VLM_API_KEY when that server
-#     wants a key). The 7B model of compose.stack.vlm.yaml does not fit.
+#     wants a key). The 7B model of compose.stack.vlm.yaml does not fit,
+#   - VLM_API_KEY is the key for the server VLM_ENDPOINT names.
 services:
   grparse:
     environment:
@@ -54,11 +56,18 @@ services:
       GRPC_PDFIUM_CACHE_MAX_BYTES: "268435456"
     mem_limit: 1536m
 
+  # The other two PDF backends work only when GRPARSE_PDF_BACKEND names them.
+  # Both cache up to 2 GB of documents unless told otherwise.
   qparse:
-    mem_limit: 512m
+    environment:
+      GRPC_QPARSE_MAX_CONCURRENT_CALLS: "1"
+      GRPC_QPARSE_CACHE_MAX_BYTES: "134217728"
+    mem_limit: 1g
 
   poppler:
-    mem_limit: 512m
+    environment:
+      GRPC_POPPLER_CACHE_MAX_BYTES: "134217728"
+    mem_limit: 1g
 
   pdf-inspector:
     environment:
@@ -87,22 +96,31 @@ services:
     mem_limit: 256m
 
   # The two Java services take their heap from the limit, a quarter of it
-  # unless told otherwise.
+  # unless told otherwise, and may use as much again outside the heap. Half
+  # for the heap and a fixed share outside it leave room for the rest of the
+  # process and for /tmp, which counts too.
   email:
     environment:
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
-    mem_limit: 512m
+      GRPC_EMAIL_MAX_CONCURRENT_PARSES: "2"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:MaxDirectMemorySize=64m"
+    mem_limit: 640m
 
   enrich:
     environment:
       ENRICH_VLM_URL: "${ENRICH_VLM_URL:-}"
       ENRICH_VLM_MODEL: "${ENRICH_VLM_MODEL:-Qwen2.5-VL-7B-Instruct}"
       ENRICH_VLM_API_KEY: "${ENRICH_VLM_API_KEY:-}"
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
-    mem_limit: 768m
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:MaxDirectMemorySize=128m"
+    mem_limit: 1g
 
+  # It may hold 512 MB of page images for all its streams unless told
+  # otherwise.
   vlm-convert:
-    mem_limit: 256m
+    environment:
+      GRPC_VLM_API_KEY: "${VLM_API_KEY:-}"
+      GRPC_VLM_MAX_INFLIGHT: "2"
+      GRPC_VLM_MAX_BUFFERED_BYTES: "134217728"
+    mem_limit: 512m
 
   asr:
     image: pipestreamai/grpc-asr:${STACK_TAG:-latest}-cpu
@@ -111,35 +129,37 @@ services:
       GRPC_ASR_CONCURRENCY: "1"
     mem_limit: 1g
 
+  # The web page holds an upload about six times over while it hands it on:
+  # 0.6 GB for 100 MB. The LibreOffice page below held 0.3 GB for that.
   shell:
-    mem_limit: 256m
+    mem_limit: 1g
 
   proxy:
     mem_limit: 64m
 
   lol-html-ui:
-    mem_limit: 128m
+    mem_limit: 512m
 
   libreoffice-ui:
-    mem_limit: 128m
+    mem_limit: 512m
 
   calamine-ui:
-    mem_limit: 128m
+    mem_limit: 512m
 
   pdf-inspector-ui:
-    mem_limit: 128m
+    mem_limit: 512m
 
   epub-ui:
-    mem_limit: 128m
+    mem_limit: 512m
 
   xml-ui:
-    mem_limit: 128m
+    mem_limit: 512m
 
   markup-ui:
-    mem_limit: 128m
+    mem_limit: 512m
 
   ebcdic-ui:
-    mem_limit: 128m
+    mem_limit: 512m
 
   email-ui:
-    mem_limit: 128m
+    mem_limit: 512m

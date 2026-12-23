@@ -60,21 +60,41 @@ grep -q 'pipestreamai/grpc-asr:${STACK_TAG:-9.9.9}-openvino$' "$work/compose.int
 grep -q 'asr-openvino-cache:' "$work/compose.intel.yaml" || fail "intel: asr lost its kernel cache volume"
 # The Jetson: one memory for everything, so nothing may run without a limit.
 # The published arm64 speech image has no GPU backend and must not ask for one.
-python3 - "$work/compose.jetson.yaml" <<'PY' || fail "jetson: see above"
-import sys, yaml
-services = yaml.safe_load(open(sys.argv[1]))["services"]
-bad = [n + " has no mem_limit" for n, s in services.items()
-       if s.get("restart") != "no" and "mem_limit" not in s]
-bad += [n + " asks for the GPU" for n, s in services.items() if "gpus" in s and n != "grparse"]
-if "gpus" not in services["grparse"]:
-    bad.append("grparse has no gpus reservation")
-if services["asr"]["image"] != "pipestreamai/grpc-asr:${STACK_TAG:-9.9.9}-cpu":
-    bad.append("asr runs " + services["asr"]["image"])
+# What counts is what compose makes of the file when nobody exports anything,
+# and when ENRICH_VLM_URL names a server.
+jetson_config() {
+  (cd "$work" && env -i PATH="$PATH" HOME="$work" "$@" docker compose -f compose.jetson.yaml config --format json)
+}
+jetson_config > "$work/plain.json"
+jetson_config ENRICH_VLM_URL=http://pc.example:8081 ENRICH_VLM_API_KEY=k \
+  VLM_ENDPOINT=http://pages.example:8082 VLM_API_KEY=v > "$work/server.json"
+python3 - "$work/plain.json" "$work/server.json" <<'PY' || fail "jetson: see above"
+import json, sys
+plain, server = (json.load(open(path))["services"] for path in sys.argv[1:])
+bad = [n + " has no memory limit" for n, s in plain.items()
+       if s.get("restart") != "no" and int(s.get("mem_limit", 0)) < 32 << 20]
+bad += [n + " asks for the GPU" for n, s in plain.items() if s.get("gpus") and n != "grparse"]
+if not plain["grparse"].get("gpus"):
+    bad.append("grparse does not ask for the GPU")
+if plain["asr"]["image"] != "pipestreamai/grpc-asr:9.9.9-cpu":
+    bad.append("asr runs " + plain["asr"]["image"])
+for services in plain, server:
+    # A server named here goes along with every call and wins over
+    # ENRICH_VLM_URL, and its calls carry no key.
+    if services["grparse"]["environment"]["GRPARSE_ENRICH_VLM_ENDPOINT"]:
+        bad.append("grparse names a vision model server of its own")
 # enrich stops at startup when it has neither a server nor an origin a request
 # may name, and nobody has to export ENRICH_VLM_URL.
-enrich = dict(line.split("=", 1) for line in services["enrich"]["environment"])
-if not enrich["ENRICH_VLM_ENDPOINT_ALLOWLIST"]:
+if plain["enrich"]["environment"]["ENRICH_VLM_URL"]:
+    bad.append("enrich has a server nobody named")
+if not plain["enrich"]["environment"]["ENRICH_VLM_ENDPOINT_ALLOWLIST"]:
     bad.append("enrich does not start without ENRICH_VLM_URL")
+for service, name, value in (("enrich", "ENRICH_VLM_URL", "http://pc.example:8081"),
+                             ("enrich", "ENRICH_VLM_API_KEY", "k"),
+                             ("vlm-convert", "GRPC_VLM_ENDPOINT", "http://pages.example:8082"),
+                             ("vlm-convert", "GRPC_VLM_API_KEY", "v")):
+    if server[service]["environment"].get(name) != value:
+        bad.append(f"{service} does not get {name}")
 for line in bad:
     print("  " + line, file=sys.stderr)
 sys.exit(1 if bad else 0)
