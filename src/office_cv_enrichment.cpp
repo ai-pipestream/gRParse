@@ -1,7 +1,6 @@
 #include "grparse/office_cv_enrichment.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -112,12 +111,18 @@ std::vector<TopDownBox> existing_formula_boxes(const docv1::Document& document, 
   return boxes;
 }
 
-// How far, in gray levels, a pixel is from the paper to be ink.
-constexpr int kInkContrast = 32;
+// How far, in gray levels, a pixel is from the paper to be ink. The render has
+// no noise, and the pale fills of a diagram's boxes are 13 levels from white.
+constexpr int kInkContrast = 8;
 
 // The share of a detection's ink that formulas can leave uncovered: an
 // equation's number, an edge the detector took in.
 constexpr double kInkBesideFormulas = 0.2;
+
+// The longest side of one connected stroke of that ink, in heights of the
+// tallest formula. A character of an equation's number is under one; the
+// lines that join a diagram's boxes are not.
+constexpr double kStrokeBesideFormulas = 1.5;
 
 // Whether a detection is a formula, or a column of them, seen as a figure:
 // next to nothing is drawn in it beside the formulas with their center in it.
@@ -125,6 +130,7 @@ constexpr double kInkBesideFormulas = 0.2;
 bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& detected,
                    const cv::Mat& raster, const cv::Rect& region, double twips_per_pixel) {
   std::vector<cv::Rect> covered;
+  double tallest = 0;
   for (const TopDownBox& formula : formulas) {
     const double x = (formula.left + formula.right) / 2;
     const double y = (formula.top + formula.bottom) / 2;
@@ -136,23 +142,34 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
     };
     const cv::Point from(pixel(formula.left - margin), pixel(formula.top - margin));
     const cv::Point to(pixel(formula.right + margin), pixel(formula.bottom + margin));
-    covered.push_back((cv::Rect(from, to) & region) - region.tl());
+    const cv::Rect inside = cv::Rect(from, to) & region;
+    if (inside.empty()) continue;
+    covered.push_back(inside - region.tl());
+    tallest = std::max(tallest, formula.height() / twips_per_pixel);
   }
   if (covered.empty() || region.empty()) return false;
   cv::Mat gray;
   cv::cvtColor(raster(region), gray, cv::COLOR_BGR2GRAY);
-  // The paper is the shade most of the detection has.
-  std::array<int, 256> shades{};
-  for (int y = 0; y < gray.rows; ++y) {
-    for (int x = 0; x < gray.cols; ++x) ++shades[gray.at<uint8_t>(y, x)];
-  }
-  const double paper = static_cast<double>(std::ranges::max_element(shades) - shades.begin());
   cv::Mat ink;
-  cv::absdiff(gray, cv::Scalar(paper), ink);
+  cv::absdiff(gray, cv::Scalar(paper_shade(gray)), ink);
   ink = ink > kInkContrast;
   const int all = cv::countNonZero(ink);
   for (const cv::Rect& rect : covered) ink(rect).setTo(0);
-  return all > 0 && cv::countNonZero(ink) <= kInkBesideFormulas * all;
+  if (all == 0 || cv::countNonZero(ink) > kInkBesideFormulas * all) return false;
+  // Little ink can still be a diagram, drawn in thin lines. A stroke that
+  // reaches the detection's edge belongs to what is around it: a table's rule,
+  // the edge of a shaded paragraph.
+  cv::Mat labels;
+  cv::Mat strokes;
+  cv::Mat centers;
+  const int count = cv::connectedComponentsWithStats(ink, labels, strokes, centers);
+  for (int i = 1; i < count; ++i) {
+    const cv::Rect stroke(strokes.at<int>(i, cv::CC_STAT_LEFT), strokes.at<int>(i, cv::CC_STAT_TOP),
+                          strokes.at<int>(i, cv::CC_STAT_WIDTH), strokes.at<int>(i, cv::CC_STAT_HEIGHT));
+    if (stroke.x == 0 || stroke.y == 0 || stroke.br().x == ink.cols || stroke.br().y == ink.rows) continue;
+    if (std::max(stroke.width, stroke.height) > kStrokeBesideFormulas * tallest) return false;
+  }
+  return true;
 }
 
 // A detection that is mostly one of the document's own tables (the table
@@ -347,6 +364,8 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
     return TopDownBox{region.left * scale, region.top * scale, region.right * scale,
                       region.bottom * scale};
   };
+  // A slide has no anchors: its pictures are placed where they are drawn.
+  const bool on_slide = parent != "#/body";
   // Every detection at a known picture's place first, so that only what is
   // left over of the known ones is looked for elsewhere.
   std::vector<LayoutRegion> elsewhere;
@@ -361,7 +380,8 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
     const TopDownBox box = page_box(region);
     if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); }) ||
         std::ranges::any_of(tables, [&box](const TopDownBox& table) { return mostly_table(table, box); }) ||
-        only_formulas(formulas, box, raster, clip_region(region, raster.cols, raster.rows), scale) || known.drawn_at(box, raster, scale)) {
+        only_formulas(formulas, box, raster, clip_region(region, raster.cols, raster.rows), scale) ||
+        (!on_slide && known.drawn_at(box, raster, scale))) {
       ++report->pictures_deduplicated;
       continue;
     }

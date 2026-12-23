@@ -515,6 +515,82 @@ void verify_a_figure_of_a_known_pictures_size_is_new() {
   require_equal(document.pictures(1).prov(0).bbox().t(), 3000.0, "it is the lower one");
 }
 
+// Three boxes with words in them. The word in the last one is all that sets
+// two of these diagrams apart.
+cv::Mat diagram(const std::string& last) {
+  cv::Mat image(320, 400, CV_8UC3, cv::Scalar::all(255));
+  const std::string words[] = {"Pump", "Filter", last};
+  for (int i = 0; i < 3; ++i) {
+    const cv::Rect box(60, 15 + i * 105, 280, 80);
+    cv::rectangle(image, box, cv::Scalar(230, 200, 170), -1);
+    cv::rectangle(image, box, cv::Scalar::all(40), 3);
+    cv::putText(image, words[i], {120, 65 + i * 105}, cv::FONT_HERSHEY_SIMPLEX, 1.2, cv::Scalar::all(0), 3);
+  }
+  return image;
+}
+
+// A new version of a known diagram, with one other word, is a figure of its
+// own, and the known one drawn below it is still known.
+void verify_a_diagram_with_another_word_is_new() {
+  const cv::Rect anchor(380, 420, 200, 160);
+  const cv::Rect upper(20, 20, 200, 160);
+  const cv::Rect lower(20, 220, 200, 160);
+  docv1::Document document = drawn_page({{diagram("Tank"), upper}, {diagram("Valve"), lower}});
+  add_known(png_of(diagram("Valve")), anchor, &document);
+  const auto report = enrich_with({upper, lower}, &document);
+  require(report.pictures_deduplicated == 1 && report.pictures_added == 1, "one is known and one is new");
+  require_equal(document.pictures(1).prov(0).bbox().t(), 200.0, "the upper one is new");
+}
+
+// The same chart with one other value is a figure of its own.
+void verify_a_chart_with_another_value_is_new() {
+  const cv::Rect anchor(20, 20, 200, 160);
+  const cv::Rect figure(300, 20, 200, 160);
+  cv::Mat changed = chart(1);
+  cv::rectangle(changed, {5, 0, 38, 320}, cv::Scalar::all(255), -1);
+  cv::rectangle(changed, {5, 100, 38, 220}, cv::Scalar(120, 60, 20), -1);
+  docv1::Document document = drawn_page({{changed, figure}});
+  add_known(png_of(chart(1)), anchor, &document);
+  require_equal(enrich_with({figure}, &document).pictures_added, 1, "the chart with another value is added");
+}
+
+// What shows through a transparent picture is the page's own color.
+void verify_a_transparent_picture_on_a_dark_page_is_known() {
+  const cv::Rect anchor(20, 20, 200, 160);
+  const cv::Rect beside(300, 20, 200, 160);
+  cv::Mat dark(320, 400, CV_8UC3, cv::Scalar::all(25));
+  cv::Mat picture = chart(2, 4);
+  for (int y = 0; y < picture.rows; ++y) {
+    for (int x = 0; x < picture.cols; ++x) {
+      if (picture.at<cv::Vec4b>(y, x)[3] == 0) continue;
+      picture.at<cv::Vec4b>(y, x) = cv::Vec4b(120, 120, 120, 255);
+      dark.at<cv::Vec3b>(y, x) = cv::Vec3b(120, 120, 120);
+    }
+  }
+  docv1::Document document = drawn_page({{cv::Mat(10, 10, CV_8UC3, cv::Scalar::all(25)), {0, 0, 600, 600}},
+                                         {dark, beside}});
+  add_known(png_of(picture), anchor, &document);
+  require_equal(enrich_with({beside}, &document).pictures_deduplicated, 1, "the picture on dark paper is known");
+}
+
+// A slide's pictures are placed where they are drawn, so a second drawing of
+// one is a second picture.
+void verify_a_slide_picture_is_known_at_its_place_only() {
+  const cv::Rect left(20, 20, 200, 160);
+  const cv::Rect right(320, 20, 200, 160);
+  docv1::Document document = drawn_page({{chart(1), right}});
+  auto* slide = document.add_groups();
+  slide->set_self_ref("#/groups/0");
+  slide->mutable_parent()->set_ref("#/body");
+  slide->set_label(docv1::GROUP_LABEL_SLIDE);
+  add_known(png_of(chart(1)), left, &document);
+  document.mutable_pictures(0)->mutable_parent()->set_ref("#/groups/0");
+  document.mutable_body()->clear_children();
+  document.mutable_body()->add_children()->set_ref("#/groups/0");
+  slide->add_children()->set_ref("#/pictures/0");
+  require_equal(enrich_with({right}, &document).pictures_added, 1, "the drawing on the right is added");
+}
+
 // Of two known pictures of one size, each detection is the one it shows,
 // whichever comes first in the document.
 void verify_each_moved_picture_is_matched_to_its_own_pixels() {
@@ -566,6 +642,47 @@ void verify_detections_over_formulas_are_dropped() {
   require(report.pictures_deduplicated == 1 && report.pictures_added == 1,
           "the column of formulas is dropped, the diagram with one in it stays");
   require_equal(document.pictures(0).prov(0).bbox().t(), 3120.0, "the diagram was added");
+
+  // Boxes in pale fills and without lines are drawn all the same. A formula
+  // without height at the edge of the detection covers nothing.
+  const cv::Rect pale(40, 100, 400, 60);
+  cv::Mat boxes(60, 400, CV_8UC3, cv::Scalar::all(255));
+  boxes(cv::Rect(0, 0, 180, 60)).setTo(cv::Scalar(0xF6, 0xEA, 0xDE));
+  boxes(cv::Rect(220, 0, 180, 60)).setTo(cv::Scalar(0xCC, 0xF2, 0xFF));
+  docv1::Document light = drawn_page({{boxes, pale}, {glyphs, {60, 110, 100, 40}}});
+  for (const cv::Rect& formula : {cv::Rect(60, 110, 100, 40), cv::Rect(300, 160, 40, 0)}) {
+    auto* base = light.add_texts()->mutable_formula()->mutable_base();
+    base->set_self_ref("#/texts/" + std::to_string(light.texts_size() - 1));
+    base->mutable_parent()->set_ref("#/body");
+    base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
+    place(formula.x * 10, formula.y * 10, formula.width * 10, formula.height * 10, base->mutable_prov());
+    light.mutable_body()->add_children()->set_ref(base->self_ref());
+  }
+  require_equal(enrich_with({pale}, &light).pictures_added, 1, "the pale diagram was added");
+
+  // A diagram in thin lines has little ink beside its formula.
+  const cv::Rect thin(50, 312, 140, 36);
+  cv::Mat nodes(36, 140, CV_8UC3, cv::Scalar::all(255));
+  cv::rectangle(nodes, {65, 8, 20, 20}, cv::Scalar::all(0));
+  cv::rectangle(nodes, {100, 8, 20, 20}, cv::Scalar::all(0));
+  cv::line(nodes, {50, 18}, {65, 18}, cv::Scalar::all(0));
+  cv::line(nodes, {84, 18}, {100, 18}, cv::Scalar::all(0));
+  docv1::Document lines = drawn_page({{nodes, thin}, {glyphs, {60, 320, 40, 20}}});
+  auto* base = lines.add_texts()->mutable_formula()->mutable_base();
+  base->set_self_ref("#/texts/0");
+  base->mutable_parent()->set_ref("#/body");
+  base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
+  place(600, 3200, 400, 200, base->mutable_prov());
+  lines.mutable_body()->add_children()->set_ref("#/texts/0");
+  require_equal(enrich_with({thin}, &lines).pictures_added, 1, "the diagram in thin lines was added");
+
+  // A line through the whole detection is a table's rule, not a diagram.
+  cv::Mat ruled(36, 140, CV_8UC3, cv::Scalar::all(255));
+  cv::line(ruled, {0, 2}, {139, 2}, cv::Scalar::all(0));
+  docv1::Document rule = drawn_page({{ruled, thin}, {glyphs, {60, 320, 40, 20}}});
+  *rule.mutable_texts() = lines.texts();
+  rule.mutable_body()->add_children()->set_ref("#/texts/0");
+  require_equal(enrich_with({thin}, &rule).pictures_deduplicated, 1, "the formula under a rule is dropped");
 }
 
 // A PNG whose header states `width` x `height` pixels and nothing after it:
@@ -711,6 +828,10 @@ int main() {
       verify_detections_over_a_native_table_are_dropped,
       verify_a_picture_drawn_beside_its_anchor_is_known,
       verify_a_figure_of_a_known_pictures_size_is_new,
+      verify_a_diagram_with_another_word_is_new,
+      verify_a_chart_with_another_value_is_new,
+      verify_a_transparent_picture_on_a_dark_page_is_known,
+      verify_a_slide_picture_is_known_at_its_place_only,
       verify_each_moved_picture_is_matched_to_its_own_pixels,
       verify_a_picture_that_cannot_be_compared_takes_no_figure_away,
       verify_detections_over_formulas_are_dropped,
