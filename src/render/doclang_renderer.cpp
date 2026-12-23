@@ -633,14 +633,22 @@ class DoclangRenderer : RendererBase {
   }
 
   // A rich cell (docling's RichTableCell.ref) opens its element and renders
-  // the referenced group's blocks inside it, one indent deeper; the group
-  // reference is consumed so the blocks never render twice. Returns false
-  // when the cell carries no usable group reference, leaving the plain
+  // the referenced group's blocks, or the one picture it holds, inside it, one
+  // indent deeper; the reference is consumed so nothing renders twice. Returns
+  // false when the cell carries no usable reference, leaving the plain
   // single-line form to the caller.
   bool render_cell_blocks(const docv1::TableCell* cell, const std::string& tag,
                           const std::string& attributes, int depth) {
     if (!cell->has_ref()) return false;
     const ArenaRef ref = parse_ref(cell->ref().ref());
+    if (ref.kind == ArenaRef::kPicture && ref.index < document_.pictures_size()) {
+      const auto& picture = document_.pictures(ref.index);
+      if (excluded_layer(picture.content_layer()) || !consume(cell->ref().ref())) return false;
+      line(depth, "<" + tag + attributes + ">");
+      render_picture(picture, depth + 1);
+      line(depth, "</" + tag + ">");
+      return true;
+    }
     if (ref.kind != ArenaRef::kGroup || ref.index >= document_.groups_size()) {
       return false;
     }

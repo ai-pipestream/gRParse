@@ -1,8 +1,11 @@
 #include "grparse/workbook_cells.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <optional>
@@ -91,20 +94,38 @@ bool states_number(const docv1::CellValue& calamine, double number) {
   }
 }
 
-// True when the two readers name the same moment. Both state a sheet date as
-// wall-clock fields, a missing time being midnight.
-bool same_datetime(const docv1::CivilDateTime& a, const docv1::CivilDateTime& b) {
-  return a.year() == b.year() && a.month() == b.month() && a.day() == b.day()
-      && a.hour() == b.hour() && a.minute() == b.minute() && a.second() == b.second();
+// Seconds since the Unix epoch of a sheet date's wall-clock fields, a missing
+// time being midnight.
+int64_t wall_clock_seconds(const docv1::CivilDateTime& when) {
+  const std::chrono::sys_days day = std::chrono::year(when.year()) / std::chrono::month(when.month())
+      / std::chrono::day(when.day());
+  return std::chrono::duration_cast<std::chrono::seconds>(day.time_since_epoch()).count()
+      + int64_t{when.hour()} * 3600 + int64_t{when.minute()} * 60 + when.second();
 }
 
-// The built-in number formats that follow the reader's own locale: the same
-// file shows 1/2/24 in one country and 02.01.2024 in another, so no display
-// string is the document's.
-bool follows_locale(const docv1::CellValue& value) {
-  if (!value.has_number_format_id()) return false;
+// True when the two readers name the same moment. A stored date can have a
+// fraction of a second, which one reader rounds and the other cuts off.
+bool same_datetime(const docv1::CivilDateTime& a, const docv1::CivilDateTime& b) {
+  return std::abs(wall_clock_seconds(a) - wall_clock_seconds(b)) <= 1;
+}
+
+// True when no display of the date is the document's own: its number format
+// follows the reader's own locale, so the same file shows 1/2/24 in one
+// country and 02.01.2024 in another. Those are built-in formats known by their
+// id, and formats that name the system's long date or time. Without an id (a
+// format whose reader states none) it cannot be told.
+bool may_follow_locale(const docv1::CellValue& value) {
+  if (!value.has_number_format_id()) return true;
   const uint32_t id = value.number_format_id();
-  return id == 14 || id == 22 || (id >= 27 && id <= 36) || (id >= 50 && id <= 58);
+  if (id == 14 || id == 22 || (id >= 27 && id <= 36) || (id >= 50 && id <= 58)) return true;
+  std::string code = value.number_format();
+  std::ranges::transform(code, code.begin(), [](char c) {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+  });
+  return std::ranges::any_of(
+      std::initializer_list<std::string_view>{"[$-f800]", "[$-f400]", "[$-x-sysdate]",
+                                              "[$-x-systime]"},
+      [&code](std::string_view system) { return code.contains(system); });
 }
 
 // Refs of calamine's pictures to the refs they have in the merged document.
@@ -143,7 +164,7 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
       && libre->value().has_number_format() && libre->value().has_datetime()
       && calamine.value().has_datetime()
       && same_datetime(calamine.value().datetime(), libre->value().datetime())
-      && !follows_locale(calamine.value());
+      && !may_follow_locale(calamine.value());
   // A formula calamine has no result for is one the file stores with no
   // cached value. That is not a stored value to prefer over libreoffice's:
   // libreoffice computed the result when it loaded the file, and an empty

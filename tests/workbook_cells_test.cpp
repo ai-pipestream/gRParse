@@ -722,6 +722,105 @@ void verify_a_date_keeps_the_display_of_its_format() {
                 "a format of the reader's locale is no display of the document");
 }
 
+// The formats whose display is the reader's, by id and by name, and the dates
+// of a reader that states no format.
+void verify_a_display_of_the_readers_locale_is_not_kept() {
+  struct Case {
+    std::optional<uint32_t> id;
+    std::string code;
+    bool kept;
+  };
+  const std::vector<Case> cases = {
+      {15, "", true},           {14, "", false},
+      {22, "", false},          {27, "", false},
+      {36, "", false},          {37, "", true},
+      {50, "", false},          {58, "", false},
+      {59, "", true},           {164, "yyyy/m/d", true},
+      {164, "[$-409]d mmm", true}, {165, "[$-F800]dddd, mmmm dd", false},
+      {165, "[$-f400]h:mm", false}, {165, "[$-x-sysdate]dddd", false},
+      {165, "[$-x-systime]h:mm", false}, {std::nullopt, "", false},
+  };
+  Workbook libre("libreoffice");
+  auto* left = libre.sheet("S");
+  Workbook calamine("calamine");
+  auto* right = calamine.sheet("S");
+  for (int column = 0; column < static_cast<int>(cases.size()); ++column) {
+    const Case& one = cases[static_cast<size_t>(column)];
+    date(left, 0, column, 1, "shown")->mutable_value()->set_number_format("D MMMM YYYY");
+    docv1::CellValue* value = date(right, 0, column, 1, "2024-03-01")->mutable_value();
+    if (one.id) value->set_number_format_id(*one.id);
+    if (!one.code.empty()) value->set_number_format(one.code);
+  }
+  std::vector<grparse::Warning> warnings;
+  grparse::adopt_calamine_cells(calamine.document(), {}, &libre.document(), &warnings);
+  const auto& result = libre.document().tables(0).data();
+  for (int column = 0; column < static_cast<int>(cases.size()); ++column) {
+    const Case& one = cases[static_cast<size_t>(column)];
+    require_equal(at(result, 0, column)->text(), std::string(one.kept ? "shown" : "2024-03-01"),
+                  "format " + (one.id ? std::to_string(*one.id) : "not stated") + " " + one.code);
+  }
+}
+
+// One reader rounds a fraction of a second and the other cuts it off, across
+// midnight too. A time further apart is another moment.
+void verify_dates_a_rounded_second_apart_are_the_same() {
+  Workbook libre("libreoffice");
+  auto* left = libre.sheet("S");
+  Workbook calamine("calamine");
+  auto* right = calamine.sheet("S");
+  const auto put = [](docv1::TableData* data, int column, int day, int hour, int minute,
+                      int second, const std::string& display) {
+    docv1::CellValue* value = date(data, 0, column, day, display)->mutable_value();
+    value->mutable_datetime()->set_hour(hour);
+    value->mutable_datetime()->set_minute(minute);
+    value->mutable_datetime()->set_second(second);
+    value->set_number_format_id(164);
+    value->set_number_format("d mmm hh:mm");
+  };
+  put(left, 0, 1, 10, 30, 14, "shown");
+  put(right, 0, 1, 10, 30, 15, "stored");
+  put(left, 1, 1, 23, 59, 59, "shown");
+  put(right, 1, 2, 0, 0, 0, "stored");
+  put(left, 2, 1, 10, 30, 13, "shown");
+  put(right, 2, 1, 10, 30, 15, "stored");
+  put(left, 3, 1, 9, 30, 15, "shown");
+  put(right, 3, 1, 10, 30, 15, "stored");
+  std::vector<grparse::Warning> warnings;
+  grparse::adopt_calamine_cells(calamine.document(), {}, &libre.document(), &warnings);
+  const auto& result = libre.document().tables(0).data();
+  require_equal(at(result, 0, 0)->text(), std::string("shown"), "a rounded second");
+  require_equal(at(result, 0, 1)->text(), std::string("shown"), "rounded into the next day");
+  require_equal(at(result, 0, 2)->text(), std::string("stored"), "two seconds apart");
+  require_equal(at(result, 0, 3)->text(), std::string("stored"), "an hour apart");
+}
+
+// Each table takes its own pictures only.
+void verify_pictures_stay_with_their_table() {
+  Workbook libre("libreoffice");
+  Workbook calamine("calamine");
+  for (const char* name : {"S", "T"}) {
+    text(libre.sheet(name), 0, 0, "#VALUE!");
+    docv1::TableCell* cell = text(calamine.sheet(name), 0, 0, "");
+    const std::string index = std::to_string(calamine.document().pictures_size());
+    cell->mutable_ref()->set_ref("#/pictures/" + index);
+    docv1::PictureItem* picture = calamine.document().add_pictures();
+    picture->set_self_ref("#/pictures/" + index);
+    picture->mutable_parent()->set_ref("#/tables/" + index);
+    picture->mutable_image()->set_data(name);
+  }
+  std::vector<grparse::Warning> warnings;
+  grparse::adopt_calamine_cells(calamine.document(), {}, &libre.document(), &warnings);
+  const docv1::Document& result = libre.document();
+  require_equal(result.pictures_size(), 2, "one picture for each table");
+  for (int index = 0; index < 2; ++index) {
+    require_equal(result.tables(index).children_size(), 1, "listed by its own table");
+    require_equal(result.pictures(index).parent().ref(), result.tables(index).self_ref(),
+                  "under it");
+    require_equal(at(result.tables(index).data(), 0, 0)->ref().ref(),
+                  result.pictures(index).self_ref(), "and in its cell");
+  }
+}
+
 // A picture inside a cell is the cell's content. It moves with the cell, and
 // the error libreoffice shows in its place, formula or not, does not stay.
 void verify_a_picture_inside_a_cell_moves_with_it() {
@@ -761,6 +860,9 @@ int main() {
       verify_values_and_text_are_calamine,
       verify_formatted_values_and_formula_caches,
       verify_a_date_keeps_the_display_of_its_format,
+      verify_a_display_of_the_readers_locale_is_not_kept,
+      verify_dates_a_rounded_second_apart_are_the_same,
+      verify_pictures_stay_with_their_table,
       verify_a_picture_inside_a_cell_moves_with_it,
       verify_declared_headers_survive_adoption,
       verify_an_integer_agrees_with_the_same_number,

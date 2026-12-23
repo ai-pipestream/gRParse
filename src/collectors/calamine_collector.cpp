@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "calamine/v1/calamine_service.grpc.pb.h"
+#include "cell_picture_parts.h"
 #include "collector_support.h"
 #include "grparse/content_sniff.h"
 #include "grparse/office_fold/grid_cells.h"
@@ -155,6 +156,20 @@ std::string error_text(calaminev1::CellErrorType error) {
     case calaminev1::CELL_ERROR_TYPE_GETTING_DATA: return "#DATA!";
     default: return "#ERROR!";
   }
+}
+
+// The most bytes of pictures inside cells one document takes. A file can put
+// one image in thousands of cells, and each is a picture of its own in the
+// document and in its exports, which have to fit in one response
+// (kMaxMessageBytes).
+constexpr size_t kMaxCellPictureBytes = 128U * 1024U * 1024U;
+
+// By the bytes, but by the file's extension for the two metafile formats, which
+// the sniffer does not know.
+std::string picture_mimetype(const calaminev1::Picture& picture) {
+  if (picture.extension() == "emf") return "image/emf";
+  if (picture.extension() == "wmf") return "image/wmf";
+  return sniff_mimetype(picture.data());
 }
 
 class CalamineFold {
@@ -313,39 +328,54 @@ class CalamineFold {
   }
 
   // Whether any cell holds the error a workbook writes in place of a picture
-  // inside a cell, for readers that know no such pictures.
-  bool may_hold_cell_pictures() const { return !value_errors().empty(); }
+  // inside a cell, for readers that know no such pictures, and has no picture.
+  bool may_miss_cell_pictures() {
+    if (!picture_cells_.has_value()) picture_cells_ = value_errors();
+    return std::ranges::any_of(*picture_cells_,
+                               [](const auto& entry) { return entry.second.picture < 0; });
+  }
 
   // Puts a picture inside a cell where its cell is: the picture is the
   // cell's content, and the error the file states for older readers is not.
   // A picture that floats over the sheet, or whose cell holds something else,
-  // is no cell's content and is left to the reader that places pictures.
-  void place_cell_picture(const calaminev1::Picture& picture) {
-    if (!picture.name().empty() || picture.data().empty()) return;
+  // is no cell's content and is left to the reader that places pictures. The
+  // name tells the two apart: the format requires one of a floating picture.
+  // Some writers leave it empty all the same. calamine lists the floating
+  // pictures first, so of two unnamed ones for a cell the last is the cell's;
+  // a single unnamed one over a #VALUE! is taken for the cell's.
+  // Returns false when the pictures would grow past kMaxCellPictureBytes; the
+  // one that does is not placed.
+  bool place_cell_picture(calaminev1::Picture&& picture) {
+    if (!picture.name().empty() || picture.data().empty()) return true;
     if (!picture_cells_.has_value()) picture_cells_ = value_errors();
     const auto found = picture_cells_->find({picture.sheet_name(), picture.row(), picture.col()});
-    if (found == picture_cells_->end()) return;
-    const auto [table_index, cell_index] = found->second;
-    docv1::TableItem* table = document_.mutable_tables(table_index);
-    docv1::TableCell* cell = table->mutable_data()->mutable_table_cells(cell_index);
-    picture_cells_->erase(found);
-    docv1::PictureItem* item = document_.add_pictures();
-    item->set_self_ref("#/pictures/" + std::to_string(document_.pictures_size() - 1));
-    item->mutable_parent()->set_ref(table->self_ref());
-    item->set_content_layer(table->content_layer());
-    item->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
-    item->add_source()->mutable_collector()->set_collector("calamine");
-    item->mutable_image()->set_mimetype(sniff_mimetype(picture.data()));
-    item->mutable_image()->set_data(picture.data());
-    docv1::ProvenanceItem* prov = item->add_prov();
-    prov->set_page_no(table_index + 1);
-    prov->mutable_grid()->set_row(static_cast<int32_t>(picture.row()));
-    prov->mutable_grid()->set_col(static_cast<int32_t>(picture.col()));
-    prov->mutable_grid()->set_sheet(picture.sheet_name());
-    table->add_children()->set_ref(item->self_ref());
-    cell->mutable_ref()->set_ref(item->self_ref());
-    cell->clear_text();
-    cell->mutable_value()->clear_error();
+    if (found == picture_cells_->end()) return true;
+    PictureCell& place = found->second;
+    const size_t replaced =
+        place.picture < 0 ? 0 : document_.pictures(place.picture).image().data().size();
+    if (picture_bytes_ - replaced + picture.data().size() > kMaxCellPictureBytes) return false;
+    picture_bytes_ += picture.data().size() - replaced;
+    if (place.picture < 0) {
+      docv1::TableItem* table = document_.mutable_tables(place.table);
+      docv1::TableCell* cell = table->mutable_data()->mutable_table_cells(place.cell);
+      place.picture = document_.pictures_size();
+      docv1::PictureItem* item = document_.add_pictures();
+      item->set_self_ref("#/pictures/" + std::to_string(place.picture));
+      item->mutable_parent()->set_ref(table->self_ref());
+      item->set_content_layer(table->content_layer());
+      item->set_label(docv1::DOC_ITEM_LABEL_PICTURE);
+      item->add_source()->mutable_collector()->set_collector("calamine");
+      table->add_children()->set_ref(item->self_ref());
+      // The cell says where the picture is. A provenance entry would need a
+      // box on a page, which a sheet's cell has none of.
+      cell->mutable_ref()->set_ref(item->self_ref());
+      cell->clear_text();
+      cell->mutable_value()->clear_error();
+    }
+    docv1::ImageRef* image = document_.mutable_pictures(place.picture)->mutable_image();
+    image->set_mimetype(picture_mimetype(picture));
+    image->set_data(std::move(*picture.mutable_data()));
+    return true;
   }
 
   int sheets_folded() const { return sheets_folded_; }
@@ -363,10 +393,17 @@ class CalamineFold {
   // A sheet's name, and a cell's row and column in it.
   using CellAddress = std::tuple<std::string, uint32_t, uint32_t>;
 
-  // The cells whose value is #VALUE!, each with its table and its place in
-  // that table's cell list.
-  std::map<CellAddress, std::pair<int, int>> value_errors() const {
-    std::map<CellAddress, std::pair<int, int>> found;
+  // A cell that may hold a picture: its table, its place in that table's cell
+  // list, and the picture it was given, or -1.
+  struct PictureCell {
+    int table = 0;
+    int cell = 0;
+    int picture = -1;
+  };
+
+  // The cells whose value is #VALUE!.
+  std::map<CellAddress, PictureCell> value_errors() const {
+    std::map<CellAddress, PictureCell> found;
     for (int table = 0; table < document_.tables_size(); ++table) {
       const docv1::TableData& data = document_.tables(table).data();
       const office_fold::GridOrigin origin = office_fold::origin_of(data);
@@ -377,7 +414,7 @@ class CalamineFold {
             CellAddress{sheet_names_[static_cast<size_t>(table)],
                         static_cast<uint32_t>(cell.start_row_offset_idx() + origin.row),
                         static_cast<uint32_t>(cell.start_col_offset_idx() + origin.column)},
-            std::pair(table, at));
+            PictureCell{.table = table, .cell = at});
       }
     }
     return found;
@@ -475,7 +512,8 @@ class CalamineFold {
   std::string sheet_name_;
   // The sheet of each table, in table order.
   std::vector<std::string> sheet_names_;
-  std::optional<std::map<CellAddress, std::pair<int, int>>> picture_cells_;
+  std::optional<std::map<CellAddress, PictureCell>> picture_cells_;
+  size_t picture_bytes_ = 0;
   uint64_t num_rows_ = 0;
   uint64_t num_cols_ = 0;
   int sheets_folded_ = 0;
@@ -646,15 +684,24 @@ CollectorOutcome collect_via_handle(calaminev1::CalamineService::Stub* stub,
   return outcome;
 }
 
+// The pictures part's own limit: half of what the request has left, so that
+// slow pictures cannot cost it the cells it has.
+CollectorDeadline cell_picture_deadline(CollectorDeadline inbound_deadline) {
+  const auto now = std::chrono::system_clock::now();
+  if (inbound_deadline <= now) return inbound_deadline;
+  return capped_collector_deadline(now + (inbound_deadline - now) / 2, kDeadline);
+}
+
 // Reads the pictures inside cells, for a workbook with cells that may hold
 // one. A call of its own: the pictures part sends every floating picture's
 // bytes too, once per place, which a workbook without such cells need not
 // pay for. The cells are read already, so a failure costs the pictures only.
 void read_cell_pictures(calaminev1::CalamineService::Stub* stub, const std::string& bytes,
-                        CollectorDeadline inbound_deadline, const CollectorCancelled& cancelled,
-                        CalamineFold* fold, std::vector<Warning>* warnings) {
+                        const CellPictureParts& parts, CollectorDeadline inbound_deadline,
+                        const CollectorCancelled& cancelled, CalamineFold* fold,
+                        std::vector<Warning>* warnings) {
   grpc::ClientContext context;
-  context.set_deadline(capped_collector_deadline(inbound_deadline, kDeadline));
+  context.set_deadline(cell_picture_deadline(inbound_deadline));
   const CancelWatch watch(context, cancelled);
   auto stream = stub->ParseWorkbook(&context);
   calaminev1::ParseWorkbookRequest frame;
@@ -667,11 +714,17 @@ void read_cell_pictures(calaminev1::CalamineService::Stub* stub, const std::stri
                                                                   length);
                           });
   bool done_seen = false;
+  bool too_large = false;
   std::string why;
   calaminev1::ParseWorkbookResponse event;
   while (stream->Read(&event)) {
     if (event.has_picture()) {
-      if (event.picture().has_picture()) fold->place_cell_picture(event.picture().picture());
+      if (event.picture().has_picture()
+          && !fold->place_cell_picture(std::move(*event.mutable_picture()->mutable_picture()))) {
+        too_large = true;
+        context.TryCancel();
+        break;
+      }
       if (event.picture().has_error()) why = event.picture().error().error().message();
     }
     done_seen = done_seen || event.has_done();
@@ -679,11 +732,26 @@ void read_cell_pictures(calaminev1::CalamineService::Stub* stub, const std::stri
   }
   upload.join();
   const grpc::Status status = stream->Finish();
-  if (!status.ok()) why = status.error_message();
-  else if (!done_seen) why = "the stream ended without its done event";
-  if (why.empty()) return;
-  warnings->push_back("the pictures inside cells were not read to the end (" + why
-                      + "); a cell without its picture shows #VALUE!");
+  const bool timed_out =
+      !too_large && status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED;
+  if (too_large) {
+    why = "they hold more than " + std::to_string(kMaxCellPictureBytes >> 20U) + " MB";
+  } else if (timed_out) {
+    why = status.error_message() + ", the time limit for them ran out";
+  } else if (!status.ok()) {
+    why = status.error_message();
+  } else if (!done_seen) {
+    why = "the stream ended without its done event";
+  } else if (why.empty() && parts.unread_format) {
+    why = "the workbook has images in a format the reader does not know";
+  }
+  // With every such cell filled, whatever went wrong was a floating picture's.
+  if (why.empty() || !fold->may_miss_cell_pictures()) return;
+  Warning unread(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
+                 "the pictures inside cells were not all read (" + why
+                     + "); a cell without its picture shows #VALUE!");
+  if (timed_out) unread = std::move(unread).out_of_time();
+  warnings->push_back(std::move(unread));
 }
 
 // The ParseWorkbook stream. `unimplemented` is set when the server answered
@@ -848,8 +916,21 @@ CollectorOutcome collect_via_parse_workbook(calaminev1::CalamineService::Stub* s
       }
     }
   }
-  if (code == grpc::StatusCode::OK && cell_pictures_known && fold.may_hold_cell_pictures()) {
-    read_cell_pictures(stub, bytes, inbound_deadline, cancelled, &fold, &outcome.warnings);
+  // The sheets read before a failure keep their pictures too. Once the time ran
+  // out or the caller left, no further call is made.
+  const CellPictureParts parts = cell_pictures_known && fold.may_miss_cell_pictures()
+                                     ? cell_picture_parts(bytes)
+                                     : CellPictureParts{};
+  if (parts.listed) {
+    if (code == grpc::StatusCode::DEADLINE_EXCEEDED) {
+      outcome.warnings.push_back(Warning(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
+                                         "no time was left to read the pictures inside cells; "
+                                         "a cell without its picture shows #VALUE!")
+                                     .out_of_time());
+    } else if (status.error_code() != grpc::StatusCode::CANCELLED) {
+      read_cell_pictures(stub, bytes, parts, inbound_deadline, cancelled, &fold,
+                         &outcome.warnings);
+    }
   }
   outcome.success = true;
   return outcome;
