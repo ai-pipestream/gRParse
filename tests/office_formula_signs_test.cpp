@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../src/render/latex_packages.h"
 #include "grparse/office_fold/latex_symbols.h"
 #include "grparse/office_fold/starmath_latex.h"
 #include "support/check.h"
@@ -66,6 +67,9 @@ void verify_blanks_beside_signs() {
   starmath("x \" \" \" \" = y", "x=y");
   starmath("a \" \" {-b}", "a\\ -b");
   starmath("x \" \" {²} y", "x^{2}y");
+  starmath("\"if\" \" \" neg p", "\\text{if}\\ \\neg p");
+  starmath("x \" \" \"if\" \" \" -1 <= x", "x\\ \\text{if}\\ -1 \\leq x");
+  starmath("\"gain\" \" \" - \" \" \"loss\"", "\\text{gain}-\\text{loss}");
   starmath("x \" \" {'} y", "x'y");
   starmath("10\" \"\u2126", "10\\ \\Omega");
 }
@@ -113,6 +117,20 @@ void verify_combining_marks() {
   starmath("a =\u0302 b", "a\\mathrel{\\hat{=}}b");
 }
 
+// Unicode has one character for some of these and not for others. A typed mark is
+// that of a variable, unless a word has the letter.
+void verify_variables_next_to_others() {
+  starmath("A\u0304BC + AB\u0304C", "\\bar{A}BC+A\\bar{B}C");
+  starmath("mx\u0307y + m\u1E8Bt", "m\\dot{x}y+m\\dot{x}t");
+  starmath("xy\u0302z", "x\\hat{y}z");
+  starmath("r\u0307\u20D7", "\\vec{\\dot{r}}");
+  starmath("\"x\u0307 is\"", "\\dot{x}\\text{ is}");
+  starmath("\"vārds\"", "\\text{vārds}");
+  starmath("%beta\u0302 = %omega\u20D7", "\\hat{\\beta}=\\vec{\\omega}");
+  starmath("Ångstrom", "\\text{Ångstrom}");
+  starmath("hız = ħk", "\\text{hız}= \\hbar k");
+}
+
 // Math fonts have other letters in the places of these.
 void verify_signs_of_text() {
   starmath("P(“heads”) = 0.5", "P(\\text{“}heads\\text{”})=0.5");
@@ -149,6 +167,15 @@ void verify_names_of_functions() {
   starmath("x_rank", "x_{rank}");
 }
 
+// Signs that need a package get it, each in a document by itself.
+void verify_the_packages_of_signs() {
+  for (const std::string sign : {"⊴", "⊵", "⊲", "⊳", "↝", "⇝", "◊", "≴", "∴"}) {
+    grparse::render::LatexPackages packages;
+    packages.add_formula(starmath_to_latex("a " + sign + " b"));
+    require(packages.preamble().contains("amssymb"), sign + " has no package");
+  }
+}
+
 void verify_an_unfilled_equation() {
   using grparse::office_fold::starmath_is_unfilled;
   require(starmath_is_unfilled("size 12 {\" \"}") && starmath_is_unfilled("bold {\" \"}") &&
@@ -169,6 +196,8 @@ int main() {
       verify_blanks_beside_brackets,
       verify_letters_with_accents,
       verify_combining_marks,
+      verify_variables_next_to_others,
+      verify_the_packages_of_signs,
       verify_signs_of_text,
       verify_curly_apostrophes_are_primes,
       verify_a_long_word_takes_no_time,

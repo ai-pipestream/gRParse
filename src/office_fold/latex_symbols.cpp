@@ -6,8 +6,6 @@
 #include <map>
 #include <set>
 
-#include "grparse/office_fold/latex_accents.h"
-
 namespace grparse::office_fold {
 
 namespace {
@@ -162,7 +160,9 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'ℊ', "g"}, {U'ℴ', "o"}, {U'⟦', "[\\!["}, {U'⟧', "]\\!]"}, {U'ℭ', "\\mathfrak{C}"},
       {U'ℌ', "\\mathfrak{H}"}, {U'ℨ', "\\mathfrak{Z}"}, {U'ℎ', "h"},
       {U'≢', " \\not\\equiv "}, {U'≄', " \\not\\simeq "},
-      {U'≉', " \\not\\approx "}, {U'≭', " \\not\\asymp "}, {U'∸', "\\dot{-}"},
+      {U'≉', " \\not\\approx "}, {U'≴', " \\not\\lesssim "},
+      {U'≵', " \\not\\gtrsim "}, {U'≸', " \\not\\lessgtr "}, {U'≹', " \\not\\gtrless "},
+      {U'⋢', " \\not\\sqsubseteq "}, {U'⋣', " \\not\\sqsupseteq "}, {U'≭', " \\not\\asymp "}, {U'∸', "\\dot{-}"},
       {U'↤', " \\leftarrow\\!\\shortmid "}, {U'⟻', " \\longleftarrow\\!\\shortmid "},
       {U'∶', ":"}, {U'∷', "::"}, {U'│', "|"}, {U'║', " \\Vert "}, {U'╱', "/"},
       {U'∛', "{}^{3}\\surd "}, {U'∜', "{}^{4}\\surd "},
@@ -259,6 +259,8 @@ bool append_mathematical_letter(char32_t c, std::string* out) {
   return false;
 }
 
+}  // namespace
+
 void append_utf8(char32_t c, std::string* out) {
   if (c < 0x80) {
     *out += static_cast<char>(c);
@@ -277,8 +279,6 @@ void append_utf8(char32_t c, std::string* out) {
   }
 }
 
-}  // namespace
-
 void append_math_character(char32_t c, std::string* out) {
   if (auto found = symbols().find(c); found != symbols().end()) {
     *out += " \\" + std::string(found->second) + " ";
@@ -296,8 +296,6 @@ void append_math_character(char32_t c, std::string* out) {
 std::string clean_utf8(std::string_view bytes) {
   std::string out;
   out.reserve(bytes.size());
-  char32_t last = 0;
-  size_t last_begin = 0;
   for (size_t at = 0; at < bytes.size();) {
     const auto lead = static_cast<unsigned char>(bytes[at]);
     // The length the lead byte claims and the least value of that length.
@@ -332,18 +330,9 @@ std::string clean_utf8(std::string_view bytes) {
       at++;
       continue;
     }
-    // A letter and its accent as one character, where there is one.
-    const char32_t both = combining_mark(c) ? composed(last, c) : 0;
-    if (both != 0) {
-      out.resize(last_begin);
-      append_utf8(both, &out);
-      last = both;
-    } else if (c == '\r' || c == '\v' || c == '\f') {
-      last = 0;
+    if (c == '\r' || c == '\v' || c == '\f') {
       out += c == '\r' ? '\n' : ' ';
     } else if (c == '\t' || c == '\n' || (c >= 0x20 && c < 0x7F) || c >= 0xA0) {
-      last = c;
-      last_begin = out.size();
       out += bytes.substr(at, length);
     }
     at += length;
@@ -369,7 +358,7 @@ bool needs_math(char32_t c) {
   const bool sign = (c >= 0x2190 && c < 0x2400) || (c >= 0x27C0 && c < 0x2800) ||
                     (c >= 0x2900 && c < 0x2B00);
   const bool styled = c >= 0x1D400 && c < 0x1D800;
-  return sign || styled || (c >= 0x100 && c != U'’' && script_character(c).has_value()) ||
+  return sign || styled || c == U'‖' || (c >= 0x100 && c != U'’' && script_character(c).has_value()) ||
          (c >= 0x2100 && has_command(c));
 }
 

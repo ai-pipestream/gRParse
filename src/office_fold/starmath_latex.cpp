@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "grparse/office_fold/latex_accents.h"
 #include "grparse/office_fold/latex_scripts.h"
 #include "grparse/office_fold/latex_symbols.h"
 #include "grparse/office_fold/starmath_tokens.h"
@@ -988,13 +989,12 @@ class StarMathConverter {
 }  // namespace
 
 std::string starmath_to_latex(std::string_view command) {
-  const std::string clean = clean_utf8(command);
+  const std::string clean = words_and_variables(clean_utf8(command));
   return StarMathConverter(clean).convert();
 }
 
 bool starmath_is_unfilled(std::string_view command) {
-  const std::string clean = clean_utf8(command);
-  return StarMathConverter(clean).only_settings();
+  return StarMathConverter(clean_utf8(command)).only_settings();
 }
 
 }  // namespace grparse::office_fold

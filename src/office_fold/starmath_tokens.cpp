@@ -240,8 +240,9 @@ bool ascii_letter(char c) {
 bool name_letter(char32_t c) {
   if (c < 0x80) return ascii_letter(static_cast<char>(c));
   if (script_character(c).has_value()) return false;
+  if (combining_mark(c)) return false;
   return (c >= 0xC0 && c < 0x2000 && c != U'×' && c != U'÷') ||
-         (c >= 0x3040 && c < 0xE000) || c >= 0x1D400 || combining_mark(c);
+         (c >= 0x3040 && c < 0xE000) || c >= 0x1D400;
 }
 
 std::string lowered(std::string_view text) {
@@ -320,6 +321,14 @@ class Scanner {
   size_t end_of_marks(size_t at) const {
     for (size_t next = at; next < command_.size(); at = next) {
       if (!combining_mark(next_code_point(command_, &next))) break;
+    }
+    return at;
+  }
+
+  // The end of the letters that go on from here after a mark on one of them.
+  size_t end_of_letters(size_t at) const {
+    for (size_t end = end_of_marks(at); end > at; end = end_of_marks(at)) {
+      at = end_of_name(end, false);
     }
     return at;
   }
@@ -464,7 +473,7 @@ class Scanner {
           end = end_of_name(end + 1, true);
         }
         const size_t begin = at_;
-        add(Kind::kSymbolName, begin + 1, end).begin = begin;
+        add(Kind::kSymbolName, begin + 1, end_of_marks(end)).begin = begin;
         return;
       }
       add(Kind::kCharacter, at_, at_ + 1);
@@ -480,7 +489,7 @@ class Scanner {
       // The words that are not the core's own have one spelling.
       const bool own = key != "max" && key != "min";
       if ((own || key == name) && add_keyword(key, end)) return;
-      add(Kind::kIdentifier, at_, end);
+      add(Kind::kIdentifier, at_, end_of_letters(end));
       return;
     }
     for (const std::string_view sign : kLongSigns) {

@@ -135,7 +135,7 @@ size_t end_of_accents(std::string_view utf8, size_t at) {
 
 // Whether the character is a letter that math fonts do not have.
 bool foreign_letter(char32_t c) {
-  return c >= 0x80 && word_letter(c) && !needs_math(c) && !has_command(c);
+  return c >= 0x80 && word_letter(c) && !needs_math(c) && c != U'ħ';
 }
 
 // Whether the character is a sign of written text that math fonts do not have,
@@ -321,7 +321,7 @@ LatexPiece upright(std::string_view letters) {
 // One character that is no part of a word.
 LatexPiece letter_piece(char32_t c) {
   LatexPiece piece = character_piece(c);
-  if (!foreign_letter(c) && !text_sign(c)) return piece;
+  if ((!foreign_letter(c) && !text_sign(c)) || has_command(c)) return piece;
   std::string latex = accented_latex(c);
   if (latex.empty()) return upright(piece.text);
   piece.text = std::move(latex);
@@ -335,7 +335,7 @@ void append_letters(std::string_view utf8, int count, LatexPiece* out) {
   bool variables = false;
   for (size_t at = 0; count < 3 && at < utf8.size();) {
     const char32_t c = next_code_point(utf8, &at);
-    variables = variables || !foreign_letter(c) || !accented_latex(c).empty();
+    variables = variables || !foreign_letter(c) || has_command(c) || !accented_latex(c).empty();
   }
   if (!variables) return append_piece(upright(utf8), out);
   for (size_t at = 0; at < utf8.size();) {
@@ -349,6 +349,8 @@ LatexPiece accented(LatexPiece base, std::string_view marks) {
   for (size_t at = 0; at < marks.size();) {
     commands.push_back(accent_command(next_code_point(marks, &at)));
   }
+  // More marks than anybody reads would go deeper than a reader of LaTeX does.
+  commands.resize(std::min<size_t>(commands.size(), kMaxBaseNesting));
   std::string text;
   for (const std::string_view command : commands | std::views::reverse) {
     text += command;
@@ -481,6 +483,18 @@ void join_latex(std::string_view next, std::string* out) {
   *out += next;
 }
 
+// Whether a blank is written between the two, where math has no space.
+bool blank_between(const LatexPiece& left, const LatexPiece& right) {
+  if (right.sign_first) {
+    // "if -1", but not "gain - loss".
+    const bool number = right.blank_sign && !right.spaced;
+    return number && !left.spaced && left.tail != kNoTail &&
+           trim_latex(std::string_view(left.text).substr(left.tail)).starts_with("\\text{");
+  }
+  return (left.blank_after || right.blank_before) && !left.spaced &&
+         !(right.spaced && right.tail == 0);
+}
+
 void append_piece(LatexPiece next, LatexPiece* out) {
   // Math ignores a space, so a piece that is nothing else is no piece. A blank
   // waits for what comes after it: scripts reach what stands before it.
@@ -524,8 +538,7 @@ void append_piece(LatexPiece next, LatexPiece* out) {
     if (out->function) {
       while (text.starts_with(' ')) text.remove_prefix(1);
       if (!starts_with_bracket(text) && !out->text.ends_with(' ')) out->text += ' ';
-    } else if ((out->blank_after || next.blank_before) && !out->spaced && !next.sign_first &&
-               !(next.spaced && next.tail == 0)) {
+    } else if (blank_between(*out, next)) {
       trim_end(&out->text);
       out->text += "\\ ";
       begin = out->text.size();
@@ -555,7 +568,10 @@ void append_piece(LatexPiece next, LatexPiece* out) {
 
 void append_operator(LatexPiece sign, LatexPiece* out) {
   if (sign.text.empty() && out->text.empty()) return;
-  if (out->text.empty()) {
+  // A negation is no sign between two operands.
+  if (out->text.empty() && trim_latex(sign.text) != "\\neg") {
+    static constexpr std::array<std::string_view, 4> kSigns = {"-", "+", "\\pm", "\\mp"};
+    out->blank_sign = out->blank_before && std::ranges::contains(kSigns, trim_latex(sign.text));
     out->blank_before = false;
     out->sign_first = true;
   }
@@ -603,6 +619,7 @@ LatexPiece take_last(LatexPiece* row) {
 LatexPiece as_item(LatexPiece piece) {
   if (piece.tail != 0) piece.spaced = false;
   piece.sign_first = false;
+  piece.blank_sign = false;
   // Scripts alone are still those of what stands before them.
   if (piece.hanging == 0) piece.tail = 0;
   if (!only_primes(piece)) piece.primes = 0;

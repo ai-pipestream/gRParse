@@ -55,6 +55,7 @@ const std::set<std::string_view>& amssymb_commands() {
       "leftrightsquigarrow", "leftthreetimes", "leqq", "leqslant", "lessapprox",
       "lessdot", "lesseqgtr", "lesseqqgtr", "lessgtr", "lesssim", "lll", "llless",
       "lnapprox", "lneq", "lneqq", "lnsim", "looparrowleft", "looparrowright",
+      "lozenge",
       "ltimes", "lvertneqq", "measuredangle", "multimap", "nLeftarrow",
       "nLeftrightarrow", "nRightarrow", "nVDash", "nVdash", "ncong", "nexists",
       "ngeq", "ngeqq", "ngeqslant", "ngtr", "nleftarrow", "nleftrightarrow",
@@ -64,15 +65,17 @@ const std::set<std::string_view>& amssymb_commands() {
       "ntriangleleft", "ntrianglelefteq", "ntriangleright", "ntrianglerighteq",
       "nvDash", "nvdash", "pitchfork", "precapprox", "preccurlyeq", "precnapprox",
       "precneqq", "precnsim", "precsim", "restriction", "rightarrowtail",
-      "rightleftarrows", "rightrightarrows", "rightthreetimes", "risingdotseq",
+      "rightleftarrows", "rightrightarrows", "rightsquigarrow", "rightthreetimes", "risingdotseq",
       "rtimes", "shortmid", "shortparallel", "smallfrown", "smallsetminus",
       "smallsmile", "sphericalangle", "square", "subseteqq", "subsetneq", "subsetneqq",
       "succapprox", "succcurlyeq", "succnapprox", "succneqq", "succnsim",
       "succsim", "supseteqq", "supsetneq", "supsetneqq", "therefore",
-      "thickapprox", "thicksim", "triangledown", "triangleq", "twoheadleftarrow",
+      "thickapprox", "thicksim", "triangledown", "trianglelefteq", "triangleq",
+      "trianglerighteq", "twoheadleftarrow",
       "twoheadrightarrow", "upharpoonleft", "upharpoonright", "upuparrows",
       "vDash", "varkappa", "varnothing", "varpropto", "varsubsetneq",
-      "varsubsetneqq", "varsupsetneq", "varsupsetneqq", "vartriangle", "veebar"};
+      "varsubsetneqq", "varsupsetneq", "varsupsetneqq", "vartriangle",
+      "vartriangleleft", "vartriangleright", "veebar"};
   return kNames;
 }
 

@@ -52,6 +52,9 @@ struct LatexPiece {
   bool spaced = false;
   // Whether the text starts with an operator that found no operand before it.
   bool sign_first = false;
+  // Whether that is a plus or a minus with a blank before it, which it has when
+  // it is the sign of a number after a word.
+  bool blank_sign = false;
 };
 
 // The scripts of one base, each ready to stand between braces. Under and over

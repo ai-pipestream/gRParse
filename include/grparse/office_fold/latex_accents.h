@@ -16,6 +16,10 @@ std::string_view accent_command(char32_t mark);
 // The one character for a character and the mark after it; 0 when there is none.
 char32_t composed(char32_t base, char32_t mark);
 
+// The command with every letter of a word and its accent as one character, and
+// every variable and its accent as two, which math draws one on the other.
+std::string words_and_variables(std::string_view command);
+
 // A Latin letter with an accent as math source, "\\hat{y}" for ŷ; empty for
 // every other character and for accents math does not have.
 std::string accented_latex(char32_t letter);

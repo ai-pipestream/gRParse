@@ -4,6 +4,7 @@
 #include <cctype>
 #include <map>
 
+#include "grparse/office_fold/latex_accents.h"
 #include "grparse/office_fold/latex_symbols.h"
 
 namespace grparse::office_fold {
@@ -40,7 +41,12 @@ LatexPiece function_piece(const std::string& name) {
   return piece;
 }
 
-LatexPiece named_symbol(std::string_view name) {
+LatexPiece named_symbol(std::string_view name_and_marks) {
+  size_t end = 0;
+  for (size_t at = 0; at < name_and_marks.size(); end = at) {
+    if (combining_mark(next_code_point(name_and_marks, &at))) break;
+  }
+  const std::string_view name = name_and_marks.substr(0, end);
   static const std::map<std::string_view, std::string_view> kSymbols = {
       {"alpha", "α"}, {"beta", "β"}, {"gamma", "γ"}, {"delta", "δ"},
       {"epsilon", "ϵ"}, {"zeta", "ζ"}, {"eta", "η"}, {"theta", "θ"},
@@ -65,7 +71,8 @@ LatexPiece named_symbol(std::string_view name) {
   if (found == kSymbols.end() && name.starts_with('i')) {
     found = kSymbols.find(name.substr(1));
   }
-  return found == kSymbols.end() ? text_piece(name) : math_piece(found->second);
+  if (found == kSymbols.end()) return text_piece(name_and_marks);
+  return math_piece(std::string(found->second) + std::string(name_and_marks.substr(end)));
 }
 
 LatexPiece keyword_piece(const StarMathToken& word) {
