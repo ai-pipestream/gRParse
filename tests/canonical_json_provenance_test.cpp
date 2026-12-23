@@ -19,6 +19,7 @@
 namespace docv1 = ai::pipestream::document::v1;
 namespace render = grparse::render;
 
+using grparse_test::add_cell;
 using grparse_test::add_group;
 using grparse_test::add_page;
 using grparse_test::add_paragraph;
@@ -171,6 +172,28 @@ void verify_a_moved_list_item_keeps_the_box_it_has() {
   require_equal(count_of(rendered, "\"bbox\": {"), 1U, "and in no other");
 }
 
+// A table's cells are cut to its page when it has one page, and an entry
+// without a box is no second one.
+void verify_an_entry_without_a_box_gives_a_table_no_page() {
+  docv1::Document document = base_document("table.pdf");
+  add_page(&document, 1, 612, 792);
+  add_page(&document, 2, 612, 792);
+  auto* table = add_table(&document, "#/body");
+  add_prov(table->mutable_prov(), 1, 72, 80, 540, 200);
+  table->add_prov()->set_page_no(2);
+  auto* cell = add_cell(table->mutable_data(), nullptr, "wide", false, 0, 0);
+  cell->mutable_bbox()->set_l(72);
+  cell->mutable_bbox()->set_t(80);
+  cell->mutable_bbox()->set_r(700);
+  cell->mutable_bbox()->set_b(100);
+  cell->mutable_bbox()->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
+  require(render::needs_clamping(document), "the cell reaches past the table's page");
+
+  const std::string rendered = grparse::render_canonical_json(document);
+  require(!rendered.contains("\"r\": 700.0"), "no cell box ends past the page");
+  require(rendered.contains("\"r\": 612.0"), "it ends where the page does");
+}
+
 }  // namespace
 
 int main() {
@@ -181,5 +204,6 @@ int main() {
                                          verify_a_graph_cell_without_a_box_has_no_provenance,
                                          verify_normalizing_a_document_invents_no_box,
                                          verify_a_moved_list_item_keeps_the_box_it_has,
+                                         verify_an_entry_without_a_box_gives_a_table_no_page,
                                      });
 }
