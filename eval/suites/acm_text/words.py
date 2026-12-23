@@ -41,25 +41,39 @@ def parent_ref(item: dict[str, Any]) -> str:
     return str((item.get("parent") or {}).get("$ref") or "")
 
 
+def states_span(prov: dict[str, Any]) -> bool:
+    """Whether a place says which characters stand there; an export without that writes an empty span."""
+    span = prov.get("charspan")
+    return isinstance(span, list) and len(span) == 2 and span[0] < span[1]
+
+
 def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
-    """An item's text per page. A run over a page break splits by charspan when every prov has one;
-    a later page's charspans that restart at 0 are shifted past the earlier part."""
+    """An item's text per page. A run over a page break splits by charspan when every prov states one;
+    a later page's charspans that restart at 0 are shifted past the earlier part. Characters outside
+    all of them are on no page (0)."""
     provs = item.get("prov") or []
     text = item.get("orig") or item.get("text") or ""
     pages = sorted({int(p.get("page_no") or 0) for p in provs})
-    if len(pages) <= 1:
-        return {pages[0] if pages else 0: item.get("text") or text}
-    if not all(isinstance(p.get("charspan"), list) and len(p["charspan"]) == 2 for p in provs):
-        return {pages[0]: item.get("text") or text}
+    whole = {pages[0] if pages else 0: item.get("text") or text}
+    if not provs or not all(states_span(p) for p in provs):
+        return whole
     pieces: dict[int, list[str]] = defaultdict(list)
     offset, last_page, high = 0, None, 0
+    left = list(text)
     for prov in provs:
         page, (start, end) = int(prov.get("page_no") or 0), prov["charspan"]
         if last_page is not None and page != last_page and start + offset < high:
             offset = high + 1
         last_page = page
         high = max(high, end + offset)
-        pieces[page].append(text[start + offset:end + offset])
+        part = slice(start + offset, end + offset)
+        pieces[page].append(text[part])
+        left[part] = " " * len(text[part])
+    adrift = "".join(left).strip()
+    if not adrift and len(pages) == 1:
+        return whole
+    if adrift:
+        pieces[0].append(adrift)
     return {page: " ".join(parts) for page, parts in pieces.items()}
 
 

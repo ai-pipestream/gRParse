@@ -74,6 +74,21 @@ def test_an_item_over_a_page_break_splits_by_charspan_even_when_spans_restart() 
     assert words.item_pages(doc([], pages=2), item) == {1: "first part", 2: "second part"}
 
 
+def test_words_no_charspan_covers_count_on_no_page() -> None:
+    item = text_item("text", "alpha beta gamma", (0, 0, 1, 1))
+    second, third = prov((100, 50, 900, 100), 2, [6, 10]), prov((100, 50, 900, 100), 3, [11, 16])
+    item["prov"] = [second, third]
+    assert words.page_words(doc([item], pages=3)) == {0: {"alpha": 1}, 2: {"beta": 1}, 3: {"gamma": 1}}
+    item["prov"] = [second]
+    assert words.page_words(doc([item], pages=3)) == {0: {"alpha": 1, "gamma": 1}, 2: {"beta": 1}}
+
+
+def test_an_empty_charspan_states_nothing_and_loses_no_words() -> None:
+    item = text_item("text", "first part second part", (0, 0, 1, 1))
+    item["prov"] = [prov((100, 900, 900, 950), 1, [0, 0]), prov((100, 50, 900, 100), 2, [0, 0])]
+    assert words.item_pages(doc([], pages=2), item) == {1: "first part second part"}
+
+
 def test_table_cells_count_as_words_and_body_text_inside_a_table_leaks() -> None:
     cells = [cell(0, 0, "Model", (110, 210, 190, 228)), cell(0, 1, "F1", (210, 210, 290, 228))]
     candidate = doc([text_item("text", "Model F1", (110, 210, 290, 228)),
