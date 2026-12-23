@@ -4,7 +4,9 @@
 // Where a piece ends is part of the hybrid rule set a chunk's rules_digest
 // names, so the cuts are fixed: a piece grows by whole units, sentences
 // first and words inside a sentence that is over budget on its own, and ends
-// before the first unit that takes its count over the budget.
+// before the first unit that takes its count over the budget. The search for
+// that unit allows for a count that falls by up to 8 tokens as a unit is
+// added; past a deeper fall a piece may end later.
 #ifndef GRPARSE_CHUNKING_PACK_SPANS_H
 #define GRPARSE_CHUNKING_PACK_SPANS_H
 

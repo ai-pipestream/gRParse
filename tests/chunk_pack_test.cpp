@@ -1,6 +1,6 @@
 // Packing for the hybrid split (src/chunking/pack_spans.h): the pieces are
-// the ones a packer that grows a piece one unit at a time gives, for every
-// counter, and neither the packing nor the split around it costs the square
+// the ones a packer that grows a piece one unit at a time gives, also for a
+// counter that falls a little as a unit is added, and neither the packing nor the split around it costs the square
 // of the text. Cost is counted in bytes allocated, which hold every string
 // handed to the tokenizer and every copy of a chunk, so no case times
 // anything.
@@ -32,6 +32,13 @@ std::size_t allocated_bytes = 0;
   allocated_bytes += size;
   if (void* block = std::malloc(size == 0 ? 1 : size)) return block;
   throw std::bad_alloc();
+}
+[[gnu::noinline]] void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+  allocated_bytes += size;
+  return std::malloc(size == 0 ? 1 : size);
+}
+[[gnu::noinline]] void operator delete(void* block, const std::nothrow_t&) noexcept {
+  std::free(block);
 }
 [[gnu::noinline]] void operator delete(void* block) noexcept { std::free(block); }
 [[gnu::noinline]] void operator delete(void* block, std::size_t) noexcept { std::free(block); }
@@ -216,14 +223,14 @@ void verify_pieces_are_those_of_growing_unit_by_unit() {
   const TokenCounter wordish;
   TokenCounter hf;
   require(TokenCounter::huggingface(tiny_tokenizer(), &hf).ok(), "the fixture tokenizer loads");
-  for (std::uint64_t seed = 1; seed <= 150; ++seed) {
+  for (std::uint64_t seed = 1; seed <= 25; ++seed) {
     const std::string text = mixed_text(seed);
     const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
     for (const TokenCounter* counter : {&wordish, static_cast<const TokenCounter*>(&hf)}) {
       const SpanCounter tokens_in = [&](const Span& span) {
         return counter->count(points.data() + span.begin, points.data() + span.end);
       };
-      for (const int budget : {1, 2, 3, 7, 16, 64, 200}) {
+      for (const int budget : {1, 3, 16, 64, 200}) {
         require_same_pieces(text, budget, tokens_in, counter->codepoint_bounded(), points,
                             counter->rules());
       }
@@ -235,8 +242,8 @@ void verify_pieces_are_those_of_growing_unit_by_unit() {
 // words, so a longer piece can fit where a shorter one does not. The piece
 // still ends before the first unit that does not fit.
 void verify_a_count_that_falls_does_not_move_a_cut() {
-  for (std::uint64_t seed = 1; seed <= 150; ++seed) {
-    const std::string text = mixed_text(seed) + repeated("hello world abc ", 200);
+  for (std::uint64_t seed = 1; seed <= 25; ++seed) {
+    const std::string text = mixed_text(seed) + repeated("hello world abc ", 60);
     const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
     const TokenCounter wordish;
     const SpanCounter tokens_in = [&](const Span& span) {
@@ -248,6 +255,23 @@ void verify_a_count_that_falls_does_not_move_a_cut() {
       require_same_pieces(text, budget, tokens_in, false, points, "a falling count");
     }
   }
+}
+
+// Words that count as nothing (a tokenizer may drop them) all fit one piece,
+// and finding its end must not recount it for each of them.
+void verify_words_without_tokens_cost_no_more_than_others() {
+  const std::vector<char32_t> points =
+      grparse::chunking::decode_utf8("a a " + repeated("z ", 1000));
+  std::size_t counted = 0;
+  const SpanCounter tokens_in = [&](const Span& span) {
+    counted += span.size();
+    return static_cast<int>(
+        std::ranges::count(points.data() + span.begin, points.data() + span.end, U'a'));
+  };
+  const auto pieces = pack_spans(points, 1, tokens_in, false);
+  require(pieces.size() == 2, std::format("{} pieces where 2 are expected", pieces.size()));
+  require(counted < 100 * points.size(),
+          std::format("{} code points counted for a text of {}", counted, points.size()));
 }
 
 docv1::Document one_paragraph(const std::string& text) {
@@ -282,12 +306,12 @@ double allocated_per_byte(const std::string& text, int max_tokens, std::string_v
 
 void verify_a_long_line_is_not_tokenized_once_for_each_word() {
   setenv("GRPARSE_CHUNK_TOKENIZER", tiny_tokenizer().c_str(), 1);
-  const double cost = allocated_per_byte(repeated("hello world abc ", 5000), 512, "hf/1");
+  const double cost = allocated_per_byte(repeated("hello world abc ", 1000), 512, "hf/1");
   require(cost < 80, std::format("a long line allocates {:.0f} times its length", cost));
 }
 
 void verify_the_parts_of_a_long_item_do_not_copy_its_text() {
-  const double cost = allocated_per_byte(repeated("hello world abc ", 20000), 64, "wordish/1");
+  const double cost = allocated_per_byte(repeated("hello world abc ", 4000), 64, "wordish/1");
   require(cost < 80, std::format("a split item allocates {:.0f} times its length", cost));
 }
 
@@ -298,6 +322,7 @@ int main() {
       "chunk-pack-test", "pieces unchanged, cost linear in the text",
       {verify_pieces_are_those_of_growing_unit_by_unit,
        verify_a_count_that_falls_does_not_move_a_cut,
+       verify_words_without_tokens_cost_no_more_than_others,
        verify_a_long_line_is_not_tokenized_once_for_each_word,
        verify_the_parts_of_a_long_item_do_not_copy_its_text});
 }

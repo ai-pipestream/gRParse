@@ -1,5 +1,5 @@
 // grparse-bench: the performance regression tier (#251). Seven cases over
-// fixed in-memory fixtures, none of which needs a model or the network:
+// fixed fixtures, in memory or in the repository, with nothing to download:
 //
 //   ttfp_inspector_fast_path  a 200-page text PDF streamed through
 //                             StreamProcessDocument against a fake

@@ -2035,7 +2035,8 @@ and `collectors/lolhtml_service.proto` under `lolhtml/v1/` (as
 ### Benchmarks
 
 `grparse-bench` (`tests/bench/`, #251) is the `bench` tier: seven cases over
-fixed in-memory fixtures, with no models and no network. They are
+fixed in-memory fixtures and files in the repository, with nothing to download
+and no network. They are
 `ttfp_inspector_fast_path` (a 200-page text PDF through
 `StreamProcessDocument` against a fake PDF backend and a fake inspector;
 ns/op is the time to the first `PageData`, items/s is pages per second over
