@@ -70,6 +70,11 @@ void verify_blanks_beside_signs() {
   starmath("\"if\" \" \" neg p", "\\text{if}\\ \\neg p");
   starmath("x \" \" \"if\" \" \" -1 <= x", "x\\ \\text{if}\\ -1 \\leq x");
   starmath("\"gain\" \" \" - \" \" \"loss\"", "\\text{gain}-\\text{loss}");
+  starmath("\"gain\" \" \" − \" \" \"loss\"", "\\text{gain}-\\text{loss}");
+  starmath("\"if\" \" \" −1 <= x", "\\text{if}\\ -1 \\leq x");
+  starmath("\"if\" \" \" \"-\"1", "\\text{if}\\ -1");
+  starmath("\"if\" \" \" size 12 -1", "\\text{if}\\ -1");
+  starmath("bold \"if\" \" \" -1", "\\boldsymbol{\\text{if}}\\ -1");
   starmath("x \" \" {'} y", "x'y");
   starmath("10\" \"\u2126", "10\\ \\Omega");
 }
@@ -112,6 +117,8 @@ void verify_combining_marks() {
   starmath("\u00B5\u0302 = x\u0304", "\\hat{\\mu}=\\bar{x}");
   starmath("\u2202\u0304 f", "\\bar{\\partial}f");
   starmath("ŷ\u0304", "\\bar{\\hat{y}}");
+  starmath("xŷ\u0308z", "x\\ddot{\\hat{y}}z");
+  starmath("\"50%e\u0301\"", "50\\%\\acute{e}");
   starmath("x\u0338", "\\cancel{x}");
   starmath("a = \u0304", "a=\\bar{}");
   starmath("a =\u0302 b", "a\\mathrel{\\hat{=}}b");

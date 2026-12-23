@@ -162,7 +162,7 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'≢', " \\not\\equiv "}, {U'≄', " \\not\\simeq "},
       {U'≉', " \\not\\approx "}, {U'≴', " \\not\\lesssim "},
       {U'≵', " \\not\\gtrsim "}, {U'≸', " \\not\\lessgtr "}, {U'≹', " \\not\\gtrless "},
-      {U'⋢', " \\not\\sqsubseteq "}, {U'⋣', " \\not\\sqsupseteq "}, {U'≭', " \\not\\asymp "}, {U'∸', "\\dot{-}"},
+      {U'⋢', " \\not\\sqsubseteq "}, {U'⋣', " \\not\\sqsupseteq "}, {U'≭', " \\not\\asymp "}, {U'∸', "\\mathbin{\\dot{-}}"},
       {U'↤', " \\leftarrow\\!\\shortmid "}, {U'⟻', " \\longleftarrow\\!\\shortmid "},
       {U'∶', ":"}, {U'∷', "::"}, {U'│', "|"}, {U'║', " \\Vert "}, {U'╱', "/"},
       {U'∛', "{}^{3}\\surd "}, {U'∜', "{}^{4}\\surd "},

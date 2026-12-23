@@ -135,6 +135,7 @@ std::string words_and_variables(std::string_view command) {
   size_t last_begin = 0;
   // Whether the last character is one of the name of a symbol, as in %beta.
   bool symbol = false;
+  bool quoted = false;
   for (size_t at = 0; at < command.size();) {
     const char32_t c = next_code_point(command, &at);
     const char32_t both = !symbol && combining_mark(c) ? composed(last, c) : 0;
@@ -144,16 +145,17 @@ std::string words_and_variables(std::string_view command) {
       append_utf8(both, &out);
       continue;
     }
-    symbol = c == U'%' || (symbol && (ascii_letter(c) || (c >= U'0' && c <= U'9')));
+    if (c == U'"' && last != U'\\') quoted = !quoted;
+    symbol = (c == U'%' && !quoted) || (symbol && (ascii_letter(c) || (c >= U'0' && c <= U'9')));
     last = c;
     last_begin = out.size();
     const auto parts = composed_characters().find(c);
     if (parts != composed_characters().end() &&
         variable(parts->second.base, c, parts->second.mark, false)) {
       append_utf8(parts->second.base, &out);
-      last = parts->second.base;
-      last_begin = out.size() - 1;
-      append_utf8(parts->second.mark, &out);
+      last = parts->second.mark;
+      last_begin = out.size();
+      append_utf8(last, &out);
       continue;
     }
     append_utf8(c, &out);

@@ -483,16 +483,35 @@ void join_latex(std::string_view next, std::string* out) {
   *out += next;
 }
 
+bool number_sign(std::string_view latex) {
+  static constexpr std::array<std::string_view, 4> kSigns = {"-", "+", "\\pm", "\\mp"};
+  return std::ranges::contains(kSigns, trim_latex(latex));
+}
+
+// Whether the row ends in words.
+bool ends_in_words(const LatexPiece& row) {
+  if (row.tail == kNoTail || row.spaced) return false;
+  const std::string_view last = trim_latex(std::string_view(row.text).substr(row.tail));
+  return last.starts_with("\\text{") || last.starts_with("\\boldsymbol{\\text{");
+}
+
 // Whether a blank is written between the two, where math has no space.
 bool blank_between(const LatexPiece& left, const LatexPiece& right) {
+  const bool blank = left.blank_after || right.blank_before;
   if (right.sign_first) {
     // "if -1", but not "gain - loss".
-    const bool number = right.blank_sign && !right.spaced;
-    return number && !left.spaced && left.tail != kNoTail &&
-           trim_latex(std::string_view(left.text).substr(left.tail)).starts_with("\\text{");
+    return right.number_sign && !right.spaced && (blank || right.blank_before_sign) && ends_in_words(left);
   }
-  return (left.blank_after || right.blank_before) && !left.spaced &&
-         !(right.spaced && right.tail == 0);
+  return blank && !left.spaced && !(right.spaced && right.tail == 0);
+}
+
+// Writes the blank before a sign that turned out to be a number's, as nothing
+// came between the two.
+void close_sign(const LatexPiece& next, LatexPiece* out) {
+  const size_t at = std::exchange(out->open_sign, std::string::npos);
+  if (at == std::string::npos || out->blank_after || next.blank_before) return;
+  out->text.insert(at, "\\ ");
+  if (out->tail != 0 && out->tail != kNoTail) out->tail += 2;
 }
 
 void append_piece(LatexPiece next, LatexPiece* out) {
@@ -508,6 +527,7 @@ void append_piece(LatexPiece next, LatexPiece* out) {
     *out = std::move(next);
     return;
   }
+  close_sign(next, out);
   out->nesting = std::max(out->nesting, next.nesting);
   size_t begin = out->text.size();
   if (next.hanging != 0) {
@@ -542,6 +562,9 @@ void append_piece(LatexPiece next, LatexPiece* out) {
       trim_end(&out->text);
       out->text += "\\ ";
       begin = out->text.size();
+    } else if ((out->blank_after || next.blank_before) && next.spaced && next.tail == 0 &&
+               number_sign(text) && ends_in_words(*out)) {
+      out->open_sign = begin;
     }
     join_latex(text, &out->text);
   }
@@ -570,8 +593,8 @@ void append_operator(LatexPiece sign, LatexPiece* out) {
   if (sign.text.empty() && out->text.empty()) return;
   // A negation is no sign between two operands.
   if (out->text.empty() && trim_latex(sign.text) != "\\neg") {
-    static constexpr std::array<std::string_view, 4> kSigns = {"-", "+", "\\pm", "\\mp"};
-    out->blank_sign = out->blank_before && std::ranges::contains(kSigns, trim_latex(sign.text));
+    out->number_sign = number_sign(sign.text);
+    out->blank_before_sign = out->blank_before;
     out->blank_before = false;
     out->sign_first = true;
   }
@@ -587,6 +610,7 @@ void append_operator(LatexPiece sign, LatexPiece* out) {
   out->function = false;
   out->limits = false;
   out->blank_after = false;
+  out->open_sign = std::string::npos;
   out->spaced = true;
 }
 
@@ -619,7 +643,8 @@ LatexPiece take_last(LatexPiece* row) {
 LatexPiece as_item(LatexPiece piece) {
   if (piece.tail != 0) piece.spaced = false;
   piece.sign_first = false;
-  piece.blank_sign = false;
+  piece.number_sign = piece.blank_before_sign = false;
+  piece.open_sign = std::string::npos;
   // Scripts alone are still those of what stands before them.
   if (piece.hanging == 0) piece.tail = 0;
   if (!only_primes(piece)) piece.primes = 0;

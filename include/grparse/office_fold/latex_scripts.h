@@ -52,9 +52,13 @@ struct LatexPiece {
   bool spaced = false;
   // Whether the text starts with an operator that found no operand before it.
   bool sign_first = false;
-  // Whether that is a plus or a minus with a blank before it, which it has when
-  // it is the sign of a number after a word.
-  bool blank_sign = false;
+  // Whether that is a plus or a minus, which can be the sign of a number, and
+  // whether a blank came before it.
+  bool number_sign = false;
+  bool blank_before_sign = false;
+  // Where such a sign stands after a word and a blank, until what follows shows
+  // whether it is one between two operands.
+  size_t open_sign = std::string::npos;
 };
 
 // The scripts of one base, each ready to stand between braces. Under and over
