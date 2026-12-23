@@ -139,9 +139,9 @@ void verify_the_evidence_rides_as_a_typed_claim() {
           "the claim's copy of the origin carries no attribution of its own");
 }
 
-// A markup collector records the page's own title as metadata; the title item
-// the heading tree needs is derived from it, once, and attributed to this
-// service rather than claimed for the collector.
+// A markup collector records the source's own title as metadata; a title item
+// is derived from it, once, and attributed to this service rather than claimed
+// for the collector.
 void verify_a_metadata_title_becomes_one_attributed_title_item() {
   docv1::Document document;
   document.mutable_body()->set_self_ref("#/body");
@@ -157,7 +157,8 @@ void verify_a_metadata_title_becomes_one_attributed_title_item() {
   base->add_source()->mutable_collector()->set_collector("lol-html");
   document.mutable_body()->add_children()->set_ref(ref);
 
-  require(grparse::promote_source_title(&document), "the metadata title was not promoted");
+  require(grparse::promote_source_title(&document, docv1::CONTENT_LAYER_BODY),
+          "the metadata title was not promoted");
   require(document.texts_size() == 2, "the title is a new arena item");
   const docv1::BaseTextItem& title = document.texts(1);
   require(title.has_title(), "the promoted item is a TitleItem");
@@ -171,13 +172,15 @@ void verify_a_metadata_title_becomes_one_attributed_title_item() {
           "the title leads the body");
 
   const docv1::Document once = document;
-  require(!grparse::promote_source_title(&document), "a second promotion added another title");
+  require(!grparse::promote_source_title(&document, docv1::CONTENT_LAYER_BODY),
+          "a second promotion added another title");
   require(google::protobuf::util::MessageDifferencer::Equals(once, document),
           "a second promotion changed the document");
 
   docv1::Document silent;
   silent.mutable_body()->set_self_ref("#/body");
-  require(!grparse::promote_source_title(&silent), "metadata with no title promoted something");
+  require(!grparse::promote_source_title(&silent, docv1::CONTENT_LAYER_BODY),
+          "metadata with no title promoted something");
 }
 
 // A spreadsheet's page renders are cell grids the layout detector reads as
@@ -226,6 +229,44 @@ void verify_the_disabled_enrichment_leg_is_a_total_no_op() {
           "a recorded enrichment skip does not reach the exported totals");
 }
 
+void verify_source_title_promotes_to_a_title_item() {
+  docv1::Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  docv1::TextItemBase* paragraph = document.add_texts()->mutable_text()->mutable_base();
+  paragraph->set_self_ref("#/texts/0");
+  paragraph->mutable_parent()->set_ref("#/body");
+  paragraph->set_text("Byrd & Davis");
+  document.mutable_body()->add_children()->set_ref("#/texts/0");
+  require(!grparse::promote_source_title(&document, docv1::CONTENT_LAYER_BODY),
+          "no source title, nothing to promote");
+  document.mutable_source_meta()->set_title("Baughman & Datron");
+  require(grparse::promote_source_title(&document, docv1::CONTENT_LAYER_BODY),
+          "a source title becomes a title item");
+  require(document.texts_size() == 2 && document.texts(1).has_title() &&
+              document.texts(1).title().base().text() == "Baughman & Datron" &&
+              document.texts(1).title().base().label() == docv1::DOC_ITEM_LABEL_TITLE,
+          "the item carries the title text");
+  require(document.body().children_size() == 2 &&
+              document.body().children(0).ref() == "#/texts/1" &&
+              document.body().children(1).ref() == "#/texts/0",
+          "the title leads the body");
+  require(document.texts(1).title().base().source(0).collector().collector() == "grparse" &&
+              document.texts(1).title().base().source(0).collector().model() == "source-meta-title",
+          "the item is attributed as derived from the collector's claim");
+  require(!grparse::promote_source_title(&document, docv1::CONTENT_LAYER_BODY),
+          "a body with a title is left alone");
+  require(!grparse::promote_source_title(nullptr, docv1::CONTENT_LAYER_BODY),
+          "a null document is a no-op");
+
+  // A title the source does not show stands beside the one it does.
+  require(grparse::promote_source_title(&document, docv1::CONTENT_LAYER_FURNITURE) &&
+              document.texts(2).title().base().content_layer() == docv1::CONTENT_LAYER_FURNITURE &&
+              document.body().children(0).ref() == "#/texts/2",
+          "a furniture title is added beside a body title");
+  require(!grparse::promote_source_title(&document, docv1::CONTENT_LAYER_FURNITURE),
+          "a furniture title is added once");
+}
+
 }  // namespace
 
 int main() {
@@ -233,6 +274,7 @@ int main() {
       verify_the_mimetype_ladder_is_stamped_on_the_origin,
       verify_the_evidence_rides_as_a_typed_claim,
       verify_a_metadata_title_becomes_one_attributed_title_item,
+      verify_source_title_promotes_to_a_title_item,
       verify_the_disabled_enrichment_leg_is_a_total_no_op,
   });
 }
