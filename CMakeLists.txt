@@ -939,6 +939,7 @@ add_library(grparse_core STATIC
   src/chunking/token_counter.cpp
   src/chunking/sentence_rules.cpp
   src/chunking/heading_content.cpp
+  src/chunking/pack_spans.cpp
   src/chunking/chunker.cpp
   src/collectors/asr_audio_fold.cpp
   src/collectors/asr_collector.cpp
@@ -1083,6 +1084,7 @@ if(BUILD_TESTING)
     call-executor-test
     canonical-json-test
     chunking-test
+    chunk-pack-test
     chunk-hf-tokenizer-test
     chunk-hf-model-test
     collector-coordinator-test
@@ -1321,7 +1323,7 @@ if(BUILD_TESTING)
     SKIP_RETURN_CODE 77
     ENVIRONMENT
       "GRPARSE_TEST_MODELS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/models;GRPARSE_TEST_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-  set_tests_properties(chunk-hf-tokenizer-test PROPERTIES
+  set_tests_properties(chunk-hf-tokenizer-test chunk-pack-test PROPERTIES
     ENVIRONMENT "GRPARSE_TEST_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
   # ZXing is compiled in, so the barcode tests never skip; they only need the
   # committed QR fixture.  The scheduler test loads the same fixture to prove
@@ -1701,7 +1703,7 @@ if(BUILD_TESTING)
 endif()
 
 # ---- performance regression tier (#251) --------------------------------------
-# grparse-bench times six cases over fixed in-memory fixtures (no models, no
+# grparse-bench times seven cases over fixed in-memory fixtures (no models, no
 # network) and compares them with tests/bench/baseline.textproto, a typed
 # BenchBaseline in a test-only proto read with TextFormat, like the storage
 # fixture's config above. It carries the `bench` tier label

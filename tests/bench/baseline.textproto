@@ -2,7 +2,7 @@
 # proto-message: grparse.test.bench.BenchBaseline
 # Written by grparse-bench --record --reason "<commit>: why" (README,
 # "Benchmarks"); re-record instead of editing the numbers by hand.
-reason: "f9c2fa2 + #251: first baseline. Measured in a shared cloud container, which is not stable hardware; re-record on the self-hosted runner (#258) before relying on the 1.5x gate."
+reason: "f9c2fa2 + #251: first baseline. Measured in a shared cloud container, which is not stable hardware; re-record on the self-hosted runner (#258) before relying on the 1.5x gate. chunk_long_line was added later and measured on another machine, an AMD Ryzen 9 9950X3D under load."
 host: "Intel(R) Xeon(R) Processor @ 2.10GHz, 4 hardware threads"
 cases {
   name: "ttfp_inspector_fast_path"
@@ -39,4 +39,10 @@ cases {
   ns_per_op: 32847080
   items_per_second: 304.4410644720931
   item: "MiB"
+}
+cases {
+  name: "chunk_long_line"
+  ns_per_op: 77923748
+  items_per_second: 192495.9
+  item: "words"
 }
