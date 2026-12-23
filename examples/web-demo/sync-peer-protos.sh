@@ -2,7 +2,7 @@
 # Vendors every peer's proto include tree into peer-protos/<repo>/<include>/
 # so the demo shell (and its image) loads the fleet's contracts without
 # sibling checkouts. The list of trees comes from peers.js, the same
-# registry server.js dials with, so the two cannot disagree.
+# registry the server dials with, so the two cannot disagree.
 #
 #   ./sync-peer-protos.sh                  copy from the sibling checkouts
 #   ./sync-peer-protos.sh --check          exit 1 and name every drifted path

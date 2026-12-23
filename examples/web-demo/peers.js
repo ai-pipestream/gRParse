@@ -2,7 +2,7 @@
 // naming the sibling repository that owns its wire contract, the service
 // proto inside it, and the include root its imports resolve against.
 //
-// This module is the single source of the list. server.js reads it to load
+// This module is the single source of the list. server/ reads it to load
 // the info RPC and native-tab clients; sync-peer-protos.sh reads it (via
 // `node peers.js --list`) to know which include trees to vendor into
 // peer-protos/, and `node peers.js --check` (also `node server.js
@@ -107,7 +107,7 @@ const KNOWN_UIS = {
     include: "proto",
     service: "fastwarc.v1.WarcService",
     // No info RPC in the 1.1.0 contract: the native tab probes
-    // grpc.health.v1 instead (server.js, FastWARC bridge).
+    // grpc.health.v1 instead (server/fastwarc-bridge.js).
   },
   pdf: {
     repo: "grpc-pdf-inspector",
