@@ -15,7 +15,7 @@ namespace grparse::office_fold {
 namespace {
 
 // The command as LaTeX. One that says nothing, such as a comment, is set as
-// the characters it is written with. Only an empty group leaves the item blank.
+// the characters it is written with. Empty only when it is an empty group.
 std::string formula_text(const std::string& command) {
   std::string latex = starmath_to_latex(command);
   if (!latex.empty()) return latex;
@@ -30,10 +30,16 @@ std::string ObjectFold::add_formula(const officev1::EmbeddedObject& object,
                                     const ObjectBox& box,
                                     const std::string& parent,
                                     docv1::ContentLayer layer) {
-  TextHandle handle = arena_.add_text(
-      TextKind::kFormula, docv1::DOC_ITEM_LABEL_FORMULA, layer, parent);
   // A formula item's text is LaTeX; the command it came from stays in orig.
   std::string latex = formula_text(object.formula());
+  if (latex.empty()) {
+    // An equation nobody filled in draws nothing. An item without text would
+    // be exported as a formula that could not be read.
+    attachments_.register_object(object, std::string());
+    return std::string();
+  }
+  TextHandle handle = arena_.add_text(
+      TextKind::kFormula, docv1::DOC_ITEM_LABEL_FORMULA, layer, parent);
   const auto length = static_cast<long long>(utf8_codepoint_count(latex));
   handle.base->set_text(std::move(latex));
   handle.base->set_orig(object.formula());

@@ -743,11 +743,16 @@ void verify_formula_without_latex_keeps_the_command() {
           "a command with no LaTeX stays as written");
 }
 
-void verify_an_empty_group_is_blank() {
-  const docv1::Document document = fold("{ }");
-  const docv1::TextItemBase& base = document.texts(0).formula().base();
-  require(base.text().empty() && base.orig() == "{ }",
-          "braces that hold nothing are no text: " + base.text());
+// An equation nobody filled in is no formula that could not be read. The
+// object is still listed.
+void verify_an_empty_equation_is_no_item() {
+  for (const std::string command : {"{ }", "", " {{} {}}\n"}) {
+    const docv1::Document document = fold(command);
+    require(document.texts_size() == 0 && document.body().children_size() == 0,
+            "an equation without content is no item: '" + command + "'");
+    require(document.attachments_size() == 1 && document.attachments(0).item_ref().empty(),
+            "the object of an empty equation is listed: '" + command + "'");
+  }
 }
 
 }  // namespace
@@ -786,6 +791,6 @@ int main() {
       verify_the_charspan_counts_characters,
       verify_a_comment_is_escaped,
       verify_formula_without_latex_keeps_the_command,
-      verify_an_empty_group_is_blank,
+      verify_an_empty_equation_is_no_item,
   });
 }
