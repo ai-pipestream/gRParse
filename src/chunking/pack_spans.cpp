@@ -44,6 +44,13 @@ class EndSearch {
         grown_(first),
         grown_tokens_(unit_tokens[first]) {}
 
+  // Grows the piece to its end, which is right for any counter.
+  std::size_t grow_to_the_end() {
+    while (grow()) {
+    }
+    return grown_;
+  }
+
   std::size_t last_that_fits() {
     const std::size_t start = guess();
     if (start - first_ < kGrownUnits) {
@@ -155,7 +162,8 @@ class EndSearch {
   }
 
   // Moves `last` back over a run of units that count as nothing, each alone
-  // and all together: the count is taken to be the same without them.
+  // and all together: the count is taken to be the same without them, and
+  // without any part of them (pack_spans.h).
   bool skip_units_without_tokens(std::size_t* last) {
     std::size_t before = *last;
     while (before > grown_ && unit_tokens_[before] == 0) --before;
@@ -183,12 +191,37 @@ class EndSearch {
   std::size_t over_ = 0;
 };
 
+// True for the separators a BERT normalizer deletes rather than turning into
+// a space: the control characters other than tab, newline and return.
+bool is_deleted_separator(char32_t point) {
+  if (point == U'\t' || point == U'\n' || point == U'\r') return false;
+  return point < 0x20 || point == 0x7F || point == 0x85;
+}
+
+// True when nothing but deleted separators stands between two words. Such a
+// tokenizer reads them as one word, and a word over its length limit as one
+// unknown token, so one more unit can lower a count by far more than
+// kCountDip.
+bool joins_words(const std::vector<char32_t>& points) {
+  for (std::size_t index = 0; index < points.size(); ++index) {
+    if (index == 0 || is_wordish_whitespace(points[index - 1]) ||
+        !is_wordish_whitespace(points[index])) {
+      continue;
+    }
+    // A run of separators after a word.
+    while (index < points.size() && is_deleted_separator(points[index])) ++index;
+    if (index < points.size() && !is_wordish_whitespace(points[index])) return true;
+  }
+  return false;
+}
+
 // Packs consecutive units, each of which fits the budget on its own.
 class UnitPacker {
  public:
+  // `grow` packs without the search, for a text it is not right for.
   UnitPacker(const std::vector<char32_t>& points, int budget, const SpanCounter& tokens_in,
-             std::vector<Span>* pieces)
-      : points_(points), budget_(budget), tokens_in_(tokens_in), pieces_(*pieces) {}
+             bool grow, std::vector<Span>* pieces)
+      : points_(points), budget_(budget), tokens_in_(tokens_in), grow_(grow), pieces_(*pieces) {}
 
   // `tokens` is the count of the unit alone.
   void add(const Span& unit, int tokens) {
@@ -199,8 +232,8 @@ class UnitPacker {
   // Emits the pieces of the units added so far. The next unit starts a piece.
   void drain() {
     for (std::size_t first = 0; first < units_.size();) {
-      const std::size_t last =
-          EndSearch(units_, unit_tokens_, first, budget_, tokens_in_).last_that_fits();
+      EndSearch end(units_, unit_tokens_, first, budget_, tokens_in_);
+      const std::size_t last = grow_ ? end.grow_to_the_end() : end.last_that_fits();
       const Span piece = trim({units_[first].begin, units_[last].end});
       if (!piece.empty()) pieces_.push_back(piece);
       first = last + 1;
@@ -219,6 +252,7 @@ class UnitPacker {
   const std::vector<char32_t>& points_;
   int budget_;
   const SpanCounter& tokens_in_;
+  bool grow_;
   std::vector<Span>& pieces_;
   std::vector<Span> units_;
   std::vector<int> unit_tokens_;
@@ -266,7 +300,9 @@ void cut_by_count(const Span& word, int budget, const SpanCounter& tokens_in,
 std::vector<Span> pack_spans(const std::vector<char32_t>& points, int budget,
                              const SpanCounter& tokens_in, bool codepoint_bounded) {
   std::vector<Span> pieces;
-  UnitPacker packer(points, budget, tokens_in, &pieces);
+  // wordish/1 counts a word the same whatever stands beside it.
+  const bool grow = !codepoint_bounded && joins_words(points);
+  UnitPacker packer(points, budget, tokens_in, grow, &pieces);
   for (const Span& sentence : split_sentences(points)) {
     if (const int tokens = tokens_in(sentence); tokens <= budget) {
       packer.add(sentence, tokens);

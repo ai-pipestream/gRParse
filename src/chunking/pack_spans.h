@@ -5,11 +5,16 @@
 // names, so the cuts are fixed: a piece grows by whole units, sentences
 // first and words inside a sentence that is over budget on its own, and ends
 // before the first unit that takes its count over the budget. The search for
-// that unit assumes two things about the counter. Adding one unit lowers a
-// count by at most 8 tokens; falls of several units may add up. And a run of
-// units that counts as nothing, each unit alone and all of them together,
-// adds nothing to the units before it. With a counter that breaks either, a
-// piece may end later. For any counter, the code points counted to find the
+// that unit assumes two things about the counter:
+//   - Adding one unit lowers a count by at most 8 tokens. Falls of several
+//     units may add up.
+//   - A run of units that counts as nothing, each unit alone and all of them
+//     together, has no part that counts, and neither it nor any part of it
+//     changes the count of the units before it.
+// With a counter that breaks either, a piece may end earlier or later. The
+// known way for a tokenizer to break the first is to delete a control
+// character that separates two words, so a text with such words is packed
+// without the search. For any counter, the code points counted to find the
 // ends stay within 5 times those of growing each piece unit by unit.
 #ifndef GRPARSE_CHUNKING_PACK_SPANS_H
 #define GRPARSE_CHUNKING_PACK_SPANS_H

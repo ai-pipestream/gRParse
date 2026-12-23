@@ -47,6 +47,14 @@ std::size_t allocated_bytes = 0;
   if (void* block = std::aligned_alloc(step, whole)) return block;
   throw std::bad_alloc();
 }
+[[gnu::noinline]] void* operator new(std::size_t size, std::align_val_t alignment,
+                                     const std::nothrow_t&) noexcept {
+  try {
+    return operator new(size, alignment);
+  } catch (const std::bad_alloc&) {
+    return nullptr;
+  }
+}
 [[gnu::noinline]] void operator delete(void* block, std::align_val_t) noexcept {
   std::free(block);
 }
@@ -336,6 +344,60 @@ void verify_a_unit_without_tokens_alone_can_count_in_a_piece() {
   for (int units = 1; units <= 42; ++units) counts.push_back(units - 1);
   counts.resize(90, 37);
   require_same_pieces_for_counts(counts, 40, "many units without tokens alone");
+
+  // One such unit at the cut: "z." counts as nothing alone, but takes the
+  // piece over the budget, and the unit after it brings the count back.
+  const std::string text = repeated("a. ", 50) + "z. " + repeated("b. ", 3) + repeated("a. ", 50);
+  const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
+  const SpanCounter tokens_in = [&points](const Span& span) {
+    int tokens = 0;
+    for (std::size_t index = span.begin; index < span.end; ++index) {
+      if (points[index] == U'a') ++tokens;
+      if (points[index] == U'z' && tokens > 0) tokens += 5;
+      if (points[index] == U'b' && tokens > 3) tokens -= 2;
+    }
+    return std::max(tokens, points[span.begin] == U'z' ? 0 : 1);
+  };
+  require_same_pieces(text, 53, tokens_in, false, points, "one unit without tokens at the cut");
+}
+
+// A BERT tokenizer deletes control characters, so words that only those
+// separate count as one word, and a word over 100 characters as one unknown
+// token: the count can fall by dozens at once.
+void verify_words_joined_by_control_characters_do_not_move_a_cut() {
+  const std::vector<std::string> separators = {" ", " ", "\x7F", "\x01", "\u0085", "\x0C\n"};
+  for (std::uint64_t seed = 1; seed <= 300; ++seed) {
+    Sequence next(seed);
+    std::string text;
+    // Long runs of one separator, so that joined words pass 100 characters.
+    while (text.size() < 3000) {
+      const std::string& separator = separators[next.below(separators.size())];
+      const std::size_t words = 1 + next.below(60);
+      for (std::size_t word = 0; word < words; ++word) {
+        text += repeated("a", 1 + next.below(5)) + separator;
+      }
+    }
+    const std::vector<char32_t> points = grparse::chunking::decode_utf8(text);
+    const SpanCounter tokens_in = [&points](const Span& span) {
+      int tokens = 0;
+      std::size_t letters = 0;
+      const auto end_word = [&tokens, &letters] {
+        tokens += letters > 100 ? 1 : static_cast<int>((letters + 1) / 2);
+        letters = 0;
+      };
+      for (std::size_t index = span.begin; index < span.end; ++index) {
+        if (points[index] == U'a') {
+          ++letters;
+        } else if (points[index] == U' ' || points[index] == U'\n') {
+          end_word();
+        }
+      }
+      end_word();
+      return tokens;
+    };
+    require_same_pieces(text, 60 + static_cast<int>(next.below(200)), tokens_in, false, points,
+                        "words joined by control characters");
+  }
 }
 
 // Whatever the counter does, finding the ends costs no more than a few times
@@ -456,6 +518,7 @@ int main() {
        verify_an_early_unit_over_budget_ends_the_piece,
        verify_falls_that_add_up_do_not_move_a_cut,
        verify_a_unit_without_tokens_alone_can_count_in_a_piece,
+       verify_words_joined_by_control_characters_do_not_move_a_cut,
        verify_no_counter_makes_the_search_cost_more_than_growing,
        verify_short_pieces_cost_no_more_than_growing,
        verify_words_without_tokens_cost_no_more_than_others,
