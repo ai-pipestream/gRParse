@@ -1,5 +1,5 @@
 # ---- LightOnOCR leg: grpc-lighton-ocr contract, collector, and tests ---------
-# Appended as one block, mirroring the VLM convert leg above. The contract is
+# Appended as one block, mirroring cmake/VlmConvert.cmake. The contract is
 # vendored under collectors/ (its document.proto is this repo's, pinned in
 # collectors/PINS.tsv) and compiled by its own protoc step; the stubs join
 # grparse_proto, the collector joins grparse_core, and the test joins the
