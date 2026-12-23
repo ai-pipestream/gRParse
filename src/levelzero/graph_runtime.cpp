@@ -798,6 +798,7 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
           case IrOp::kMatMulConst:
           case IrOp::kMatMul: {
             const Value& bv = node.op == IrOp::kMatMul ? operand(1) : a;
+            if (a.shape.empty() || bv.shape.empty()) fail("a MatMul of " + shown(a.shape) + " by " + shown(bv.shape));
             const int k = int(a.shape.back());
             const int n = node.op == IrOp::kMatMulConst ? node.n : int(bv.shape.back());
             if (node.op == IrOp::kMatMulConst && k != node.k) fail("a MatMul over " + shown(a.shape));
@@ -857,6 +858,7 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
           case IrOp::kLayerNorm:
           case IrOp::kReduceMean:
           case IrOp::kSoftmax: {
+            if (a.shape.empty()) fail("rows of a last axis, got a single number");
             const int cols = int(a.shape.back());
             const int rows = int(numel(a.shape) / size_t(cols));
             if (node.op == IrOp::kReduceMean) {

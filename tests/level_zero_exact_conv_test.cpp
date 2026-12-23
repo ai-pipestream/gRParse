@@ -14,8 +14,9 @@
 // Sigmoid, the HardSwish operator, the HardSwish and Swish patterns) after
 // each kind of convolution, so every kernel's epilogue is held to the
 // activation's definition; those compare within rounding, the sums under
-// them still being exact.  Needs an Intel GPU and no model file (skip 77
-// without the GPU).
+// them still being exact.  Last, the operations along a last axis have to
+// refuse a value that has none.  Needs an Intel GPU and no model file (skip
+// 77 without the GPU).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -27,8 +28,10 @@
 #include <fstream>
 #include <print>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "levelzero/device.h"
@@ -188,6 +191,36 @@ bool matches(float got, float want, const Conv& conv, bool fp16) {
   return std::abs(got - want) <= tolerance * std::max(1.0F, std::abs(want));
 }
 
+// A single number has no last axis: an operation along one has to say so. Returns the failures.
+int take_a_single_number(lz::Device& device) {
+  using lz::graph::IrOp;
+  int failures = 0;
+  for (const IrOp op : {IrOp::kMatMulConst, IrOp::kMatMul, IrOp::kSoftmax, IrOp::kLayerNorm, IrOp::kReduceMean}) {
+    lz::graph::IrGraph graph;
+    graph.values.resize(3);
+    graph.weights.assign(16, 0.5F);
+    graph.input = 0;
+    graph.nodes.push_back({.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .output = 1, .ints = {0, 1},
+                           .name = "number"});
+    graph.nodes.push_back({.op = op, .onnx_op = "along the last axis", .inputs = {1, 1}, .output = 2, .k = 1, .n = 4,
+                           .ints = {-1}, .axis = -1, .name = "last"});
+    graph.outputs = {2};
+    std::println("a single number, operation {}", static_cast<int>(op));
+    std::fflush(stdout);
+    const float input = 1.0F;
+    std::string said = "nothing";
+    try {
+      lz::graph::GraphModel(device, std::move(graph), "one number", {}).run(&input, {1, 1});
+    } catch (const std::invalid_argument& error) {
+      said = error.what();
+    }
+    if (said.starts_with("graph node last ")) continue;
+    ++failures;
+    std::println(stderr, "FAIL operation {} on a single number: {}", static_cast<int>(op), said);
+  }
+  return failures;
+}
+
 }  // namespace
 
 int main() {
@@ -248,6 +281,7 @@ int main() {
   for (const Case& c : kActivated) {
     for (const Activation activation : kActivations) check(c, activation);
   }
+  failures += take_a_single_number(*device);
   if (failures != 0) {
     std::println(stderr, "level-zero-exact-conv-test: {} failures in {} runs", failures, runs);
     return EXIT_FAILURE;
