@@ -91,6 +91,25 @@ bool states_number(const docv1::CellValue& calamine, double number) {
   }
 }
 
+// True when the two readers name the same moment. Both state a sheet date as
+// wall-clock fields, a missing time being midnight.
+bool same_datetime(const docv1::CivilDateTime& a, const docv1::CivilDateTime& b) {
+  return a.year() == b.year() && a.month() == b.month() && a.day() == b.day()
+      && a.hour() == b.hour() && a.minute() == b.minute() && a.second() == b.second();
+}
+
+// The built-in number formats that follow the reader's own locale: the same
+// file shows 1/2/24 in one country and 02.01.2024 in another, so no display
+// string is the document's.
+bool follows_locale(const docv1::CellValue& value) {
+  if (!value.has_number_format_id()) return false;
+  const uint32_t id = value.number_format_id();
+  return id == 14 || id == 22 || (id >= 27 && id <= 36) || (id >= 50 && id <= 58);
+}
+
+// Refs of calamine's pictures to the refs they have in the merged document.
+using PictureRefs = std::map<std::string, std::string>;
+
 // One cell of the adopted table: calamine's text and value over the
 // libreoffice cell at the same place when there is one, which keeps that
 // cell's presentation (alignment, a cell's anchored ref, a number format,
@@ -99,7 +118,9 @@ bool states_number(const docv1::CellValue& calamine, double number) {
 // override is a formula it read no result for.
 docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
                               const docv1::TableCell* libre) {
-  if (libre == nullptr) return calamine;
+  // A picture inside the cell is its whole content; libreoffice sees only an
+  // error there.
+  if (libre == nullptr || calamine.has_ref()) return calamine;
   docv1::TableCell cell = *libre;
   // Placement is calamine's: its spans are the merges it read, and a cell
   // libreoffice spanned is respanned below only for a format calamine reads
@@ -111,12 +132,18 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
   cell.set_row_header(false);
   cell.set_row_section(false);
   // Preserve a source display string only when both readers agree on the
-  // numeric value. An imported date or a genuinely different number must
-  // still yield to calamine's stored value.
+  // value. A date the import made of a text, or a genuinely different number,
+  // must still yield to calamine's stored value.
   const bool same_formatted_number = libre->has_value() && calamine.has_value()
       && libre->value().has_number_format()
       && libre->value().kind_case() == docv1::CellValue::kNumber
       && states_number(calamine.value(), libre->value().number());
+  // The same for a date whose format is the document's own.
+  const bool same_formatted_date = libre->has_value() && calamine.has_value()
+      && libre->value().has_number_format() && libre->value().has_datetime()
+      && calamine.value().has_datetime()
+      && same_datetime(calamine.value().datetime(), libre->value().datetime())
+      && !follows_locale(calamine.value());
   // A formula calamine has no result for is one the file stores with no
   // cached value. That is not a stored value to prefer over libreoffice's:
   // libreoffice computed the result when it loaded the file, and an empty
@@ -124,7 +151,7 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
   const bool uncached_formula = calamine.text().empty() && calamine.has_value()
       && calamine.value().kind_case() == docv1::CellValue::KIND_NOT_SET
       && calamine.value().has_formula_source();
-  if (!same_formatted_number && !uncached_formula) {
+  if (!same_formatted_number && !same_formatted_date && !uncached_formula) {
     if (cell.text() != calamine.text()) cell.clear_spans();
     cell.set_text(calamine.text());
   }
@@ -155,7 +182,8 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
 // keeping libreoffice's merged areas where calamine reported none. Each
 // table is cut to its own used range, so the two are laid over each other
 // at their sheet addresses, and the result is cut to the cells it holds.
-void adopt_table(const docv1::TableData& calamine, docv1::TableData* libre) {
+void adopt_table(const docv1::TableData& calamine, const PictureRefs& pictures,
+                 docv1::TableData* libre) {
   const office_fold::GridOrigin calamine_origin = office_fold::origin_of(calamine);
   const office_fold::GridOrigin libre_origin = office_fold::origin_of(*libre);
   std::map<Position, const docv1::TableCell*> libre_cells;
@@ -179,6 +207,7 @@ void adopt_table(const docv1::TableData& calamine, docv1::TableData* libre) {
     docv1::TableCell* placed = adopted.add_table_cells();
     *placed = adopted_cell(cell, found == libre_cells.end() ? nullptr : found->second);
     move_to_address(placed, calamine_origin);
+    if (cell.has_ref()) placed->mutable_ref()->set_ref(pictures.at(cell.ref().ref()));
   }
   // A libreoffice cell with no text of its own still matters when it anchors
   // something (a picture or a control placed in the cell).
@@ -227,6 +256,25 @@ bool covered_by(const MergedArea& area, Position position) {
          static_cast<int64_t>(row) < static_cast<int64_t>(area.row) + area.rows &&
          column >= area.column &&
          static_cast<int64_t>(column) < static_cast<int64_t>(area.column) + area.columns;
+}
+
+// Copies the pictures calamine placed inside the cells of `table` to
+// `merged`, under the table with index `target`.
+PictureRefs adopt_cell_pictures(const docv1::Document& calamine, const docv1::TableItem& table,
+                                int target, docv1::Document* merged) {
+  PictureRefs refs;
+  for (const docv1::PictureItem& picture : calamine.pictures()) {
+    if (picture.parent().ref() != table.self_ref()) continue;
+    const std::string ref = "#/pictures/" + std::to_string(merged->pictures_size());
+    docv1::TableItem* parent = merged->mutable_tables(target);
+    docv1::PictureItem* copy = merged->add_pictures();
+    *copy = picture;
+    copy->set_self_ref(ref);
+    copy->mutable_parent()->set_ref(parent->self_ref());
+    parent->add_children()->set_ref(ref);
+    refs.emplace(picture.self_ref(), ref);
+  }
+  return refs;
 }
 
 }  // namespace
@@ -394,7 +442,9 @@ int adopt_calamine_cells(const docv1::Document& calamine,
     for (const docv1::TableCell& cell : table->data().table_cells()) {
       if (cell.column_header()) libre_header.insert(address_of(cell, before));
     }
-    adopt_table(calamine.tables(calamine_index).data(), table->mutable_data());
+    const docv1::TableItem& reading = calamine.tables(calamine_index);
+    const PictureRefs pictures = adopt_cell_pictures(calamine, reading, target->second, merged);
+    adopt_table(reading.data(), pictures, table->mutable_data());
     // The calamine fold already named the inference when it marked a band
     // over these cells, so the mark is not reported a second time here.
     // When the band finds nothing, libreoffice's header stands: a database

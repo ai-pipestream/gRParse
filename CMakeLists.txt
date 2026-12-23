@@ -1622,6 +1622,7 @@ if(BUILD_TESTING)
     docling-map-sheet-shape-test
     sheet-header-band-test
     workbook-cells-test
+    cell-pictures-test
     docling-map-trailing-pictures-test
     docling-map-office-layout-test
     collector-route-by-bytes-test
