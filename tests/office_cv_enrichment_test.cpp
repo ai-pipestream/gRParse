@@ -658,6 +658,17 @@ void verify_a_recolored_copy_is_new() {
     add_known(png_of(picture), anchor, &document);
     require_equal(enrich_with({figure, lower}, &document).pictures_added, 2, "the copy is added");
   }
+  // The same chart in another color is no second drawing of this one.
+  cv::Mat other;
+  cv::cvtColor(picture, other, cv::COLOR_BGR2RGB);
+  docv1::Document two = drawn_page({{picture, figure}, {changed, lower}});
+  for (const cv::Mat& known : {picture, other}) add_known(png_of(known), anchor, &two);
+  require_equal(enrich_with({figure, lower}, &two).pictures_added, 2, "the copy beside another color is added");
+  // With a frame the picture is a larger figure, and drawn all the same.
+  const cv::Rect frame(280, 20, 224, 184);
+  docv1::Document framed = drawn_page({{cv::Mat::zeros(184, 224, CV_8UC3), frame}, {picture, {292, 32, 200, 160}}, {changed, lower}});
+  add_known(png_of(picture), anchor, &framed);
+  require_equal(enrich_with({frame, lower}, &framed).pictures_added, 2, "the copy beside a framed picture is added");
 }
 
 // Reading pictures takes time as well: past a page's share of it the figures
@@ -762,6 +773,15 @@ void verify_a_picture_that_cannot_be_compared_takes_no_figure_away() {
   }
 }
 
+void add_formula(const cv::Rect& formula, docv1::Document* document) {
+  auto* base = document->add_texts()->mutable_formula()->mutable_base();
+  base->set_self_ref("#/texts/" + std::to_string(document->texts_size() - 1));
+  base->mutable_parent()->set_ref("#/body");
+  base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
+  place(formula.x * 10, formula.y * 10, formula.width * 10, formula.height * 10, base->mutable_prov());
+  document->mutable_body()->add_children()->set_ref(base->self_ref());
+}
+
 // A column of formulas boxed as one figure is no picture, however far apart
 // they stand; a diagram with a formula in one of its boxes is, even one that
 // is no taller than the formula.
@@ -774,14 +794,7 @@ void verify_detections_over_formulas_are_dropped() {
   drawings.push_back({glyphs, {200, 24, 12, 12}});
   for (const int x : {140, 260, 380}) drawings.push_back({glyphs, {x, 312, 80, 36}});
   docv1::Document document = drawn_page(drawings);
-  for (const cv::Rect& formula : formulas) {
-    auto* base = document.add_texts()->mutable_formula()->mutable_base();
-    base->set_self_ref("#/texts/" + std::to_string(document.texts_size() - 1));
-    base->mutable_parent()->set_ref("#/body");
-    base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
-    place(formula.x * 10, formula.y * 10, formula.width * 10, formula.height * 10, base->mutable_prov());
-    document.mutable_body()->add_children()->set_ref(base->self_ref());
-  }
+  for (const cv::Rect& formula : formulas) add_formula(formula, &document);
   const auto report = enrich_with({{95, 15, 120, 150}, {50, 312, 420, 36}}, &document);
   require(report.pictures_deduplicated == 1 && report.pictures_added == 1,
           "the column of formulas is dropped, the diagram with one in it stays");
@@ -794,48 +807,33 @@ void verify_detections_over_formulas_are_dropped() {
   boxes(cv::Rect(0, 0, 180, 60)).setTo(cv::Scalar(0xF6, 0xEA, 0xDE));
   boxes(cv::Rect(220, 0, 180, 60)).setTo(cv::Scalar(0xCC, 0xF2, 0xFF));
   docv1::Document light = drawn_page({{boxes, pale}, {glyphs, {60, 110, 100, 40}}});
-  for (const cv::Rect& formula : {cv::Rect(60, 110, 100, 40), cv::Rect(300, 160, 40, 0)}) {
-    auto* base = light.add_texts()->mutable_formula()->mutable_base();
-    base->set_self_ref("#/texts/" + std::to_string(light.texts_size() - 1));
-    base->mutable_parent()->set_ref("#/body");
-    base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
-    place(formula.x * 10, formula.y * 10, formula.width * 10, formula.height * 10, base->mutable_prov());
-    light.mutable_body()->add_children()->set_ref(base->self_ref());
-  }
+  for (const cv::Rect& formula : {cv::Rect(60, 110, 100, 40), cv::Rect(300, 160, 40, 0)}) add_formula(formula, &light);
   require_equal(enrich_with({pale}, &light).pictures_added, 1, "the pale diagram was added");
 
   // A diagram in thin lines has little ink beside its formula.
   const cv::Rect thin(50, 312, 140, 36);
-  cv::Mat nodes(36, 140, CV_8UC3, cv::Scalar::all(255));
-  cv::rectangle(nodes, {65, 8, 20, 20}, cv::Scalar::all(0));
-  cv::rectangle(nodes, {100, 8, 20, 20}, cv::Scalar::all(0));
-  cv::line(nodes, {50, 18}, {65, 18}, cv::Scalar::all(0));
-  cv::line(nodes, {84, 18}, {100, 18}, cv::Scalar::all(0));
-  docv1::Document lines = drawn_page({{nodes, thin}, {glyphs, {60, 320, 40, 20}}});
-  auto* base = lines.add_texts()->mutable_formula()->mutable_base();
-  base->set_self_ref("#/texts/0");
-  base->mutable_parent()->set_ref("#/body");
-  base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
-  place(600, 3200, 400, 200, base->mutable_prov());
-  lines.mutable_body()->add_children()->set_ref("#/texts/0");
-  require_equal(enrich_with({thin}, &lines).pictures_added, 1, "the diagram in thin lines was added");
-
-  // The same boxes with nothing between them.
+  const auto beside = [&](const cv::Mat& shapes, const cv::Rect& formula) {
+    docv1::Document drawn = drawn_page({{shapes, thin}, {glyphs, formula}});
+    add_formula(formula, &drawn);
+    return enrich_with({thin}, &drawn).pictures_added;
+  };
+  const cv::Rect formula(60, 320, 40, 20);
   cv::Mat apart(36, 140, CV_8UC3, cv::Scalar::all(255));
-  cv::rectangle(apart, {65, 8, 20, 20}, cv::Scalar::all(0));
-  cv::rectangle(apart, {100, 8, 20, 20}, cv::Scalar::all(0));
-  docv1::Document pair = drawn_page({{apart, thin}, {glyphs, {60, 320, 40, 20}}});
-  *pair.mutable_texts() = lines.texts();
-  pair.mutable_body()->add_children()->set_ref("#/texts/0");
-  require_equal(enrich_with({thin}, &pair).pictures_added, 1, "the boxes beside a formula were added");
+  for (const int x : {65, 100}) cv::rectangle(apart, {x, 8, 20, 20}, cv::Scalar::all(0));
+  cv::Mat joined = apart.clone();
+  cv::line(joined, {50, 18}, {65, 18}, cv::Scalar::all(0));
+  cv::line(joined, {84, 18}, {100, 18}, cv::Scalar::all(0));
+  require_equal(beside(joined, formula), 1, "the diagram in thin lines was added");
+  require_equal(beside(apart, formula), 1, "the boxes beside a formula were added");
 
-  // A line through the whole detection is a table's rule, not a diagram.
+  // A line through the whole detection is a table's rule, not a diagram. A frame
+  // is one, also when the detection ends at it.
   cv::Mat ruled(36, 140, CV_8UC3, cv::Scalar::all(255));
   cv::line(ruled, {0, 2}, {139, 2}, cv::Scalar::all(0));
-  docv1::Document rule = drawn_page({{ruled, thin}, {glyphs, {60, 320, 40, 20}}});
-  *rule.mutable_texts() = lines.texts();
-  rule.mutable_body()->add_children()->set_ref("#/texts/0");
-  require_equal(enrich_with({thin}, &rule).pictures_deduplicated, 1, "the formula under a rule is dropped");
+  require_equal(beside(ruled, formula), 0, "the formula under a rule is dropped");
+  ruled.setTo(cv::Scalar::all(255));
+  cv::rectangle(ruled, {0, 0, 140, 36}, cv::Scalar::all(0));
+  require_equal(beside(ruled, {70, 318, 90, 24}), 1, "the framed diagram was added");
 }
 
 // A PNG whose header states `width` x `height` pixels and nothing after it:

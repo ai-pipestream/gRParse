@@ -158,7 +158,8 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
   if (all == 0 || cv::countNonZero(ink) > kInkBesideFormulas * all) return false;
   // Little ink can still be a diagram, drawn in thin lines. A stroke that
   // reaches the detection's edge belongs to what is around it: a table's rule,
-  // the edge of a shaded paragraph.
+  // the edge of a shaded paragraph. One that reaches three of the edges goes
+  // around the formulas: a diagram's frame.
   cv::Mat labels;
   cv::Mat strokes;
   cv::Mat centers;
@@ -166,7 +167,8 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
   for (int i = 1; i < count; ++i) {
     const cv::Rect stroke(strokes.at<int>(i, cv::CC_STAT_LEFT), strokes.at<int>(i, cv::CC_STAT_TOP),
                           strokes.at<int>(i, cv::CC_STAT_WIDTH), strokes.at<int>(i, cv::CC_STAT_HEIGHT));
-    if (stroke.x == 0 || stroke.y == 0 || stroke.br().x == ink.cols || stroke.br().y == ink.rows) continue;
+    const int edges = (stroke.x == 0) + (stroke.y == 0) + (stroke.br().x == ink.cols) + (stroke.br().y == ink.rows);
+    if (edges == 1 || edges == 2) continue;
     if (std::max(stroke.width, stroke.height) >= kStrokeBesideFormulas * tallest) return false;
   }
   return true;

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -60,11 +61,16 @@ constexpr double kMaxWorkPixels = 32'000'000;
 // of the memory the page's render was admitted with.
 constexpr uint64_t kMaxComparedPixels = 24'000'000;
 
-bool near(double a, double b) { return std::abs(a - b) <= kEdgeShare * std::max(a, b); }
+// A frame or a soft edge makes the box of a picture larger or smaller by up to
+// this share.
+constexpr double kFrameShare = 0.2;
 
-bool same_size(const TopDownBox& a, const TopDownBox& b) {
+bool sizes_within(double share, const TopDownBox& a, const TopDownBox& b) {
+  const auto near = [share](double one, double other) { return std::abs(one - other) <= share * std::max(one, other); };
   return near(a.width(), b.width()) && near(a.height(), b.height());
 }
+
+bool same_size(const TopDownBox& a, const TopDownBox& b) { return sizes_within(kEdgeShare, a, b); }
 
 // The image in color on paper of that color, or nothing when it is not held in
 // the document, is too large or is in a format that is not read here. The page
@@ -252,8 +258,11 @@ struct Difference {
 // pixels it looks at from work.
 Difference difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv::Mat& picture,
                          double twips_per_pixel, double* work) {
-  const double slack_x = 2 * kEdgeShare * picture.cols + 1;
-  const double slack_y = 2 * kEdgeShare * picture.rows + 1;
+  // At a smaller box there has to be room for the picture as well.
+  const double slack_x = 2 * kEdgeShare * picture.cols + 1
+      + std::max(0.0, picture.cols - detected.width() / twips_per_pixel) / 2;
+  const double slack_y = 2 * kEdgeShare * picture.rows + 1
+      + std::max(0.0, picture.rows - detected.height() / twips_per_pixel) / 2;
   const int left = static_cast<int>(std::floor(detected.left / twips_per_pixel - slack_x));
   const int top = static_cast<int>(std::floor(detected.top / twips_per_pixel - slack_y));
   const int right = static_cast<int>(std::ceil(detected.right / twips_per_pixel + slack_x));
@@ -288,7 +297,6 @@ Difference difference_at(const cv::Mat& raster, const TopDownBox& detected, cons
   const cv::Rect at(match.at, picture.size());
   const double in_gray = worst_square(shown(at), gray);
   if (in_gray > kLikeDifference) return {.in_shape = worst_square(shown(at), toned_like(shown(at), gray))};
-  if (in_gray > kSameDifference) return {.in_shape = in_gray};
   // Two colors of a chart can be the same gray.
   return {.as_is = std::max(in_gray, worst_square(raster(around)(at), picture)), .in_shape = in_gray};
 }
@@ -357,6 +365,10 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
   // the pictures' own places.
   std::vector<std::vector<size_t>> pictures(detections.size());
   std::vector<std::vector<size_t>> drawings(known_.size());
+  // The detections with a picture's shapes in other colors or in a frame. The
+  // document can show it so, unless they are another picture as it is.
+  std::vector<std::vector<size_t>> restyled(known_.size());
+  std::vector<bool> has_own = none;
   // The matched pictures at the size they are drawn.
   std::vector<cv::Mat> images(known_.size());
   std::optional<cv::Vec3b> paper;
@@ -368,7 +380,7 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
     const Known& known = known_[k];
     cv::Mat image;
     for (size_t d = 0; d < detections.size(); ++d) {
-      if (!same_size(known.box, detections[d])) continue;
+      if (!sizes_within(kFrameShare, known.box, detections[d])) continue;
       if (image.empty()) {
         if (!paper.has_value()) {
           std::array<cv::Mat, 3> colors;
@@ -383,9 +395,15 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
       if (work < 0) return;
       if (difference.in_shape > kLikeDifference) continue;
       images[k] = image;
+      if (difference.as_is > kLikeDifference || !same_size(known.box, detections[d])) {
+        restyled[k].push_back(d);
+        continue;
+      }
       drawings[k].push_back(d);
       pictures[d].push_back(k);
-      if (!known.seen_at.has_value() && difference.as_is <= kSameDifference) is_known[d] = true;
+      if (difference.as_is > kSameDifference) continue;
+      has_own[d] = true;
+      if (!known.seen_at.has_value()) is_known[d] = true;
     }
   };
   for (size_t k = 0; k < known_.size(); ++k) {
@@ -406,22 +424,24 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
       if (work < 0) return none;
     }
     if (drawings[k].empty()) continue;
-    const auto looks_alike = [&](const TopDownBox& box) {
-      return difference_at(raster, box, images[k], twips_per_pixel, &work).in_shape <= kLikeDifference;
+    const auto looks_alike = [&](const TopDownBox& box, bool in_its_colors) {
+      const Difference difference = difference_at(raster, box, images[k], twips_per_pixel, &work);
+      return (in_its_colors ? difference.as_is : difference.in_shape) <= kLikeDifference;
     };
     // A picture that was found at its place is drawn there, also under a mark
     // that makes the page look different.
     bool at_its_place = known.seen_at.has_value();
     if (at_its_place) drawings[k].push_back(detections.size() + *known.seen_at);
     for (size_t p = 0; p < at_places_.size(); ++p) {
-      if (p == known.seen_at || !same_size(known.box, at_places_[p]) || !looks_alike(at_places_[p])) continue;
+      const bool of_another = std::ranges::any_of(known_, [p](const Known& other) { return other.seen_at == p; });
+      if (p == known.seen_at || !sizes_within(kFrameShare, known.box, at_places_[p]) || !looks_alike(at_places_[p], of_another)) continue;
       drawings[k].push_back(detections.size() + p);
       at_its_place = at_its_place || same_place(known.box, at_places_[p]);
     }
     // The detector can box a picture at its place too small, such as one with
     // wide margins. The page shows whether it is there. Pictures of one place
     // and size share that one drawing.
-    if (!at_its_place && looks_alike(known.box)) {
+    if (!at_its_place && looks_alike(known.box, false)) {
       size_t first = 0;
       while (!same_place(known_[first].box, known.box) || !same_size(known_[first].box, known.box)) ++first;
       drawings[k].push_back(detections.size() + at_places_.size() + first);
@@ -430,7 +450,10 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
   }
   for (size_t d = 0; d < detections.size(); ++d) {
     std::vector<size_t> alike;
-    for (const size_t k : pictures[d]) alike.insert(alike.end(), drawings[k].begin(), drawings[k].end());
+    for (const size_t k : pictures[d]) {
+      alike.insert(alike.end(), drawings[k].begin(), drawings[k].end());
+      std::ranges::copy_if(restyled[k], std::back_inserter(alike), [&](size_t other) { return !has_own[other]; });
+    }
     std::ranges::sort(alike);
     const auto doubles = std::ranges::unique(alike);
     alike.erase(doubles.begin(), doubles.end());
