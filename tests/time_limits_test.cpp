@@ -161,12 +161,22 @@ void verify_preview_timeout_is_flagged() {
   grparse_test::ScopedPdfBackend pdf_backend;
   pdf_backend.backend().add_document(
       pdf, {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"})});
-  pdf_backend.backend().stall_renders(5s);
-  const auto deadline = in(500ms);
-  docv1::Document document = empty_document();
-  const auto warnings = grparse::attach_page_previews(
-      std::make_shared<const std::string>(pdf), &document, std::nullopt,
-      [deadline] { return std::chrono::system_clock::now() >= deadline; }, deadline);
+  pdf_backend.backend().stall_renders(60s);
+  const auto previews_within = [&pdf](std::chrono::milliseconds limit) {
+    const auto deadline = in(limit);
+    docv1::Document document = empty_document();
+    return grparse::attach_page_previews(
+        std::make_shared<const std::string>(pdf), &document, std::nullopt,
+        [deadline] { return std::chrono::system_clock::now() >= deadline; }, deadline);
+  };
+  // The limit has to run out on a page. A machine too slow to open the
+  // document in half a second gets longer, up to 32 s.
+  auto limit = 500ms;
+  auto warnings = previews_within(limit);
+  while (pdf_backend.backend().render_calls() == 0 && limit < 32s) {
+    limit *= 4;
+    warnings = previews_within(limit);
+  }
   const auto cut = require_cut(warnings, "the request's deadline ran out", "page previews");
   require(cut.code == docv1::WARNING_CODE_PAGE_PREVIEW_FAILED && cut.page_no == 1,
           "the warning is typed and says from which page on");
