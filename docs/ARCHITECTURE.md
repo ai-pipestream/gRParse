@@ -359,7 +359,7 @@ are the stable include paths; the units below sit behind them.
   three parts, its session, its text and its raster.
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
   `src/collectors/collector_support.{h,cpp}` (stream drain, status text,
-  deadlines).
+  deadlines). The lol-html leg's fold is in `src/collectors/lol_html/`.
 - Office fold: `DoclingMapper` (`src/docling_map.cpp`) routes office stream
   events to `src/office_fold/`: `arena` (the growing Document and its append
   primitives), one fold per plane (`page_fold`, `writer_fold`, `shape_fold`,

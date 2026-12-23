@@ -148,6 +148,11 @@ add_library(grparse_core STATIC
   src/collectors/epub_collector.cpp
   src/collectors/fastwarc_collector.cpp
   src/collectors/lol_html_collector.cpp
+  src/collectors/lol_html/html_text.cpp
+  src/collectors/lol_html/lol_html_element.cpp
+  src/collectors/lol_html/lol_html_fold.cpp
+  src/collectors/lol_html/lol_html_instances.cpp
+  src/collectors/lol_html/lol_html_page.cpp
   src/collectors/markup_collector.cpp
   src/collectors/pdf_collector.cpp
   src/collectors/xml_collector.cpp
