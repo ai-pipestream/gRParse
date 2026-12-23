@@ -126,13 +126,13 @@ void verify_a_function_is_only_its_name() {
   starmath("a = 2 cdot sin {x}", "a=2 \\cdot \\sin(x)");
   starmath("arcosh x", "\\operatorname{arcosh} x");
   starmath("func {f} {x}", "\\operatorname{f}(x)");
-  starmath("func {log rsub {2}} {x}", "\\log_{2} x");
+  starmath("func {log rsub {2}} {x}", "\\log_{2}(x)");
   starmath("func \"^\" x", "\\text{\\textasciicircum} x");
   starmath("func f_1 (x)", "\\operatorname{f}_{1}(x)");
 }
 
 void verify_scripts_have_a_base_of_their_own() {
-  starmath("{x} ^ {2} '", "x^{2}{}'");
+  starmath("{x} ^ {2} '", "{x^{2}}'");
   starmath("x'^2", "x^{\\prime2}");
   starmath("{x'}^2", "{x'}^{2}");
   starmath("f'_0", "f'_{0}");
@@ -142,10 +142,10 @@ void verify_scripts_have_a_base_of_their_own() {
   starmath("{T} ^ {i} {} _ {j}", "T^{i}{}_{j}");
   starmath("{T} ^ {i} {} ^ {j}", "T^{i}{}^{j}");
   starmath("{} ^ {2}", "{}^{2}");
-  starmath("x ^ a ^ b", "x^{a}{}^{b}");
-  starmath("x _ a _ b", "x_{a}{}_{b}");
-  starmath("sin^2^3 x", "\\sin^{2} {}^{3}x");
-  starmath("sum from {i=1} from {j=1} x", "\\sum_{i=1}{}_{j=1}x");
+  starmath("x ^ a ^ b", "{x^{a}}^{b}");
+  starmath("x _ a _ b", "{x_{a}}_{b}");
+  starmath("sin^2^3 x", "{\\sin^{2}}^{3} x");
+  starmath("sum from {i=1} from {j=1} x", "\\underset{j=1}{\\sum_{i=1}}x");
   starmath("{{a} ^ {b}} ^ {c}", "{a^{b}}^{c}");
   starmath("{{a} rsub {b}} ^ {c}", "a_{b}^{c}");
   starmath("%alpha csub a _ b", "\\underset{a}{\\alpha}_{b}");
@@ -362,6 +362,159 @@ void verify_the_commands_of_a_word_import() {
 }
 
 // What does not follow the grammar still ends, and keeps what it says.
+// The core draws raised and lowered digits and primes as characters of their
+// own. In LaTeX they need what they are written after as their base.
+void verify_script_characters_stay_with_their_base() {
+  starmath("x² over y", "\\frac{x^{2}}{y}");
+  starmath("x² over y²", "\\frac{x^{2}}{y^{2}}");
+  starmath("1 over x²", "\\frac{1}{x^{2}}");
+  starmath("1 over x \"²\"", "\\frac{1}{x^{2}}");
+  starmath("x₁ over x₂", "\\frac{x_{1}}{x_{2}}");
+  starmath("f' over g'", "\\frac{f'}{g'}");
+  starmath("x '' over y", "\\frac{x''}{y}");
+  starmath("90° over 2", "\\frac{90^{\\circ}}{2}");
+  starmath("a cdot x² over y", "\\frac{a \\cdot x^{2}}{y}");
+  starmath("sin² over y", "\\frac{\\sin^{2}}{y}");
+  starmath("binom a² b", "\\genfrac{}{}{0pt}{}{a^{2}}{b}");
+  starmath("frac a² b", "\\frac{a^{2}}{b}");
+  starmath("nroot x² y", "\\sqrt[x^{2}]{y}");
+  starmath("x² overbrace n", "\\overbrace{x^{2}}^{n}");
+  starmath("x² wideslash y", "{}^{x^{2}}/_{y}");
+  starmath("a boper + x² over y", "\\frac{a+x^{2}}{y}");
+  starmath("evaluate x² from 0 to 1", "\\left.x^{2}\\right|_{0}^{1}");
+  starmath("sum from i₀ to n² x", "\\sum_{i_{0}}^{n^{2}}x");
+  // The core ends the operand of these before the character, which then
+  // belongs to all of what is drawn.
+  starmath("abs x²", "\\left|x\\right|^{2}");
+  starmath("sqrt x²", "{\\sqrt{x}}^{2}");
+  starmath("nroot 3 x²", "{\\sqrt[3]{x}}^{2}");
+  starmath("bar x'", "\\bar{x}'");
+  starmath("fact n²", "{n!}^{2}");
+  starmath("e^f'", "{e^{f}}'");
+  starmath("-b²", "-b^{2}");
+  starmath("sum x²", "\\sum x^{2}");
+  // In a script the digits go with the letters they touch.
+  starmath("e ^ x²", "e^{x^{2}}");
+  starmath("a _ x₁", "a_{x_{1}}");
+  starmath("e^x²y", "e^{x^{2}y}");
+  starmath("e^x ²", "{e^{x}}^{2}");
+}
+
+void verify_scripts_reach_all_of_their_base() {
+  starmath("{a + b}²", "{a+b}^{2}");
+  starmath("{a + b}'", "{a+b}'");
+  starmath("{a over b}²", "{\\frac{a}{b}}^{2}");
+  starmath("{int {x dx}}²", "{\\int xdx}^{2}");
+  starmath("{matrix {a # b ## c # d}}²",
+           "{\\begin{matrix}a&b\\\\c&d\\end{matrix}}^{2}");
+  starmath("{matrix {a # b ## c # d}}'",
+           "{\\begin{matrix}a&b\\\\c&d\\end{matrix}}'");
+  starmath("\"a+b\"²", "{a+b}^{2}");
+  starmath("{x over y} {²}", "{\\frac{x}{y}}^{2}");
+  starmath("a + {x over y} {²}", "a+{\\frac{x}{y}}^{2}");
+  starmath("{a b}²", "ab^{2}");
+  starmath("x' lsub 1 ^ 2", "{}_{1}x^{\\prime2}");
+  starmath("x' csup a ^ 2", "\\overset{a}{x'}^{2}");
+  starmath("- x' ^ 2 + y", "-x^{\\prime2}+y");
+  starmath("x²^3", "{x^{2}}^{3}");
+  starmath("x²'", "{x^{2}}'");
+  starmath("x_1 ' + y₁", "x_{1}'+y_{1}");
+  starmath("{² + x} ^ 2", "{{}^{2}+x}^{2}");
+  // The brace goes behind the space sign, which is a backslash and a space.
+  starmath("~α' \"²+\"", "\\ {\\alpha'}^{2}+");
+}
+
+// Braces draw nothing, so the brackets show what the function holds.
+void verify_a_function_holds_the_group_after_it() {
+  starmath("sin {x+y} = 1", "\\sin(x+y)=1");
+  starmath("sin {x+y} + 1", "\\sin(x+y)+1");
+  starmath("sin {x+y} cdot 2", "\\sin(x+y) \\cdot 2");
+  starmath("cos {a+b} - cos {a-b}", "\\cos(a+b)-\\cos(a-b)");
+  starmath("ln {x-1} + {1} over {2}", "\\ln(x-1)+\\frac{1}{2}");
+  starmath("exp {-x} + 1", "\\exp(-x)+1");
+  starmath("func f {x + y} = 0", "\\operatorname{f}(x+y)=0");
+  starmath("sin^2 {x+y}", "\\sin^{2}(x+y)");
+  starmath("sin² {x+y}", "\\sin^{2}(x+y)");
+  starmath("log_2 {a+b} = 1", "\\log_{2}(a+b)=1");
+  starmath("sin {(x)} = 0", "\\sin(x)=0");
+  // The group is only a part of the operand where a fraction goes on with it.
+  starmath("sin {x} over 2", "\\sin \\frac{x}{2}");
+  // The integral ends at the name, and the group is a term after it.
+  starmath("int sin {x dx}", "\\int \\sin xdx");
+}
+
+void verify_limits_end_where_the_core_ends_them() {
+  starmath("evaluate {F(x)} from {a} to {b} = F(b) - F(a)",
+           "\\left.F(x)\\right|_{a}^{b}=F(b)-F(a)");
+  starmath("evaluate {x^2} from 0 to 1 + 3", "\\left.x^{2}\\right|_{0}^{1}+3");
+  starmath("evaluate x from -1 to 1", "\\left.x\\right|_{-1}^{1}");
+  starmath("sum from i=1 to prod from j=1 to n j x",
+           "\\sum_{i=1}^{\\prod_{j=1}^{n}j}x");
+  starmath("int from 0 to lim from {n} n f", "\\int_{0}^{\\lim_{n}n}f");
+  starmath("sum from evaluate x from 0 to 1 to n y",
+           "\\sum_{\\left.x\\right|_{0}^{1}}^{n}y");
+}
+
+void verify_settings_take_only_their_numbers() {
+  starmath("size 10%alpha", "\\alpha");
+  starmath("size +1%alpha", "\\alpha");
+  starmath("color hex FF0000%alpha", "\\alpha");
+  starmath("color rgb 1 2 3%alpha", "\\alpha");
+  starmath("hex 10%alpha", "10 \\alpha");
+  starmath("color hex 00ff00 x", "x");
+  starmath("color #1f497d x", "x");
+  starmath("size 12A", "A");
+  starmath("size 12ABCD", "ABCD");
+  starmath("size -A", "-A");
+  starmath("size 12,5 x", "x");
+  starmath("size 12. x", "x");
+  starmath("size 12, y", ",y");
+  starmath("size 12ABS x", "\\left|x\\right|");
+  starmath("size 12COS x", "\\cos x");
+  starmath("color rgb 1 2 3A", "A");
+  starmath("color rgb 1, 2, 3 x", "x");
+  starmath("color dvip tan x", "x");
+}
+
+void verify_double_brackets() {
+  starmath("left ldbracket a over b right rdbracket",
+           "\\left[\\!\\left[\\frac{a}{b}\\right]\\!\\right]");
+  starmath("left ldbracket x right rdbracket ^ 2",
+           "\\left[\\!\\left[x\\right]\\!\\right]^{2}");
+  starmath("left ldbracket x right )", "\\left[\\!\\left[x\\right.\\right)");
+  starmath("left ( x right rdbracket", "\\left(\\left.x\\right]\\!\\right]");
+  starmath("\\lrline x \\lrline", "|x|");
+  starmath("\\lrdline x \\lrdline", "\\|x\\|");
+}
+
+void verify_quoted_words_of_other_scripts() {
+  starmath("\"όπου\"", "\\text{όπου}");
+  starmath("\"και\"", "\\text{και}");
+  starmath("\"πr\"", "\\pi r");
+  starmath("\"αβ\"", "\\alpha \\beta");
+  // Text has no large operators and no arrows.
+  starmath("\"sum ∑ of ⋃\"", "\\text{sum } \\sum \\text{ of } \\bigcup");
+  starmath("\"→ to\"", "\\rightarrow \\text{ to}");
+}
+
+void verify_characters_and_symbol_names() {
+  starmath("a ≤ b ≥ c", "a \\leq b \\geq c");
+  starmath("a %tendto b", "a \\rightarrow b");
+  starmath("%zeta %eta %RHO %SIGMA", "\\zeta \\eta Ρ \\Sigma");
+  starmath("𝛂𝛃𝛀", "\\boldsymbol{\\alpha}\\boldsymbol{\\beta}\\boldsymbol{\\Omega}");
+  // One letter of each alphabet of the block, in its order.
+  starmath("𝐀𝐴𝑨𝒜𝓐𝔄𝔸𝕬𝖠𝗔𝘈𝘼𝙰",
+           "\\mathbf{A}A\\boldsymbol{A}\\mathcal{A}\\mathcal{A}\\mathfrak{A}"
+           "\\mathbb{A}\\mathfrak{A}\\mathsf{A}\\mathsf{A}\\mathsf{A}"
+           "\\mathsf{A}\\mathtt{A}");
+  starmath("𝐚𝑎𝒂𝒶𝓪𝔞𝕒𝖆𝖺𝗮𝘢𝙖𝚊",
+           "\\mathbf{a}a\\boldsymbol{a}a\\boldsymbol{a}\\mathfrak{a}"
+           "\\mathbf{a}\\mathfrak{a}\\mathsf{a}\\mathsf{a}\\mathsf{a}"
+           "\\mathsf{a}\\mathtt{a}");
+  starmath("𝟏𝟙𝟣𝟭𝟷", "\\mathbf{1}\\mathbf{1}\\mathsf{1}\\mathsf{1}\\mathtt{1}");
+  starmath("ℯℊℴ", "ego");
+}
+
 void verify_broken_starmath() {
   starmath("", "");
   starmath("{ a + ", "a+");
@@ -458,6 +611,13 @@ void verify_formula_without_latex_keeps_the_command() {
           "a command with no LaTeX stays as written");
 }
 
+void verify_an_empty_group_is_blank() {
+  const docv1::Document document = fold("{ }");
+  const docv1::TextItemBase& base = document.texts(0).formula().base();
+  require(base.text().empty() && base.orig() == "{ }",
+          "braces that hold nothing are no text: " + base.text());
+}
+
 }  // namespace
 
 int main() {
@@ -475,10 +635,19 @@ int main() {
       verify_symbol_names_end_at_a_sign,
       verify_the_words_of_the_language,
       verify_the_commands_of_a_word_import,
+      verify_script_characters_stay_with_their_base,
+      verify_scripts_reach_all_of_their_base,
+      verify_a_function_holds_the_group_after_it,
+      verify_limits_end_where_the_core_ends_them,
+      verify_settings_take_only_their_numbers,
+      verify_double_brackets,
+      verify_quoted_words_of_other_scripts,
+      verify_characters_and_symbol_names,
       verify_broken_starmath,
       verify_formula_item,
       verify_the_charspan_counts_characters,
       verify_a_comment_is_escaped,
       verify_formula_without_latex_keeps_the_command,
+      verify_an_empty_group_is_blank,
   });
 }

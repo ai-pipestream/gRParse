@@ -125,8 +125,22 @@ class StarMathConverter {
            (at(Group::kRightBracket) || at(Group::kEitherBracket));
   }
 
-  bool at_script() const {
-    return at(Group::kPower) || (at(Group::kLimit) && !scope_.limit);
+  // What a script with "from" or "to" holds, and whose it is.
+  enum class Limits {
+    kLoose,     // A relation, unless the construct around it waits for one.
+    kOperator,  // A relation, always of the operator in front.
+    kLine,      // One operand, of the line behind "evaluate".
+  };
+
+  bool at_script(Limits limits = Limits::kLoose) const {
+    return at(Group::kPower) ||
+           (at(Group::kLimit) && (limits != Limits::kLoose || !scope_.limit));
+  }
+
+  // Characters that are scripts or primes of what they are written after.
+  bool at_script_character() const {
+    return (token().kind == Kind::kCharacter || token().kind == Kind::kText) &&
+           only_script_characters(token().text);
   }
 
   // Whether the token stands between two operands.
@@ -164,14 +178,9 @@ class StarMathConverter {
     LatexPiece out;
     while (!closes()) {
       const size_t before = at_;
-      // A group right after the name of a function is its whole operand.
-      const bool operand = out.function && out.taken == 0 && at("{");
-      const size_t behind = operand ? token().partner + 1 : 0;
-      LatexPiece next = relation(depth);
-      if (operand && at_ == behind && !next.bracketed && !next.text.empty()) {
-        next = wrapped("(", next, ")");
-      }
-      append_piece(std::move(next), &out);
+      // A group right after the name of a function is its operand.
+      if (out.function && at("{")) function_operand_ = at_;
+      append_piece(relation(depth), &out);
       if (at_ == before) append_piece(literal(), &out);
     }
     return out;
@@ -196,25 +205,25 @@ class StarMathConverter {
   }
 
   LatexPiece product(int depth) {
-    LatexPiece out = power(depth);
+    LatexPiece out = operand(depth);
     for (bool first = true; at(Group::kProduct); first = false) {
       const StarMathToken& sign = token();
       if (sign.key == "boper") {
         advance();
         append_operator(glyph(depth), &out);
-        append_piece(power(depth), &out);
+        append_piece(operand(depth), &out);
       } else if (sign.key == "over") {
         advance();
-        out = fraction(std::move(out), power(depth), first);
+        out = fraction(std::move(out), operand(depth), first);
       } else if (sign.key == "wideslash" || sign.key == "widebslash") {
         advance();
-        out = slanted(std::move(out), power(depth), sign, first);
+        out = slanted(std::move(out), operand(depth), sign, first);
       } else if (sign.key == "overbrace" || sign.key == "underbrace") {
         advance();
-        out = labelled(std::move(out), power(depth), sign);
+        out = labelled(std::move(out), operand(depth), sign);
       } else {
         append_operator(operator_sign(depth), &out);
-        append_piece(power(depth), &out);
+        append_piece(operand(depth), &out);
       }
     }
     return out;
@@ -273,17 +282,17 @@ class StarMathConverter {
                              const StarMathToken& sign) {
     const bool above = sign.key == "overbrace";
     const int nesting = std::max(base.nesting, label.nesting);
-    LatexPiece out;
-    if (nesting >= kMaxChainNesting) {
-      out = std::move(base);
-    } else {
-      out = wrapped("\\" + std::string(sign.key) + "{", base, "}");
-      out.unit = false;
-    }
-    if (label.text.empty()) return out;
     LatexPiece script = wrapped(above ? "^{" : "_{", label, "}");
-    script.hanging = script.taken = above ? kSuperscript : kSubscript;
-    append_piece(std::move(script), &out);
+    if (nesting >= kMaxChainNesting) {
+      script.hanging = script.taken = above ? kSuperscript : kSubscript;
+      if (!label.text.empty()) append_piece(std::move(script), &base);
+      return base;
+    }
+    LatexPiece out = wrapped("\\" + std::string(sign.key) + "{", base, "}");
+    out.unit = false;
+    if (label.text.empty()) return out;
+    out.text += script.text;
+    out.nesting = std::max(out.nesting, script.nesting);
     out.taken = kBothScripts;
     return out;
   }
@@ -296,29 +305,68 @@ class StarMathConverter {
     return scripted(std::move(sign), depth);
   }
 
+  // A power with the script characters written after it. The core draws those
+  // as characters of their own, so "over" there takes them from the letter
+  // they belong to. In LaTeX they stay with it.
+  LatexPiece operand(int depth) {
+    LatexPiece out = power(depth);
+    while (at_script_character()) {
+      append_piece(literal(), &out);
+      if (!at_script()) continue;
+      // In a long chain the scripts get an empty base, which takes no time.
+      LatexPiece last;
+      if (out.nesting < kMaxChainNesting) last = take_last(&out);
+      append_piece(scripted(std::move(last), depth), &out);
+    }
+    return out;
+  }
+
   // A term with the scripts that follow it.
   LatexPiece power(int depth) {
+    const bool of_function = function_operand_ == at_;
     LatexPiece base = term(depth);
+    if (of_function && !base.bracketed && !base.text.empty() && ends_operand()) {
+      base = wrapped("(", base, ")");
+    }
     if (!at_script()) return base;
     return scripted(std::move(base), depth);
   }
 
-  LatexPiece scripted(LatexPiece base, int depth) {
+  // Whether the group before the token is all of an operand: no script and no
+  // fraction or brace goes on with it.
+  bool ends_operand() const {
+    return !at_script() && !at_script_character() && !at("over") &&
+           !at("wideslash") && !at("widebslash") && !at("overbrace") &&
+           !at("underbrace");
+  }
+
+  LatexPiece scripted(LatexPiece base, int depth, Limits limits = Limits::kLoose) {
     LatexPiece out;
     LatexScripts scripts;
-    while (at_script()) {
+    int again = 0;
+    while (at_script(limits)) {
       const bool limit = at(Group::kLimit);
       std::optional<LatexPiece>& slot = script_slot(token().latex, &scripts);
       if (slot.has_value()) {
-        // The core has no place for a second script of one kind. It follows
-        // on a base of its own.
-        append_piece(with_scripts(std::move(base), std::move(scripts)), &out);
-        base = LatexPiece();
+        // A construct around this one may still wait for the limit.
+        if (limit && scope_.limit) break;
+        // The core has no place for a second script of one kind. It goes to
+        // the base with the first one, or in a long chain to an empty one.
+        base = with_scripts(std::move(base), std::move(scripts));
         scripts = LatexScripts();
+        if (++again > kMaxChainNesting) {
+          append_piece(std::move(base), &out);
+          base = LatexPiece();
+        }
       }
       advance();
-      slot = limit ? up_to_limit(&StarMathConverter::relation, depth + 1)
-                   : term(depth + 1, true);
+      if (!limit) {
+        slot = script_operand(depth + 1);
+      } else if (limits == Limits::kLine) {
+        slot = up_to_limit(&StarMathConverter::script_operand, depth + 1);
+      } else {
+        slot = up_to_limit(&StarMathConverter::relation, depth + 1);
+      }
     }
     append_piece(with_scripts(std::move(base), std::move(scripts)), &out);
     return out;
@@ -332,6 +380,8 @@ class StarMathConverter {
     if (place == "over") return scripts->over;
     return place == "left_" ? scripts->left_sub : scripts->left_super;
   }
+
+  LatexPiece script_operand(int depth) { return term(depth, true); }
 
   // The operand of a level up to the next limit, which belongs to a construct
   // around it.
@@ -376,7 +426,16 @@ class StarMathConverter {
   // but only the letters of a name in a script, as in v_max.
   bool at_letters() const {
     return token().kind == Kind::kNumber || token().kind == Kind::kIdentifier ||
-           at("max") || at("min") || at("norm");
+           at("max") || at("min") || at("norm") || at_script_digit();
+  }
+
+  // Raised and lowered digits, which are numbers to the core.
+  bool at_script_digit() const {
+    if (token().kind != Kind::kCharacter) return false;
+    size_t at = 0;
+    const auto script = script_character(next_code_point(token().text, &at));
+    return script.has_value() && script->latex.size() == 1 &&
+           std::isalnum(static_cast<unsigned char>(script->latex.front())) != 0;
   }
 
   // Letters or a number. In a script the core takes the numbers and letters
@@ -399,7 +458,11 @@ class StarMathConverter {
     const StarMathToken current = token();
     advance();
     switch (current.kind) {
-      case Kind::kText: return quoted_piece(unquoted(current.text));
+      case Kind::kText: {
+        LatexPiece quoted = quoted_piece(unquoted(current.text));
+        if (quoted.hanging == 0) quoted.tail = 0;
+        return quoted;
+      }
       case Kind::kSymbolName: return named_symbol(current.text);
       case Kind::kBracket: return symbol_piece(current.latex);
       case Kind::kNumber:
@@ -474,12 +537,11 @@ class StarMathConverter {
     }
     if (take("evaluate")) {
       LatexPiece out = wrapped(
-          "\\left.", up_to_limit(&StarMathConverter::power, depth + 1), "\\right|");
+          "\\left.", up_to_limit(&StarMathConverter::operand, depth + 1), "\\right|");
+      if (!at(Group::kLimit)) return out;
       // The limits stand beside the line, not under it.
       out.limits = true;
-      if (at(Group::kLimit) && at_script()) return scripted(std::move(out), depth);
-      out.limits = false;
-      return out;
+      return scripted(std::move(out), depth, Limits::kLine);
     }
     if (at("hex")) {
       const StarMathToken word = token();
@@ -497,6 +559,9 @@ class StarMathConverter {
     LatexPiece inside = lines(depth + 1);
     take("}");
     scope_ = around;
+    // Scripts after the group belong to all of it.
+    if (inside.hanging == 0) inside.tail = 0;
+    if (!only_script_characters(inside.text)) inside.primes = 0;
     return inside;
   }
 
@@ -514,6 +579,7 @@ class StarMathConverter {
       LatexPiece sign = operator_sign(depth);
       LatexPiece out = power(depth + 1);
       append_piece(std::move(sign), &out);
+      out.tail = 0;
       out.unit = false;
       return out;
     }
@@ -529,7 +595,7 @@ class StarMathConverter {
     std::string open = "\\sqrt";
     int nesting = 0;
     if (take("nroot")) {
-      const LatexPiece piece = power(depth + 1);
+      const LatexPiece piece = operand(depth + 1);
       std::string degree = closed_text(piece);
       nesting = piece.nesting;
       // Inside a row the cell marks of a matrix need a group that stays.
@@ -553,7 +619,7 @@ class StarMathConverter {
   // The sign of an operator the command brings along: one token, or a group.
   // A single character is that character, not the operator it writes.
   LatexPiece glyph(int depth) {
-    if (at("{")) return group(depth + 1);
+    if (at("{")) return depth > kMaxFormulaDepth ? beyond_depth() : group(depth + 1);
     if (closes()) return {};
     if (token().kind != Kind::kKeyword || token().text.size() != 1) return literal();
     LatexPiece sign = math_piece(token().text);
@@ -569,14 +635,16 @@ class StarMathConverter {
     } else {
       out = literal();
     }
-    if (at_script()) {
-      out = scripted(std::move(out), depth);
+    if (at_script(Limits::kOperator)) {
+      out = scripted(std::move(out), depth, Limits::kOperator);
     } else {
       out.text = std::string(trim_latex(out.text)) + " ";
       out.limits = false;
     }
     append_piece(power(depth + 1), &out);
     out.unit = false;
+    // A function that is itself the operand has none of its own.
+    if (std::exchange(out.function, false)) out.text += ' ';
     return out;
   }
 
@@ -626,6 +694,7 @@ class StarMathConverter {
     LatexPiece sign = literal();
     if (sign.text.empty()) return out;
     append_operator(std::move(sign), &out);
+    out.tail = 0;
     out.taken = 0;
     out.unit = true;
     out.bracketed = brackets_match(open.key, close.key);
@@ -643,22 +712,42 @@ class StarMathConverter {
   // Brackets as high as what they enclose.
   LatexPiece scaled_brackets(int depth) {
     advance();
-    LatexPiece out;
-    out.text = "\\left" + fence();
+    const std::string open = fence();
+    std::string body;
     const Scope around = scope_;
     scope_.scaled = true;
     scope_.bracket = scope_.limit = false;
     int nesting = 0;
     while (true) {
       const LatexPiece inside = lines(depth + 1);
-      join_latex(closed_text(inside), &out.text);
+      join_latex(closed_text(inside), &body);
       nesting = std::max(nesting, inside.nesting);
       if (!take("mline")) break;
-      out.text += " \\middle| ";
+      body += " \\middle| ";
     }
     scope_ = around;
     // Every \left needs its \right, also where the command breaks off.
-    join_latex("\\right" + (take("right") ? fence() : std::string(".")), &out.text);
+    const std::string close = take("right") ? fence() : ".";
+    const size_t open_gap = open.find("\\!");
+    const size_t close_gap = close.find("\\!");
+    LatexPiece out;
+    if (open_gap == std::string::npos && close_gap == std::string::npos) {
+      out.text = "\\left" + open;
+      join_latex(body, &out.text);
+      join_latex("\\right" + close, &out.text);
+    } else {
+      // A double bracket is two signs, each of them in a pair of its own.
+      out.text = open_gap == std::string::npos
+                     ? "\\left" + open + "\\left."
+                     : "\\left" + open.substr(0, open_gap) + "\\!\\left" +
+                           open.substr(open_gap + 2);
+      join_latex(body, &out.text);
+      join_latex(close_gap == std::string::npos
+                     ? "\\right.\\right" + close
+                     : "\\right" + close.substr(0, close_gap) + "\\!\\right" +
+                           close.substr(close_gap + 2),
+                 &out.text);
+    }
     out.nesting = nesting + 1;
     out.bracketed = true;
     return out;
@@ -672,7 +761,7 @@ class StarMathConverter {
         {"∣", "|"}, {"‖", "\\|"}, {"∥", "\\|"}, {"⌈", "\\lceil"},
         {"⌉", "\\rceil"}, {"⌊", "\\lfloor"}, {"⌋", "\\rfloor"},
         {"⟨", "\\langle"}, {"⟩", "\\rangle"}, {"〈", "\\langle"},
-        {"〉", "\\rangle"}, {"\u2329", "\\langle"}, {"\u232a", "\\rangle"}};
+        {"⟦", "[\\!["}, {"⟧", "]\\!]"}, {"〉", "\\rangle"}, {"\u2329", "\\langle"}, {"\u232a", "\\rangle"}};
     const StarMathToken& next = token();
     std::string_view latex;
     if (at(Group::kLeftBracket) || at(Group::kRightBracket) ||
@@ -723,8 +812,9 @@ class StarMathConverter {
     const std::string_view key = token().key;
     advance();
     if (key == "size") {
+      const size_t sign = at_;
       if (at("+") || at("-") || at("*") || at("/")) advance();
-      take_hex_digits();
+      if (take_number().empty()) at_ = sign;
     } else if (key == "font") {
       const std::string name = lowered(token().text);
       if (name == "serif" || name == "sans" || name == "fixed") advance();
@@ -736,16 +826,35 @@ class StarMathConverter {
   void skip_color() {
     if (at("hex") || at("#")) {
       while (at("hex") || at("#")) advance();
-      take_hex_digits();
+      if (take_run(end_of_color(token().begin)).empty()) take_hex_digits();
       return;
     }
-    // The one colour that is a function elsewhere is tan.
-    if (token().kind != Kind::kIdentifier && !at("tan")) return;
+    if (!at_color_name()) return;
     const std::string name = lowered(token().text);
     advance();
-    if (name == "dvip" && token().kind == Kind::kIdentifier) advance();
+    if (name == "dvip" && at_color_name()) advance();
     const int values = name == "rgb" ? 3 : name == "rgba" ? 4 : 0;
-    for (int i = 0; i < values; i++) take_hex_digits();
+    for (int i = 0; i < values && !take_number().empty(); i++) {
+      if (i + 1 < values && token().text == ",") advance();
+    }
+  }
+
+  // The one colour that is a function elsewhere is tan.
+  bool at_color_name() const {
+    return token().kind == Kind::kIdentifier || at("tan");
+  }
+
+  // Where the six digits of a colour end that may be small letters, which the
+  // core has no word for. The start when they are fewer.
+  size_t end_of_color(size_t begin) const {
+    size_t end = begin;
+    while (end < command_.size() && end < begin + 6 &&
+           std::isxdigit(static_cast<unsigned char>(command_[end])) != 0) {
+      end++;
+    }
+    const bool more = end < command_.size() &&
+                      std::isxdigit(static_cast<unsigned char>(command_[end])) != 0;
+    return end == begin + 6 && !more ? end : begin;
   }
 
   static std::string lowered(std::string_view text) {
@@ -756,15 +865,38 @@ class StarMathConverter {
     return out;
   }
 
-  // The characters of a hexadecimal number from here, which other words would
-  // be cut from in other places. Empty when there is none.
+  // A hexadecimal number, in the capitals the core reads. Empty when there is
+  // none.
   std::string_view take_hex_digits() {
-    const size_t begin = token().begin;
-    size_t end = begin;
+    size_t end = token().begin;
     while (end < command_.size() &&
-           std::string_view("0123456789ABCDEF.,").contains(command_[end])) {
+           std::string_view("0123456789ABCDEF").contains(command_[end])) {
       end++;
     }
+    return take_run(end);
+  }
+
+  // A decimal number. A comma belongs to it where a digit follows, and the
+  // letters after it do not.
+  std::string_view take_number() {
+    const auto digit = [this](size_t at) {
+      return at < command_.size() &&
+             std::isdigit(static_cast<unsigned char>(command_[at])) != 0;
+    };
+    size_t end = token().begin;
+    while (digit(end) || (end < command_.size() && command_[end] == '.' &&
+                          (end > token().begin || digit(end + 1))) ||
+           (end > token().begin && end < command_.size() &&
+            command_[end] == ',' && digit(end + 1))) {
+      end++;
+    }
+    return take_run(end);
+  }
+
+  // The characters from the token up to there, which words may be cut from in
+  // other places.
+  std::string_view take_run(size_t end) {
+    const size_t begin = token().begin;
     while (token().kind != Kind::kEnd && token().end <= end) advance();
     StarMathToken& next = tokens_[at_];
     if (next.kind != Kind::kEnd && next.begin < end) {
@@ -781,6 +913,8 @@ class StarMathConverter {
   std::string_view command_;
   std::vector<StarMathToken> tokens_;
   size_t at_ = 0;
+  // The group that stands right after the name of a function.
+  size_t function_operand_ = std::string::npos;
   Scope scope_;
 };
 

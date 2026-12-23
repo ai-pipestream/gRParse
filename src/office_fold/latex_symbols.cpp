@@ -104,8 +104,8 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'ℚ', "\\mathbb{Q}"}, {U'ℝ', "\\mathbb{R}"}, {U'ℤ', "\\mathbb{Z}"},
       {U'ℬ', "\\mathcal{B}"}, {U'ℰ', "\\mathcal{E}"}, {U'ℱ', "\\mathcal{F}"},
       {U'ℋ', "\\mathcal{H}"}, {U'ℐ', "\\mathcal{I}"}, {U'ℒ', "\\mathcal{L}"},
-      {U'ℳ', "\\mathcal{M}"}, {U'ℛ', "\\mathcal{R}"}, {U'ℯ', "\\mathcal{e}"},
-      {U'ℊ', "\\mathcal{g}"}, {U'ℴ', "\\mathcal{o}"}, {U'ℭ', "\\mathfrak{C}"},
+      {U'ℳ', "\\mathcal{M}"}, {U'ℛ', "\\mathcal{R}"}, {U'ℯ', "e"},
+      {U'ℊ', "g"}, {U'ℴ', "o"}, {U'⟦', "[\\!["}, {U'⟧', "]\\!]"}, {U'ℭ', "\\mathfrak{C}"},
       {U'ℌ', "\\mathfrak{H}"}, {U'ℨ', "\\mathfrak{Z}"}, {U'ℎ', "h"},
       // Invisible operators have no spelling.
       {U'\u2061', ""}, {U'\u2062', ""}, {U'\u2063', ""}, {U'\u2064', ""},
@@ -122,6 +122,15 @@ constexpr std::array<std::string_view, 13> kLatinStyles = {
     "mathbf", "",         "boldsymbol", "mathcal", "mathcal",
     "mathfrak", "mathbb", "mathfrak",   "mathsf",  "mathsf",
     "mathsf", "mathsf",   "mathtt"};
+
+// The style of a small letter or a digit. The calligraphic and the blackboard
+// alphabet of LaTeX have capitals only, and other signs in the places of
+// these.
+std::string_view small_style(size_t alphabet) {
+  if (alphabet == 3) return "";
+  if (alphabet == 4) return "boldsymbol";
+  return alphabet == 6 ? "mathbf" : kLatinStyles[alphabet];
+}
 
 // The Greek alphabets of the block: 58 letters each, from U+1D6A8. The
 // second one is the italic, which is LaTeX's own.
@@ -140,7 +149,7 @@ bool append_mathematical_letter(char32_t c, std::string* out) {
   if (c >= 0x1D400 && c < 0x1D6A4) {
     const auto offset = static_cast<uint32_t>(c - 0x1D400);
     const uint32_t letter = offset % 52;
-    append_styled(kLatinStyles[offset / 52],
+    append_styled(letter < 26 ? kLatinStyles[offset / 52] : small_style(offset / 52),
                   std::string(1, static_cast<char>(
                                      letter < 26 ? 'A' + letter
                                                  : 'a' + letter - 26)),
@@ -176,7 +185,7 @@ bool append_mathematical_letter(char32_t c, std::string* out) {
   }
   if (c >= 0x1D7CE && c < 0x1D800) {
     static constexpr std::array<std::string_view, 5> kStyles = {
-        "mathbf", "mathbb", "mathsf", "mathsf", "mathtt"};
+        "mathbf", "mathbf", "mathsf", "mathsf", "mathtt"};
     const auto offset = static_cast<uint32_t>(c - 0x1D7CE);
     append_styled(kStyles[offset / 10],
                   std::string(1, static_cast<char>('0' + offset % 10)), out);
@@ -276,6 +285,10 @@ char32_t next_code_point(std::string_view utf8, size_t* at) {
     *at += 1;
   }
   return c;
+}
+
+bool needs_math(char32_t c) {
+  return c >= 0x2190 && symbols().contains(c);
 }
 
 std::optional<ScriptCharacter> script_character(char32_t c) {

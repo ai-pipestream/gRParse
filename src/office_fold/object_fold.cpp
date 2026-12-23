@@ -15,10 +15,12 @@ namespace grparse::office_fold {
 namespace {
 
 // The command as LaTeX. One that says nothing, such as a comment, is set as
-// the characters it is written with, so the item is never blank.
+// the characters it is written with. Only an empty group leaves the item blank.
 std::string formula_text(const std::string& command) {
   std::string latex = starmath_to_latex(command);
   if (!latex.empty()) return latex;
+  // Braces alone hold nothing to show.
+  if (command.find_first_not_of("{} \t\r\n") == std::string::npos) return {};
   return closed_text(quoted_piece(clean_utf8(command)));
 }
 

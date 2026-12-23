@@ -374,7 +374,8 @@ class Scanner {
           found != keywords().end() &&
           (std::ranges::find(kSigns, key) != kSigns.end() ||
            found->second.group == Group::kLeftBracket ||
-           found->second.group == Group::kRightBracket);
+           found->second.group == Group::kRightBracket ||
+           (found->second.group == Group::kEitherBracket && key != "none"));
       if (bracket) {
         const size_t end = word > at_ ? word : at_ + 1;
         StarMathToken& token = add(Kind::kBracket, begin, end);
@@ -405,7 +406,8 @@ class Scanner {
                end_of_name(end + 1, true) > end + 1) {
           end = end_of_name(end + 1, true);
         }
-        add(Kind::kSymbolName, at_ + 1, end).begin = at_ - 1;
+        const size_t begin = at_;
+        add(Kind::kSymbolName, begin + 1, end).begin = begin;
         return;
       }
       add(Kind::kCharacter, at_, at_ + 1);

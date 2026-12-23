@@ -2,6 +2,7 @@
 // needs braces, and what may start a row.
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,15 +14,24 @@ inline constexpr unsigned kSubscript = 1;
 inline constexpr unsigned kSuperscript = 2;
 inline constexpr unsigned kBothScripts = kSubscript | kSuperscript;
 
+// The tail of a piece that ends in an operator, which is no base for scripts.
+inline constexpr size_t kNoTail = std::string::npos;
+
 // A piece of LaTeX math source with what decides how it joins the next one.
 struct LatexPiece {
   std::string text;
+  // Where the last item starts, which scripts after the piece belong to. Zero
+  // for a piece that is one item.
+  size_t tail = 0;
+  // Whether scripts can follow a last item that starts further on without
+  // braces around it.
+  bool tail_unit = true;
   // Scripts that cannot stand right after the text: it already ends in one of
   // that kind, or it ends in an operator that is no base for one.
   unsigned taken = 0;
   // Scripts the text starts with. They belong to what stands before it.
   unsigned hanging = 0;
-  // Set when the text is nothing but this many primes.
+  // How many primes the text ends in.
   int primes = 0;
   // How many groups the text nests.
   int nesting = 0;
@@ -70,6 +80,13 @@ void append_operator(LatexPiece sign, LatexPiece* out);
 // open, the closed text of the piece, and close.
 LatexPiece wrapped(std::string_view open, const LatexPiece& inside,
                    std::string_view close);
+
+// Cuts the last item off the row, for scripts that belong to it alone. Empty
+// where the row ends in an operator.
+LatexPiece take_last(LatexPiece* row);
+
+// Whether the text is nothing but characters that are scripts or primes.
+bool only_script_characters(std::string_view utf8);
 
 // The base with its scripts, in braces first where a script would otherwise
 // bind to a part of it or be the second one of its kind.

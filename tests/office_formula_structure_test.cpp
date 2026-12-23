@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "grparse/office_fold/starmath_latex.h"
+#include "grparse/office_fold/starmath_tokens.h"
 #include "support/check.h"
 
 namespace {
@@ -354,6 +355,7 @@ void verify_a_table_of_commands_parses() {
       "left ~ x right ~", "left \u2225 x right \u2225", "left langle x right rangle",
       "left . a right |", "left ( a mline b", "left ( a newline b right )",
       "nroot {[n]} x", "nroot {left [ n right ]} x", "nroot {nroot 3 2} x",
+      "~\u03b1' \"\u00b2+\"", "~ {a over b} {\u00b2}",
       "nroot {{a over b}^2} x", "stack { nroot {matrix { a # b }} x # y }",
       "nroot {abs {matrix { a # b }}} x", "a newline [0, 1]", "a newline * b",
       "[a] newline b", "stack { x # [y] }", "matrix { a # b ## [c] # d }",
@@ -396,7 +398,8 @@ const std::vector<std::string>& words() {
       "/", "=", "<", ">", "<=", "in", "transl", "csup def", "1", "1,5", "2.", "a",
       "xy", "\u03b1", "\u2264", "\u2081", "\u00b2", "\u00b0", "\u2032", "'", "''",
       "\u00bd", "\u2103", "\U0001d465", "!", "@", ",", "none", "lbrace", "langle",
-      "rangle", "lline", "rline", "lrline", "setN", "infinity", "circ", "times",
+      "rangle", "lline", "rline", "lrline", "\"\u00b2+\"", "{\u00b2}", "{a over b}",
+      "ldbracket", "rdbracket", "setN", "infinity", "circ", "times",
       "and", "\n"};
   return kWords;
 }
@@ -460,6 +463,30 @@ void verify_deep_nesting_parses() {
   }
 }
 
+// Any word may stand in front of a group, with an operand before it or not,
+// and each group is one more level.
+void verify_every_word_can_nest_deeply() {
+  for (const std::string& word : words()) {
+    for (const std::string& unit : {word + " { ", "a " + word + " { ", "{ x " + word + " "}) {
+      const std::string command = repeated(unit, 10000) + "Q";
+      const std::string latex = starmath_to_latex(command);
+      const std::string problem = LatexReader(latex).problem();
+      require(problem.empty(), problem + " from nested '" + unit + "'");
+    }
+  }
+}
+
+void verify_tokens_know_their_place() {
+  const std::string command = "%alpha 10%beta \\langle \"a b\" x";
+  size_t end = 0;
+  for (const auto& token : grparse::office_fold::starmath_tokens(command)) {
+    require(token.begin >= end && token.end >= token.begin &&
+                token.end <= command.size(),
+            "'" + std::string(token.text) + "' begins at " + std::to_string(token.begin));
+    end = token.end;
+  }
+}
+
 // Processor time, which other programs on the machine do not add to. The
 // limit is far above the time a pass over the command takes and far below
 // that of a pass for every operator.
@@ -469,7 +496,9 @@ void verify_long_commands_take_linear_time() {
   for (const std::string_view unit :
        {" over a", " overbrace a", " underbrace a", " wideslash a", " widebslash a",
         " + a", " cdot a", "^a", " lsub a", " newline a", " a", " left ( a right )",
-        " boper + a", " \"a b\"", " %alpha", " {", " }", " (", " )", "'", "\u00b2"}) {
+        " boper + a", " \"a b\"", " %alpha", " {", " }", " (", " )", "'", "\u00b2",
+        " '", " \u00b2", " ' \u00b2", " ' lsub 1", "\u00b2 over a", " lsub a ^ b",
+        " {\u00b2}", " \"\u00b2+\"", " csup a", " sin {a}"}) {
     const std::string command = "a" + repeated(unit, kRepeats);
     const std::clock_t start = std::clock();
     const std::string latex = starmath_to_latex(command);
@@ -490,6 +519,8 @@ int main() {
       verify_generated_commands_parse,
       verify_generated_commands_keep_their_letters,
       verify_deep_nesting_parses,
+      verify_every_word_can_nest_deeply,
+      verify_tokens_know_their_place,
       verify_long_commands_take_linear_time,
   });
 }

@@ -10,6 +10,10 @@ namespace grparse::office_fold {
 
 namespace {
 
+// How deep braces may go around a base for one more script of a kind it
+// already has. Past that the script gets an empty base, which takes no time.
+constexpr int kMaxBaseNesting = 64;
+
 // The longest command name the converter writes is shorter than this.
 constexpr size_t kLongestCommand = 32;
 
@@ -58,6 +62,17 @@ bool word_letter(char32_t c) {
          (c >= 0xF900 && c < 0xFB00) || (c >= 0x20000 && c < 0x40000);
 }
 
+bool greek_letter(char32_t c) {
+  return (c >= 0x386 && c < 0x400 && c != 0x387) || (c >= 0x1F00 && c < 0x2000);
+}
+
+// Whether a Greek letter comes in words only: one with an accent, or the
+// sigma that ends a word.
+bool greek_word_letter(char32_t c) {
+  return c < 0x391 || c == 0x3C2 || (c >= 0x3AA && c < 0x3B1) ||
+         (c >= 0x3CA && c < 0x3CF) || c >= 0x1F00;
+}
+
 LatexPiece script_piece(const ScriptCharacter& script, std::string content) {
   LatexPiece piece;
   if (script.kind == '\'') {
@@ -81,12 +96,49 @@ LatexPiece character_piece(char32_t c) {
   return piece;
 }
 
+// Drops the spaces at the end, save one after a backslash, which is a command
+// of its own.
+void trim_end(std::string* text) {
+  text->resize(text->find_last_not_of(' ') + 1);
+  if (text->ends_with('\\')) *text += ' ';
+}
+
+bool only_primes(const LatexPiece& piece) {
+  return piece.primes > 0 && piece.text.size() == static_cast<size_t>(piece.primes);
+}
+
+std::string raised_primes(int count) {
+  std::string out;
+  for (int i = 0; i < count; i++) out += "\\prime";
+  return out;
+}
+
 // The content of a script. A prime inside a script would be raised twice.
 std::string script_text(const LatexPiece& piece) {
-  if (piece.primes == 0) return closed_text(piece);
-  std::string out;
-  for (int i = 0; i < piece.primes; i++) out += "\\prime";
-  return out;
+  return only_primes(piece) ? raised_primes(piece.primes) : closed_text(piece);
+}
+
+// Readies the end of the row for scripts of these kinds: braces around the
+// last item where they would reach only a part of it or be second ones, and
+// an empty base where nothing stands before them.
+void open_for_scripts(unsigned scripts, LatexPiece* out) {
+  const bool taken = (out->taken & scripts) != 0;
+  const bool bare = out->hanging != 0 && out->tail == 0;
+  if (bare && !taken) return;
+  if (bare || out->tail == kNoTail || (taken && out->nesting >= kMaxBaseNesting)) {
+    if (bare || out->tail == kNoTail) out->tail = out->text.size();
+    out->text += "{}";
+    out->taken = 0;
+    return;
+  }
+  const bool unit = out->tail == 0 ? out->unit : out->tail_unit;
+  if (!taken && (unit || plain_run(std::string_view(out->text).substr(out->tail)))) {
+    return;
+  }
+  out->text.insert(out->tail, "{");
+  out->text += '}';
+  out->nesting++;
+  out->taken = 0;
 }
 
 void add_script(std::string_view mark, const LatexPiece& script, LatexPiece* out) {
@@ -99,7 +151,9 @@ void add_script(std::string_view mark, const LatexPiece& script, LatexPiece* out
 void stack(std::string_view command, const LatexPiece& script, LatexPiece* out) {
   out->text = std::string(command) + "{" + script_text(script) + "}{" + out->text + "}";
   out->nesting = std::max(out->nesting, script.nesting) + 1;
+  out->tail = 0;
   out->taken = 0;
+  out->primes = 0;
   out->unit = true;
   out->function = false;
 }
@@ -132,7 +186,23 @@ LatexPiece text_piece(std::string_view utf8) {
   piece.nesting = 1;
   piece.text = "\\text{";
   bool space = false;
-  for (const char c : utf8) {
+  for (size_t at = 0; at < utf8.size(); at++) {
+    size_t next = at;
+    if (const char32_t sign = next_code_point(utf8, &next); needs_math(sign)) {
+      // A sign that text cannot hold stands between two texts.
+      if (piece.text.ends_with("\\text{")) {
+        piece.text.resize(piece.text.size() - 6);
+      } else {
+        piece.text += '}';
+      }
+      append_math_character(sign, &piece.text);
+      piece.text += "\\text{";
+      piece.unit = false;
+      space = false;
+      at = next - 1;
+      continue;
+    }
+    const char c = utf8[at];
     const bool blank = c == ' ' || c == '\t' || c == '\n';
     if (blank && space) continue;
     space = blank;
@@ -144,15 +214,25 @@ LatexPiece text_piece(std::string_view utf8) {
     } else if (c == '~') {
       piece.text += "\\textasciitilde{}";
     } else {
-      piece.text += blank ? ' ' : c;
+      // The rest of a character of several bytes comes along.
+      piece.text += blank ? std::string_view(" ") : utf8.substr(at, next - at);
+      at = next - 1;
     }
   }
-  piece.text += "}";
+  if (!piece.unit && piece.text.ends_with("\\text{")) {
+    piece.text.resize(piece.text.size() - 6);
+  } else {
+    piece.text += '}';
+  }
   return piece;
 }
 
 LatexPiece quoted_piece(std::string_view utf8) {
   int letters = 0;
+  // Greek letters side by side are a word when there are three of them, or
+  // one that symbols do not have.
+  int greek = 0;
+  bool greek_word = false;
   bool words = false;
   // Whether a character other than a space came, and then a space.
   bool started = false;
@@ -160,8 +240,10 @@ LatexPiece quoted_piece(std::string_view utf8) {
   for (size_t at = 0; at < utf8.size() && !words;) {
     const char32_t c = next_code_point(utf8, &at);
     letters = word_letter(c) ? letters + 1 : 0;
+    greek = greek_letter(c) ? greek + 1 : 0;
+    greek_word = greek > 0 && (greek_word || greek_word_letter(c));
     const bool blank = c == U' ' || c == U'\t' || c == U'\n' || c == U'\u00a0';
-    words = letters > 1 || (space && !blank);
+    words = letters > 1 || greek > 2 || (greek > 1 && greek_word) || (space && !blank);
     started = started || !blank;
     space = started && blank;
   }
@@ -196,25 +278,29 @@ void append_piece(LatexPiece next, LatexPiece* out) {
     join_latex(next.text, &out->text);
     return;
   }
-  if (out->primes > 0 && next.primes > 0) {
-    // Primes with a space between them would be two scripts.
-    out->text = trim_latex(out->text);
-    out->text += next.text;
-    out->primes += next.primes;
-    return;
-  }
-  unsigned taken = next.taken;
+  out->nesting = std::max(out->nesting, next.nesting);
+  const size_t begin = out->text.size();
   if (next.hanging != 0) {
-    // The scripts follow their base without a space, or a base of their own
-    // where it cannot take them.
-    out->text.resize(out->text.find_last_not_of(' ') + 1);
-    if (out->text.ends_with('\\')) out->text += ' ';
-    if ((out->taken & next.hanging) != 0) {
-      out->text += "{}";
-    } else {
-      taken |= out->taken;
+    // The scripts follow their base without a space.
+    trim_end(&out->text);
+    if (out->primes > 0 && only_primes(next)) {
+      // More primes are the same script.
+      out->text += next.text;
+      out->primes += next.primes;
+      return;
     }
+    open_for_scripts(next.hanging, out);
     out->text += next.text;
+    if (next.tail == 0) {
+      // Nothing but scripts: the last item is the same one with them.
+      out->taken |= next.taken;
+      if (out->hanging != 0 && out->tail == 0) out->hanging |= next.hanging;
+      out->primes = next.primes;
+      out->bracketed = false;
+      out->limits = false;
+      (out->tail == 0 ? out->unit : out->tail_unit) = true;
+      return;
+    }
   } else {
     std::string_view text = next.text;
     if (out->function) {
@@ -223,9 +309,19 @@ void append_piece(LatexPiece next, LatexPiece* out) {
     }
     join_latex(text, &out->text);
   }
-  out->taken = taken;
-  out->nesting = std::max(out->nesting, next.nesting);
-  out->primes = 0;
+  if (next.tail == kNoTail) {
+    out->tail = kNoTail;
+  } else if (next.tail == 0) {
+    // Joining may have dropped a space from the front of the text.
+    const size_t length = std::min(out->text.size(), next.text.size());
+    out->tail = std::max(begin, out->text.size() - length);
+    out->tail_unit = next.unit;
+  } else {
+    out->tail = out->text.size() - (next.text.size() - next.tail);
+    out->tail_unit = next.tail_unit;
+  }
+  out->taken = next.taken;
+  out->primes = next.primes;
   out->unit = false;
   out->bracketed = false;
   out->function = next.function;
@@ -237,6 +333,7 @@ void append_operator(LatexPiece sign, LatexPiece* out) {
   if (sign.hanging != 0) sign.text.insert(0, "{}");
   join_latex(sign.text, &out->text);
   out->nesting = std::max(out->nesting, sign.nesting);
+  out->tail = kNoTail;
   out->taken = kBothScripts;
   out->primes = 0;
   out->unit = false;
@@ -255,9 +352,37 @@ LatexPiece wrapped(std::string_view open, const LatexPiece& inside,
   return piece;
 }
 
+LatexPiece take_last(LatexPiece* row) {
+  if (row->tail == 0) return std::exchange(*row, LatexPiece());
+  LatexPiece last;
+  if (row->tail == kNoTail) return last;
+  last.text = row->text.substr(row->tail);
+  last.taken = std::exchange(row->taken, kBothScripts);
+  last.primes = std::exchange(row->primes, 0);
+  last.nesting = row->nesting;
+  last.unit = row->tail_unit;
+  row->text.resize(row->tail);
+  row->tail = kNoTail;
+  row->function = false;
+  return last;
+}
+
+bool only_script_characters(std::string_view utf8) {
+  for (size_t at = 0; at < utf8.size();) {
+    if (!script_character(next_code_point(utf8, &at)).has_value()) return false;
+  }
+  return !utf8.empty();
+}
+
 LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
   LatexPiece out = std::move(base);
-  out.text = trim_latex(out.text);
+  out.text.erase(0, std::min(out.text.find_first_not_of(' '), out.text.size()));
+  trim_end(&out.text);
+  if (out.hanging != 0 && out.tail != 0) {
+    // More than scripts: what follows belongs to the whole.
+    out.text.insert(0, "{}");
+    out.hanging = 0;
+  }
   if (out.limits || out.text.empty()) {
     if (!scripts.sub.has_value()) scripts.sub.swap(scripts.under);
     if (!scripts.super.has_value()) scripts.super.swap(scripts.over);
@@ -267,7 +392,6 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
       (left || scripts.under.has_value() || scripts.over.has_value())) {
     out.text.insert(0, "{}");
     out.hanging = 0;
-    out.primes = 0;
     out.unit = false;
   }
   if (scripts.under.has_value()) stack("\\underset", *scripts.under, &out);
@@ -275,13 +399,13 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
   const unsigned wanted = (scripts.sub.has_value() ? kSubscript : 0) |
                           (scripts.super.has_value() ? kSuperscript : 0);
   std::string shared;
-  if (out.primes > 0 && scripts.super.has_value()) {
+  if (out.primes > 0 && out.tail == 0 && scripts.super.has_value()) {
     // Primes and a superscript share the one script a base can have.
-    shared = script_text(out);
-    out.text.clear();
-    out.taken = 0;
-    out.hanging |= wanted;
-  } else if (out.hanging != 0) {
+    shared = raised_primes(out.primes);
+    out.text.resize(out.text.size() - static_cast<size_t>(out.primes));
+    out.taken &= ~kSuperscript;
+  }
+  if (out.hanging != 0) {
     if ((out.taken & wanted) == 0) {
       out.hanging |= wanted;
     } else {
@@ -290,10 +414,10 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
     }
   } else if (out.text.empty()) {
     if (wanted != 0) out.text = "{}";
-  } else if ((out.taken & wanted) != 0 || (!out.unit && !plain_run(out.text))) {
-    out.text = "{" + out.text + "}";
-    out.nesting++;
-    out.taken = 0;
+  } else if (wanted != 0) {
+    // The scripts belong to all of the base, not to its last item.
+    out.tail = 0;
+    open_for_scripts(wanted, &out);
   }
   if (scripts.sub.has_value()) add_script("_", *scripts.sub, &out);
   if (scripts.super.has_value()) {
@@ -306,8 +430,11 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
     add_script("^", *scripts.super, &out);
   }
   out.taken |= wanted;
-  out.unit = true;
-  out.primes = 0;
+  out.tail = 0;
+  if (wanted != 0) {
+    out.unit = true;
+    out.primes = 0;
+  }
   out.bracketed = false;
   out.limits = false;
   if (left) {
@@ -321,7 +448,7 @@ LatexPiece with_scripts(LatexPiece base, LatexScripts scripts) {
     if (scripts.left_super.has_value()) add_script("^", *scripts.left_super, &front);
     join_latex(out.text, &front.text);
     out.text = std::move(front.text);
-    out.nesting = std::max(out.nesting, front.nesting);
+    out.nesting = std::max(out.nesting, front.nesting) + 1;
     out.unit = false;
   }
   return out;

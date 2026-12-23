@@ -19,6 +19,10 @@ char32_t next_code_point(std::string_view utf8, size_t* at);
 // character LaTeX reserves escaped, and any other character as it is.
 void append_math_character(char32_t c, std::string* out);
 
+// Whether the character is a sign, such as an operator or an arrow, that LaTeX
+// has in math only.
+bool needs_math(char32_t c);
+
 // A character that is a script of what stands before it: a superscript or
 // subscript digit or sign, the degree sign, or primes.
 struct ScriptCharacter {
