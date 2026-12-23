@@ -184,7 +184,7 @@ Each contract has one owner. Everyone else keeps a byte-identical copy.
 | `parse.proto`, `parse_types.proto`, `parse_stream.proto` | this repo, repository root | stay here: gRParse serves them |
 | `ai.protomolt.parse.pdf.v1` (PDF backends) | [parser-protos](https://github.com/ai-pipestream/parser-protos); same bytes in `backends/` | settled |
 | Collector contracts | the collector's own repo (WARC: the published `fastwarc-grpc` crate); copies in `collectors/`, and `office_service.proto` at the root | stay with their owners |
-| `opennlp_document.proto`, `opennlp_annotations.proto` | OpenNLP; copies in `collectors/`, needed wherever `document.proto` is, because it imports the first | stay with their owner |
+| `opennlp_document.proto`, `opennlp_annotations.proto` | OpenNLP; copies in `collectors/`, needed wherever `document.proto` is, because it imports both | stay with their owner |
 | Document repository contracts | protomolt; copies in `repository/` | stay with their owner |
 
 No forced rename and no single big move. If a shared home for `document.proto` is ever chosen, it is a change of location, not of package or field numbers.
@@ -194,7 +194,7 @@ Checklist for a contract change or move:
 - [ ] The change is additive: no reused field number, no renamed package (`scripts/buf-breaking-gate.py`).
 - [ ] The owner's copy merges first.
 - [ ] Every other copy is re-copied byte for byte.
-- [ ] Every copy that `collectors/PINS.tsv` lists has its new commit there. A few copies have no row (grpc-unlimited-ocr's `document.proto`, most web demo peer copies), so compare checksums across the fleet too (AGENTS.md, "Verify the wire contracts agree").
+- [ ] Every copy that `collectors/PINS.tsv` lists has its new commit there. A few copies have no row (grpc-unlimited-ocr's `document.proto`, most web demo peer copies), so clone those repos and compare checksums across the fleet too (AGENTS.md, "Verify the wire contracts agree").
 - [ ] `sh scripts/test/vendored-protos-test.sh` passes.
 - [ ] The web demo's peer copies agree (`./examples/web-demo/sync-peer-protos.sh --check`).
 
