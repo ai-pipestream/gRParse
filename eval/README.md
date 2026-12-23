@@ -244,7 +244,7 @@ checks over the merged `Document`, grouped by file type and by parser type
 memory only; nothing of the corpus is written to disk. Each object is parsed
 twice (byte identity), a sample per extension once more under a name with
 no extension (routing and origin from the bytes alone), and every check is
-a small documented function in `eval/s3/checks.py`: integrity and placement
+a small documented function in `eval/s3/checks/`: integrity and placement
 of every item, colon-free custom fields and typed warnings, claims and
 sources naming known collectors, origin mimetype against the extension,
 pages and boxes, text presence, table grids, sheet, slide, picture, heading,
@@ -265,7 +265,7 @@ repositories' fixtures, the check list, and how to add a check are in
 directory corpus (15,000+ documents) without requiring S3 or pre-listing the
 directory tree:
 
-- **Zero-stall streaming discovery (`walk_corpus`)**: walks `corpus_dir` lazily
+- **Zero-stall streaming discovery (`walk_corpus` in `walker.py`)**: walks `corpus_dir` lazily
   with recursive `os.scandir` (skipping `.git`, `node_modules`, `__pycache__`,
   `.DS_Store`, `*.layout.json` companions, and hidden entries) and checks
   `.ebc` companion `<stem>.layout.json` files in $O(1)$ on disk.

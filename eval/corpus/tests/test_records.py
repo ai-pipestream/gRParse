@@ -9,7 +9,7 @@ from typing import Any
 
 from corpus.journal import JournalError, JournalRecord
 from corpus.provenance import load_manifest
-from corpus.run import load_resume_journal
+from corpus.resume import load_resume_journal
 from corpus.run_manifest import (
     CorpusIdentity,
     GrparseCommit,

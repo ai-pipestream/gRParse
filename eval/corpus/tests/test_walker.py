@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from corpus.run import walk_corpus
+from corpus.walker import walk_corpus
 
 
 def test_walk_corpus_yields_first_file_immediately_without_full_scan() -> None:
