@@ -136,6 +136,14 @@ bool along_the_axes(const cv::Mat& stroke, int run) {
   return cv::countNonZero(stroke) - cv::countNonZero(across | down) < run;
 }
 
+// Whether a stroke that runs from one side to the other leaves at the height, or
+// the place, it came in. A rule does; a step plot and a bent connector do not.
+bool runs_straight(const cv::Mat& stroke, bool from_side_to_side, bool from_top_to_bottom) {
+  if (from_side_to_side) return cv::countNonZero(stroke.col(0) & stroke.col(stroke.cols - 1)) > 0;
+  if (from_top_to_bottom) return cv::countNonZero(stroke.row(0) & stroke.row(stroke.rows - 1)) > 0;
+  return true;
+}
+
 // Whether a detection is a formula, or a column of them, seen as a figure:
 // next to nothing is drawn in it beside the formulas with their center in it.
 // A diagram with formulas in its boxes has its lines and shapes beside them.
@@ -183,7 +191,11 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
                           strokes.at<int>(i, cv::CC_STAT_WIDTH), strokes.at<int>(i, cv::CC_STAT_HEIGHT));
     const int edges = (stroke.x == 0) + (stroke.y == 0) + (stroke.br().x == ink.cols) + (stroke.br().y == ink.rows);
     if (std::max(stroke.width, stroke.height) < character) continue;
-    if ((edges == 1 || edges == 2) && along_the_axes(labels(stroke) == i, run)) continue;
+    const cv::Mat mask = labels(stroke) == i;
+    if ((edges == 1 || edges == 2) && along_the_axes(mask, run) &&
+        runs_straight(mask, stroke.width == ink.cols, stroke.height == ink.rows)) {
+      continue;
+    }
     return false;
   }
   return true;

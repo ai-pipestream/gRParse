@@ -740,6 +740,11 @@ void verify_detections_over_formulas_are_dropped() {
     cv::line(arrow, from, {139, 18}, cv::Scalar::all(0));
   }
   require_equal(beside(arrow, formula), 1, "the formula with an arrow was added");
+  // Nor is a step plot.
+  cv::Mat steps(36, 140, CV_8UC3, cv::Scalar::all(255));
+  cv::polylines(steps, std::vector<cv::Point>{{0, 2}, {120, 2}, {120, 33}, {139, 33}}, false,
+                cv::Scalar::all(0));
+  require_equal(beside(steps, formula), 1, "the formula with a step plot was added");
 
   // So are boxes and lines that are smaller than a tall formula, and lines that
   // go out from it to the corners. The corner of a table is not.
