@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "grparse/base64.h"
 #include "grparse/office_cv_enrichment.h"
@@ -416,48 +417,155 @@ void place(int left, int top, int width, int height,
   entry->mutable_bbox()->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
 }
 
-// Two pictures of a group are both placed at the group's anchor, so the
-// second one is drawn where the document says there is none. Its size gives
-// it away; a figure of another size is still new.
-void verify_a_picture_drawn_beside_its_anchor_is_known() {
-  docv1::Document document = office_document_with_qr_page(222, 2220);
-  for (int i = 0; i < 2; ++i) {
-    auto* own = document.add_pictures();
-    own->set_self_ref("#/pictures/" + std::to_string(i));
-    own->mutable_parent()->set_ref("#/body");
-    place(100, 100, 500, 400, own->mutable_prov());
-    document.mutable_body()->add_children()->set_ref(own->self_ref());
-  }
-  // The whole group is boxed too, which finds neither of the two.
-  FixedDetector detector({{10, 10, 109, 42}, {70, 11, 49, 41}, {10, 10, 50, 40}, {10, 100, 90, 40},
-                          {130, 11, 50, 40}});
-  grparse::OfficeCvEnrichment enrichment;
-  enrichment.detector = &detector;
-  const grparse::OfficeCvReport report = grparse::enrich_office_document(enrichment, &document);
-  require_equal(report.pictures_deduplicated, 3, "each known picture is one detection, beside the group");
-  require_equal(report.pictures_added, 2, "a figure of another size, and a third of the same, are new");
+std::string png_of(const cv::Mat& image) {
+  std::vector<unsigned char> png;
+  require(cv::imencode(".png", image, png), "the image encodes as PNG");
+  return std::string(png.begin(), png.end());
 }
 
-// A column of formulas boxed as one figure is no picture; a figure with a
-// formula somewhere in it is.
-void verify_detections_over_formulas_are_dropped() {
-  docv1::Document document = office_document_with_qr_page(222, 2220);
-  for (int i = 0; i < 4; ++i) {
-    auto* base = document.add_texts()->mutable_formula()->mutable_base();
-    base->set_self_ref("#/texts/" + std::to_string(i));
-    base->mutable_parent()->set_ref("#/body");
-    base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
-    // Three in a column, and one alone.
-    place(300, i < 3 ? 100 + i * 200 : 1500, 200, 160, base->mutable_prov());
-    document.mutable_body()->add_children()->set_ref(base->self_ref());
+// A chart of bars, another one for each seed. `channels` 4 leaves the paper
+// transparent, with black behind it.
+cv::Mat chart(int seed, int channels = 3) {
+  cv::Mat image(320, 400, channels == 4 ? CV_8UC4 : CV_8UC3,
+                channels == 4 ? cv::Scalar(0, 0, 0, 0) : cv::Scalar::all(255));
+  for (int bar = 0; bar < 8; ++bar) {
+    const int height = 40 + (bar * 97 + seed * 61 + bar * seed * 37) % 260;
+    cv::rectangle(image, {bar * 50 + 5, 320 - height, 38, height}, cv::Scalar(120, 60, 20, 255), -1);
   }
-  FixedDetector detector({{20, 9, 60, 58}, {10, 100, 150, 100}});
+  return image;
+}
+
+// One white page of 600x600 pixels and 6000x6000 twips, with the images drawn
+// at the boxes.
+struct Drawn {
+  cv::Mat image;
+  cv::Rect box;
+};
+docv1::Document drawn_page(const std::vector<Drawn>& drawings) {
+  cv::Mat paper(600, 600, CV_8UC3, cv::Scalar::all(255));
+  for (const Drawn& drawn : drawings) {
+    cv::Mat scaled;
+    cv::resize(drawn.image, scaled, drawn.box.size(), 0, 0, cv::INTER_AREA);
+    scaled.copyTo(paper(drawn.box));
+  }
+  docv1::Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  docv1::PageItem& page = (*document.mutable_pages())[1];
+  page.set_page_no(1);
+  page.mutable_size()->set_width(6000);
+  page.mutable_size()->set_height(6000);
+  page.mutable_image()->set_mimetype("image/png");
+  page.mutable_image()->set_data(png_of(paper));
+  return document;
+}
+
+// A picture of the document, placed at the box in render pixels.
+void add_known(const std::string& bytes, const cv::Rect& box, docv1::Document* document) {
+  auto* own = document->add_pictures();
+  own->set_self_ref("#/pictures/" + std::to_string(document->pictures_size() - 1));
+  own->mutable_parent()->set_ref("#/body");
+  own->mutable_image()->set_mimetype("image/png");
+  own->mutable_image()->set_data(bytes);
+  place(box.x * 10, box.y * 10, box.width * 10, box.height * 10, own->mutable_prov());
+  document->mutable_body()->add_children()->set_ref(own->self_ref());
+}
+
+grparse::OfficeCvReport enrich_with(std::vector<cv::Rect> detections, docv1::Document* document) {
+  FixedDetector detector(std::move(detections));
   grparse::OfficeCvEnrichment enrichment;
   enrichment.detector = &detector;
-  const grparse::OfficeCvReport report = grparse::enrich_office_document(enrichment, &document);
+  return grparse::enrich_office_document(enrichment, document);
+}
+
+// Two pictures of a group are both placed at the group's anchor, so the
+// second one is drawn where the document says there is none. The page shows
+// its pixels there; a figure of another size, or another figure of the same
+// size, is still new.
+void verify_a_picture_drawn_beside_its_anchor_is_known() {
+  const cv::Rect anchor(20, 20, 200, 160);
+  const cv::Rect beside(260, 20, 200, 160);
+  const cv::Rect other(20, 220, 200, 160);
+  const cv::Rect larger(20, 400, 300, 160);
+  for (const int channels : {3, 4}) {
+    docv1::Document document = drawn_page(
+        {{chart(1), anchor}, {chart(2), beside}, {chart(3), other}, {chart(4), larger}});
+    add_known(png_of(chart(1)), anchor, &document);
+    add_known(png_of(chart(2, channels)), anchor, &document);
+    // The whole group is boxed too, which finds neither of the two; the
+    // detector is a few pixels off at each edge.
+    const auto report = enrich_with(
+        {{20, 20, 440, 160}, {262, 17, 196, 165}, {20, 20, 200, 160}, other, larger}, &document);
+    require_equal(report.pictures_deduplicated, 3, "each known picture is one detection, beside the group");
+    require_equal(report.pictures_added, 2, "figures the document does not have are new");
+    require_equal(document.pictures(2).prov(0).bbox().t(), 2200.0, "one of the same size");
+    require_equal(document.pictures(3).prov(0).bbox().t(), 4000.0, "one of another size");
+  }
+}
+
+// The detector boxed the document's own picture too narrow, so nothing of its
+// size was found at its place. A figure of its size elsewhere is still not it.
+void verify_a_figure_of_a_known_pictures_size_is_new() {
+  const cv::Rect own(20, 20, 400, 160);
+  const cv::Rect figure(20, 300, 400, 160);
+  docv1::Document document = drawn_page({{chart(1), own}, {chart(2), figure}});
+  add_known(png_of(chart(1)), own, &document);
+  const auto report = enrich_with({{20, 20, 360, 160}, figure}, &document);
+  require_equal(report.pictures_deduplicated, 1, "the picture at its place is known");
+  require_equal(report.pictures_added, 1, "the figure is new");
+  require_equal(document.pictures(1).prov(0).bbox().t(), 3000.0, "it is the lower one");
+}
+
+// Of two known pictures of one size, each detection is the one it shows,
+// whichever comes first in the document.
+void verify_each_moved_picture_is_matched_to_its_own_pixels() {
+  const cv::Rect anchor(380, 420, 200, 160);
+  const cv::Rect first(20, 20, 200, 160);
+  const cv::Rect second(20, 220, 200, 160);
+  docv1::Document document = drawn_page({{chart(1), first}, {chart(2), second}});
+  add_known(png_of(chart(2)), anchor, &document);
+  add_known(png_of(chart(1)), anchor, &document);
+  const auto report = enrich_with({first, second}, &document);
+  require_equal(report.pictures_deduplicated, 2, "both are known");
+  require_equal(report.pictures_added, 0, "nothing is new");
+}
+
+// A picture whose image says nothing about what the page shows (cut off, of
+// one color, absent) takes no figure away.
+void verify_a_picture_that_cannot_be_compared_takes_no_figure_away() {
+  const std::string whole = png_of(chart(1));
+  const cv::Rect figure(20, 300, 200, 160);
+  for (const std::string& bytes :
+       {whole.substr(0, 60), png_of(cv::Mat(80, 100, CV_8UC3, cv::Scalar::all(255))), std::string()}) {
+    docv1::Document document = drawn_page({{chart(1), figure}});
+    add_known(bytes, {20, 20, 200, 160}, &document);
+    require_equal(enrich_with({figure}, &document).pictures_added, 1, "the figure is new");
+  }
+}
+
+// A column of formulas boxed as one figure is no picture, however far apart
+// they stand; a diagram with a formula in one of its boxes is, even one that
+// is no taller than the formula.
+void verify_detections_over_formulas_are_dropped() {
+  const cv::Mat glyphs(20, 20, CV_8UC3, cv::Scalar::all(0));
+  std::vector<cv::Rect> formulas = {{100, 20, 60, 20}, {100, 80, 40, 20}, {100, 140, 80, 20}, {60, 320, 40, 20}};
+  std::vector<Drawn> drawings;
+  for (const cv::Rect& formula : formulas) drawings.push_back({glyphs, formula});
+  // The number of an equation, and the boxes of the diagram.
+  drawings.push_back({glyphs, {200, 24, 12, 12}});
+  for (const int x : {140, 260, 380}) drawings.push_back({glyphs, {x, 312, 80, 36}});
+  docv1::Document document = drawn_page(drawings);
+  for (const cv::Rect& formula : formulas) {
+    auto* base = document.add_texts()->mutable_formula()->mutable_base();
+    base->set_self_ref("#/texts/" + std::to_string(document.texts_size() - 1));
+    base->mutable_parent()->set_ref("#/body");
+    base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
+    place(formula.x * 10, formula.y * 10, formula.width * 10, formula.height * 10, base->mutable_prov());
+    document.mutable_body()->add_children()->set_ref(base->self_ref());
+  }
+  const auto report = enrich_with({{95, 15, 120, 150}, {50, 312, 420, 36}}, &document);
   require(report.pictures_deduplicated == 1 && report.pictures_added == 1,
-          "the column of formulas is dropped, the figure with one in it stays");
-  require_equal(document.pictures(0).prov(0).bbox().t(), 1000.0, "the lower figure was added");
+          "the column of formulas is dropped, the diagram with one in it stays");
+  require_equal(document.pictures(0).prov(0).bbox().t(), 3120.0, "the diagram was added");
 }
 
 // A PNG whose header states `width` x `height` pixels and nothing after it:
@@ -602,6 +710,9 @@ int main() {
       verify_detections_dedupe_against_existing_pictures,
       verify_detections_over_a_native_table_are_dropped,
       verify_a_picture_drawn_beside_its_anchor_is_known,
+      verify_a_figure_of_a_known_pictures_size_is_new,
+      verify_each_moved_picture_is_matched_to_its_own_pixels,
+      verify_a_picture_that_cannot_be_compared_takes_no_figure_away,
       verify_detections_over_formulas_are_dropped,
       verify_pages_without_usable_images_are_skipped,
       verify_a_render_in_the_data_field_is_read,

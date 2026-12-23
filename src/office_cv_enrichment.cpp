@@ -1,8 +1,10 @@
 #include "grparse/office_cv_enrichment.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -16,6 +18,7 @@
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "grparse/arena_ref.h"
 #include "grparse/barcode_decoder.h"
@@ -24,6 +27,7 @@
 #include "grparse/document_reading_order.h"
 #include "grparse/in_memory_document.h"
 #include "grparse/region_geometry.h"
+#include "office_known_pictures.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 
@@ -94,87 +98,6 @@ OfficeCvCounters& counters() {
   return instance;
 }
 
-// Two picture boxes cover the same place when their overlap is at least
-// half of their union or either holds the other's center.
-constexpr double kDuplicateIou = 0.5;
-
-bool same_place(const TopDownBox& a, const TopDownBox& b) {
-  const double left = std::max(a.left, b.left);
-  const double top = std::max(a.top, b.top);
-  const double right = std::min(a.right, b.right);
-  const double bottom = std::min(a.bottom, b.bottom);
-  const double intersection = std::max(0.0, right - left) * std::max(0.0, bottom - top);
-  const auto contains_center = [](const TopDownBox& outer, const TopDownBox& inner) {
-    const double x = (inner.left + inner.right) / 2;
-    const double y = (inner.top + inner.bottom) / 2;
-    return x >= outer.left && x <= outer.right && y >= outer.top && y <= outer.bottom;
-  };
-  if (intersection > 0 && (contains_center(a, b) || contains_center(b, a))) return true;
-  const double union_area = a.width() * a.height() + b.width() * b.height() - intersection;
-  return union_area > 0 && intersection / union_area >= kDuplicateIou;
-}
-
-// The boxes of the pictures the document already places on `page`, in the
-// page's own top-down space.
-std::vector<TopDownBox> existing_picture_boxes(const docv1::Document& document, int page,
-                                               double page_height) {
-  std::vector<TopDownBox> boxes;
-  for (const auto& picture : document.pictures()) {
-    for (const auto& entry : picture.prov()) {
-      if (entry.page_no() != page || !entry.has_bbox()) continue;
-      boxes.push_back(top_down_box(entry.bbox(), page_height));
-    }
-  }
-  return boxes;
-}
-
-// The document's pictures on one page, each of which one detection can be.
-// An office picture's size is exact and its place is not always: a floating
-// or grouped picture is placed at its anchor, wherever it is drawn. So a
-// detection at no known picture's place is still a known picture when one of
-// that size is left over.
-class KnownPictures {
- public:
-  explicit KnownPictures(std::vector<TopDownBox> boxes)
-      : boxes_(std::move(boxes)), seen_(boxes_.size(), false) {}
-
-  // Whether a known picture is at the detection's place. A detection of
-  // another size (a whole group, a part of a picture) leaves the picture to
-  // be found.
-  bool at_place(const TopDownBox& detected) {
-    bool found = false;
-    for (size_t i = 0; i < boxes_.size(); ++i) {
-      if (!same_place(boxes_[i], detected)) continue;
-      found = true;
-      if (seen_[i] || !same_size(boxes_[i], detected)) continue;
-      seen_[i] = true;
-      break;
-    }
-    return found;
-  }
-
-  // Whether a known picture nothing was detected for has the detection's
-  // size.
-  bool of_size(const TopDownBox& detected) {
-    for (size_t i = 0; i < boxes_.size(); ++i) {
-      if (seen_[i] || !same_size(boxes_[i], detected)) continue;
-      seen_[i] = true;
-      return true;
-    }
-    return false;
-  }
-
- private:
-  // A detector's edges are off by a few percent of a picture's side.
-  static bool near(double a, double b) { return std::abs(a - b) <= 0.05 * std::max(a, b); }
-  static bool same_size(const TopDownBox& a, const TopDownBox& b) {
-    return near(a.width(), b.width()) && near(a.height(), b.height());
-  }
-
-  std::vector<TopDownBox> boxes_;
-  std::vector<bool> seen_;
-};
-
 // The boxes of the formulas the document places on `page`.
 std::vector<TopDownBox> existing_formula_boxes(const docv1::Document& document, int page,
                                                double page_height) {
@@ -189,21 +112,47 @@ std::vector<TopDownBox> existing_formula_boxes(const docv1::Document& document, 
   return boxes;
 }
 
+// How far, in gray levels, a pixel is from the paper to be ink.
+constexpr int kInkContrast = 32;
+
+// The share of a detection's ink that formulas can leave uncovered: an
+// equation's number, an edge the detector took in.
+constexpr double kInkBesideFormulas = 0.2;
+
 // Whether a detection is a formula, or a column of them, seen as a figure:
-// the formulas with their center in it fill at least half of its height.
-bool mostly_formulas(std::vector<TopDownBox> formulas, const TopDownBox& detected) {
-  std::ranges::sort(formulas, {}, &TopDownBox::top);
-  double filled = 0;
-  double reached = detected.top;
+// next to nothing is drawn in it beside the formulas with their center in it.
+// A diagram with formulas in its boxes has its lines and shapes beside them.
+bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& detected,
+                   const cv::Mat& raster, const cv::Rect& region, double twips_per_pixel) {
+  std::vector<cv::Rect> covered;
   for (const TopDownBox& formula : formulas) {
     const double x = (formula.left + formula.right) / 2;
     const double y = (formula.top + formula.bottom) / 2;
     if (x < detected.left || x > detected.right || y < detected.top || y > detected.bottom) continue;
-    const double bottom = std::min(formula.bottom, detected.bottom);
-    filled += std::max(0.0, bottom - std::max(formula.top, reached));
-    reached = std::max(reached, bottom);
+    // A glyph can reach a little out of the formula's box.
+    const double margin = 0.1 * formula.height();
+    const auto pixel = [twips_per_pixel](double value) {
+      return static_cast<int>(std::lround(value / twips_per_pixel));
+    };
+    const cv::Point from(pixel(formula.left - margin), pixel(formula.top - margin));
+    const cv::Point to(pixel(formula.right + margin), pixel(formula.bottom + margin));
+    covered.push_back((cv::Rect(from, to) & region) - region.tl());
   }
-  return filled > 0 && filled >= 0.5 * detected.height();
+  if (covered.empty() || region.empty()) return false;
+  cv::Mat gray;
+  cv::cvtColor(raster(region), gray, cv::COLOR_BGR2GRAY);
+  // The paper is the shade most of the detection has.
+  std::array<int, 256> shades{};
+  for (int y = 0; y < gray.rows; ++y) {
+    for (int x = 0; x < gray.cols; ++x) ++shades[gray.at<uint8_t>(y, x)];
+  }
+  const double paper = static_cast<double>(std::ranges::max_element(shades) - shades.begin());
+  cv::Mat ink;
+  cv::absdiff(gray, cv::Scalar(paper), ink);
+  ink = ink > kInkContrast;
+  const int all = cv::countNonZero(ink);
+  for (const cv::Rect& rect : covered) ink(rect).setTo(0);
+  return all > 0 && cv::countNonZero(ink) <= kInkBesideFormulas * all;
 }
 
 // A detection that is mostly one of the document's own tables (the table
@@ -390,7 +339,7 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
   std::ranges::stable_sort(regions, region_before);
   const std::string layout_model = enrichment.detector->model_name();
   const double page_height = page.size().height();
-  KnownPictures known(existing_picture_boxes(*document, page_number, page_height));
+  OfficeKnownPictures known(*document, page_number, page_height);
   const std::vector<TopDownBox> formulas = existing_formula_boxes(*document, page_number, page_height);
   std::vector<TopDownBox> taken;
   const std::vector<TopDownBox> tables = existing_table_boxes(*document, page_number, page_height);
@@ -398,8 +347,8 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
     return TopDownBox{region.left * scale, region.top * scale, region.right * scale,
                       region.bottom * scale};
   };
-  // Every detection at a known picture's place first, so that what is left
-  // over of the known ones is right when the others are compared by size.
+  // Every detection at a known picture's place first, so that only what is
+  // left over of the known ones is looked for elsewhere.
   std::vector<LayoutRegion> elsewhere;
   for (LayoutRegion& region : regions) {
     if (known.at_place(page_box(region))) {
@@ -412,7 +361,7 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
     const TopDownBox box = page_box(region);
     if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); }) ||
         std::ranges::any_of(tables, [&box](const TopDownBox& table) { return mostly_table(table, box); }) ||
-        mostly_formulas(formulas, box) || known.of_size(box)) {
+        only_formulas(formulas, box, raster, clip_region(region, raster.cols, raster.rows), scale) || known.drawn_at(box, raster, scale)) {
       ++report->pictures_deduplicated;
       continue;
     }

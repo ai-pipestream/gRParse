@@ -985,6 +985,7 @@ add_library(grparse_core STATIC
   src/office_collector.cpp
   src/document_passwords.cpp
   src/office_cv_enrichment.cpp
+  src/office_known_pictures.cpp
   src/figure_classifier.cpp
   src/document_assembly.cpp
   src/assembly_floats.cpp
