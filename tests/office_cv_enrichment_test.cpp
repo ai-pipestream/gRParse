@@ -734,6 +734,10 @@ void verify_detections_over_formulas_are_dropped() {
   ruled.setTo(cv::Scalar::all(255));
   cv::rectangle(ruled, {0, 0, 140, 36}, cv::Scalar::all(0));
   require_equal(beside(ruled, {70, 318, 90, 24}), 1, "the framed diagram was added");
+  // The strip of paper beside a dark paragraph is no frame.
+  cv::Mat shaded(36, 140, CV_8UC3, cv::Scalar(0x64, 0x38, 0x1F));
+  shaded.col(139).setTo(cv::Scalar::all(255));
+  require_equal(beside(shaded, formula), 0, "the formula in a dark paragraph is dropped");
   // An arrow that runs through the whole detection is no rule either.
   cv::Mat arrow(36, 140, CV_8UC3, cv::Scalar::all(255));
   for (const cv::Point from : {cv::Point(0, 18), cv::Point(130, 10), cv::Point(130, 26)}) {

@@ -125,6 +125,10 @@ constexpr double kInkBesideFormulas = 0.2;
 // longer.
 constexpr double kCharacterTwips = 300;
 
+// How much of the paper beside a shaded paragraph a detection may take in: a
+// strip as thin as this along one of its sides.
+constexpr double kStripTwips = 25;
+
 // Whether a stroke runs along the page's axes and nowhere else, as a table's
 // rules and the edge of a shaded paragraph do. Lines of a diagram often do not,
 // and an arrow has its head.
@@ -191,6 +195,7 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
                           strokes.at<int>(i, cv::CC_STAT_WIDTH), strokes.at<int>(i, cv::CC_STAT_HEIGHT));
     const int edges = (stroke.x == 0) + (stroke.y == 0) + (stroke.br().x == ink.cols) + (stroke.br().y == ink.rows);
     if (std::max(stroke.width, stroke.height) < character) continue;
+    if (edges == 3 && std::min(stroke.width, stroke.height) * twips_per_pixel <= kStripTwips) continue;
     const cv::Mat mask = labels(stroke) == i;
     if ((edges == 1 || edges == 2) && along_the_axes(mask, run) &&
         runs_straight(mask, stroke.width == ink.cols, stroke.height == ink.rows)) {
