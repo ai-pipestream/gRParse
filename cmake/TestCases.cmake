@@ -10,6 +10,12 @@ target_sources(chart-derender-test PRIVATE
   tests/chart_derender/failure_cases.cpp
   tests/chart_derender/fold_cases.cpp)
 
+target_sources(chunking-test PRIVATE
+  tests/chunking/hybrid_cases.cpp
+  tests/chunking/item_cases.cpp
+  tests/chunking/metadata_cases.cpp
+  tests/chunking/walk_cases.cpp)
+
 target_sources(convert-options-test PRIVATE
   tests/convert_options/model_option_cases.cpp
   tests/convert_options/option_check_cases.cpp
