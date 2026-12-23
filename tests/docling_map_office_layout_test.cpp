@@ -454,6 +454,11 @@ void verify_outline_lines_are_list_items() {
   for (int i = 0; i < 2; i++) {
     require(document.texts(i).has_list_item(), "an outline line is a list item");
   }
+  const docv1::RefItem& list = document.groups(0).children(0);
+  require(document.groups_size() == 2 && list.ref() == document.groups(1).self_ref() &&
+              document.groups(1).label() == docv1::GROUP_LABEL_LIST &&
+              document.groups(1).children_size() == 2,
+          "the lines of one placeholder are one list under the slide");
 }
 
 // The deck title is the first slide's title; a deck whose first slide has
@@ -560,6 +565,23 @@ void verify_slide_reads_in_geometric_order() {
   require(right.r() == kSlideWidth, "the shape past the slide's right edge is cut there");
 }
 
+// How close two tops are that make one row is a matter of text lines, not of
+// how tall the shapes are: a tall shape that starts well below its neighbour
+// reads after it.
+void verify_a_tall_shape_that_starts_lower_reads_later() {
+  std::vector<officev1::StreamPagesResponse> events{deck_info(1), slide(0)};
+  events.push_back(slide_shape(0, 0, "com.sun.star.drawing.CustomShape",
+                               officev1::PLACEHOLDER_ROLE_NONE, 720, 2900, 6000, 4000,
+                               {"Lower left"}));
+  events.push_back(slide_shape(0, 1, "com.sun.star.drawing.CustomShape",
+                               officev1::PLACEHOLDER_ROLE_NONE, 7600, 2100, 6000, 6000,
+                               {"Upper right"}));
+  events.push_back(status_event());
+  const docv1::Document document = fold(events);
+  require(document.groups(0).children(0).ref() == "#/texts/1",
+          "the shape that starts two lines higher comes first");
+}
+
 }  // namespace
 
 // An image the office service sent as bytes stays bytes on the Document:
@@ -653,6 +675,7 @@ int main() {
       verify_slide_picture_is_not_doubled,
       verify_slide_spreadsheet_object_sits_on_its_slide,
       verify_slide_reads_in_geometric_order,
+      verify_a_tall_shape_that_starts_lower_reads_later,
       verify_pictures_on_blank_pages_keep_page_order,
       verify_picture_reads_after_its_anchor_paragraph,
       verify_header_anchored_picture_is_furniture,

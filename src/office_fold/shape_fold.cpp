@@ -16,6 +16,9 @@ namespace grparse::office_fold {
 
 namespace {
 
+// One line of 18 point text.
+constexpr double kLineTwips = 360;
+
 // The path a child of this group carries: the parent's path with the
 // group's own paint order appended.
 std::string child_group_path(const std::string& group_path, int z_order) {
@@ -107,10 +110,15 @@ void ShapeFold::add_outline_paragraphs(const officev1::SlideShape& shape,
                                        const std::string& parent,
                                        docv1::ContentLayer layer,
                                        int prov_page, const ShapeBox& box) {
+  // The lines of one placeholder are one list. The caller saw text in the
+  // shape, so the list is never empty.
+  const std::string list_ref =
+      arena_.add_group(parent, docv1::GROUP_LABEL_LIST, std::string(), layer)
+          ->self_ref();
   for (const officev1::SlideTextParagraph& paragraph : shape.paragraphs()) {
     if (blank_paragraph(paragraph)) continue;
     TextHandle handle = arena_.add_text(
-        TextKind::kList, docv1::DOC_ITEM_LABEL_LIST_ITEM, layer, parent);
+        TextKind::kList, docv1::DOC_ITEM_LABEL_LIST_ITEM, layer, list_ref);
     fill_from_runs(paragraph.runs(), handle);
     set_shape_meta(shape.shape_type(), std::string(),
                    handle.base->mutable_shape());
@@ -242,13 +250,14 @@ void ShapeFold::order_slides() {
                              [](const Placed& p) { return p.box.top; });
     // Shapes on one row read left to right: a later-starting shape whose
     // top sits within half a line of its neighbour's, and which lies wholly
-    // to its left, comes first.
+    // to its left, comes first. A tall shape has many lines, so its height
+    // does not widen the row.
     for (bool swapped = true; swapped;) {
       swapped = false;
       for (size_t i = 0; i + 1 < placed.size(); i++) {
         const TopDownBox& a = placed[i].box;
         const TopDownBox& b = placed[i + 1].box;
-        const double half_line = 0.5 * std::min(a.height(), b.height());
+        const double half_line = 0.5 * std::min({a.height(), b.height(), kLineTwips});
         if (b.right <= a.left && b.top - a.top < half_line) {
           std::swap(placed[i], placed[i + 1]);
           swapped = true;

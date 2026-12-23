@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iterator>
 #include <set>
+#include <string_view>
 
 #include "grparse/data_totals.h"
 #include "grparse/office_fold/chart_fold.h"
@@ -68,6 +69,31 @@ bool typed_cell_value(const officev1::SheetCell& cell, docv1::CellValue* out) {
     typed = true;
   }
   return typed;
+}
+
+// The comments of one cell note. A spreadsheet program that keeps threads
+// writes the whole thread into the cell's plain note for older readers: a
+// notice to them, then "Comment:" and each "Reply:", every text indented on
+// the lines below its heading. The notice is no comment; any other note is
+// one comment as it stands.
+std::vector<std::string> comment_thread(const std::string& note) {
+  constexpr std::string_view kNotice = "[Threaded comment]";
+  constexpr std::string_view kComment = "\nComment:\n";
+  constexpr std::string_view kReply = "\nReply:\n";
+  constexpr std::string_view kBlanks = " \t\r\n";
+  const size_t comment = note.starts_with(kNotice) ? note.find(kComment) : std::string::npos;
+  if (comment == std::string::npos) return {note};
+  std::vector<std::string> thread;
+  for (size_t from = comment + kComment.size(); from != std::string::npos;) {
+    const size_t reply = note.find(kReply, from);
+    const std::string text = note.substr(from, reply == std::string::npos ? reply : reply - from);
+    const size_t first = text.find_first_not_of(kBlanks);
+    if (first != std::string::npos) {
+      thread.push_back(text.substr(first, text.find_last_not_of(kBlanks) - first + 1));
+    }
+    from = reply == std::string::npos ? reply : reply + kReply.size();
+  }
+  return thread.empty() ? std::vector<std::string>{note} : thread;
 }
 
 // One placed cell of a sheet row, at its sheet address.
@@ -258,7 +284,11 @@ void SheetFold::on_database_range(const officev1::SheetDatabaseRange& range) {
 
 void SheetFold::on_cell_comment(const officev1::SheetCellComment& comment) {
   const std::string sheet_ref = group_ref(comment.sheet_index());
-  const docv1::ContentLayer content_layer = layer(comment.sheet_index());
+  // What people say about a cell is beside the sheet's content, not in it.
+  const docv1::ContentLayer content_layer =
+      layer(comment.sheet_index()) == docv1::CONTENT_LAYER_BODY
+          ? docv1::CONTENT_LAYER_NOTES
+          : layer(comment.sheet_index());
   auto comments = sheet_comments_.find(comment.sheet_index());
   if (comments == sheet_comments_.end()) {
     docv1::GroupItem* section = arena_.add_group(
@@ -267,29 +297,39 @@ void SheetFold::on_cell_comment(const officev1::SheetCellComment& comment) {
     comments = sheet_comments_
         .emplace(comment.sheet_index(), section->self_ref()).first;
   }
-  TextHandle handle = arena_.add_text(TextKind::kText,
-                                      docv1::DOC_ITEM_LABEL_TEXT,
-                                      content_layer, comments->second);
-  handle.base->set_text(comment.text());
-  handle.base->set_orig(comment.text());
-  docv1::CommentMeta* identity = handle.base->mutable_comment_meta();
-  if (!comment.author().empty()) identity->set_author(comment.author());
-  // The office core hands a sheet annotation's date over as its own string
-  // and does not say in what format, so it stays the raw spelling.
-  if (!comment.date().empty()) identity->set_timestamp_raw(comment.date());
-  // The cell a note is attached to is a position in the sheet grid.
-  docv1::ProvenanceItem* where = handle.base->add_prov();
-  where->set_page_no(comment.sheet_index() + 1);
-  docv1::GridCell* grid = where->mutable_grid();
-  grid->set_row(comment.row());
-  grid->set_col(comment.column());
-  const std::string sheet = label(comment.sheet_index());
-  if (!sheet.empty()) grid->set_sheet(sheet);
-  identity->set_shown(comment.visible());
-  auto table = sheet_table_.find(comment.sheet_index());
-  if (table != sheet_table_.end()) {
-    arena_.document().mutable_tables(table->second)->add_comments()->set_ref(
-        handle.ref);
+  std::string thread_ref;
+  for (const std::string& text : comment_thread(comment.text())) {
+    TextHandle handle = arena_.add_text(TextKind::kText,
+                                        docv1::DOC_ITEM_LABEL_TEXT,
+                                        content_layer, comments->second);
+    handle.base->set_text(text);
+    handle.base->set_orig(text);
+    docv1::CommentMeta* identity = handle.base->mutable_comment_meta();
+    if (thread_ref.empty()) {
+      thread_ref = handle.ref;
+      if (!comment.author().empty()) identity->set_author(comment.author());
+      // The office core hands a sheet annotation's date over as its own
+      // string and does not say in what format, so it stays the raw spelling.
+      if (!comment.date().empty()) identity->set_timestamp_raw(comment.date());
+    } else {
+      // The author and date on the wire are the first comment's; the note
+      // does not say who replied.
+      identity->mutable_parent()->set_ref(thread_ref);
+    }
+    // The cell a note is attached to is a position in the sheet grid.
+    docv1::ProvenanceItem* where = handle.base->add_prov();
+    where->set_page_no(comment.sheet_index() + 1);
+    docv1::GridCell* grid = where->mutable_grid();
+    grid->set_row(comment.row());
+    grid->set_col(comment.column());
+    const std::string sheet = label(comment.sheet_index());
+    if (!sheet.empty()) grid->set_sheet(sheet);
+    identity->set_shown(comment.visible());
+    auto table = sheet_table_.find(comment.sheet_index());
+    if (table != sheet_table_.end()) {
+      arena_.document().mutable_tables(table->second)->add_comments()->set_ref(
+          handle.ref);
+    }
   }
 }
 
