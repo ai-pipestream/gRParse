@@ -12,11 +12,12 @@
 // with a blank line, and the document assembles around the fixed preamble
 // with the title hoisted into it.
 //
-// Two deliberate deviations, both where the reference raises and an export
-// must not: a section header level outside [1, 3] clamps to the nearest
+// Two deliberate deviations where the reference raises and an export must
+// not: a section header level outside [1, 3] clamps to the nearest
 // supported command instead of failing the export, and a table cell offset
 // past the grid edge caps instead of raising (the shared derived-grid rule
-// in renderer_base).
+// in renderer_base). A third one where the reference's preamble is too small:
+// packages the formulas use follow the fixed list.
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -27,6 +28,7 @@
 #include <vector>
 
 #include "grparse/document_render.h"
+#include "latex_packages.h"
 #include "load_normalization.h"
 #include "renderer_base.h"
 #include "text_class.h"
@@ -128,7 +130,7 @@ class LatexRenderer : RendererBase {
       std::string part = serialize(ref, 0, false);
       if (!part.empty()) parts.push_back(std::move(part));
     }
-    return assemble(join(parts, "\n\n"));
+    return assemble(join(parts, "\n\n"), packages_.preamble());
   }
 
  private:
@@ -566,6 +568,7 @@ class LatexRenderer : RendererBase {
       }
     } else if (kind == TextClass::kFormula) {
       if (!text.empty()) {
+        packages_.add_formula(text);
         text_part = inline_scope ? "$" + text + "$" : "$$" + text + "$$";
       } else if (!base->orig().empty()) {
         text_part = std::string(kFormulaPlaceholder);
@@ -917,8 +920,9 @@ class LatexRenderer : RendererBase {
     return true;
   }
 
-  // docling's serialize_doc with the default document class and package list.
-  static std::string assemble(std::string body) {
+  // docling's serialize_doc with the default document class and package list,
+  // which the lines for the formulas follow.
+  static std::string assemble(std::string body, const std::string& packages) {
     std::string title_cmd;
     const bool titled = hoist_title(&body, &title_cmd);
     std::string header =
@@ -934,7 +938,8 @@ class LatexRenderer : RendererBase {
         "\\usepackage{microtype}      % microtypography\n"
         "\\usepackage{xcolor}         % colors\n"
         "\\usepackage{graphicx}       % graphics\n"
-        "\\usepackage[normalem]{ulem} % strikethrough\n";
+        "\\usepackage[normalem]{ulem} % strikethrough\n" +
+        packages;
     if (titled) header += title_cmd + "\n";
     header += "\n\\begin{document}";
 
@@ -955,6 +960,7 @@ class LatexRenderer : RendererBase {
   std::set<std::string> caption_refs_;
   std::set<std::string> footnote_refs_;
   std::set<std::string> excluded_refs_;
+  LatexPackages packages_;
 };
 
 }  // namespace

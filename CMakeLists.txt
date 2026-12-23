@@ -939,6 +939,7 @@ add_library(grparse_core STATIC
   src/render/dclx_renderer.cpp
   src/render/picture_image.cpp
   src/render/vtt_renderer.cpp
+  src/render/latex_packages.cpp
   src/render/latex_renderer.cpp
   src/chunking/token_counter.cpp
   src/chunking/sentence_rules.cpp
