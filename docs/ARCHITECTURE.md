@@ -335,9 +335,12 @@ are the stable include paths; the units below sit behind them.
 - `src/main.cpp` wires the server; every environment read lives in
   `src/server_config.{h,cpp}` (names, defaults and messages are the contract).
 - Unary and streaming surfaces: `src/document_parser_service.cpp` (unary),
-  `src/document_streaming_service.cpp`, `src/source_parse.{h,cpp}` (the
-  per-source pipeline both share), `src/parse_support.{h,cpp}`,
-  `src/collector_endpoints.cpp` (channels and their message limits).
+  `src/document_streaming_service.cpp` (its RPCs; the reactors they start are
+  in `src/streaming/`: `document_stream_reactor` for one document, a file
+  per step of its life, `source_stream_reactor` for a batch of sources),
+  `src/source_parse.{h,cpp}` (the per-source pipeline both share),
+  `src/parse_support.{h,cpp}`, `src/collector_endpoints.cpp` (channels and
+  their message limits).
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
   `src/collectors/collector_support.{h,cpp}` (stream drain, status text,
   deadlines).
