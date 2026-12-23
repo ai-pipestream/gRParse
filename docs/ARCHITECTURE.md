@@ -6,13 +6,15 @@
 ## Thesis
 
 **C++/gRPC owns streaming parse, pixels, boxes, and every ONNX model.**  
-**Java owns language intelligence, office bridges, pipelines, and policy.**  
+**Java owns language intelligence, pipelines, and policy.**  
+**Collector services own the other formats** (office, email, XML, EPUB, markup; see [COLLECTORS.md](COLLECTORS.md)).  
 **Web UI owns highlights and heatmaps from offsets + geometry.**  
 **Wire shape:** JSON-compatible document contract (pages, texts, tables, pictures, body refs, provenance bboxes).
 
 ```text
 ONNX + pixels + bboxes + stream parse  →  C++ gRParse (ORT EP pools: NVIDIA CUDA and/or Intel)
-language / policy / office / pipelines →  Java
+language / policy / pipelines          →  Java
+office / email / XML / EPUB / markup   →  collector services (gRPC)
 highlights / heatmaps                  →  Web UI (consumes offsets + boxes)
 JSON document shape                    →  shared contract (MIT-shaped schema)
 ```
@@ -276,16 +278,23 @@ TextUnit {
 }
 ```
 
-## Office path (Java; not inside this process)
+## Office path (collector services; not inside this process)
 
-| Path | Tool | Geometry |
+Office bytes are never converted to PDF in order to parse them. gRParse streams
+them to a collector service and folds the typed events into the `Document`:
+
+| Format | Collector | What it gives |
 |---|---|---|
-| Fast structured | Apache POI | text/structure only |
-| Need page fidelity | Pooled LibreOffice/JODConverter → PDF bytes → gRParse gRPC | full boxes |
-| Spill | `TMPDIR=tmpfs` | not durable disk |
-| Later optional | same-host memfd if copies dominate | after profiling |
+| Word processing, presentations | grpc-libreoffice (`GRPARSE_LIBREOFFICE_TARGET`) | typed events with geometry, native tables, page renders |
+| Spreadsheets | grpc-libreoffice; an xls, xlsx, xlsm, xlsb or ods also goes to grpc-calamine when `GRPARSE_CALAMINE_TARGET` is set, except an encrypted Microsoft workbook (an encrypted ods is not detected, so it goes to both) | libreoffice places the sheets; calamine's cells replace theirs |
+| CSV | grpc-libreoffice | sheet cells |
 
-gRParse stays **PDF/image only**. Do not embed LibreOffice here.
+A native office table keeps the cells of its source file. The table structure
+net runs only on table crops of pages that take the CV path. The merge is
+additive, so there is no "need geometry" escalation. Routing, fan-out and the
+result when a leg fails are in [COLLECTORS.md](COLLECTORS.md).
+
+LibreOffice can crash, so it stays in its own container. Do not embed it here.
 
 ## Models (all C++ ORT; CUDA and Intel OpenVINO)
 
@@ -360,7 +369,6 @@ are the stable include paths; the units below sit behind them.
 
 - Consume page stream / final document JSON
 - Geometry bridge + OpenNLP `Document` + research annotators
-- POI + pooled Office→PDF escalation
 - Policy on picture classes (PII, RAG filters)
 - Chunk/index pipelines
 
@@ -399,7 +407,7 @@ All epics/tasks: [ai-pipestream/gRParse issues](https://github.com/ai-pipestream
 | C Layout ONNX | #3 | M3 |
 | D Tables | #4 | M4 |
 | E Pictures | #5 | M4 |
-| F Office bridge | #6 | M5 |
+| F Collector scatter-gather | #6 | M5 |
 | G Geometry + OpenNLP | #7 | M2 / M6 |
 | H UI highlights/heatmaps | #8 | M2 / M6 |
 | I Contract/packaging | #9 | continuous; **I1 schema low priority (gRPC toJSON)** |
