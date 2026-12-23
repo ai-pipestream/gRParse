@@ -851,9 +851,10 @@ void verify_broken_starmath() {
           "the part past the limit is its own text");
 }
 
-// The item of a Writer document's one formula object.
-docv1::Document fold(const std::string& command) {
-  grparse::DoclingMapper mapper;
+// Takes a Writer document with one formula object, which the office core failed
+// to read when there is a problem.
+void consume_formula(grparse::DoclingMapper& mapper, const std::string& command,
+                     const std::string& problem) {
   officev1::StreamPagesResponse event;
   officev1::DocumentInfo* info = event.mutable_document_info();
   info->set_document_id("report.docx");
@@ -869,10 +870,20 @@ docv1::Document fold(const std::string& command) {
   object->set_kind(officev1::EMBEDDED_OBJECT_KIND_FORMULA);
   object->set_name("Object1");
   object->set_formula(command);
+  object->mutable_position()->set_x(720);
+  object->set_width_twips(1440);
+  object->set_height_twips(360);
+  if (!problem.empty()) object->mutable_gap()->add_problems(problem);
   mapper.consume(event);
   event.Clear();
   event.mutable_status()->set_state(officev1::RenderStatus::STATE_OK);
+  event.mutable_status()->set_incomplete_items(problem.empty() ? 0 : 1);
   mapper.consume(event);
+}
+
+docv1::Document fold(const std::string& command) {
+  grparse::DoclingMapper mapper;
+  consume_formula(mapper, command, std::string());
   return mapper.document();
 }
 
@@ -928,6 +939,30 @@ void verify_an_empty_equation_is_no_item() {
   }
 }
 
+// An equation the core failed on has no command either. It keeps its place in
+// the document, and the warning says which item it is about.
+void verify_an_equation_that_failed_is_an_item() {
+  for (const std::string command : {"", "{ }"}) {
+    grparse::DoclingMapper mapper;
+    consume_formula(mapper, command, "formula-query-failed");
+    const docv1::Document& document = mapper.document();
+    require(document.texts_size() == 1 && document.texts(0).has_formula(),
+            "an equation that failed is still an item: '" + command + "'");
+    const docv1::TextItemBase& base = document.texts(0).formula().base();
+    require(base.text().empty() && base.orig() == command,
+            "the item has no text of its own: '" + base.text() + "'");
+    require(base.prov_size() == 1 && base.prov(0).bbox().r() > base.prov(0).bbox().l(),
+            "the item keeps its place");
+    require(document.attachments_size() == 1 &&
+                document.attachments(0).item_ref() == base.self_ref(),
+            "the object names its item");
+    const auto& warnings = mapper.typed_warnings();
+    require(warnings.size() == 1 && warnings[0].item_ref == base.self_ref() &&
+                warnings[0].message.contains("formula-query-failed"),
+            "the warning is about the item");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -969,5 +1004,6 @@ int main() {
       verify_a_comment_is_escaped,
       verify_formula_without_latex_keeps_the_command,
       verify_an_empty_equation_is_no_item,
+      verify_an_equation_that_failed_is_an_item,
   });
 }

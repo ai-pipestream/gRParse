@@ -32,9 +32,9 @@ std::string ObjectFold::add_formula(const officev1::EmbeddedObject& object,
                                     docv1::ContentLayer layer) {
   // A formula item's text is LaTeX; the command it came from stays in orig.
   std::string latex = formula_text(object.formula());
-  if (latex.empty()) {
-    // An equation nobody filled in draws nothing. An item without text would
-    // be exported as a formula that could not be read.
+  if (latex.empty() && !object.has_gap()) {
+    // An equation nobody filled in draws nothing. An item without text is
+    // exported as a formula that could not be read, which it is with a gap.
     attachments_.register_object(object, std::string());
     return std::string();
   }

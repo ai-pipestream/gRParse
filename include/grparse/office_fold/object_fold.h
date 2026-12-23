@@ -50,7 +50,7 @@ class ObjectFold {
   void emit(const officev1::EmbeddedObject& object, const std::string& parent,
             docv1::ContentLayer layer);
   // Each returns the self_ref of the item the object became; empty for a
-  // formula that draws nothing, which becomes none.
+  // formula nobody filled in, which becomes none.
   std::string add_formula(const officev1::EmbeddedObject& object,
                           const ObjectBox& box, const std::string& parent,
                           docv1::ContentLayer layer);
