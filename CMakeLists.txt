@@ -138,6 +138,7 @@ add_library(grparse_core STATIC
   src/collectors/calamine_collector.cpp
   src/collectors/collector_support.cpp
   src/collectors/ebcdic_collector.cpp
+  src/collectors/excel_serial.cpp
   src/collectors/unlimited_ocr_collector.cpp
   src/collectors/email_collector.cpp
   src/collectors/epub_collector.cpp

@@ -778,7 +778,7 @@ void verify_the_display_of_a_rounded_up_date_is_not_kept() {
     }
   }
   std::vector<grparse::Warning> warnings;
-  grparse::adopt_calamine_cells(calamine.document(), {}, &libre.document(), &warnings, {{1, {0}}});
+  grparse::adopt_calamine_cells(calamine.document(), {}, &libre.document(), &warnings, {{1, {{0, 0}}}});
   const auto text_of = [&](int table, int column) { return at(libre.document().tables(table).data(), 0, column)->text(); };
   require_equal(text_of(0, 0) + " " + text_of(0, 1), std::string("shown shown"), "dates as they are stored");
   require_equal(text_of(1, 0) + " " + text_of(1, 1), std::string("stored shown"), "the first one is rounded up");

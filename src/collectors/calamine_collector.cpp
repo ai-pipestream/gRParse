@@ -30,6 +30,7 @@
 #include "calamine/v1/calamine_service.grpc.pb.h"
 #include "cell_picture_parts.h"
 #include "collector_support.h"
+#include "excel_serial.h"
 #include "grparse/content_sniff.h"
 #include "grparse/office_fold/grid_cells.h"
 #include "grparse/workbook_cells.h"
@@ -41,63 +42,6 @@ namespace docv1 = ai::pipestream::document::v1;
 
 namespace grparse {
 namespace {
-
-// Days since 1970-01-01 of a civil date, and back (Howard Hinnant's
-// algorithms), for the Excel serial dates calamine reports.
-constexpr int64_t days_from_civil(int64_t year, unsigned month, unsigned day) {
-  year -= month <= 2;
-  const int64_t era = (year >= 0 ? year : year - 399) / 400;
-  const auto yoe = static_cast<unsigned>(year - era * 400);
-  const unsigned doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  return era * 146097 + static_cast<int64_t>(doe) - 719468;
-}
-
-constexpr void civil_from_days(int64_t z, int64_t* year, unsigned* month,
-                               unsigned* day) {
-  z += 719468;
-  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-  const auto doe = static_cast<unsigned>(z - era * 146097);
-  const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-  const int64_t y = static_cast<int64_t>(yoe) + era * 400;
-  const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-  const unsigned mp = (5 * doy + 2) / 153;
-  *day = doy - (153 * mp + 2) / 5 + 1;
-  *month = mp + (mp < 10 ? 3 : -9);
-  *year = y + (*month <= 2);
-}
-
-// An Excel serial date as civil fields, to the nearest second. Returns whether
-// that is later than the serial: a sum of times is often a hair under it. The
-// epoch matches calamine's own conversion: 1899-12-30 for the 1900 date system
-// (which absorbs the phantom 1900-02-29 the way calamine does), 1904-01-01 for
-// the 1904 one.
-bool excel_serial_civil(const calaminev1::ExcelDateTime& serial,
-                        docv1::CivilDateTime* when) {
-  const int64_t base = serial.is_1904() ? days_from_civil(1904, 1, 1)
-                                        : days_from_civil(1899, 12, 30);
-  const double whole_days = std::floor(serial.value());
-  int64_t days = static_cast<int64_t>(whole_days);
-  int64_t seconds =
-      static_cast<int64_t>(std::llround((serial.value() - whole_days) * 86400.0));
-  const bool rounded_up = whole_days + static_cast<double>(seconds) / 86400.0 > serial.value();
-  // A time that rounds up to midnight is the next day's 00:00:00.
-  if (seconds >= 86400) {
-    seconds -= 86400;
-    ++days;
-  }
-  int64_t year = 0;
-  unsigned month = 0;
-  unsigned day = 0;
-  civil_from_days(base + days, &year, &month, &day);
-  when->set_year(static_cast<int32_t>(year));
-  when->set_month(static_cast<int32_t>(month));
-  when->set_day(static_cast<int32_t>(day));
-  when->set_hour(static_cast<int32_t>((seconds / 3600) % 24));
-  when->set_minute(static_cast<int32_t>((seconds / 60) % 60));
-  when->set_second(static_cast<int32_t>(seconds % 60));
-  return rounded_up;
-}
 
 // The display string a date cell gets: the date alone when the serial
 // carries no time of day.
@@ -480,7 +424,7 @@ class CalamineFold {
       case calaminev1::CellData::kDateTime: {
         // A spreadsheet date is a wall-clock value; it stays civil.
         if (excel_serial_civil(data.date_time(), value.mutable_datetime())) {
-          rounded_up_[document_.tables_size() - 1].insert(current_->table_cells_size());
+          rounded_up_[document_.tables_size() - 1].emplace(row_index, column);
         }
         text = civil_text(value.datetime(),
                           std::floor(data.date_time().value()) != data.date_time().value());
@@ -780,7 +724,11 @@ void read_cell_pictures(calaminev1::CalamineService::Stub* stub, const std::stri
     why = "the stream ended without its done event";
   }
   fold->place_cell_pictures();
-  if (why.empty() && (!parts.unread_image || !fold->may_miss_cell_pictures())) return;
+  if (why.empty() && !parts.unread_image) return;
+  // With every such cell filled, what went wrong was a floating picture's.
+  // After an early end nobody can tell.
+  const bool all_sent = !too_large && status.ok() && done_seen;
+  if (all_sent && !fold->may_miss_cell_pictures()) return;
   Warning unread(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
                  why.empty() ? "the workbook has images that the reader does not know; "
                                "a cell that shows #VALUE! may hold one of them"

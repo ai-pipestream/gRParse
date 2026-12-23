@@ -196,7 +196,7 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine, bool rounded_up,
 // table is cut to its own used range, so the two are laid over each other
 // at their sheet addresses, and the result is cut to the cells it holds.
 void adopt_table(const docv1::TableData& calamine, const PictureRefs& pictures,
-                 const std::set<int>& rounded_up, docv1::TableData* libre) {
+                 const std::set<Position>& rounded_up, docv1::TableData* libre) {
   const office_fold::GridOrigin calamine_origin = office_fold::origin_of(calamine);
   const office_fold::GridOrigin libre_origin = office_fold::origin_of(*libre);
   std::map<Position, const docv1::TableCell*> libre_cells;
@@ -216,8 +216,9 @@ void adopt_table(const docv1::TableData& calamine, const PictureRefs& pictures,
   // The adopted cells, at their sheet addresses.
   docv1::TableData adopted;
   for (const docv1::TableCell& cell : calamine.table_cells()) {
-    const auto found = libre_cells.find(address_of(cell, calamine_origin));
-    const bool rounded = rounded_up.contains(adopted.table_cells_size());
+    const Position address = address_of(cell, calamine_origin);
+    const auto found = libre_cells.find(address);
+    const bool rounded = rounded_up.contains(address);
     docv1::TableCell* placed = adopted.add_table_cells();
     *placed = adopted_cell(cell, rounded, found == libre_cells.end() ? nullptr : found->second);
     move_to_address(placed, calamine_origin);
@@ -460,7 +461,7 @@ int adopt_calamine_cells(const docv1::Document& calamine,
     const docv1::TableItem& reading = calamine.tables(calamine_index);
     const PictureRefs pictures = adopt_cell_pictures(calamine, reading, target->second, merged);
     const auto rounded = rounded_up.find(calamine_index);
-    static const std::set<int> kNone;
+    static const std::set<Position> kNone;
     adopt_table(reading.data(), pictures, rounded == rounded_up.end() ? kNone : rounded->second,
                 table->mutable_data());
     // The calamine fold already named the inference when it marked a band

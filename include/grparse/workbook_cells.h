@@ -24,6 +24,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ai/pipestream/document/v1/document.pb.h"
@@ -62,10 +63,11 @@ struct IncompleteSheet {
   std::string reason;
 };
 
-// The cells whose date a reader rounded up to a whole second, by the index of
-// their table and their place in its cell list. The stored number is a little
-// less than what the typed value says.
-using RoundedUpDates = std::map<int, std::set<int>>;
+// The cells whose date a reader rounded up to a whole second while the sheet
+// displays the second before, by the index of their table and their sheet
+// address (row, column). The stored number is a little less than what the typed
+// value says.
+using RoundedUpDates = std::map<int, std::set<std::pair<int, int>>>;
 
 // Moves calamine's cells into the matching sheet tables of `merged` (matched
 // by sheet name). A sheet named in `incomplete` is not adopted: its table in

@@ -17,6 +17,7 @@
 #include "calamine/v1/calamine_service.grpc.pb.h"
 #include "grparse/document_collectors.h"
 #include "grparse/document_render.h"
+#include "grparse/workbook_cells.h"
 #include "support/check.h"
 
 namespace {
@@ -84,6 +85,7 @@ class CellPictureCalamineService final : public calaminev1::CalamineService::Ser
       {.column = 1},                       // inside B3
   };
   std::vector<double> dates{};  // in D3 and on
+  bool merged = false;          // A3 and B3 are one area
   bool hidden_second_sheet = false;
   calaminev1::WorkbookFormat format = calaminev1::WORKBOOK_FORMAT_XLSX;
 
@@ -115,6 +117,15 @@ class CellPictureCalamineService final : public calaminev1::CalamineService::Ser
     }
     stream->Write(event);
     if (open.emit_ranges()) {
+      if (merged) {
+        event.Clear();
+        calaminev1::Dimensions* area =
+            event.mutable_range()->mutable_event()->mutable_started()->add_merged_regions();
+        area->mutable_start()->set_row(2);
+        area->mutable_end()->set_row(2);
+        area->mutable_end()->set_col(1);
+        stream->Write(event);
+      }
       event.Clear();
       calaminev1::WorksheetRow* row =
           event.mutable_range()->mutable_event()->mutable_rows()->add_rows();
@@ -328,9 +339,15 @@ void verify_calamine_names_lost_cell_pictures() {
     require(cell(outcome.document, 0, 1).has_ref() &&
                 cell(outcome.document, 0, 2).text() == "#VALUE!",
             "the picture that came is kept, the other cell keeps what the file states");
-    // With a picture in every cell, one of them can still be a floating one.
+    // With a picture in every cell, one of them can still be a floating one,
+    // unless the reader sent all it has: what it lost then floats.
     service.pictures = {{.column = 1}, {.column = 2}};
-    require_lost(grparse::collect_calamine_document(server.channel(), "bytes"), "floats over it");
+    const auto filled = grparse::collect_calamine_document(server.channel(), "bytes");
+    if (fault == Fault::kPictureInBand) {
+      require(filled.document.pictures_size() == 2 && filled.warnings.empty(), "no cell lost its picture");
+    } else {
+      require_lost(filled, "floats over it");
+    }
   }
   CellPictureCalamineService service;
   ServerFixture server(&service);
@@ -424,20 +441,45 @@ void verify_the_exports_show_a_picture_in_its_cell() {
   require(grparse::render_latex(document).contains("5 < 6 [image] &"), "in LaTeX as well");
 }
 
-// The cells are told of whose date the reader rounded up, and no others: the
-// display of such a date is the one of the second before.
+// The cells are told of whose date is displayed as the second before the one
+// the reader rounds it to, and no others.
 void verify_dates_that_are_rounded_up_are_named() {
   CellPictureCalamineService service;
   // Whole days, times as typed, a sum of 18 times five minutes, a second and
-  // its fractions, and a midnight that a sum just misses.
+  // its fractions, a midnight that a sum just misses, and a time that was saved
+  // with fewer digits.
   service.dates = {45292, 45292.0625, 45292.06249999994, 45292 + 3900 / 86400.0, 45292 + 1.25 / 86400,
-                   45292 + 1.75 / 86400, 45292.99999999994};
+                   45292 + 1.75 / 86400, 45292.99999999994, 45292.2708333333, 0.270833333333333, 0.27083333};
   ServerFixture server(&service);
   const auto outcome = grparse::collect_calamine_document(server.channel(), "bytes");
-  require(outcome.rounded_up_dates == grparse::RoundedUpDates{{0, {5, 8, 9}}}, "three dates are rounded up");
+  require(outcome.rounded_up_dates == grparse::RoundedUpDates{{0, {{2, 5}, {2, 8}, {2, 9}, {2, 12}}}},
+          "four dates are displayed cut off");
   require(cell(outcome.document, 0, 5).text() == "2024-01-01 01:30:00" &&
               cell(outcome.document, 0, 9).text() == "2024-01-02 00:00:00",
           "to the moment they mean");
+}
+
+// A cell that a merged area covers is dropped, and the dates after it are still
+// told apart.
+void verify_a_merged_area_does_not_move_the_dates() {
+  CellPictureCalamineService service;
+  service.merged = true;
+  service.dates = {45292.0625, 45292.06249999994, 45292.125};
+  ServerFixture server(&service);
+  auto outcome = grparse::collect_calamine_document(server.channel(), "bytes");
+  docv1::Document merged = outcome.document;
+  std::string texts;
+  for (int index = 2; index < 5; ++index) {
+    outcome.document.mutable_tables(0)->mutable_data()->mutable_table_cells(index)->mutable_value()->set_number_format_id(164);
+    docv1::TableCell* shown = merged.mutable_tables(0)->mutable_data()->mutable_table_cells(index);
+    shown->set_text("shown");
+    shown->mutable_value()->set_number_format("hh:mm");
+  }
+  std::vector<grparse::Warning> warnings;
+  grparse::adopt_calamine_cells(outcome.document, outcome.incomplete_sheets, &merged, &warnings,
+                                outcome.rounded_up_dates);
+  for (int index = 2; index < 5; ++index) texts += cell(merged, 0, index).text() + "|";
+  require(texts == "shown|2024-01-01 01:30:00|shown|", "the second date is the cut-off one: " + texts);
 }
 
 }  // namespace
@@ -456,5 +498,6 @@ int main() {
       verify_a_failed_sheet_leaves_the_pictures_of_the_others,
       verify_the_exports_show_a_picture_in_its_cell,
       verify_dates_that_are_rounded_up_are_named,
+      verify_a_merged_area_does_not_move_the_dates,
   });
 }
