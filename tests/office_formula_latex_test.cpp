@@ -621,6 +621,13 @@ void verify_math_signs_leave_text() {
   starmath("\"for x ∈ ℝ\"", "\\text{for x } \\in \\text{ }\\mathbb{R}");
   starmath("\"for all ℏ\"", "\\text{for all } \\hbar");
   starmath("\"a ⟦b⟧ c\"", "\\text{a }[\\![\\text{b}]\\!]\\text{ c}");
+  // These characters are what the words "nsubset", "nsupset", "def" and
+  // "backepsilon" draw.
+  starmath("a ⊄ b", "a \\not\\subset b");
+  starmath("a ⊅ b", "a \\not\\supset b");
+  starmath("a ≝ b", "a \\triangleq b");
+  starmath("a ∍ b", "a \\backepsilon b");
+  starmath("\"A ⊄ B\"", "\\text{A } \\not\\subset \\text{ B}");
   starmath("\"set ℋ or 𝔸\"", "\\text{set }\\mathcal{H}\\text{ or }\\mathbb{A}");
   // These have no command, and stay characters of the formula.
   starmath("\"a ≔ b\"", "\\text{a }≔\\text{ b}");

@@ -60,7 +60,7 @@ const std::map<char32_t, std::string_view>& symbols() {
       {U'∥', "parallel"}, {U'‖', "Vert"}, {U'∦', "nparallel"},
       {U'∣', "mid"}, {U'∤', "nmid"}, {U'⊢', "vdash"}, {U'⊣', "dashv"},
       {U'⊨', "models"}, {U'⋈', "bowtie"}, {U'∴', "therefore"},
-      {U'∵', "because"},
+      {U'∵', "because"}, {U'≝', "triangleq"}, {U'∍', "backepsilon"},
       // Arrows
       {U'←', "leftarrow"}, {U'↑', "uparrow"}, {U'→', "rightarrow"},
       {U'↓', "downarrow"}, {U'↔', "leftrightarrow"}, {U'↕', "updownarrow"},
@@ -99,7 +99,8 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'℉', "{}^{\\circ}\\mathrm{F}"}, {U'{', "\\{"}, {U'}', "\\}"},
       {U'_', "\\_"}, {U'#', "\\#"}, {U'&', "\\&"}, {U'$', "\\$"},
       {U'%', "\\%"}, {U'^', "\\text{\\textasciicircum}"},
-      {U'~', " \\sim "}, {U'\\', " \\backslash "}, {U'ℂ', "\\mathbb{C}"},
+      {U'~', " \\sim "}, {U'\\', " \\backslash "},
+      {U'⊄', " \\not\\subset "}, {U'⊅', " \\not\\supset "}, {U'ℂ', "\\mathbb{C}"},
       {U'ℍ', "\\mathbb{H}"}, {U'ℕ', "\\mathbb{N}"}, {U'ℙ', "\\mathbb{P}"},
       {U'ℚ', "\\mathbb{Q}"}, {U'ℝ', "\\mathbb{R}"}, {U'ℤ', "\\mathbb{Z}"},
       {U'ℬ', "\\mathcal{B}"}, {U'ℰ', "\\mathcal{E}"}, {U'ℱ', "\\mathcal{F}"},
