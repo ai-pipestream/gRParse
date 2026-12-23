@@ -214,9 +214,11 @@ void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server) {
           "the rejection lists what is supported: " + tokenizer_status.error_message());
 
   // A status longer than a client takes would arrive as an error of the
-  // transport's, so a value of any length still gets this refusal.
+  // transport's, so a value of any length still gets this refusal. It comes
+  // before the source is read, which has nothing to read here.
   foreign_tokenizer.mutable_request()->mutable_chunking_options()->set_tokenizer(
       std::string(17'000, 'a'));
+  foreign_tokenizer.mutable_request()->mutable_sources(0)->mutable_file()->set_base64_string("%");
   grpc::ClientContext long_context;
   const grpc::Status long_status =
       client->ChunkHybridSource(&long_context, foreign_tokenizer, &tokenizer_rejected);
