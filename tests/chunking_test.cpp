@@ -5,7 +5,6 @@
 #include <print>
 
 #include "chunking/cases.h"
-#include "support/check.h"
 
 using namespace chunking_test;
 

@@ -329,7 +329,9 @@ check "the save step's condition" \
 # first; with either wrong the condition is never true and no cache is saved.
 check "the step whose id the save step names, and the next step" \
   "Take the compile cache out of the container|Save the sanitizer compile cache" \
-  "$(awk '/^      - name: / { if (found) { print kept "|" substr($0, 15); exit } name = substr($0, 15) }
+  "$(awk '/^      - / { step = index($0, "      - name: ") == 1 ? substr($0, 15) : "(a step with no name)"
+                        if (found) { print kept "|" step; exit }
+                        name = step }
           $0 == "        id: compile-cache" { found = 1; kept = name }' "$workflow")"
 
 exit "$fail"

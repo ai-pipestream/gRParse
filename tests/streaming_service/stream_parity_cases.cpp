@@ -5,6 +5,7 @@
 #include "pdf.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
