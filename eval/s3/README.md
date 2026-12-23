@@ -99,7 +99,7 @@ beside it (a Docling `EbcdicLayout` file, sent as the typed
 
 ## The battery
 
-Each check is one function in `checks.py`, registered with a name, a one-line
+Each check is one function in `checks/`, registered with a name, a one-line
 rule and an applicability predicate; a check that does not apply to an object
 is reported as `n/a`, never as a pass. `formats.py` holds the extension table
 (a mirror of `src/content_sniff.cpp`), the file-type families and the known
@@ -154,7 +154,7 @@ reading of the schema, each verified against the fleet's output:
 
 ## Adding a check
 
-Add one function to `checks.py` under the `@check(name, doc, applies=...)`
+Add one function to the file of its subject in `checks/` under the `@check(name, doc, applies=...)`
 decorator: `applies` decides which objects it runs on (default: any object
 with a Document), the body returns a list of `Failure(check, cause,
 evidence)` where `cause` is a short stable string (use `normalize_cause` to
