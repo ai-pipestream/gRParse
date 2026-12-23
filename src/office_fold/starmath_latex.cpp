@@ -43,7 +43,7 @@ class StarMathConverter {
     if (at(Kind::kEnd)) return false;
     do {
       skip_settings();
-    } while (take("{") || take("}"));
+    } while (take("{") || take("}") || take("bold"));
     return at(Kind::kEnd);
   }
 

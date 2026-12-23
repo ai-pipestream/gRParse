@@ -17,6 +17,7 @@ namespace {
 // The command as LaTeX. One that says nothing, such as a comment, is set as
 // the characters it is written with. Empty only when it is an empty group.
 std::string formula_text(const std::string& command) {
+  if (starmath_is_unfilled(command)) return {};
   std::string latex = starmath_to_latex(command);
   if (!latex.empty()) return latex;
   const std::string clean = clean_utf8(command);
@@ -26,7 +27,7 @@ std::string formula_text(const std::string& command) {
     const char32_t c = next_code_point(clean, &at);
     shows = !is_space(c) && !draws_nothing(c) && c != U'\r' && c != U'{' && c != U'}' && c != U'"';
   }
-  if (!shows || starmath_is_unfilled(clean)) return {};
+  if (!shows) return {};
   return closed_text(quoted_piece(clean));
 }
 
