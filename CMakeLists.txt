@@ -175,6 +175,16 @@ add_library(grparse_core STATIC
   src/structure_validation.cpp
   src/document_parser_service.cpp
   src/document_streaming_service.cpp
+  src/streaming/document_stream_cv.cpp
+  src/streaming/document_stream_finish.cpp
+  src/streaming/document_stream_legs.cpp
+  src/streaming/document_stream_pdf_route.cpp
+  src/streaming/document_stream_plan.cpp
+  src/streaming/document_stream_post.cpp
+  src/streaming/document_stream_reactor.cpp
+  src/streaming/document_stream_upload.cpp
+  src/streaming/source_stream_reactor.cpp
+  src/streaming/stream_support.cpp
   src/office_collector.cpp
   src/document_passwords.cpp
   src/office_cv_enrichment.cpp
