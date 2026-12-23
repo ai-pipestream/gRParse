@@ -116,16 +116,6 @@ See [COLLECTORS.md](COLLECTORS.md) and [ARCHITECTURE.md, Office path](ARCHITECTU
 
 **Milestone:** M5
 
----|---|---|
-| F1 | POI fast path (DOCX/PPTX/XLSX) | **Java** |
-| F2 | Pooled Office→PDF (stream API, TMPDIR=tmpfs) | **Java** |
-| F3 | PDF bytes → gRParse gRPC (chunked; no temp PDF on disk) | **Java** |
-| F4 | Optional same-host memfd (only if profiling demands) | C++/Java |
-| F5 | Escalation policy (`need_geometry` → LO→PDF→gRParse else POI) | **Java** |
-
-**Fast:** warm LO pool; parallel POI for NLP-only.  
-**Milestone:** M5
-
 ---
 
 ## Epic G — Geometry bridge & OpenNLP decoration (Java)
@@ -193,7 +183,9 @@ Each contract has one owner. Everyone else keeps a byte-identical copy.
 | `document.proto` | this repo, repository root | stays here until a move is planned as one fleet sweep |
 | `parse.proto`, `parse_types.proto`, `parse_stream.proto` | this repo, repository root | stay here: gRParse serves them |
 | `ai.protomolt.parse.pdf.v1` (PDF backends) | [parser-protos](https://github.com/ai-pipestream/parser-protos); same bytes in `backends/` | settled |
-| Collector contracts | the collector's own repo; copies in `collectors/`, and `office_service.proto` at the root | stay with their owners |
+| Collector contracts | the collector's own repo (WARC: the published `fastwarc-grpc` crate); copies in `collectors/`, and `office_service.proto` at the root | stay with their owners |
+| `opennlp_document.proto`, `opennlp_annotations.proto` | OpenNLP; copies in `collectors/`, needed wherever `document.proto` is, because it imports the first | stay with their owner |
+| Document repository contracts | protomolt; copies in `repository/` | stay with their owner |
 
 No forced rename and no single big move. If a shared home for `document.proto` is ever chosen, it is a change of location, not of package or field numbers.
 
@@ -202,7 +194,7 @@ Checklist for a contract change or move:
 - [ ] The change is additive: no reused field number, no renamed package (`scripts/buf-breaking-gate.py`).
 - [ ] The owner's copy merges first.
 - [ ] Every other copy is re-copied byte for byte.
-- [ ] Every moved copy has its new commit in `collectors/PINS.tsv`.
+- [ ] Every copy that `collectors/PINS.tsv` lists has its new commit there. A few copies have no row (grpc-unlimited-ocr's `document.proto`, most web demo peer copies), so compare checksums across the fleet too (AGENTS.md, "Verify the wire contracts agree").
 - [ ] `sh scripts/test/vendored-protos-test.sh` passes.
 - [ ] The web demo's peer copies agree (`./examples/web-demo/sync-peer-protos.sh --check`).
 

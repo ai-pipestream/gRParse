@@ -286,7 +286,7 @@ them to a collector service and folds the typed events into the `Document`:
 | Format | Collector | What it gives |
 |---|---|---|
 | Word processing, presentations | grpc-libreoffice (`GRPARSE_LIBREOFFICE_TARGET`) | typed events with geometry, native tables, page renders |
-| Spreadsheets | grpc-libreoffice, plus grpc-calamine when `GRPARSE_CALAMINE_TARGET` is set | libreoffice places the sheets; calamine's cells replace theirs |
+| Spreadsheets | grpc-libreoffice; an unencrypted xls, xlsx, xlsm, xlsb or ods also goes to grpc-calamine when `GRPARSE_CALAMINE_TARGET` is set | libreoffice places the sheets; calamine's cells replace theirs |
 | CSV | grpc-libreoffice | sheet cells |
 
 A native office table keeps the cells of its source file. The table structure
