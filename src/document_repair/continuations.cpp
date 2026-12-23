@@ -25,6 +25,11 @@ using namespace repair;
 
 namespace {
 
+std::string_view trim_right(std::string_view text) {
+  while (!text.empty() && is_ascii_space(text.back())) text.remove_suffix(1);
+  return text;
+}
+
 constexpr std::string_view kTerminalPunctuation = ".!?:;\"";
 
 // The content layer of the text, table, picture or group a body child

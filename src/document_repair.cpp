@@ -1,5 +1,6 @@
 // The repair pass: which repairs run and in what order, and the process's
-// counters. The repairs are in document_repair/.
+// counters. The furniture, hyphenation and continuation repairs are in
+// document_repair/.
 
 #include "grparse/document_repair.h"
 
