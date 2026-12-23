@@ -6,11 +6,16 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include <google/protobuf/descriptor.h>
 #include <grpcpp/grpcpp.h>
@@ -207,6 +212,44 @@ void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server) {
           "an unknown tokenizer must be rejected");
   require(tokenizer_status.error_message().contains("wordish/1"),
           "the rejection lists what is supported: " + tokenizer_status.error_message());
+}
+
+// A request that names a model and no budget is cut to what the model takes,
+// and the response says what that was.
+void verify_hybrid_chunk_rpc_states_the_budget_of_a_model(TestServer* server) {
+  namespace fs = std::filesystem;
+  const char* data = std::getenv("GRPARSE_TEST_DATA_DIR");
+  require(data != nullptr, "GRPARSE_TEST_DATA_DIR must point at tests/data");
+  const fs::path directory =
+      fs::temp_directory_path() / ("grparse-chunk-rpc-" + std::to_string(::getpid()));
+  const fs::path model = directory / "acme--tiny-embedder";
+  fs::create_directories(model);
+  fs::copy_file(fs::path(data) / "chunk_tokenizer_tiny.json", model / "tokenizer.json",
+                fs::copy_options::overwrite_existing);
+  std::ofstream(model / "sentence_bert_config.json") << R"({"max_seq_length": 6})";
+  setenv("GRPARSE_TOKENIZER_DIR", directory.c_str(), 1);
+
+  pipestream::parse::v1::ChunkHybridSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("image.png");
+  source->set_base64_string("bWVtb3J5");
+  request.mutable_request()->mutable_chunking_options()->set_tokenizer("acme/tiny-embedder");
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ChunkHybridSourceResponse response;
+  const grpc::Status status =
+      server->unary_stub()->ChunkHybridSource(&context, request, &response);
+  unsetenv("GRPARSE_TOKENIZER_DIR");
+  fs::remove_all(directory);
+
+  require(status.ok(), "a model's name needs no budget: " + status.error_message());
+  const auto& ran_with = response.response().chunker_settings().hybrid();
+  require(ran_with.tokenizer() == "acme/tiny-embedder" && ran_with.max_tokens() == 6,
+          "the settings name the model and its limit: " + ran_with.ShortDebugString());
+  require(response.response().chunks_size() > 0, "the page is chunked");
+  const std::string& digest = response.response().chunks(0).rules_digest();
+  require(digest.contains("tok=acme/tiny-embedder;") && digest.contains(";max_tokens=6;"),
+          "and so does every chunk: " + digest);
 }
 
 namespace {

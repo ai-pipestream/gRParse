@@ -26,6 +26,9 @@
 // Widening the tables would change chunk boundaries, so it must arrive as a
 // new rule version ("wordish/2"), never as an edit to this one.
 //
+// A model's name (hybrid_options.h) counts the way hf/1 does and finds its
+// tokenizer.json by that name.
+//
 // hf/1 counts with a real HuggingFace tokenizer.json through tokenizers-cpp
 // (the Rust tokenizers crate behind a C ABI), for callers that need the
 // budget measured in the embedding model's own units. The tokenizer file is
@@ -66,10 +69,6 @@
 #include <vector>
 
 #include <grpcpp/support/status.h>
-
-namespace tokenizers {
-class Tokenizer;
-}
 
 namespace grparse::chunking {
 
@@ -125,11 +124,15 @@ std::string hf_tokenizer_dir();
 // file), with no distinction the caller could report.
 std::optional<std::string> confine_request_tokenizer_path(std::string_view requested);
 
+// Reads a file of a tokenizer's model whole. One that is not a regular file,
+// is larger than kMaximumTokenizerBytes or is unreadable is an
+// INVALID_ARGUMENT naming the file.
+grpc::Status read_tokenizer_file(std::string_view path, std::string* out);
+
 // Reads the tokenizer.json at `path` into `json_out` with the top-level
 // "padding" and "truncation" members removed (see the header comment). A
-// file that is not a regular file, is larger than kMaximumTokenizerBytes,
-// is unreadable, or is not one well-formed JSON object is an
-// INVALID_ARGUMENT naming the file.
+// file read_tokenizer_file refuses, or that is not one well-formed JSON
+// object, is an INVALID_ARGUMENT naming the file.
 grpc::Status load_hf_tokenizer_json(std::string_view path, std::string* json_out);
 
 // Pure counterpart for already-verified bytes. `source_name` is used only in
@@ -139,18 +142,12 @@ grpc::Status strip_hf_tokenizer_json(std::string_view raw, std::string_view sour
                                      std::string* json_out);
 
 // The boundary-deciding counter of the hybrid chunker. The default
-// constructor is wordish/1; TokenCounter::huggingface loads hf/1. Copies are
-// disabled because the hf/1 state is an FFI handle.
+// constructor is wordish/1; TokenCounter::huggingface loads hf/1. It moves
+// and does not copy, because the hf/1 state is an FFI handle.
 class TokenCounter {
  public:
-  // wordish/1. Out of line like the destructor: the unique_ptr member's
-  // pointee is incomplete here.
-  TokenCounter();
-  ~TokenCounter();
-  TokenCounter(TokenCounter&&) noexcept;
-  TokenCounter& operator=(TokenCounter&&) noexcept;
-  TokenCounter(const TokenCounter&) = delete;
-  TokenCounter& operator=(const TokenCounter&) = delete;
+  // wordish/1.
+  TokenCounter() = default;
 
   // Loads the tokenizer.json at `path` (already resolved, see
   // resolve_hf_tokenizer_path) into `out`. A file that does not load is an
@@ -170,9 +167,18 @@ class TokenCounter {
   int count(std::string_view text) const;
   int count(const char32_t* begin, const char32_t* end) const;
 
+  // How many tokens of its own the model puts around every text (CLS and SEP,
+  // say). A model's input limit has them in it and count() leaves them out. 0
+  // for wordish/1.
+  int special_tokens() const;
+
  private:
+  struct Free {
+    void operator()(void* tokenizer) const;
+  };
+
   std::string_view rules_ = kTokenizerRules;
-  std::unique_ptr<tokenizers::Tokenizer> hf_;
+  std::unique_ptr<void, Free> hf_;
 };
 
 }  // namespace grparse::chunking

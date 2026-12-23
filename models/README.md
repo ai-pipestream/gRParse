@@ -17,7 +17,7 @@ resumes.
 ```bash
 scripts/fetch-models.sh                        # into ./models: OCR set, heron layout, table, figure
 scripts/fetch-models.sh --layout all           # add the picodet layout detector
-scripts/fetch-models.sh --tokenizer            # add chunk/tokenizer.json for the hf/1 counter
+scripts/fetch-models.sh --tokenizer            # add the files the chunker counts tokens with
 scripts/fetch-models.sh --dir /srv/models      # anywhere else
 scripts/fetch-models.sh --verify               # check a directory; exit 1 names every mismatch
 scripts/fetch-models-test.sh                   # offline self-test of the script (file:// stand-ins)
@@ -253,11 +253,11 @@ picture says so in a typed
   Requires layout; runs only on picture crops. When absent, pictures keep
   their bounding boxes and simply carry no class annotation.
 
-## Chunk tokenizer (optional; enables the `hf/1` chunk counter)
+## Chunk tokenizer (optional; counts tokens as an embedding model does)
 
 - `chunk/tokenizer.json` — a HuggingFace tokenizer.json for the hybrid
   chunker's `hf/1` tokenizer option, so `max_tokens` and `num_tokens` are
-  measured in the embedding model's own units. The manifest row (group
+  measured in the embedding model's own units. The file in the manifest (group
   `tokenizer`, fetched with `--tokenizer`) is all-MiniLM-L6-v2's, Apache-2.0,
   sha256 `be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037`;
   any other model's tokenizer.json works in its place, the file is not
@@ -270,3 +270,16 @@ picture says so in a typed
   A request that asks for `hf/1` without a resolvable file fails with
   `INVALID_ARGUMENT`; everything chunks under the built-in `wordish/1`
   counter when the file is absent and `hf/1` is never requested.
+
+- `chunk/sentence_bert_config.json` states how many tokens that model takes
+  (`max_seq_length`, 256). A request that leaves `max_tokens` out gets this
+  limit less the model's special tokens. The file, or a `tokenizer_config.json`
+  with a `model_max_length`, belongs beside any tokenizer.json put here; without
+  one a request has to state `max_tokens`.
+
+- `sentence-transformers--all-MiniLM-L6-v2/` holds the same two files once more,
+  for requests that name the model: `tokenizer` may be
+  `sentence-transformers/all-MiniLM-L6-v2`. Any other model gets a folder of its
+  own the same way, `<organization>--<model>/` with its `tokenizer.json` and one
+  of the two files that state its limit. `$GRPARSE_TOKENIZER_DIR` puts these
+  folders somewhere else than the models directory.

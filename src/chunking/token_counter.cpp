@@ -11,7 +11,7 @@
 #include <system_error>
 #include <utility>
 
-#include <tokenizers_cpp.h>
+#include <tokenizers_c.h>
 
 namespace grparse::chunking {
 namespace {
@@ -323,7 +323,7 @@ grpc::Status invalid_tokenizer_json(std::string_view path, std::string_view why)
 
 }  // namespace
 
-grpc::Status load_hf_tokenizer_json(std::string_view path, std::string* json_out) {
+grpc::Status read_tokenizer_file(std::string_view path, std::string* out) {
   // Only a regular file of bounded size is read: a device, a FIFO or a
   // directory would read forever, block, or fail late.
   std::error_code error;
@@ -352,6 +352,13 @@ grpc::Status load_hf_tokenizer_json(std::string_view path, std::string* json_out
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         "tokenizer file '" + std::string(path) + "' failed while reading");
   }
+  *out = std::move(raw);
+  return grpc::Status::OK;
+}
+
+grpc::Status load_hf_tokenizer_json(std::string_view path, std::string* json_out) {
+  std::string raw;
+  if (grpc::Status read = read_tokenizer_file(path, &raw); !read.ok()) return read;
   return strip_hf_tokenizer_json(raw, path, json_out);
 }
 
@@ -398,16 +405,13 @@ grpc::Status strip_hf_tokenizer_json(std::string_view raw, std::string_view path
   return grpc::Status::OK;
 }
 
-TokenCounter::TokenCounter() = default;
-TokenCounter::~TokenCounter() = default;
-TokenCounter::TokenCounter(TokenCounter&&) noexcept = default;
-TokenCounter& TokenCounter::operator=(TokenCounter&&) noexcept = default;
+void TokenCounter::Free::operator()(void* tokenizer) const { tokenizers_free(tokenizer); }
 
 grpc::Status TokenCounter::huggingface(std::string_view path, TokenCounter* out) {
   std::string json;
   grpc::Status load = load_hf_tokenizer_json(path, &json);
   if (!load.ok()) return load;
-  std::unique_ptr<tokenizers::Tokenizer> tokenizer = tokenizers::Tokenizer::FromBlobJSON(json);
+  std::unique_ptr<void, Free> tokenizer(tokenizers_new_from_str(json.data(), json.size()));
   if (tokenizer == nullptr) {
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         "tokenizer file '" + std::string(path) +
@@ -418,6 +422,20 @@ grpc::Status TokenCounter::huggingface(std::string_view path, TokenCounter* out)
   return grpc::Status::OK;
 }
 
+namespace {
+
+// The tokens of `text`, which must be well-formed UTF-8, with or without
+// those the model puts around it.
+int encoded_length(void* tokenizer, const std::string& text, bool with_special) {
+  TokenizerEncodeResult tokens{};
+  tokenizers_encode(tokenizer, text.data(), text.size(), with_special ? 1 : 0, &tokens);
+  const auto length = static_cast<int>(tokens.len);
+  tokenizers_free_encode_results(&tokens, 1);
+  return length;
+}
+
+}  // namespace
+
 int TokenCounter::count(std::string_view text) const {
   if (hf_ == nullptr) return count_tokens(text);
   // The Rust core unwraps a UTF-8 view of the input, so a malformed byte
@@ -425,14 +443,19 @@ int TokenCounter::count(std::string_view text) const {
   // through this module's codec first: malformed bytes become U+FFFD, the
   // same degradation wordish/1 gives them.
   const std::vector<char32_t> points = decode_utf8(text);
-  const std::string clean = encode_utf8(points.data(), points.data() + points.size());
-  return static_cast<int>(hf_->Encode(clean).size());
+  return count(points.data(), points.data() + points.size());
 }
 
 int TokenCounter::count(const char32_t* begin, const char32_t* end) const {
   if (hf_ == nullptr) return count_tokens(begin, end);
-  // encode_utf8 output is well-formed by construction, so no sanitize pass.
-  return static_cast<int>(hf_->Encode(encode_utf8(begin, end)).size());
+  // encode_utf8 output is well-formed by construction.
+  return encoded_length(hf_.get(), encode_utf8(begin, end), /*with_special=*/false);
+}
+
+int TokenCounter::special_tokens() const {
+  if (hf_ == nullptr) return 0;
+  return encoded_length(hf_.get(), "", /*with_special=*/true) -
+         encoded_length(hf_.get(), "", /*with_special=*/false);
 }
 
 }  // namespace grparse::chunking

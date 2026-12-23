@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../src/chunking/chunker.h"
+#include "../src/chunking/hybrid_options.h"
 #include "../src/chunking/token_counter.h"
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
@@ -24,6 +25,10 @@ namespace fs = std::filesystem;
 namespace {
 
 using grparse_test::require;
+using grparse_test::require_equal;
+
+// The folder of the model models/MANIFEST pins, which a request can name.
+constexpr const char* kPinnedFolder = "sentence-transformers--all-MiniLM-L6-v2";
 
 void verify_counts_against_a_real_vocabulary(const fs::path& model) {
   grparse::chunking::TokenCounter counter;
@@ -95,6 +100,18 @@ void verify_end_to_end_chunking_via_models_dir(const fs::path& models_dir) {
   }
 }
 
+// Whichever file the deployment drops in, a model it can name is one model,
+// so here the number is known: 256 tokens, [CLS] and [SEP] among them.
+void verify_the_pinned_model_gives_its_budget(const fs::path& models_dir) {
+  setenv("GRPARSE_TOKENIZER_DIR", models_dir.string().c_str(), 1);
+  parsev1::HybridChunkerOptions options;
+  options.set_tokenizer("sentence-transformers/all-MiniLM-L6-v2");
+  const grpc::Status settled = grparse::chunking::settle_hybrid_options(&options);
+  unsetenv("GRPARSE_TOKENIZER_DIR");
+  require(settled.ok(), "the pinned model is found by its name: " + settled.error_message());
+  require_equal(options.max_tokens(), 254, "its 256 tokens less [CLS] and [SEP]");
+}
+
 }  // namespace
 
 int main() {
@@ -109,6 +126,12 @@ int main() {
     }
     verify_counts_against_a_real_vocabulary(model);
     verify_end_to_end_chunking_via_models_dir(models_dir);
+    if (fs::exists(models_dir / kPinnedFolder)) {
+      verify_the_pinned_model_gives_its_budget(models_dir);
+    } else {
+      std::println(stderr, "chunk-hf-model-test: the model by its name is skipped, no {} in {:?}",
+                   kPinnedFolder, models_dir.string());
+    }
     return EXIT_SUCCESS;
   } catch (const std::exception& error) {
     std::println(stderr, "chunk-hf-model-test: {}", error.what());

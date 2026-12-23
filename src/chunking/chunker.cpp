@@ -21,6 +21,7 @@
 #include "../render/renderer_base.h"
 #include "../targets/sha256.h"
 #include "heading_content.h"
+#include "hybrid_options.h"
 #include "pack_spans.h"
 #include "sentence_rules.h"
 #include "token_counter.h"
@@ -1296,102 +1297,35 @@ std::vector<parsev1::Chunk> chunk_hierarchical(const docv1::Document& document,
                      document);
 }
 
-grpc::Status validate_hybrid_options(const parsev1::HybridChunkerOptions& options) {
-  if (!options.has_max_tokens()) {
-    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                        "hybrid chunking requires chunking option 'max_tokens'");
-  }
-  if (options.max_tokens() <= 0) {
-    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                        "chunking option 'max_tokens' must be positive");
-  }
-  const std::string_view tokenizer =
-      options.has_tokenizer() ? std::string_view(options.tokenizer()) : kTokenizerRules;
-  if (tokenizer != kTokenizerRules && tokenizer != kHfTokenizerRules) {
-    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                        "chunking option 'tokenizer' must be one of: " +
-                            std::string(kTokenizerRules) + ", " + std::string(kHfTokenizerRules));
-  }
-  if (options.has_tokenizer_path() && !options.tokenizer_path().empty() &&
-      tokenizer != kHfTokenizerRules) {
-    return grpc::Status(
-        grpc::StatusCode::INVALID_ARGUMENT,
-        "chunking option 'tokenizer_path' is meaningful only with tokenizer \"hf/1\"");
-  }
-  if (tokenizer == kHfTokenizerRules && options.has_tokenizer_path() &&
-      !options.tokenizer_path().empty()) {
-    // A request's own path: confined to the tokenizer directory, and every
-    // way it can fail reads the same, so the option is no probe of the
-    // server's filesystem.
-    const std::optional<std::string> path = confine_request_tokenizer_path(options.tokenizer_path());
-    std::string json;
-    if (!path.has_value() || !load_hf_tokenizer_json(*path, &json).ok()) {
-      return grpc::Status(
-          grpc::StatusCode::INVALID_ARGUMENT,
-          "chunking option 'tokenizer_path' must name a well-formed tokenizer.json, a regular "
-          "file of at most " +
-              std::to_string(kMaximumTokenizerBytes >> 20) +
-              " MiB, inside the tokenizer directory ($GRPARSE_TOKENIZER_DIR, defaulting to "
-              "$GRPARSE_MODELS_DIR); '" +
-              options.tokenizer_path() + "' does not");
-    }
-  } else if (tokenizer == kHfTokenizerRules) {
-    const std::string path = resolve_hf_tokenizer_path(std::string());
-    std::string json;
-    const grpc::Status load = load_hf_tokenizer_json(path, &json);
-    if (!load.ok()) {
-      return grpc::Status(
-          grpc::StatusCode::INVALID_ARGUMENT,
-          "chunking option 'tokenizer' requested hf/1 but its tokenizer.json did not "
-          "load: " +
-              load.error_message() +
-              " (resolution order: the request's tokenizer_path inside "
-              "$GRPARSE_TOKENIZER_DIR, then $GRPARSE_CHUNK_TOKENIZER, then "
-              "$GRPARSE_MODELS_DIR/chunk/tokenizer.json with GRPARSE_MODELS_DIR "
-              "defaulting to /models; tried '" +
-              path + "')");
-    }
-  }
-  return grpc::Status::OK;
-}
-
 grpc::Status chunk_hybrid(const docv1::Document& document, const OffsetTable& offsets,
                           const parsev1::HybridChunkerOptions& options,
                           std::string_view filename, std::vector<parsev1::Chunk>* out,
                           parsev1::RenderOmissions* omissions) {
   const ChunkOptions serialization = chunk_options_from(options);
-  const int max_tokens = options.max_tokens();
+  parsev1::HybridChunkerOptions settled = options;
+  TokenCounter counter;
+  if (const grpc::Status status = settle_hybrid_options(&settled, &counter); !status.ok()) {
+    // validate_hybrid_options accepted these options before the parse
+    // started; a failure here means that the tokenizer's files changed under
+    // the request, which is the deployment's problem, not the caller's.
+    return grpc::Status(grpc::StatusCode::INTERNAL,
+                        "hf/1 tokenizer.json failed to load after validation: " +
+                            status.error_message());
+  }
+  const int max_tokens = settled.max_tokens();
   // The wire default of an unset merge_peers is on: peers merge unless the
   // caller says otherwise.
   const bool peers = !options.has_merge_peers() || options.merge_peers();
-  TokenCounter counter;
-  if (options.has_tokenizer() && options.tokenizer() == kHfTokenizerRules) {
-    const bool requested = options.has_tokenizer_path() && !options.tokenizer_path().empty();
-    const std::optional<std::string> path =
-        requested ? confine_request_tokenizer_path(options.tokenizer_path())
-                  : std::optional<std::string>(resolve_hf_tokenizer_path(std::string()));
-    const grpc::Status loaded =
-        path.has_value() ? TokenCounter::huggingface(*path, &counter)
-                         : grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                                        "tokenizer_path no longer names a file inside the "
-                                        "tokenizer directory");
-    if (!loaded.ok()) {
-      // validate_hybrid_options read the same file before the parse started;
-      // a failure here means it changed under the request, which is the
-      // deployment's problem, not the caller's.
-      return grpc::Status(grpc::StatusCode::INTERNAL,
-                          "hf/1 tokenizer.json failed to load after validation: " +
-                              loaded.error_message());
-    }
-  }
   Chunker chunker(document, offsets, serialization);
   std::vector<WorkChunk> work = chunker.run();
   chunker.report(omissions);
   if (peers) work = merge_peers(std::move(work), max_tokens, counter);
   work = split_oversized(std::move(work), max_tokens, counter);
   *out = materialize(work, filename, serialization,
-                     hybrid_rules_digest(max_tokens, peers, counter.rules()), counter,
-                     document);
+                     hybrid_rules_digest(max_tokens, peers,
+                                         settled.has_tokenizer() ? settled.tokenizer()
+                                                                 : counter.rules()),
+                     counter, document);
   return grpc::Status::OK;
 }
 
