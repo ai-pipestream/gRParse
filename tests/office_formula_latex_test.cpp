@@ -638,11 +638,57 @@ void verify_double_brackets() {
   starmath("\\lrdline x \\lrdline", "\\|x\\|");
 }
 
+// Every raised and lowered letter there is, also where the core counts it to
+// the name in front.
+void verify_raised_and_lowered_letters() {
+  starmath("xᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖ\U000107a5ʳˢᵗᵘᵛʷˣʸᶻ", "x^{abcdefghijklmnopqrstuvwxyz}");
+  starmath("xᴬᴮ\ua7f2ᴰᴱ\ua7f3ᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾ\ua7f4ᴿᵀᵁⱽᵂ", "x^{ABCDEFGHIJKLMNOPQRTUVW}");
+  starmath("xₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ", "x_{aehijklmnoprstuvx}");
+  starmath("xᵅᵝᵞᵟᵋᶿᶥᶷᶲᵠᵡ",
+           "x^{\\alpha \\beta \\gamma \\delta \\varepsilon \\theta \\iota \\upsilon "
+           "\\phi \\varphi \\chi}");
+  starmath("xᵦᵧᵨᵩᵪ", "x_{\\beta \\gamma \\rho \\varphi \\chi}");
+  starmath("xᶢ + 1ª + 1º", "x^{g}+1^{a}+1^{o}");
+  starmath("xₙ₊₁", "x_{n+1}");
+  starmath("xᵢ₂", "x_{i2}");
+  starmath("Aᵀ²", "A^{T2}");
+  starmath("sinₙ x", "\\sin_{n} x");
+  starmath("{x+y}ᵀ", "{x+y}^{T}");
+  starmath("e⁻ᵏᵗ over 2", "\\frac{e^{-kt}}{2}");
+  // In a script the letters belong to the name they follow there.
+  starmath("x_aᵢ b", "x_{a_{i}}b");
+  starmath("x_aᵝ b", "x_{a^{\\beta}}b");
+  starmath("x_a° b", "x_{a}^{\\circ}b");
+}
+
+// Math has no other spaces, and nothing at all for a mark that draws nothing.
+void verify_spaces_and_marks_leave_no_character() {
+  starmath("\"5\u202f000\"", "\\text{5 000}");
+  starmath("\"a\u2002b\"", "\\text{a b}");
+  starmath("\"5\u3000\"", "5");
+  starmath("\"\u2003a\"", "\\quad a");
+  starmath("5\u202f000", "5000");
+  starmath("a\u2060b", "ab");
+  starmath("\ufeffx + 1", "x+1");
+  starmath("sin\u2061x", "\\sin x");
+  starmath("x ^\u2060 2", "x^{2}");
+  starmath("x\u00ady\u200e", "xy");
+  starmath("a ↔\ufe0f b", "a \\leftrightarrow b");
+  starmath("\"a\u2060b\"", "\\text{ab}");
+  starmath("\"if\ufeff x\"", "\\text{if x}");
+}
+
 void verify_quoted_words_of_other_scripts() {
   starmath("\"όπου\"", "\\text{όπου}");
   starmath("\"και\"", "\\text{και}");
   starmath("\"πr\"", "\\pi r");
   starmath("\"αβ\"", "\\alpha \\beta");
+  // Some forms of the letters are those of formulas only.
+  starmath("\"for ϑϕϖ\"", "\\text{for } \\vartheta \\phi \\varpi");
+  starmath("\"ϰϱϵ\"", "\\varkappa \\varrho \\epsilon");
+  starmath("\"αβϕ\"", "\\alpha \\beta \\phi");
+  starmath("\"ϑς\"", "\\vartheta \\varsigma");
+  starmath("\"αϑβ\"", "\\alpha \\vartheta \\beta");
   // Text has no large operators and no arrows.
   starmath("\"sum ∑ of ⋃\"", "\\text{sum } \\sum \\text{ of } \\bigcup");
   starmath("\"→ to\"", "\\rightarrow \\text{ to}");
@@ -660,6 +706,10 @@ void verify_math_signs_leave_text() {
   starmath("a ⊅ b", "a \\not\\supset b");
   starmath("a ≝ b", "a \\triangleq b");
   starmath("a ∍ b", "a \\backepsilon b");
+  starmath("a ⟂ b", "a \\perp b");
+  starmath("a ≲ b ≳ c", "a \\lesssim b \\gtrsim c");
+  starmath("a ≰ b ≱ c", "a \\nleq b \\ngeq c");
+  starmath("a ∌ b", "a \\not\\ni b");
   starmath("\"A ⊄ B\"", "\\text{A } \\not\\subset \\text{ B}");
   starmath("\"set ℋ or 𝔸\"", "\\text{set }\\mathcal{H}\\text{ or }\\mathbb{A}");
   // These have no command, and stay characters of the formula.
@@ -669,11 +719,24 @@ void verify_math_signs_leave_text() {
   starmath("\"for x₄ ≥ 0\"", "\\text{for x}_{4}\\text{ } \\geq \\text{ 0}");
   starmath("\"ab₄₅⁶\"", "\\text{ab}_{45}^{6}");
   starmath("\"5′ long\"", "\\text{5}'\\text{ long}");
+  // The raised digits text has go with the scripts they touch.
+  starmath("\"10¹⁰ Hz\"", "\\text{10}^{10}\\text{ Hz}");
+  starmath("\"cm⁻¹\"", "\\text{cm}^{-1}");
+  starmath("\"for 10²⁰\"", "\\text{for 10}^{20}");
+  starmath("\"for x²⁺³\"", "\\text{for x}^{2+3}");
+  starmath("\"for x⁽²⁾\"", "\\text{for x}^{(2)}");
+  starmath("\"²³⁸U decay\"", "{}^{238}\\text{U decay}");
+  starmath("\"SO₄²⁻ ion\"", "\\text{SO}_{4}^{2-}\\text{ ion}");
+  starmath("\"10²³ m² at 30°C\"", "\\text{10²³ m² at 30°C}");
+  starmath("\"the 5²'s ′\"", "\\text{the 5²'s }'");
+  starmath("\"for xₙ\"", "\\text{for x}_{n}");
+  starmath("\"a ⟂ b\"", "\\text{a } \\perp \\text{ b}");
   starmath("\"for x ∈ ℝ\" ^ 2",
            "{\\text{for x } \\in \\text{ }\\mathbb{R}}^{2}");
   // Text has the signs of prose and the raised digits of the first codes.
   starmath("\"• 5 µm² … § 5 ±1 °C\"", "\\text{• 5 µm² … § 5 ±1 °C}");
   starmath("\"5\u2009000\u202fkm\u200b long\"", "\\text{5 000 km long}");
+  starmath("\"1\u20442 cup\"", "\\text{1\u20442 cup}");
   // A Greek letter outside of a word is a symbol, and so are capitals.
   starmath("\"angle α or β\"", "\\text{angle } \\alpha \\text{ or } \\beta");
   starmath("\"10 kΩ\"", "\\text{10 k} \\Omega");
@@ -844,6 +907,8 @@ int main() {
       verify_settings_take_only_their_numbers,
       verify_an_exponent_is_part_of_its_number,
       verify_double_brackets,
+      verify_raised_and_lowered_letters,
+      verify_spaces_and_marks_leave_no_character,
       verify_quoted_words_of_other_scripts,
       verify_math_signs_leave_text,
       verify_characters_and_symbol_names,

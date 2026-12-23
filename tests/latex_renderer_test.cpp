@@ -353,6 +353,12 @@ void verify_formulas_bring_the_packages_they_need() {
   }
   require_equal(packages_for("a \\leqslant b"), amssymb, "a symbol of amssymb");
   require_equal(packages_for("a \\square b"), amssymb, "the square of amssymb");
+  for (const std::string_view latex : {"a \\lesssim b", "a \\gtrsim b", "a \\nleq b", "a \\ngeq b"}) {
+    require_equal(packages_for(std::string(latex)), amssymb, latex);
+  }
+  // amsfonts, which every document loads, has these.
+  require_equal(packages_for("a \\sqsubset b \\sqsupset 10 \\mho \\not\\ni c"), "",
+                "symbols of amsfonts");
   // A character no command stands for is defined, once for the document.
   require_equal(packages_for("Β+Α+Β"),
                 "\\usepackage{newunicodechar} % characters without a command\n"

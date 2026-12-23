@@ -61,6 +61,8 @@ const std::map<char32_t, std::string_view>& symbols() {
       {U'∣', "mid"}, {U'∤', "nmid"}, {U'⊢', "vdash"}, {U'⊣', "dashv"},
       {U'⊨', "models"}, {U'⋈', "bowtie"}, {U'∴', "therefore"},
       {U'∵', "because"}, {U'≝', "triangleq"}, {U'∍', "backepsilon"},
+      {U'⟂', "perp"}, {U'≲', "lesssim"}, {U'≳', "gtrsim"}, {U'≰', "nleq"},
+      {U'≱', "ngeq"},
       // Arrows
       {U'←', "leftarrow"}, {U'↑', "uparrow"}, {U'→', "rightarrow"},
       {U'↓', "downarrow"}, {U'↔', "leftrightarrow"}, {U'↕', "updownarrow"},
@@ -100,7 +102,8 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'_', "\\_"}, {U'#', "\\#"}, {U'&', "\\&"}, {U'$', "\\$"},
       {U'%', "\\%"}, {U'^', "\\text{\\textasciicircum}"},
       {U'~', " \\sim "}, {U'\\', " \\backslash "},
-      {U'⊄', " \\not\\subset "}, {U'⊅', " \\not\\supset "}, {U'ℂ', "\\mathbb{C}"},
+      {U'⊄', " \\not\\subset "}, {U'⊅', " \\not\\supset "},
+      {U'∌', " \\not\\ni "}, {U'ℂ', "\\mathbb{C}"},
       {U'ℍ', "\\mathbb{H}"}, {U'ℕ', "\\mathbb{N}"}, {U'ℙ', "\\mathbb{P}"},
       {U'ℚ', "\\mathbb{Q}"}, {U'ℝ', "\\mathbb{R}"}, {U'ℤ', "\\mathbb{Z}"},
       {U'ℬ', "\\mathcal{B}"}, {U'ℰ', "\\mathcal{E}"}, {U'ℱ', "\\mathcal{F}"},
@@ -108,11 +111,7 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'ℳ', "\\mathcal{M}"}, {U'ℛ', "\\mathcal{R}"}, {U'ℯ', "e"},
       {U'ℊ', "g"}, {U'ℴ', "o"}, {U'⟦', "[\\!["}, {U'⟧', "]\\!]"}, {U'ℭ', "\\mathfrak{C}"},
       {U'ℌ', "\\mathfrak{H}"}, {U'ℨ', "\\mathfrak{Z}"}, {U'ℎ', "h"},
-      // Invisible operators have no spelling.
-      {U'\u2061', ""}, {U'\u2062', ""}, {U'\u2063', ""}, {U'\u2064', ""},
-      {U'\u200b', ""}, {U'\t', " "}, {U'\n', " "}, {U'\u00a0', " "},
-      {U'\u2003', "\\quad "},
-      {U'\u2009', "\\, "},
+      {U'\u2003', "\\quad "}, {U'\u2009', "\\, "},
   };
   return table;
 }
@@ -224,8 +223,9 @@ void append_math_character(char32_t c, std::string* out) {
     *out += found->second;
     return;
   }
-  if (append_mathematical_letter(c, out)) return;
-  append_utf8(c, out);
+  if (append_mathematical_letter(c, out) || draws_nothing(c)) return;
+  // Math has no width of its own for the other spaces.
+  append_utf8(is_space(c) ? U' ' : c, out);
 }
 
 std::string clean_utf8(std::string_view bytes) {
@@ -293,8 +293,21 @@ bool needs_math(char32_t c) {
   const bool sign = (c >= 0x2190 && c < 0x2400) || (c >= 0x27C0 && c < 0x2800) ||
                     (c >= 0x2900 && c < 0x2B00);
   const bool styled = c >= 0x1D400 && c < 0x1D800;
-  return sign || styled || (c >= 0x2000 && script_character(c).has_value()) ||
+  return sign || styled || (c >= 0x100 && script_character(c).has_value()) ||
          (c >= 0x2100 && (symbols().contains(c) || spellings().contains(c)));
+}
+
+bool is_space(char32_t c) {
+  return c == U' ' || c == U'\t' || c == U'\n' || c == 0xA0 || c == 0x1680 ||
+         (c >= 0x2000 && c < 0x200B) || c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+bool draws_nothing(char32_t c) {
+  // A soft hyphen, marks for breaks and for the direction of writing, the
+  // invisible operators, and what picks the form of the sign before it.
+  return c == 0xAD || c == 0x200B || c == 0x200E || c == 0x200F ||
+         (c >= 0x202A && c < 0x202F) || (c >= 0x2060 && c < 0x2070) ||
+         (c >= 0xFE00 && c < 0xFE10) || c == 0xFEFF;
 }
 
 std::optional<ScriptCharacter> script_character(char32_t c) {
@@ -304,7 +317,7 @@ std::optional<ScriptCharacter> script_character(char32_t c) {
       {U'⁶', {'^', "6"}}, {U'⁷', {'^', "7"}}, {U'⁸', {'^', "8"}},
       {U'⁹', {'^', "9"}}, {U'⁺', {'^', "+"}}, {U'⁻', {'^', "-"}},
       {U'⁼', {'^', "="}}, {U'⁽', {'^', "("}}, {U'⁾', {'^', ")"}},
-      {U'ⁿ', {'^', "n"}}, {U'ⁱ', {'^', "i"}}, {U'°', {'^', "\\circ "}},
+      {U'°', {'^', "\\circ "}}, {U'ª', {'^', "a"}}, {U'º', {'^', "o"}},
       {U'₀', {'_', "0"}}, {U'₁', {'_', "1"}}, {U'₂', {'_', "2"}},
       {U'₃', {'_', "3"}}, {U'₄', {'_', "4"}}, {U'₅', {'_', "5"}},
       {U'₆', {'_', "6"}}, {U'₇', {'_', "7"}}, {U'₈', {'_', "8"}},
@@ -312,6 +325,38 @@ std::optional<ScriptCharacter> script_character(char32_t c) {
       {U'₌', {'_', "="}}, {U'₍', {'_', "("}}, {U'₎', {'_', ")"}},
       {U'\'', {'\'', "'"}}, {U'′', {'\'', "'"}}, {U'″', {'\'', "''"}},
       {U'‴', {'\'', "'''"}},
+      // Raised letters
+      {U'ᵃ', {'^', "a"}}, {U'ᵇ', {'^', "b"}}, {U'ᶜ', {'^', "c"}},
+      {U'ᵈ', {'^', "d"}}, {U'ᵉ', {'^', "e"}}, {U'ᶠ', {'^', "f"}},
+      {U'ᵍ', {'^', "g"}}, {U'ᶢ', {'^', "g"}}, {U'ʰ', {'^', "h"}},
+      {U'ⁱ', {'^', "i"}}, {U'ʲ', {'^', "j"}}, {U'ᵏ', {'^', "k"}},
+      {U'ˡ', {'^', "l"}}, {U'ᵐ', {'^', "m"}}, {U'ⁿ', {'^', "n"}},
+      {U'ᵒ', {'^', "o"}}, {U'ᵖ', {'^', "p"}}, {U'\U000107a5', {'^', "q"}},
+      {U'ʳ', {'^', "r"}}, {U'ˢ', {'^', "s"}}, {U'ᵗ', {'^', "t"}},
+      {U'ᵘ', {'^', "u"}}, {U'ᵛ', {'^', "v"}}, {U'ʷ', {'^', "w"}},
+      {U'ˣ', {'^', "x"}}, {U'ʸ', {'^', "y"}}, {U'ᶻ', {'^', "z"}},
+      {U'ᴬ', {'^', "A"}}, {U'ᴮ', {'^', "B"}}, {U'\ua7f2', {'^', "C"}},
+      {U'ᴰ', {'^', "D"}}, {U'ᴱ', {'^', "E"}}, {U'\ua7f3', {'^', "F"}},
+      {U'ᴳ', {'^', "G"}}, {U'ᴴ', {'^', "H"}}, {U'ᴵ', {'^', "I"}},
+      {U'ᴶ', {'^', "J"}}, {U'ᴷ', {'^', "K"}}, {U'ᴸ', {'^', "L"}},
+      {U'ᴹ', {'^', "M"}}, {U'ᴺ', {'^', "N"}}, {U'ᴼ', {'^', "O"}},
+      {U'ᴾ', {'^', "P"}}, {U'\ua7f4', {'^', "Q"}}, {U'ᴿ', {'^', "R"}},
+      {U'ᵀ', {'^', "T"}}, {U'ᵁ', {'^', "U"}}, {U'ⱽ', {'^', "V"}},
+      {U'ᵂ', {'^', "W"}}, {U'ᵅ', {'^', "\\alpha "}}, {U'ᵝ', {'^', "\\beta "}},
+      {U'ᵞ', {'^', "\\gamma "}}, {U'ᵟ', {'^', "\\delta "}},
+      {U'ᵋ', {'^', "\\varepsilon "}}, {U'ᶿ', {'^', "\\theta "}},
+      {U'ᶥ', {'^', "\\iota "}}, {U'ᶷ', {'^', "\\upsilon "}},
+      {U'ᶲ', {'^', "\\phi "}}, {U'ᵠ', {'^', "\\varphi "}},
+      {U'ᵡ', {'^', "\\chi "}},
+      // Lowered letters
+      {U'ₐ', {'_', "a"}}, {U'ₑ', {'_', "e"}}, {U'ₕ', {'_', "h"}},
+      {U'ᵢ', {'_', "i"}}, {U'ⱼ', {'_', "j"}}, {U'ₖ', {'_', "k"}},
+      {U'ₗ', {'_', "l"}}, {U'ₘ', {'_', "m"}}, {U'ₙ', {'_', "n"}},
+      {U'ₒ', {'_', "o"}}, {U'ₚ', {'_', "p"}}, {U'ᵣ', {'_', "r"}},
+      {U'ₛ', {'_', "s"}}, {U'ₜ', {'_', "t"}}, {U'ᵤ', {'_', "u"}},
+      {U'ᵥ', {'_', "v"}}, {U'ₓ', {'_', "x"}}, {U'ᵦ', {'_', "\\beta "}},
+      {U'ᵧ', {'_', "\\gamma "}}, {U'ᵨ', {'_', "\\rho "}},
+      {U'ᵩ', {'_', "\\varphi "}}, {U'ᵪ', {'_', "\\chi "}},
   };
   const auto found = table.find(c);
   if (found == table.end()) return std::nullopt;

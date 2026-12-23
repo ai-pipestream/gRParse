@@ -426,16 +426,20 @@ class StarMathConverter {
   // but only the letters of a name in a script, as in v_max.
   bool at_letters() const {
     return token().kind == Kind::kNumber || token().kind == Kind::kIdentifier ||
-           at("max") || at("min") || at("norm") || at_script_digit();
+           at("max") || at("min") || at("norm") || at_script_letter();
   }
 
-  // Raised and lowered digits, which are numbers to the core.
-  bool at_script_digit() const {
+  // Raised and lowered digits and letters, which are numbers and parts of
+  // names to the core.
+  bool at_script_letter() const {
     if (token().kind != Kind::kCharacter) return false;
     size_t at = 0;
-    const auto script = script_character(next_code_point(token().text, &at));
-    return script.has_value() && script->latex.size() == 1 &&
-           std::isalnum(static_cast<unsigned char>(script->latex.front())) != 0;
+    const char32_t c = next_code_point(token().text, &at);
+    const auto script = script_character(c);
+    // A sign is written as itself, and the degree as an operator.
+    return script.has_value() && script->kind != '\'' && c != U'°' &&
+           (script->latex.size() > 1 ||
+            std::isalnum(static_cast<unsigned char>(script->latex.front())) != 0);
   }
 
   // Letters or a number. In a script the core takes the numbers and letters

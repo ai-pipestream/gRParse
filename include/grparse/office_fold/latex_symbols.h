@@ -20,12 +20,20 @@ char32_t next_code_point(std::string_view utf8, size_t* at);
 void append_math_character(char32_t c, std::string* out);
 
 // Whether the character is one that LaTeX has in math only: an operator, an
-// arrow, a letter of a mathematical alphabet, or a raised or lowered digit.
-// Greek letters are not among them, as they are also those of words.
+// arrow, a letter of a mathematical alphabet, or a raised or lowered letter,
+// digit or sign. Greek letters are not among them, as they are also those of
+// words, and neither are the raised characters of the first 256 codes, which
+// text has.
 bool needs_math(char32_t c);
 
-// A character that is a script of what stands before it: a superscript or
-// subscript digit or sign, the degree sign, or primes.
+// Whether the character is a space of any width, or a line break.
+bool is_space(char32_t c);
+
+// Whether the character is a mark that draws nothing, such as a word joiner.
+bool draws_nothing(char32_t c);
+
+// A character that is a script of what stands before it: a raised or lowered
+// letter, digit or sign, the degree sign, or primes.
 struct ScriptCharacter {
   char kind;               // '^', '_', or '\'' for primes.
   std::string_view latex;  // What the script holds; the primes themselves.

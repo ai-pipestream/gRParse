@@ -54,10 +54,11 @@ bool plain_run(std::string_view latex) {
   });
 }
 
-// Whether the character is a letter of written words. Greek letters and the
-// mathematical alphabets are symbols of a formula.
+// Whether the character is a letter of written words. Greek letters, scripts
+// and the mathematical alphabets are symbols of a formula.
 bool word_letter(char32_t c) {
   if (c < 0x80) return ascii_letter(static_cast<char>(c));
+  if (script_character(c).has_value()) return false;
   return (c >= 0xC0 && c < 0x370 && c != U'×' && c != U'÷') ||
          (c >= 0x400 && c < 0x2000) || (c >= 0x3040 && c < 0xE000) ||
          (c >= 0xF900 && c < 0xFB00) || (c >= 0x20000 && c < 0x40000);
@@ -73,58 +74,59 @@ bool greek_accent(char32_t c) {
          c >= 0x1F00;
 }
 
-// Greek letters side by side.
-struct GreekLetters {
+// Whether the character is a form of a Greek letter that formulas have and
+// words do not.
+bool greek_symbol(char32_t c) {
+  return c == U'ϑ' || c == U'ϕ' || c == U'ϖ' || c == U'ϰ' || c == U'ϱ' || c == U'ϵ';
+}
+
+// Characters that belong together, all of them in text or all in math.
+struct Run {
   size_t end = 0;
-  // Whether they are a word and no symbols: one has an accent, the last of
-  // several is the sigma that ends a word, or there are three of them that are
-  // not all capitals.
-  bool word = false;
+  bool text = false;
 };
 
-GreekLetters greek_letters(std::string_view utf8, size_t at) {
-  GreekLetters letters;
-  letters.end = at;
+// The Greek letters from here, which are a word and no symbols when one has an
+// accent, when the last of several is the sigma that ends a word, or when there
+// are three of them that are not all capitals.
+Run greek_run(std::string_view utf8, size_t at) {
+  Run run{.end = at};
   int count = 0;
   bool small = false;
+  bool symbol = false;
   char32_t last = 0;
-  for (size_t next = at; next < utf8.size(); letters.end = next) {
+  for (size_t next = at; next < utf8.size(); run.end = next) {
     const char32_t c = next_code_point(utf8, &next);
     if (!greek_letter(c)) break;
     count++;
     small = small || c >= 0x3B1;
-    letters.word = letters.word || greek_accent(c);
+    symbol = symbol || greek_symbol(c);
+    run.text = run.text || greek_accent(c);
     last = c;
   }
-  letters.word = letters.word || (count > 2 && small) || (count > 1 && last == U'ς');
-  return letters;
+  run.text = run.text || (!symbol && ((count > 2 && small) || (count > 1 && last == U'ς')));
+  return run;
 }
 
-// Where the characters end that text cannot hold; the start when there are
-// none.
-size_t end_of_math(std::string_view utf8, size_t at) {
-  while (at < utf8.size()) {
-    size_t next = at;
-    if (!needs_math(next_code_point(utf8, &next))) {
-      const GreekLetters greek = greek_letters(utf8, at);
-      if (greek.word || greek.end == at) break;
-      next = greek.end;
-    }
-    at = next;
+// The raised and lowered characters from here. Text has a few of them, which
+// go with the others they touch. An apostrophe is one of words.
+Run script_run(std::string_view utf8, size_t at) {
+  Run run{.end = at, .text = true};
+  for (size_t next = at; next < utf8.size(); run.end = next) {
+    const char32_t c = next_code_point(utf8, &next);
+    if (c == U'\'' || !script_character(c).has_value()) break;
+    run.text = run.text && !needs_math(c);
   }
-  return at;
+  return run;
 }
 
-// The spaces of text, which has one width for all but the one that keeps a
-// line together.
-bool text_space(char32_t c) {
-  return c == U' ' || c == U'\t' || c == U'\n' || (c >= 0x2000 && c < 0x200B) ||
-         c == 0x202F || c == 0x205F || c == 0x3000;
-}
-
-// Marks that draw nothing and that LaTeX has no text for.
-bool draws_nothing(char32_t c) {
-  return c == 0x200B || (c >= 0x2060 && c < 0x2065) || c == 0xFEFF;
+// What cannot be parted from here on: one of the runs, or one character.
+Run next_run(std::string_view utf8, size_t at) {
+  if (const Run greek = greek_run(utf8, at); greek.end > at) return greek;
+  if (const Run scripts = script_run(utf8, at); scripts.end > at) return scripts;
+  Run run{.end = at};
+  run.text = !needs_math(next_code_point(utf8, &run.end));
+  return run;
 }
 
 // Adds characters to upright text, a reserved one as its escape.
@@ -290,23 +292,26 @@ LatexPiece text_piece(std::string_view utf8) {
     append_piece(std::move(piece), &out);
   };
   for (size_t at = 0; at < utf8.size();) {
-    // What text cannot hold stands between two texts.
-    if (const size_t end = end_of_math(utf8, at); end > at) {
+    const size_t begin = at;
+    Run run = next_run(utf8, begin);
+    if (!run.text) {
+      // What text cannot hold stands between two texts.
+      while (!run.text && at < utf8.size()) {
+        at = run.end;
+        if (at < utf8.size()) run = next_run(utf8, at);
+      }
       end_text();
-      append_piece(math_piece(utf8.substr(at, end - at)), &out);
-      at = end;
+      append_piece(math_piece(utf8.substr(begin, at - begin)), &out);
       continue;
     }
-    size_t end = at;
-    const char32_t c = next_code_point(utf8, &end);
-    if (text_space(c)) {
+    const char32_t c = next_code_point(utf8, &at);
+    at = run.end;
+    // Text has one width for all spaces but the one that keeps a line together.
+    if (is_space(c) && c != 0xA0) {
       if (!text.ends_with(' ')) text += ' ';
     } else if (!draws_nothing(c)) {
-      // The letters of a Greek word stay together.
-      end = std::max(end, greek_letters(utf8, at).end);
-      append_text(utf8.substr(at, end - at), &text);
+      append_text(utf8.substr(begin, at - begin), &text);
     }
-    at = end;
   }
   end_text();
   return as_item(std::move(out));
@@ -319,12 +324,13 @@ LatexPiece quoted_piece(std::string_view utf8) {
   bool started = false;
   bool space = false;
   for (size_t at = 0; at < utf8.size() && !words;) {
-    const GreekLetters greek = greek_letters(utf8, at);
+    const Run greek = greek_run(utf8, at);
     const char32_t c = next_code_point(utf8, &at);
     at = std::max(at, greek.end);
+    if (draws_nothing(c)) continue;
     letters = word_letter(c) ? letters + 1 : 0;
-    const bool blank = c == U' ' || c == U'\t' || c == U'\n' || c == U'\u00a0';
-    words = letters > 1 || greek.word || (space && !blank);
+    const bool blank = is_space(c);
+    words = letters > 1 || greek.text || (space && !blank);
     started = started || !blank;
     space = started && blank;
   }

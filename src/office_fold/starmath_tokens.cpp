@@ -235,15 +235,12 @@ bool ascii_letter(char c) {
 }
 
 // Whether the character is a letter of a name rather than a sign of its own.
+// The core counts raised and lowered letters to the name; they are scripts.
 bool name_letter(char32_t c) {
   if (c < 0x80) return ascii_letter(static_cast<char>(c));
+  if (script_character(c).has_value()) return false;
   return (c >= 0xC0 && c < 0x2000 && c != U'×' && c != U'÷') ||
          (c >= 0x3040 && c < 0xE000) || c >= 0x1D400;
-}
-
-bool blank(char32_t c) {
-  return c == U' ' || c == U'\t' || c == U'\n' || c == 0xA0 || c == 0x1680 ||
-         (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000;
 }
 
 std::string lowered(std::string_view text) {
@@ -269,16 +266,16 @@ class Scanner {
   }
 
  private:
-  // Moves past spaces and comments; false at the end.
+  // Moves past spaces, comments and what draws nothing; false at the end.
   bool skip_blanks() {
     while (at_ < command_.size()) {
       size_t next = at_;
       if (command_.substr(at_).starts_with("%%")) {
         at_ = std::min(command_.find('\n', at_), command_.size());
-      } else if (blank(next_code_point(command_, &next))) {
-        at_ = next;
       } else {
-        return true;
+        const char32_t c = next_code_point(command_, &next);
+        if (!is_space(c) && !draws_nothing(c)) return true;
+        at_ = next;
       }
     }
     return false;
