@@ -129,23 +129,31 @@ constexpr double kCharacterTwips = 300;
 // strip as thin as this along one of its sides.
 constexpr double kStripTwips = 25;
 
-// Whether a stroke runs along the page's axes and nowhere else, as a table's
-// rules and the edge of a shaded paragraph do. Lines of a diagram often do not,
-// and an arrow has its head.
-bool along_the_axes(const cv::Mat& stroke, int run) {
+// Whether every piece of the bars in a stroke goes from one of its ends to the
+// other, give or take the slack.
+bool from_end_to_end(const cv::Mat& bars, cv::ConnectedComponentsTypes side, int length, int slack) {
+  cv::Mat labels;
+  cv::Mat pieces;
+  cv::Mat centers;
+  const int count = cv::connectedComponentsWithStats(bars, labels, pieces, centers);
+  for (int i = 1; i < count; ++i) {
+    if (pieces.at<int>(i, side) + slack <= length) return false;
+  }
+  return true;
+}
+
+// Whether a stroke is a rule, or some that meet, as around a table's cells or
+// along a shaded paragraph: bars along the page's axes, each as long as the
+// stroke is. The lines of a diagram often leave the axes, an arrow has its head,
+// and the bars of a step plot or a bent connector end where the line turns.
+bool made_of_rules(const cv::Mat& stroke, int run) {
   cv::Mat across;
   cv::Mat down;
   cv::morphologyEx(stroke, across, cv::MORPH_OPEN, cv::Mat::ones(1, run, CV_8U));
   cv::morphologyEx(stroke, down, cv::MORPH_OPEN, cv::Mat::ones(run, 1, CV_8U));
-  return cv::countNonZero(stroke) - cv::countNonZero(across | down) < run;
-}
-
-// Whether a stroke that runs from one side to the other leaves at the height, or
-// the place, it came in. A rule does; a step plot and a bent connector do not.
-bool runs_straight(const cv::Mat& stroke, bool from_side_to_side, bool from_top_to_bottom) {
-  if (from_side_to_side) return cv::countNonZero(stroke.col(0) & stroke.col(stroke.cols - 1)) > 0;
-  if (from_top_to_bottom) return cv::countNonZero(stroke.row(0) & stroke.row(stroke.rows - 1)) > 0;
-  return true;
+  return cv::countNonZero(stroke) - cv::countNonZero(across | down) < run
+         && from_end_to_end(across, cv::CC_STAT_WIDTH, stroke.cols, run)
+         && from_end_to_end(down, cv::CC_STAT_HEIGHT, stroke.rows, run);
 }
 
 // Whether a detection is a formula, or a column of them, seen as a figure:
@@ -196,11 +204,7 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
     const int edges = (stroke.x == 0) + (stroke.y == 0) + (stroke.br().x == ink.cols) + (stroke.br().y == ink.rows);
     if (std::max(stroke.width, stroke.height) < character) continue;
     if (edges == 3 && std::min(stroke.width, stroke.height) * twips_per_pixel <= kStripTwips) continue;
-    const cv::Mat mask = labels(stroke) == i;
-    if ((edges == 1 || edges == 2) && along_the_axes(mask, run) &&
-        runs_straight(mask, stroke.width == ink.cols, stroke.height == ink.rows)) {
-      continue;
-    }
+    if ((edges == 1 || edges == 2) && made_of_rules(labels(stroke) == i, run)) continue;
     return false;
   }
   return true;

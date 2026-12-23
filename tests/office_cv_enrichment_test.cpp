@@ -749,6 +749,14 @@ void verify_detections_over_formulas_are_dropped() {
   cv::polylines(steps, std::vector<cv::Point>{{0, 2}, {120, 2}, {120, 33}, {139, 33}}, false,
                 cv::Scalar::all(0));
   require_equal(beside(steps, formula), 1, "the formula with a step plot was added");
+  // One that comes back to where it started, and one that ends inside.
+  for (const std::vector<cv::Point>& line :
+       {std::vector<cv::Point>{{0, 2}, {60, 2}, {60, 12}, {100, 12}, {100, 2}, {139, 2}},
+        std::vector<cv::Point>{{0, 2}, {60, 2}, {60, 12}, {110, 12}}}) {
+    cv::Mat pulse(36, 140, CV_8UC3, cv::Scalar::all(255));
+    cv::polylines(pulse, line, false, cv::Scalar::all(0));
+    require_equal(beside(pulse, formula), 1, "the formula with a step plot of two steps was added");
+  }
 
   // So are boxes and lines that are smaller than a tall formula, and lines that
   // go out from it to the corners. The corner of a table is not.
