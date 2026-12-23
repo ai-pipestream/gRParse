@@ -9,9 +9,10 @@
 
 namespace grparse_bench {
 
-inline constexpr std::array<std::string_view, 6> kCaseNames{
+inline constexpr std::array<std::string_view, 7> kCaseNames{
     "ttfp_inspector_fast_path", "assembly_200_pages", "fold_and_delta",
     "render_exports",           "sniff_corpus",       "base64_10mib",
+    "chunk_long_line",
 };
 
 // A case is slower than its baseline when its ns/op exceeds the baseline's

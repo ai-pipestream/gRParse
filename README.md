@@ -2037,14 +2037,16 @@ and `collectors/lolhtml_service.proto` under `lolhtml/v1/` (as
 
 ### Benchmarks
 
-`grparse-bench` (`tests/bench/`, #251) is the `bench` tier: six cases over
-fixed in-memory fixtures, with no models and no network. They are
+`grparse-bench` (`tests/bench/`, #251) is the `bench` tier: seven cases over
+fixed in-memory fixtures and files in the repository, with nothing to download
+and no network. They are
 `ttfp_inspector_fast_path` (a 200-page text PDF through
 `StreamProcessDocument` against a fake PDF backend and a fake inspector;
 ns/op is the time to the first `PageData`, items/s is pages per second over
 the whole stream), `assembly_200_pages`, `fold_and_delta`, `render_exports`,
-`sniff_corpus` (every file in `tests/golden/corpus`) and `base64_10mib`. Each
-case prints one line, `name ns/op items/s` and its ratio to
+`sniff_corpus` (every file in `tests/golden/corpus`), `base64_10mib` and
+`chunk_long_line` (the hybrid chunker over a 15,000-word line). Each case
+prints one line, `name ns/op items/s` and its ratio to
 `tests/bench/baseline.textproto`. That file is a typed `BenchBaseline`
 (`tests/bench/bench_baseline.proto`) in protobuf text format.
 

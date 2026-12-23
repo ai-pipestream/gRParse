@@ -1,5 +1,5 @@
-// grparse-bench: the performance regression tier (#251). Six cases over
-// fixed in-memory fixtures, none of which needs a model or the network:
+// grparse-bench: the performance regression tier (#251). Seven cases over
+// fixed fixtures, in memory or in the repository, with nothing to download:
 //
 //   ttfp_inspector_fast_path  a 200-page text PDF streamed through
 //                             StreamProcessDocument against a fake
@@ -16,6 +16,9 @@
 //   sniff_corpus              resolve_mimetype over every file in
 //                             tests/golden/corpus
 //   base64_10mib              a 10 MiB encode and decode round trip
+//   chunk_long_line           chunk_hybrid over one paragraph of 15,000 words
+//                             with no sentence end, 512 tokens a chunk,
+//                             counted by the fixture tokenizer (hf/1)
 //
 // Each case prints "name ns/op items/s" and its ratio to
 // tests/bench/baseline.textproto. Timing is hand-rolled on steady_clock, like
@@ -57,6 +60,7 @@
 #include <google/protobuf/text_format.h>
 #include <grpcpp/grpcpp.h>
 
+#include "../src/chunking/chunker.h"
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "bench/bench_cases.h"
 #include "bench/bench_support.h"
@@ -321,6 +325,34 @@ bench::BenchCase base64_10mib() {
   });
 }
 
+bench::BenchCase chunk_long_line() {
+  constexpr int kWords = 15000;
+  Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  document.mutable_body()->set_content_layer(grparse_bench::docv1::CONTENT_LAYER_BODY);
+  auto* line = document.add_texts()->mutable_text()->mutable_base();
+  line->set_self_ref("#/texts/0");
+  line->set_label(grparse_bench::docv1::DOC_ITEM_LABEL_TEXT);
+  line->mutable_parent()->set_ref("#/body");
+  for (int word = 0; word < kWords; word += 3) line->mutable_text()->append("hello world abc ");
+  document.mutable_body()->add_children()->set_ref("#/texts/0");
+
+  const std::string tokenizer =
+      std::string(GRPARSE_BENCH_SOURCE_DIR) + "/tests/data/chunk_tokenizer_tiny.json";
+  require(setenv("GRPARSE_CHUNK_TOKENIZER", tokenizer.c_str(), 1) == 0,
+          "GRPARSE_CHUNK_TOKENIZER could not be set");
+  parsev1::HybridChunkerOptions options;
+  options.set_max_tokens(512);
+  options.set_tokenizer("hf/1");
+  return measure("chunk_long_line", "words", kWords, [&document, &options] {
+    std::vector<parsev1::Chunk> chunks;
+    const grpc::Status status =
+        grparse::chunking::chunk_hybrid(document, {}, options, "line.txt", &chunks);
+    require(status.ok() && chunks.size() > 1, "the long line was not chunked");
+    sink = sink + chunks.size();
+  });
+}
+
 // ---- baseline ---------------------------------------------------------------
 
 std::string host_description() {
@@ -415,6 +447,7 @@ int run(const Arguments& arguments) {
   add(render_exports(settled.after));
   add(sniff_corpus(arguments.corpus));
   add(base64_10mib());
+  add(chunk_long_line());
   for (size_t index = 0; index < grparse_bench::kCaseNames.size(); ++index) {
     require(measured.cases(static_cast<int>(index)).name() == grparse_bench::kCaseNames[index],
             "the bench ran its cases out of the order bench_cases.h names");
