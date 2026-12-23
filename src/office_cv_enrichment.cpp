@@ -119,10 +119,22 @@ constexpr int kInkContrast = 8;
 // equation's number, an edge the detector took in.
 constexpr double kInkBesideFormulas = 0.2;
 
-// The longest side of one connected stroke of that ink, in heights of the
-// tallest formula. A character of an equation's number is under one; a
-// diagram's box or line is not.
-constexpr double kStrokeBesideFormulas = 1.0;
+// The longest side of one connected stroke of that ink that is still a
+// character, such as one of an equation's number: the height of the tallest
+// formula, or fifteen points when that is less. A diagram's box or line is
+// longer.
+constexpr double kCharacterTwips = 300;
+
+// Whether a stroke runs along the page's axes and nowhere else, as a table's
+// rules and the edge of a shaded paragraph do. Lines of a diagram often do not,
+// and an arrow has its head.
+bool along_the_axes(const cv::Mat& stroke, int run) {
+  cv::Mat across;
+  cv::Mat down;
+  cv::morphologyEx(stroke, across, cv::MORPH_OPEN, cv::Mat::ones(1, run, CV_8U));
+  cv::morphologyEx(stroke, down, cv::MORPH_OPEN, cv::Mat::ones(run, 1, CV_8U));
+  return cv::countNonZero(stroke) - cv::countNonZero(across | down) < run;
+}
 
 // Whether a detection is a formula, or a column of them, seen as a figure:
 // next to nothing is drawn in it beside the formulas with their center in it.
@@ -156,10 +168,12 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
   const int all = cv::countNonZero(ink);
   for (const cv::Rect& rect : covered) ink(rect).setTo(0);
   if (all == 0 || cv::countNonZero(ink) > kInkBesideFormulas * all) return false;
-  // Little ink can still be a diagram, drawn in thin lines. A stroke that
-  // reaches the detection's edge belongs to what is around it: a table's rule,
-  // the edge of a shaded paragraph. One that reaches three of the edges goes
-  // around the formulas: a diagram's frame.
+  // Little ink can still be a diagram, drawn in thin lines. A straight stroke
+  // that reaches the detection's edge belongs to what is around it: a table's
+  // rule, the edge of a shaded paragraph. One that reaches three of the edges
+  // goes around the formulas: a diagram's frame.
+  const double character = std::min(tallest, kCharacterTwips / twips_per_pixel);
+  const int run = std::max(3, static_cast<int>(character / 2));
   cv::Mat labels;
   cv::Mat strokes;
   cv::Mat centers;
@@ -168,8 +182,9 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
     const cv::Rect stroke(strokes.at<int>(i, cv::CC_STAT_LEFT), strokes.at<int>(i, cv::CC_STAT_TOP),
                           strokes.at<int>(i, cv::CC_STAT_WIDTH), strokes.at<int>(i, cv::CC_STAT_HEIGHT));
     const int edges = (stroke.x == 0) + (stroke.y == 0) + (stroke.br().x == ink.cols) + (stroke.br().y == ink.rows);
-    if (edges == 1 || edges == 2) continue;
-    if (std::max(stroke.width, stroke.height) >= kStrokeBesideFormulas * tallest) return false;
+    if (std::max(stroke.width, stroke.height) < character) continue;
+    if ((edges == 1 || edges == 2) && along_the_axes(labels(stroke) == i, run)) continue;
+    return false;
   }
   return true;
 }

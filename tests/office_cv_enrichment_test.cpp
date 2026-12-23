@@ -15,6 +15,7 @@
 #include "grparse/base64.h"
 #include "grparse/office_cv_enrichment.h"
 #include "support/check.h"
+#include "support/drawn_page.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 namespace fs = std::filesystem;
@@ -26,6 +27,7 @@ constexpr const char* kQrPayload = "https://github.com/krickert/gRParse/e3";
 
 using grparse_test::require;
 using grparse_test::require_equal;
+using namespace grparse_test::raster_page;
 
 // A detector that reports two figures per page in a different order on
 // every call, the way a real detector's output order is not stable.
@@ -384,99 +386,6 @@ void verify_detections_over_a_native_table_are_dropped() {
           "only the lower figure was added");
 }
 
-// A detector that reports the picture boxes it is given, in render pixels.
-class FixedDetector final : public grparse::RegionDetector {
- public:
-  explicit FixedDetector(std::vector<cv::Rect> boxes) : boxes_(std::move(boxes)) {}
-  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
-    std::vector<grparse::LayoutRegion> regions;
-    for (const cv::Rect& box : boxes_) {
-      grparse::LayoutRegion region;
-      region.label = "picture";
-      region.left = box.x;
-      region.top = box.y;
-      region.right = box.x + box.width;
-      region.bottom = box.y + box.height;
-      regions.push_back(region);
-    }
-    return regions;
-  }
-
- private:
-  std::vector<cv::Rect> boxes_;
-};
-
-void place(int left, int top, int width, int height,
-           google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>* prov) {
-  docv1::ProvenanceItem* entry = prov->Add();
-  entry->set_page_no(1);
-  entry->mutable_bbox()->set_l(left);
-  entry->mutable_bbox()->set_t(top);
-  entry->mutable_bbox()->set_r(left + width);
-  entry->mutable_bbox()->set_b(top + height);
-  entry->mutable_bbox()->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
-}
-
-std::string png_of(const cv::Mat& image) {
-  std::vector<unsigned char> png;
-  require(cv::imencode(".png", image, png), "the image encodes as PNG");
-  return std::string(png.begin(), png.end());
-}
-
-// A chart of bars, another one for each seed. `channels` 4 leaves the paper
-// transparent, with black behind it.
-cv::Mat chart(int seed, int channels = 3) {
-  cv::Mat image(320, 400, channels == 4 ? CV_8UC4 : CV_8UC3,
-                channels == 4 ? cv::Scalar(0, 0, 0, 0) : cv::Scalar::all(255));
-  for (int bar = 0; bar < 8; ++bar) {
-    const int height = 40 + (bar * 97 + seed * 61 + bar * seed * 37) % 260;
-    cv::rectangle(image, {bar * 50 + 5, 320 - height, 38, height}, cv::Scalar(120, 60, 20, 255), -1);
-  }
-  return image;
-}
-
-// One white page of 600x600 pixels and 6000x6000 twips, with the images drawn
-// at the boxes.
-struct Drawn {
-  cv::Mat image;
-  cv::Rect box;
-};
-docv1::Document drawn_page(const std::vector<Drawn>& drawings) {
-  cv::Mat paper(600, 600, CV_8UC3, cv::Scalar::all(255));
-  for (const Drawn& drawn : drawings) {
-    cv::Mat scaled;
-    cv::resize(drawn.image, scaled, drawn.box.size(), 0, 0, cv::INTER_AREA);
-    scaled.copyTo(paper(drawn.box));
-  }
-  docv1::Document document;
-  document.mutable_body()->set_self_ref("#/body");
-  docv1::PageItem& page = (*document.mutable_pages())[1];
-  page.set_page_no(1);
-  page.mutable_size()->set_width(6000);
-  page.mutable_size()->set_height(6000);
-  page.mutable_image()->set_mimetype("image/png");
-  page.mutable_image()->set_data(png_of(paper));
-  return document;
-}
-
-// A picture of the document, placed at the box in render pixels.
-void add_known(const std::string& bytes, const cv::Rect& box, docv1::Document* document) {
-  auto* own = document->add_pictures();
-  own->set_self_ref("#/pictures/" + std::to_string(document->pictures_size() - 1));
-  own->mutable_parent()->set_ref("#/body");
-  own->mutable_image()->set_mimetype("image/png");
-  own->mutable_image()->set_data(bytes);
-  place(box.x * 10, box.y * 10, box.width * 10, box.height * 10, own->mutable_prov());
-  document->mutable_body()->add_children()->set_ref(own->self_ref());
-}
-
-grparse::OfficeCvReport enrich_with(std::vector<cv::Rect> detections, docv1::Document* document) {
-  FixedDetector detector(std::move(detections));
-  grparse::OfficeCvEnrichment enrichment;
-  enrichment.detector = &detector;
-  return grparse::enrich_office_document(enrichment, document);
-}
-
 // Two pictures of a group are both placed at the group's anchor, so the
 // second one is drawn where the document says there is none. The page shows
 // its pixels there; a figure of another size, or another figure of the same
@@ -773,15 +682,6 @@ void verify_a_picture_that_cannot_be_compared_takes_no_figure_away() {
   }
 }
 
-void add_formula(const cv::Rect& formula, docv1::Document* document) {
-  auto* base = document->add_texts()->mutable_formula()->mutable_base();
-  base->set_self_ref("#/texts/" + std::to_string(document->texts_size() - 1));
-  base->mutable_parent()->set_ref("#/body");
-  base->set_label(docv1::DOC_ITEM_LABEL_FORMULA);
-  place(formula.x * 10, formula.y * 10, formula.width * 10, formula.height * 10, base->mutable_prov());
-  document->mutable_body()->add_children()->set_ref(base->self_ref());
-}
-
 // A column of formulas boxed as one figure is no picture, however far apart
 // they stand; a diagram with a formula in one of its boxes is, even one that
 // is no taller than the formula.
@@ -834,6 +734,27 @@ void verify_detections_over_formulas_are_dropped() {
   ruled.setTo(cv::Scalar::all(255));
   cv::rectangle(ruled, {0, 0, 140, 36}, cv::Scalar::all(0));
   require_equal(beside(ruled, {70, 318, 90, 24}), 1, "the framed diagram was added");
+  // An arrow that runs through the whole detection is no rule either.
+  cv::Mat arrow(36, 140, CV_8UC3, cv::Scalar::all(255));
+  for (const cv::Point from : {cv::Point(0, 18), cv::Point(130, 10), cv::Point(130, 26)}) {
+    cv::line(arrow, from, {139, 18}, cv::Scalar::all(0));
+  }
+  require_equal(beside(arrow, formula), 1, "the formula with an arrow was added");
+
+  // So are boxes and lines that are smaller than a tall formula, and lines that
+  // go out from it to the corners. The corner of a table is not.
+  const cv::Rect wide(50, 100, 400, 200);
+  const cv::Rect matrix(170, 110, 160, 180);
+  const auto around = [&](const std::vector<std::pair<cv::Point, cv::Point>>& lines) {
+    cv::Mat shapes(200, 400, CV_8UC3, cv::Scalar::all(255));
+    for (const auto& [from, to] : lines) cv::line(shapes, from, to, cv::Scalar::all(0));
+    docv1::Document drawn = drawn_page({{shapes, wide}, {glyphs, matrix}});
+    add_formula(matrix, &drawn);
+    return enrich_with({wide}, &drawn).pictures_added;
+  };
+  require_equal(around({{{20, 100}, {90, 100}}, {{310, 100}, {380, 100}}}), 1, "arrows beside a matrix");
+  require_equal(around({{{0, 60}, {200, 100}}, {{200, 100}, {399, 60}}}), 1, "lines out of a matrix");
+  require_equal(around({{{40, 40}, {40, 199}}, {{40, 40}, {399, 40}}}), 0, "the corner of a table");
 }
 
 // A PNG whose header states `width` x `height` pixels and nothing after it:
