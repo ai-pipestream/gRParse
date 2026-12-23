@@ -287,7 +287,7 @@ grpc::Status DocumentStreamReactor::settle_fold_assembly(
 // Folds one streamed page event into stream_fold_, unless nothing will
 // read the fold: the client opted out of the repair event and asked for
 // no structural check. Then the stream keeps no second copy of the pages
-// it sent, and settle_fold_locked finds the fold empty. A request that
+// it sent, and settle_fold_assembly finds the fold empty. A request that
 // validates keeps the fold whatever repair_delta says, because the fold
 // is the only whole document these pages ever form on the server.
 void DocumentStreamReactor::fold_locked(const pipestream::parse::v1::PageData& page) {

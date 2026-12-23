@@ -17,9 +17,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_L
 endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Everything links statically into the two binaries; the only shared libraries
-# the runtime image stages are ONNX Runtime's (imported below).  Pinned OFF
-# because gRPC 1.83.0's CMake flips the default when it is left unset, which
-# produced a green build whose server could not load its own libraries.
+# the runtime image stages are ONNX Runtime's (cmake/Dependencies.cmake).
+# Pinned OFF because gRPC 1.83.0's CMake flips the default when it is left
+# unset, which produced a green build whose server could not load its own
+# libraries.
 set(BUILD_SHARED_LIBS OFF)
 
 option(GRPARSE_WERROR "Treat warnings in gRParse code as errors" OFF)
@@ -46,7 +47,7 @@ if(GRPARSE_SANITIZE)
   # MessageDifferencer header instantiates them. Translation units that include
   # that header build without the three checks.
   if(GRPARSE_SANITIZE MATCHES "undefined")
-    file(GLOB GRPARSE_DIFFERENCER_SOURCES
+    file(GLOB_RECURSE GRPARSE_DIFFERENCER_SOURCES
       "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
     foreach(source IN LISTS GRPARSE_DIFFERENCER_SOURCES)
@@ -152,6 +153,16 @@ add_library(grparse_core STATIC
   src/gzip_head.cpp
   src/mediawiki_input.cpp
   src/source_parse.cpp
+  src/source_parse/collector_plan.cpp
+  src/source_parse/cv_collector.cpp
+  src/source_parse/heading_options.cpp
+  src/source_parse/option_checks.cpp
+  src/source_parse/option_resolution.cpp
+  src/source_parse/parse_identity.cpp
+  src/source_parse/parse_inputs.cpp
+  src/source_parse/picture_description_options.cpp
+  src/source_parse/post_merge.cpp
+  src/source_parse/vlm_option_checks.cpp
   src/conversion_outputs.cpp
   src/task_registry.cpp
   src/vlm_custom_options.cpp
@@ -714,9 +725,9 @@ endif()
 # grparse-bench times seven cases over fixed fixtures, in memory or in the
 # repository (nothing to download, no network), and compares them with
 # tests/bench/baseline.textproto, a typed BenchBaseline in a test-only proto
-# read with TextFormat, like the storage fixture's config above. It carries
-# the `bench` tier label (cmake/TestTiers.cmake), so the image builds compile
-# it with grparse-tests but never run it; it skips (77) unless GRPARSE_BENCH_ENFORCE=1, which the
+# read with TextFormat, like the storage fixture's config (cmake/Storage.cmake).
+# It carries the `bench` tier label (cmake/TestTiers.cmake), so the image builds
+# compile it with grparse-tests but never run it; it skips (77) unless GRPARSE_BENCH_ENFORCE=1, which the
 # nightly sets, turns a case slower than baseline x 1.5 into a failure.
 # bench-baseline-test is a unit test: the baseline parses and names every
 # case. The source tree's path is a define of those two translation units
@@ -764,6 +775,8 @@ include(cmake/FormKeyingFold.cmake)
 include(cmake/GoldenCorpus.cmake)
 
 include(cmake/RepositoryTarget.cmake)
+
+include(cmake/TestCases.cmake)
 
 # Tier labels for every test above, the compose-stack suites, and the
 # check that keeps each test in exactly one tier (#244).
