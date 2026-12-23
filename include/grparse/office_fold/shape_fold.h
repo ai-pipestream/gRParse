@@ -86,6 +86,9 @@ class ShapeFold : public FoldBase {
   // Draw group nesting: (page index, child group_path) to the group's ref,
   // so a shape attaches under the group its group_path names.
   std::map<std::pair<int, std::string>, std::string> draw_groups_;
+  // The height in twips of one line of a text shape's largest type, by the
+  // ref of the item the shape became.
+  std::map<std::string, double> line_height_;
   // True once the first slide's title placeholder has become the deck's
   // title; a second title placeholder there is a section heading.
   bool deck_title_emitted_ = false;

@@ -549,11 +549,112 @@ void verify_a_title_across_the_used_width_is_a_section_row_wherever_the_range_st
           "the data under the labels is not");
 }
 
+const docv1::TextItemBase& note(const docv1::Document& document, int index) {
+  return document.texts(index).text().base();
+}
+
+// What Excel writes over a thread in the plain note of its cell.
+const std::string kThreadNotice =
+    "[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment; "
+    "however, any edits to it will get removed if the file is opened in a newer version of "
+    "Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924\n\n";
+
+// Comments on cells are beside the sheet's content. A threaded comment comes
+// as one note with the whole thread and a notice for older programs in it;
+// it is one comment for each entry, without the notice.
+void verify_cell_comments_are_notes_and_threads_are_split() {
+  std::vector<officev1::StreamPagesResponse> events{info_event(2)};
+  events.push_back(sheet_event(0, "Visible", true, 0, 0));
+  events.push_back(row_event(0, 0));
+  text_cell(events.back().mutable_sheet_row(), 0, "A cell");
+  events.push_back(sheet_event(1, "Hidden", false, 0, 0));
+  const auto comment = [&events](int sheet, const std::string& text) {
+    officev1::StreamPagesResponse event;
+    event.mutable_sheet_cell_comment()->set_sheet_index(sheet);
+    event.mutable_sheet_cell_comment()->set_author("Ann");
+    event.mutable_sheet_cell_comment()->set_text(text);
+    events.push_back(event);
+  };
+  comment(0, "Plain\nReply:\n    not a thread");
+  comment(0,
+          kThreadNotice + "Comment:\n    Is this right?\nReply:\n    Yes.\nReply:\n    Thanks.\n");
+  comment(1, "Unseen");
+  events.push_back(status_event());
+  const docv1::Document document = fold(events);
+  require(document.texts_size() == 5, "a plain comment, three of the thread and a hidden one");
+  require(note(document, 0).text() == "Plain\nReply:\n    not a thread",
+          "a note without the notice is one comment as it stands");
+  require(note(document, 1).text() == "Is this right?" && note(document, 2).text() == "Yes." &&
+              note(document, 3).text() == "Thanks.",
+          "a thread is its comments without the notice, got " + note(document, 1).text());
+  require(note(document, 1).comment_meta().author() == "Ann" &&
+              !note(document, 1).comment_meta().has_parent(),
+          "the first one has the author on the wire");
+  require(!note(document, 2).comment_meta().has_author() &&
+              note(document, 3).comment_meta().parent().ref() == note(document, 1).self_ref(),
+          "a reply names the comment it answers, and no author it does not know");
+  for (int index = 0; index < 4; index++) {
+    require(note(document, index).content_layer() == docv1::CONTENT_LAYER_NOTES,
+            "a comment is a note, not the sheet's text");
+  }
+  require(note(document, 4).content_layer() == docv1::CONTENT_LAYER_INVISIBLE,
+          "a comment on a hidden sheet stays hidden");
+  require(document.tables(0).comments_size() == 4, "the sheet's table refers to its comments");
+  require(grparse::docling_integrity_errors(document).empty(), "the fold stays well formed");
+}
+
+// The comments one note on a cell becomes, each as "author|text", with ">" in
+// front of a reply.
+std::string comments_of(const std::string& text) {
+  std::vector<officev1::StreamPagesResponse> events{info_event(1)};
+  events.push_back(sheet_event(0, "Sheet", true, 0, 0));
+  officev1::StreamPagesResponse event;
+  event.mutable_sheet_cell_comment()->set_author("Ann");
+  event.mutable_sheet_cell_comment()->set_text(text);
+  events.push_back(event);
+  events.push_back(status_event());
+  const docv1::Document document = fold(events);
+  std::string out;
+  for (int index = 0; index < document.texts_size(); index++) {
+    const docv1::TextItemBase& base = note(document, index);
+    out += (base.comment_meta().has_parent() ? ">" : "") + base.comment_meta().author() + "|" +
+           base.text() + ";";
+  }
+  return out;
+}
+
+// What a comment says can look like the thread's own headings, and a comment
+// of a thread can be empty; neither makes up a reply or an author.
+void verify_a_thread_is_split_at_its_own_headings_only() {
+  const std::string& notice = kThreadNotice;
+  const auto splits = [](const std::string& text, const std::string& expected) {
+    const std::string got = comments_of(text);
+    require(got == expected, "expected '" + expected + "', got '" + got + "'");
+  };
+  splits(notice + "Comment:\n    Template:\nReply:\nyour answer here",
+         "Ann|Template:\nReply:\nyour answer here;");
+  splits(notice + "Comment:\n    \nReply:\n    B", "|B;");
+  splits(notice + "Comment:\n    A\nReply:\n    \nReply:\n    C", "Ann|A;>|C;");
+  splits(notice + "Comment:\n    ", "Ann|" + notice + "Comment:\n    ;");
+  splits(notice + "Comment:\n    A\nsecond line\nReply:\n    B", "Ann|A\nsecond line;>|B;");
+  for (const std::string written : {"[Threaded comment] is the old header.\nKeep this.\nComment:\nmine",
+                                    "[Threaded comment]\nSee above.\n\nComment:\n    quoted"}) {
+    splits(written, "Ann|" + written + ";");
+  }
+  std::string crlf;
+  for (const char c : notice + "Comment:\n    A\nReply:\n    B") {
+    crlf += c == '\n' ? "\r\n" : std::string(1, c);
+  }
+  splits(crlf, "Ann|A;>|B;");
+}
+
 }  // namespace
 
 int main() {
   return grparse_test::run_test_main("docling_map_sheet_shape_test", "ok", {
       verify_empty_sheets_fold_to_empty_tables,
+      verify_cell_comments_are_notes_and_threads_are_split,
+      verify_a_thread_is_split_at_its_own_headings_only,
       verify_formula_display_counts_as_a_quantity,
       verify_text_formulas_do_not_make_a_header,
       verify_formula_cell_keeps_its_cached_typed_result,
