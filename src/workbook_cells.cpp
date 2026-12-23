@@ -1,6 +1,7 @@
 #include "grparse/workbook_cells.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 #include "grparse/office_fold/grid_cells.h"
@@ -110,6 +112,67 @@ bool same_datetime(const docv1::CivilDateTime& a, const docv1::CivilDateTime& b)
   return a.day() == b.day() && std::abs(wall_clock_seconds(a) - wall_clock_seconds(b)) <= 1;
 }
 
+// The numbers of the first time of day in the display, written with colons:
+// two of them, or three. None when it has no such time.
+std::vector<int64_t> clock_numbers(std::string_view display) {
+  const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+  std::vector<int64_t> numbers;
+  size_t at = 0;
+  while (at < display.size() && numbers.size() < 3) {
+    if (!digit(display[at])) {
+      // A colon with a digit after it goes on with the time.
+      const bool goes_on = display[at] == ':' && !numbers.empty() && at + 1 < display.size() && digit(display[at + 1]);
+      if (!goes_on && numbers.size() > 1) break;
+      if (!goes_on) numbers.clear();
+      ++at;
+      continue;
+    }
+    int64_t number = 0;
+    const auto [end, error] = std::from_chars(display.data() + at, display.data() + display.size(), number);
+    if (error != std::errc()) return {};
+    numbers.push_back(number);
+    at = static_cast<size_t>(end - display.data());
+  }
+  if (numbers.size() < 2) numbers.clear();
+  return numbers;
+}
+
+// True when the format code has the field: not in a quoted text, nor in a tag
+// for a language or a currency.
+bool has_field(std::string_view format, char small) {
+  while (!format.empty()) {
+    const bool quoted = format.front() == '"';
+    if (quoted || format.starts_with("[$")) {
+      const size_t end = format.find(quoted ? '"' : ']', 1);
+      if (end == std::string_view::npos) return false;
+      format.remove_prefix(end + 1);
+      continue;
+    }
+    if (format.front() == small || format.front() == small - 'a' + 'A') return true;
+    format.remove_prefix(1);
+  }
+  return false;
+}
+
+// True when the display says the moment of the value. A sum of times is often
+// a hair under the minute it stands for: the value is rounded to it, while the
+// display is cut off to the minute, the hour or the day before.
+bool shows_moment(const std::string& display, const std::string& format,
+                  const docv1::CivilDateTime& when) {
+  if (!has_field(format, 'h') && !has_field(format, 's')) {
+    // Only a cut across midnight shows another day.
+    return when.hour() != 0 || when.minute() != 0 || when.second() != 0;
+  }
+  const std::vector<int64_t> shown = clock_numbers(display);
+  if (shown.empty()) return false;
+  // Twelve and twenty-four hours, and hours counted past a day, are alike here.
+  if (has_field(format, 'h')) {
+    return shown[0] % 12 == when.hour() % 12 && shown[1] == when.minute()
+        && (shown.size() < 3 || shown[2] == when.second());
+  }
+  return shown.size() == 2 && shown[0] % 60 == when.minute() && shown[1] == when.second();
+}
+
 // True when no display of the date is the document's own: its number format
 // follows the reader's own locale, so the same file shows 1/2/24 in one
 // country and 02.01.2024 in another. Those are built-in formats known by their
@@ -165,7 +228,13 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine,
       && libre->value().has_number_format() && libre->value().has_datetime()
       && calamine.value().has_datetime()
       && same_datetime(calamine.value().datetime(), libre->value().datetime())
-      && !may_follow_locale(calamine.value());
+      && !may_follow_locale(calamine.value())
+      // calamine writes a time beside the date when the stored value has one. A
+      // whole day has nothing to cut off.
+      && (!calamine.text().contains(':')
+          || shows_moment(libre->text(), calamine.value().has_number_format() ? calamine.value().number_format()
+                                                                              : libre->value().number_format(),
+                          calamine.value().datetime()));
   // A formula calamine has no result for is one the file stores with no
   // cached value. That is not a stored value to prefer over libreoffice's:
   // libreoffice computed the result when it loaded the file, and an empty

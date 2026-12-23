@@ -795,6 +795,58 @@ void verify_dates_a_rounded_second_apart_are_the_same() {
   require_equal(at(result, 0, 3)->text(), std::string("stored"), "an hour apart");
 }
 
+// A sum of times is stored a hair under the minute it stands for. Both readers
+// round the value, but the display is cut off: it says the minute before.
+void verify_a_display_cut_off_below_the_value_is_not_kept() {
+  struct Case {
+    int day, hour, minute, second;
+    std::string format, shown;
+    bool kept;
+  };
+  const std::vector<Case> cases = {
+      {2, 1, 30, 0, "D MMM YYYY HH:MM", "2 Mar 2024 01:29", false},
+      {2, 1, 30, 0, "D MMM YYYY HH:MM", "2 Mar 2024 01:30", true},
+      {2, 13, 0, 0, "H:MM AM/PM", "12:59 PM", false},
+      {2, 13, 0, 0, "H:MM AM/PM", "1:00 PM", true},
+      {2, 1, 30, 0, "[H]:MM", "1056961:30", true},
+      {2, 1, 1, 0, "H:MM", "1:00", false},
+      {2, 0, 0, 0, "M/D/YYYY H:MM:SS", "3/1/2024 23:59:59", false},
+      {2, 10, 30, 15, "HH:MM:SS", "10:30:14", false},
+      {2, 10, 30, 15, "HH:MM:SS", "10:30:15", true},
+      {2, 10, 30, 15, "HH:MM", "10:30", true},
+      {2, 10, 30, 15, "MM:SS", "30:15", true},
+      {2, 10, 30, 0, "MM:SS", "29:59", false},
+      {2, 0, 0, 0, "D MMM YYYY", "1 Mar 2024", false},
+      {2, 9, 0, 0, "D MMM YYYY", "2 Mar 2024", true},
+      {2, 9, 0, 0, "[$-es-ES]D \"de las horas\" YYYY", "2 de las horas 2024", true},
+      {2, 9, 0, 0, "H AM/PM", "8 AM", false},
+      {2, 9, 30, 0, "HH.MM", "09.29", false},
+  };
+  Workbook libre("libreoffice");
+  auto* left = libre.sheet("S");
+  Workbook calamine("calamine");
+  auto* right = calamine.sheet("S");
+  for (int column = 0; column < static_cast<int>(cases.size()); ++column) {
+    const Case& one = cases[static_cast<size_t>(column)];
+    for (auto* data : {left, right}) {
+      docv1::TableCell* cell = date(data, 0, column, one.day, data == left ? one.shown : "2024-03-02 0:00:00");
+      cell->mutable_value()->mutable_datetime()->set_hour(one.hour);
+      cell->mutable_value()->mutable_datetime()->set_minute(one.minute);
+      cell->mutable_value()->mutable_datetime()->set_second(one.second);
+      cell->mutable_value()->set_number_format(one.format);
+      cell->mutable_value()->set_number_format_id(164);
+    }
+  }
+  std::vector<grparse::Warning> warnings;
+  grparse::adopt_calamine_cells(calamine.document(), {}, &libre.document(), &warnings);
+  const auto& result = libre.document().tables(0).data();
+  for (int column = 0; column < static_cast<int>(cases.size()); ++column) {
+    const Case& one = cases[static_cast<size_t>(column)];
+    require_equal(at(result, 0, column)->text(), one.kept ? one.shown : std::string("2024-03-02 0:00:00"),
+                  one.format + " shown as " + one.shown);
+  }
+}
+
 // Each table takes its own pictures only.
 void verify_pictures_stay_with_their_table() {
   Workbook libre("libreoffice");
@@ -863,6 +915,7 @@ int main() {
       verify_a_date_keeps_the_display_of_its_format,
       verify_a_display_of_the_readers_locale_is_not_kept,
       verify_dates_a_rounded_second_apart_are_the_same,
+      verify_a_display_cut_off_below_the_value_is_not_kept,
       verify_pictures_stay_with_their_table,
       verify_a_picture_inside_a_cell_moves_with_it,
       verify_declared_headers_survive_adoption,

@@ -270,6 +270,10 @@ void verify_metafiles_have_a_mimetype() {
           "a metafile is named by its extension");
 }
 
+void require_none_lost_to_the_limit(const grparse::CollectorOutcome& outcome) {
+  require(outcome.document.pictures_size() == 1 && outcome.warnings.empty(), "the last picture is within the limit");
+}
+
 // One image in very many cells would grow the document past what a response
 // can carry, which would cost the cells too.
 void verify_the_pictures_have_a_size_limit() {
@@ -285,8 +289,20 @@ void verify_the_pictures_have_a_size_limit() {
   // The one that a later picture of the cell replaces does not count.
   service.pictures.insert(service.pictures.begin(), {.column = 2, .data = std::string(40U << 20U, 'c')});
   service.pictures[1].data.resize(20U << 20U);
-  require(grparse::collect_calamine_document(server.channel(), "bytes").warnings.empty(),
-          "40 MB replaced by 20 MB, and 20 MB more");
+  // B3 has none, or the warning would have nothing to say.
+  service.pictures.erase(service.pictures.begin() + 1);
+  service.pictures.push_back({.column = 2, .data = std::string(30U << 20U, 'd')});
+  const auto replaced = grparse::collect_calamine_document(server.channel(), "bytes");
+  require_none_lost_to_the_limit(replaced);
+  require(replaced.document.pictures(0).image().data()[0] == 'd', "40 MB, 20 MB and 30 MB for one cell");
+  // Past the limit a cell does not keep the picture that floats over it.
+  service.pictures = {{.column = 2, .data = "floating"},
+                      {.column = 1, .data = std::string(50U << 20U, 'a')},
+                      {.column = 2, .data = std::string(20U << 20U, 'b')}};
+  const auto past = grparse::collect_calamine_document(server.channel(), "bytes");
+  require_lost(past, "more than 64 MB");
+  require(past.document.pictures_size() == 1 && cell(past.document, 0, 2).text() == "#VALUE!",
+          "the cell shows its error again");
 }
 
 void verify_calamine_names_lost_cell_pictures() {
