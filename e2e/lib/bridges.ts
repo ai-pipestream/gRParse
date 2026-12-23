@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext } from "@playwright/test";
 
-// The shell's NDJSON bridges (examples/web-demo/server.js): one POST carries
+// The shell's NDJSON bridges (examples/web-demo/server/): one POST carries
 // the upload, the answer is one JSON object per line as the service's
 // bidirectional stream produces events. Every line has a `type`.
 export interface BridgeLine {

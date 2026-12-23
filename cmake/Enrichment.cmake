@@ -30,7 +30,10 @@ add_custom_command(
 target_sources(grparse_proto PRIVATE
   "${GENERATED_DIR}/ai/pipestream/enrich/v1/enrich_service.pb.cc"
   "${GENERATED_DIR}/ai/pipestream/enrich/v1/enrich_service.grpc.pb.cc")
-target_sources(grparse_core PRIVATE src/chart_derender.cpp src/enrich_failures.cpp
+target_sources(grparse_core PRIVATE src/chart_derender.cpp
+  src/chart_derender/annotation_folds.cpp
+  src/chart_derender/candidates.cpp
+  src/enrich_failures.cpp
   src/chart_extraction_policy.cpp
   src/ocr_preset_policy.cpp)
 if(BUILD_TESTING)

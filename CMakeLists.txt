@@ -108,6 +108,10 @@ add_library(grparse_core STATIC
   src/image_ref.cpp
   src/warning.cpp
   src/document_repair.cpp
+  src/document_repair/continuations.cpp
+  src/document_repair/hyphenation.cpp
+  src/document_repair/running_furniture.cpp
+  src/document_repair/text_retirement.cpp
   src/structure_repair.cpp
   src/epub_book.cpp
   src/document_render.cpp
@@ -144,6 +148,11 @@ add_library(grparse_core STATIC
   src/collectors/epub_collector.cpp
   src/collectors/fastwarc_collector.cpp
   src/collectors/lol_html_collector.cpp
+  src/collectors/lol_html/html_text.cpp
+  src/collectors/lol_html/lol_html_element.cpp
+  src/collectors/lol_html/lol_html_fold.cpp
+  src/collectors/lol_html/lol_html_instances.cpp
+  src/collectors/lol_html/lol_html_page.cpp
   src/collectors/markup_collector.cpp
   src/collectors/pdf_collector.cpp
   src/collectors/xml_collector.cpp
@@ -185,6 +194,9 @@ add_library(grparse_core STATIC
   src/service_identity.cpp
   src/structure_validation.cpp
   src/document_parser_service.cpp
+  src/parser_service/chunk_rpcs.cpp
+  src/parser_service/rpc_support.cpp
+  src/parser_service/task_rpcs.cpp
   src/document_streaming_service.cpp
   src/streaming/document_stream_cv.cpp
   src/streaming/document_stream_finish.cpp
@@ -211,6 +223,10 @@ add_library(grparse_core STATIC
   src/in_memory_document.cpp
   src/consensus_page_source.cpp
   src/remote_page_source.cpp
+  src/remote_page_source/page_source_raster.cpp
+  src/remote_page_source/page_source_session.cpp
+  src/remote_page_source/page_source_text.cpp
+  src/remote_page_source/parse_stream_session.cpp
   src/raster_adopt.cpp
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
@@ -254,6 +270,9 @@ add_library(grparse_core STATIC
   src/document_geometry.cpp
   src/document_reading_order.cpp
   src/heading_hierarchy.cpp
+  src/heading_hierarchy/bookmark_levels.cpp
+  src/heading_hierarchy/heading_levels.cpp
+  src/heading_hierarchy/heading_numbering.cpp
   src/heading_numbering_lexicon.cpp
   src/paragraph_split.cpp)
 target_include_directories(grparse_core PUBLIC include)

@@ -6,7 +6,7 @@ import { corpusFile } from "../lib/corpus";
 // frontend (/ui/<name>/api/parse), the next request it forwarded to that
 // frontend came back 400 with an empty body. Behind nginx 1.31 the follow-up
 // is served on both stacks (five pairs out of five, twice); behind 1.27 it
-// was refused in most pairs. The shell-side mechanism (server.js
+// was refused in most pairs. The shell-side mechanism (server/shell.js
 // proxyToFrontend reusing an upstream socket) was never root-caused, so the
 // probe stays, with several stream/request pairs because the fault was a
 // race, and fails the run if the symptom returns.
