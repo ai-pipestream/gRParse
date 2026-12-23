@@ -4,11 +4,12 @@
     python3 scripts/stage-protos.py <source-root> <out-dir>
 
 The repository keeps document.proto, parse*.proto, collectors/*.proto and
-backends/*.proto flat; CMakeLists.txt copies each to its package import path
-with configure_file(<src> "${STAGED_PROTO_DIR}/<dest>" COPYONLY). This reads
-those same calls, so the staged tree buf checks (the proto-contract CI job,
-#246) is the tree protoc compiles and cannot drift from it. A buf.yaml is
-written at the root of the staged tree.
+backends/*.proto flat; the build (CMakeLists.txt and the files it includes from
+cmake/) copies each to its package import path with
+configure_file(<src> "${STAGED_PROTO_DIR}/<dest>" COPYONLY). This reads those
+same calls, so the staged tree buf checks (the proto-contract CI job, #246) is
+the tree protoc compiles and cannot drift from it. A buf.yaml is written at the
+root of the staged tree.
 """
 
 import pathlib
@@ -47,7 +48,8 @@ def main() -> int:
         return 64
     root = pathlib.Path(sys.argv[1])
     out = pathlib.Path(sys.argv[2])
-    cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+    build_files = [root / "CMakeLists.txt", *sorted((root / "cmake").glob("*.cmake"))]
+    cmake = "\n".join(path.read_text(encoding="utf-8") for path in build_files)
     pairs = [(m["src"], m["dest"]) for m in PATTERN.finditer(cmake)]
     if not pairs:
         print("stage-protos: no configure_file proto stagings found", file=sys.stderr)
