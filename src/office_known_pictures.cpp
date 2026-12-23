@@ -275,9 +275,11 @@ bool OfficeKnownPictures::at_place(const TopDownBox& detected) {
 }
 
 std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> detections,
+                                                std::span<const TopDownBox> at_places,
                                                 const cv::Mat& raster, double twips_per_pixel) const {
   std::vector<bool> is_known(detections.size(), false);
-  // What each detection looks like, and what looks like each picture.
+  // The pictures each detection looks like, and what looks like each picture:
+  // the detections first, then those at known places.
   std::vector<std::vector<size_t>> pictures(detections.size());
   std::vector<std::vector<size_t>> places(known_.size());
   std::optional<int> paper;
@@ -286,8 +288,11 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
     const Known& known = known_[k];
     cv::Mat drawn;
     bool read = false;
-    for (size_t d = 0; !known.seen && d < detections.size(); ++d) {
-      if (!same_size(known.box, detections[d])) continue;
+    for (size_t d = 0; d < detections.size() + at_places.size(); ++d) {
+      const bool elsewhere = d < detections.size();
+      if (!elsewhere && places[k].empty()) break;
+      const TopDownBox& box = elsewhere ? detections[d] : at_places[d - detections.size()];
+      if (!same_size(known.box, box)) continue;
       if (!read) {
         if (!paper.has_value()) {
           cv::Mat gray;
@@ -298,13 +303,14 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
         read = true;
       }
       if (drawn.empty()) break;
-      const double difference = difference_at(raster, detections[d], drawn, twips_per_pixel, &work);
+      const double difference = difference_at(raster, box, drawn, twips_per_pixel, &work);
       // So many pictures of one size are not told apart in time: the figures stay.
       if (work < 0) return std::vector<bool>(detections.size(), false);
       if (difference > kLikeDifference) continue;
-      pictures[d].push_back(k);
       places[k].push_back(d);
-      if (difference <= kSameDifference) is_known[d] = true;
+      if (!elsewhere) continue;
+      pictures[d].push_back(k);
+      if (!known.seen && difference <= kSameDifference) is_known[d] = true;
     }
   }
   for (size_t d = 0; d < detections.size(); ++d) {

@@ -30,15 +30,19 @@ class OfficeKnownPictures {
   // Whether a known picture is placed where the detection is.
   bool at_place(const TopDownBox& detected);
 
-  // Which of the page's other detections are known pictures that are drawn
-  // away from their place: one of the detection's size, with no detection of
-  // that size at its place, whose own pixels are what the page shows at the
+  // Which of the page's detections that are at no known place are known
+  // pictures that are drawn away from theirs: one of the detection's size, with no
+  // detection of that size at its place, whose own pixels are what the page shows at the
   // detection. Another figure can have the same size, so the size alone says
   // nothing, and where more detections look like a picture than there are such
-  // pictures, one of them is another figure and none is told to be known. A
-  // picture whose image cannot be read is not compared, and the detection
-  // stays a figure. `twips_per_pixel` takes the raster to the page's space.
-  std::vector<bool> drawn_at(std::span<const TopDownBox> detections, const cv::Mat& raster,
+  // pictures, one of them is another figure and none is told to be known.
+  // `at_places` are the detections at known places: they count there too, for
+  // the pictures of a group are all placed at its corner, and which of them is
+  // drawn there is not known. A picture whose image cannot be read is not
+  // compared, and the detection stays a figure. `twips_per_pixel` takes the
+  // raster to the page's space.
+  std::vector<bool> drawn_at(std::span<const TopDownBox> detections,
+                             std::span<const TopDownBox> at_places, const cv::Mat& raster,
                              double twips_per_pixel) const;
 
  private:

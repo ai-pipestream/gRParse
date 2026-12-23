@@ -576,6 +576,12 @@ void verify_a_changed_copy_of_a_moved_picture_stays() {
     require_equal(document.pictures(document.pictures_size() - 1).prov(0).bbox().t(), 2200.0,
                   "the changed copy is added");
   }
+  // A group's pictures are all placed at its corner, so the chart that is drawn
+  // there is taken for the one listed first. It counts as a chart all the same.
+  docv1::Document group = drawn_page({{labeled("72.4"), upper}, {labeled("12.4"), lower}});
+  add_known(png_of(chart(2)), upper, &group);
+  add_known(png_of(labeled("72.4")), upper, &group);
+  require_equal(enrich_with({upper, lower}, &group).pictures_added, 1, "the changed copy is added");
   // Drawn twice, and in the document twice: both are known.
   docv1::Document document = drawn_page({{chart(1), upper}, {chart(1), lower}});
   add_known(png_of(chart(1)), anchor, &document);
