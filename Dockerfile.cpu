@@ -49,6 +49,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # and the image codecs linked in statically.
 ARG OPENCV_VERSION=5.0.0
 ARG OPENCV_SHA256=b0528f5a1d379d59d4701cb28c36e22214cc51cf64594e5b56f2d3e6c0233095
+# KleidiCV is what OpenCV resizes with on arm64 (amd64 does not build it). Its
+# release 26.03, OpenCV 5.0.0's own choice, reads one row past the bottom of an
+# image it makes slightly smaller, and gRParse dies when nothing is mapped
+# there (resize-bounds-test). 26.06 is the first release without that read.
+# OpenCV downloads it and checks this MD5. KLEIDICV_SOURCE_PATH is no way to
+# choose a version: naming one turns KleidiCV off in OpenCV 5.0.0.
+ARG KLEIDICV_VERSION=26.06
+ARG KLEIDICV_MD5=168cf63a01851e4da332a1ece5d82920
 RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/opencv.tar.gz "https://github.com/opencv/opencv/archive/refs/tags/${OPENCV_VERSION}.tar.gz" \
  && echo "${OPENCV_SHA256}  /tmp/opencv.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/opencv.tar.gz -C /tmp \
@@ -61,6 +69,7 @@ RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/opencv.tar.g
       -DWITH_WEBP=OFF -DWITH_JASPER=OFF -DWITH_AVIF=OFF \
       -DBUILD_JPEG=ON -DBUILD_PNG=ON -DBUILD_TIFF=ON -DBUILD_OPENJPEG=ON -DBUILD_ZLIB=ON \
       -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_opencv_apps=OFF \
+      -DKLEIDICV_SRC_COMMIT=${KLEIDICV_VERSION} -DKLEIDICV_SRC_HASH=${KLEIDICV_MD5} \
  && cmake --build /tmp/opencv-build --parallel ${GRPARSE_BUILD_JOBS} \
  && cmake --install /tmp/opencv-build \
  && rm -rf /tmp/opencv.tar.gz "/tmp/opencv-${OPENCV_VERSION}" /tmp/opencv-build

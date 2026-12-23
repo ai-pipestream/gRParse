@@ -349,6 +349,7 @@ if(BUILD_TESTING)
     pdf-source-test
     remote-pdf-source-test
     raster-adopt-test
+    resize-bounds-test
     consensus-page-source-test
     prometheus-metrics-test
     raster-source-test
