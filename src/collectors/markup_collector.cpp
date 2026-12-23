@@ -54,25 +54,28 @@ CollectorOutcome collect_markup_document(const std::shared_ptr<grpc::Channel>& c
   return outcome;
 }
 
-bool promote_source_title(docv1::Document* document) {
+bool promote_source_title(docv1::Document* document, docv1::ContentLayer layer) {
   if (document == nullptr || !document->has_source_meta()) return false;
   const std::string& title = document->source_meta().title();
   if (title.empty()) return false;
   for (const docv1::BaseTextItem& item : document->texts()) {
-    if (item.has_title()) return false;
+    if (item.has_title() && (layer == docv1::CONTENT_LAYER_BODY ||
+                             item.title().base().content_layer() == layer)) {
+      return false;
+    }
   }
   const std::string ref = "#/texts/" + std::to_string(document->texts_size());
   docv1::TextItemBase* base = document->add_texts()->mutable_title()->mutable_base();
   base->set_self_ref(ref);
   base->mutable_parent()->set_ref("#/body");
   base->set_label(docv1::DOC_ITEM_LABEL_TITLE);
-  base->set_content_layer(docv1::CONTENT_LAYER_BODY);
+  base->set_content_layer(layer);
   base->set_text(title);
   base->set_orig(title);
   docv1::CollectorSource* source = base->add_source()->mutable_collector();
   source->set_collector("grparse");
   source->set_model("source-meta-title");
-  // The title leads the body: append, then rotate it to the front.
+  // The title leads the body tree: append, then rotate it to the front.
   auto* children = document->mutable_body()->mutable_children();
   children->Add()->set_ref(ref);
   for (int i = children->size() - 1; i > 0; i--) children->SwapElements(i, i - 1);

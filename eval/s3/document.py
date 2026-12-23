@@ -184,9 +184,16 @@ class View:
     def titles(self) -> list[Node]:
         return [node for node in self.body.nodes if node.kind == "text" and node.text_kind == "title"]
 
+    def shown_titles(self) -> list[Node]:
+        """The title items the source shows. An HTML <title> only names the
+        page, so its item is in the furniture layer."""
+        return [node for node in self.titles() if self.content_layer(node) != "furniture"]
+
     def headings(self) -> list[Node]:
+        """The headings the source shows, its title among them."""
         return [node for node in self.body.nodes
-                if node.kind == "text" and node.text_kind in ("title", "section_header")]
+                if node.kind == "text" and node.text_kind in ("title", "section_header")
+                and self.content_layer(node) != "furniture"]
 
     def custom_field_keys(self) -> list[tuple[str, str]]:
         """(json path, key) for every custom_fields entry anywhere in the document."""

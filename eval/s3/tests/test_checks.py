@@ -332,13 +332,63 @@ def test_headings() -> None:
     found, _ = failing(doc, "p.html", facts=SourceFacts(headings=[(1, "Intro"), (2, "Missing")], title="Page Title"))
     assert "missing or out of order" in found["headings"].cause
     found, _ = failing(doc, "p.html", facts=SourceFacts(headings=[(1, "Intro"), (2, "Details")], title="Other"))
-    assert "neither the source title" in found["headings"].cause
+    assert "not the html <title>" in found["headings"].cause
     # an h1 promoted to the title is the source's first heading, not a mismatch
+    doc["texts"][0]["title"]["base"]["content_layer"] = "CONTENT_LAYER_BODY"
     promoted = SourceFacts(headings=[(1, "Page Title"), (1, "Intro"), (2, "Details")], title=None)
     assert failing(doc, "p.html", facts=promoted)[0] == {}
     doc["texts"][0] = {"text": {"base": doc["texts"][0]["title"]["base"]}}
     found, _ = failing(doc, "p.html", facts=good)
     assert "no title item" in found["headings"].cause
+
+
+def test_headings_beside_an_html_title() -> None:
+    """A page's <title> is one furniture title item. It is no heading of the
+    page, so it stands in for none and may stand beside an h1 that is one."""
+    markup = [{"collector": {"collector": "markup"}}]
+
+    def cause(facts: SourceFacts, *items: tuple[str, str, int | None, str]) -> str:
+        b = Builder("text/html", "page.html", collectors=("markup",))
+        for kind, text, level, layer in items:
+            b.text(kind, text, level=level, layer=layer, source=markup)
+        b.text("text", "Body prose.", source=markup)
+        found, _ = failing(b.build(), "p.html", facts=facts)
+        return found["headings"].cause if "headings" in found else ""
+
+    name, h1 = ("title", "Acme", None, "furniture"), ("title", "Welcome", None, "body")
+    hidden_h1, shown_name = ("title", "Welcome", None, "furniture"), ("title", "Acme", None, "body")
+    page = SourceFacts(headings=[(1, "Welcome")], title="Acme")
+    assert cause(page, name, h1) == ""
+    section = ("section_header", "Welcome", 1, "body")
+    assert cause(page, name, section) == ""
+    lost = "not the html <title> once"
+    # the <title> is missing, there twice, in the wrong layer or swapped with the h1
+    for items in [(h1,), (name, name, h1), (hidden_h1, h1), (hidden_h1, section), (hidden_h1, shown_name, section)]:
+        assert lost in cause(page, *items) or "neither the source title" in cause(page, *items), items
+    bare = SourceFacts(headings=[], title="Acme")
+    assert cause(bare, name) == ""
+    assert "neither the source title" in cause(bare, name, shown_name)
+    assert cause(bare, shown_name) != ""
+    # no page without a <title> has a furniture title
+    assert lost in cause(SourceFacts(headings=[(1, "Welcome")], title=None), hidden_h1, h1)
+    # a section named like the page keeps its own level
+    named = SourceFacts(headings=[(2, "Acme"), (1, "Welcome")], title="Acme")
+    assert cause(named, name, ("section_header", "Acme", 2, "body"), h1) == ""
+    # an h1 with the title's text is not found in the title
+    assert "missing" in cause(SourceFacts(headings=[(1, "Acme")], title="Acme"), name)
+
+
+def test_a_markdown_title_is_shown() -> None:
+    markup = [{"collector": {"collector": "markup"}}]
+    for layer, facts, good in [
+        ("body", SourceFacts(headings=[], title="Doc"), True),
+        ("furniture", SourceFacts(headings=[], title="Doc"), False),
+        ("furniture", SourceFacts(headings=[(1, "Doc")], title=None), False),
+    ]:
+        b = Builder("text/markdown", "p.md", collectors=("markup",))
+        b.text("title", "Doc", layer=layer, source=markup)
+        b.text("text", "Body prose.", source=markup)
+        assert ("headings" not in failing(b.build(), "p.md", facts=facts)[0]) == good, (layer, facts)
 
 
 def test_email_shape() -> None:

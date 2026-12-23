@@ -10,6 +10,36 @@ def test_html_headings_and_title() -> None:
     assert bare.has_text is False and bare.title == "T"
 
 
+def test_the_title_of_a_drawing_is_not_the_title_of_the_page() -> None:
+    drawing = b"<svg><title>Menu icon</title><path/></svg>"
+    facts = source_facts("html", "html", b"<h1>Welcome</h1>" + drawing + b"<h2>More</h2>")
+    assert (facts.title, facts.headings) == (None, [(1, "Welcome"), (2, "More")])
+    named = source_facts("html", "html", drawing + b"<title>Page</title>" + drawing)
+    assert named.title == "Page"
+    # a slide drawn around its text, and a drawing nobody closed
+    slide = b"<svg><foreignObject><h1>Intro</h1></foreignObject></svg><svg><path><h2>Plan</h2>"
+    assert source_facts("html", "html", slide).headings == [(1, "Intro"), (2, "Plan")]
+
+
+def test_the_title_behind_a_broken_drawing_is_the_title_of_the_page() -> None:
+    for before in (
+        "<template><svg><path></template>",
+        "<noscript><svg><path></noscript>",
+        "<svg><template><svg></template></svg>",
+        "<svg><template></svg></template><title>Draw</title></svg>",
+        "<svg><path><p>text</p>",
+        "<div><svg><path></div>",
+        "<svg><svg><path></svg><p>text</p>",
+        "<svg><foreignObject><svg></foreignObject></svg>",
+        "<svg><foreignObject>",
+    ):
+        facts = source_facts("html", "html", f"{before}<title>Page</title><h1>Hi</h1>".encode())
+        assert (facts.title, facts.headings) == ("Page", [(1, "Hi")]), before
+    for drawing in ("<svg><g><title>Draw</title></g></svg>", "<svg><svg></svg><title>Draw</title></svg>",
+                    "<svg><foreignObject><p>a</p></foreignObject><title>Draw</title></svg>"):
+        assert source_facts("html", "html", f"{drawing}<h1>Hi</h1>".encode()).title is None, drawing
+
+
 def test_html_headings_ignore_tags_quoted_in_attributes_and_templates() -> None:
     page = (b"<html><body><h2>Real</h2>"
             b'<p><a title="The <h1> to <h6> elements are headings. <h6> is the lowest.">x</a></p>'
