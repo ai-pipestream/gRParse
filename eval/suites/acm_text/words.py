@@ -41,56 +41,72 @@ def parent_ref(item: dict[str, Any]) -> str:
     return str((item.get("parent") or {}).get("$ref") or "")
 
 
-def states_span(prov: dict[str, Any]) -> bool:
-    """Whether a place says which characters stand there; an export without that writes an empty span."""
-    span = prov.get("charspan")
-    return isinstance(span, list) and len(span) == 2 and span[0] < span[1]
+def read_places(text: str, provs: list[dict[str, Any]]) -> tuple[list[tuple[int, int, int]], int]:
+    """The (start, end, page) of each place whose charspan has characters of the text in it, and the page
+    for what no charspan covers: that of the first place that states no characters, else 0. A later page's
+    charspans that restart at 0 are shifted past the earlier part."""
+    spans: list[tuple[int, int, int]] = []
+    silent: list[int] = []
+    offset, last_page, high = 0, None, 0
+    for prov in provs:
+        page, charspan = int(prov.get("page_no") or 0), prov.get("charspan")
+        start, end = charspan if isinstance(charspan, list) and len(charspan) == 2 else (0, 0)
+        shift = high + 1 if last_page not in (None, page) and start + offset < high else offset
+        start, end = start + shift, end + shift
+        if max(start, 0) >= min(end, len(text)):
+            silent.append(page)
+            continue
+        offset, last_page, high = shift, page, max(high, end)
+        spans.append((start, end, page))
+    return spans, silent[0] if silent else 0
 
 
-def placed_words(text: str, spans: list[tuple[int, int, int]]) -> tuple[list[str], list[str]]:
-    """The words of a text that a (page, start, end) span touches, and those that none does. A span that
-    is off by a letter, or that leaves out the letter two joined parts met at, still touches its words."""
-    marked = list(text)
-    for _, start, end in spans:
-        for at in range(max(start, 0), min(end, len(text))):
-            if not text[at].isspace():
-                marked[at] = "\0"
-    found = [(word, "\0" in mark) for word, mark in zip(text.split(), "".join(marked).split(), strict=True)]
-    return [word for word, placed in found if placed], [word for word, placed in found if not placed]
+def fit(text: str, spans: list[tuple[int, int, int]]) -> tuple[int, bool]:
+    """How well charspans fit a text: how many of their ends stand inside no word of it, and whether they
+    reach its end."""
+    def between_words(at: int) -> bool:
+        return at in (0, len(text)) or (0 < at < len(text) and (text[at - 1].isspace() or text[at].isspace()))
+
+    ends = [at for start, end, _ in spans for at in (start, end)]
+    return sum(map(between_words, ends)), max(ends, default=0) == len(text)
 
 
 def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
-    """An item's text per page. A run over a page break splits by charspan; a later page's charspans that
-    restart at 0 are shifted past the earlier part. Words no charspan touches stand at the place that
-    states none, and on no page (0) when every place that is left states one."""
+    """An item's words per page, each of them once. A word that a charspan has only a part of stands on that
+    charspan's page, and one that two pages have parts of is parted between them. The words of no charspan
+    stand at the first place that states no characters, or on no page (0) when each place left states some."""
     provs = item.get("prov") or []
     orig = item.get("orig") or item.get("text") or ""
     text = item.get("text") or orig
-    pages = sorted({int(p.get("page_no") or 0) for p in provs})
-    spans: list[tuple[int, int, int]] = []
-    offset, last_page, high = 0, None, 0
-    for prov in filter(states_span, provs):
-        page, (start, end) = int(prov.get("page_no") or 0), prov["charspan"]
-        if last_page is not None and page != last_page and start + offset < high:
-            offset = high + 1
-        last_page = page
-        high = max(high, end + offset)
-        spans.append((page, start + offset, end + offset))
     # Charspans count the characters of `orig`, or those of `text` where it was repaired and they were moved along.
-    cut = text if high == len(text) != len(orig) else orig
-    placed, lost = placed_words(cut, spans)
-    if not placed or (not lost and len(pages) == 1):
-        return {pages[0] if pages else 0: text}
+    counted = max((orig, text), key=lambda found: fit(found, read_places(found, provs)[0]))
+    spans, rest = read_places(counted, provs)
+    page_of: list[int | None] = [None] * len(counted)
+    reach = 0
+    for start, end, page in sorted(spans):
+        start, end = max(start, reach), min(end, len(counted))
+        if start < end:
+            page_of[start:end] = [page] * (end - start)
+            reach = end
     pieces: dict[int, list[str]] = defaultdict(list)
-    if len(pages) == 1:
-        pieces[pages[0]] = placed
-    else:
-        for page, start, end in spans:
-            pieces[page].append(cut[start:end])
-    if lost:
-        rest = next((int(p.get("page_no") or 0) for p in provs if not states_span(p)), 0)
-        pieces[rest].extend(lost)
-    return {page: " ".join(parts) for page, parts in pieces.items()}
+    at = 0
+    for word in counted.split():
+        at = counted.index(word, at)
+        letters, at = page_of[at:at + len(word)], at + len(word)
+        pages = [page for page in letters if page is not None] or [rest]
+        if len(set(pages)) == 1:
+            pieces[pages[0]].append(word)
+            continue
+        # A letter that no charspan has goes with the one after it.
+        page, parts = pages[-1], {}
+        for letter, own in zip(reversed(word), reversed(letters), strict=True):
+            page = page if own is None else own
+            parts[page] = letter + parts.get(page, "")
+        for page, part in parts.items():
+            pieces[page].append(part)
+    if len(pieces) <= 1:
+        return {next(iter(pieces), rest): text}
+    return {page: " ".join(found) for page, found in pieces.items()}
 
 
 def page_words(doc: dict[str, Any]) -> dict[int, Counter[str]]:

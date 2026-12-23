@@ -82,13 +82,23 @@ def over_places(text: str, places: list[tuple[int, list[int]]], orig: str | None
 
 
 def test_words_no_charspan_covers_count_on_no_page() -> None:
-    item = over_places("alpha beta gamma", [(2, [6, 10]), (3, [11, 16])])
-    assert words.page_words(doc([item], pages=3)) == {0: {"alpha": 1}, 2: {"beta": 1}, 3: {"gamma": 1}}
-    item = over_places("alpha beta gamma", [(2, [6, 10])])
-    assert words.page_words(doc([item], pages=3)) == {0: {"alpha": 1, "gamma": 1}, 2: {"beta": 1}}
+    text = "alpha beta gamma"
+    assert words.item_pages(doc([], pages=3), over_places(text, [(2, [6, 10]), (3, [11, 16])])) == {
+        0: "alpha", 2: "beta", 3: "gamma"}
+    assert words.item_pages(doc([], pages=3), over_places(text, [(2, [6, 10])])) == {0: "alpha gamma", 2: "beta"}
     # Two boxes for the same words are the same words.
-    item = over_places("alpha beta gamma", [(2, [6, 10]), (2, [6, 10])])
-    assert words.page_words(doc([item], pages=3)) == {0: {"alpha": 1, "gamma": 1}, 2: {"beta": 1}}
+    assert words.item_pages(doc([], pages=3), over_places(text, [(2, [6, 10]), (2, [6, 10])])) == {
+        0: "alpha gamma", 2: "beta"}
+    # A charspan with nothing but the blank between two words in it has none of them.
+    assert words.item_pages(doc([], pages=2), over_places("alpha beta", [(2, [5, 6])])) == {0: "alpha beta"}
+
+
+def test_a_word_stands_where_a_charspan_has_a_part_of_it() -> None:
+    text = "alpha beta gamma"
+    assert words.item_pages(doc([], pages=3), over_places(text, [(2, [0, 3]), (3, [11, 16])])) == {
+        0: "beta", 2: "alpha", 3: "gamma"}
+    assert words.item_pages(doc([], pages=3), over_places(text, [(2, [-4, 5]), (3, [9, 16])])) == {
+        2: "alpha", 3: "beta gamma"}
 
 
 def test_charspans_count_the_text_they_were_written_for() -> None:
@@ -100,10 +110,17 @@ def test_charspans_count_the_text_they_were_written_for() -> None:
     over_a_break = [(1, [0, 13]), (2, [14, 38])]
     assert words.item_pages(doc([], pages=2), over_places(repaired, over_a_break, found)) == {
         1: "values losses", 2: "premiums and commissions"}
+    # The same where the last place was left out, and where the charspans' end is an end of both strings.
+    assert words.item_pages(doc([], pages=2), over_places(repaired, [(1, [0, 13]), (2, [14, 26])], found)) == {
+        0: "commissions", 1: "values losses", 2: "premiums and"}
+    assert words.item_pages(doc([]), over_places("imbalance of a b", [(1, [0, 16])], "imbal- ance of a b")) == {
+        1: "imbalance of a b"}
     # A list item's marker is left out of its text, and its charspans count what was found with it.
     marked = [(1, [0, 3]), (2, [4, 14])]
     assert words.item_pages(doc([], pages=2), over_places("first part", marked, "(a) first part")) == {
         1: "(a)", 2: "first part"}
+    assert words.item_pages(doc([]), over_places("first part", [(1, [0, 14])], "(a) first part")) == {
+        1: "first part"}
 
 
 def test_a_letter_between_two_charspans_is_no_lost_word() -> None:
@@ -111,18 +128,22 @@ def test_a_letter_between_two_charspans_is_no_lost_word() -> None:
     text = "fix an imbalance here"
     assert words.item_pages(doc([]), over_places(text, [(1, [0, 10]), (1, [11, 21])])) == {1: text}
     assert words.item_pages(doc([], pages=2), over_places(text, [(1, [0, 10]), (2, [11, 21])])) == {
-        1: "fix an imb", 2: "lance here"}
+        1: "fix an imb", 2: "alance here"}
 
 
-def test_an_empty_charspan_states_nothing_and_loses_no_words() -> None:
+def test_a_charspan_with_no_characters_states_nothing_and_loses_no_words() -> None:
     text = "first part second part"
     silent = over_places(text, [(1, [0, 0]), (2, [0, 0])])
     assert words.item_pages(doc([], pages=2), silent) == {1: text}
     # What the places that do state their characters leave out stands at the one that does not.
     half_silent = over_places(text, [(1, [0, 0]), (2, [11, 22])])
     assert words.item_pages(doc([], pages=2), half_silent) == {1: "first part", 2: "second part"}
-    # A charspan that no character of the item is in states nothing either.
+    # The words of a page keep their order whichever of its places they stand at.
+    assert words.item_pages(doc([]), over_places(text, [(1, [0, 0]), (1, [6, 10])])) == {1: text}
+    # A charspan past the end of the text has no characters either.
     assert words.item_pages(doc([], pages=2), over_places(text, [(2, [40, 60])])) == {2: text}
+    assert words.item_pages(doc([], pages=2), over_places(text, [(1, [0, 10]), (2, [40, 60])])) == {
+        1: "first part", 2: "second part"}
 
 
 def test_table_cells_count_as_words_and_body_text_inside_a_table_leaks() -> None:
