@@ -5,8 +5,8 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "gRPC FetchContent tag in CMakeLists",
-      "managerFilePatterns": ["/^CMakeLists\\.txt$/"],
+      "description": "gRPC FetchContent tag in cmake/Dependencies.cmake",
+      "managerFilePatterns": ["/^cmake/Dependencies\\.cmake$/"],
       "matchStrings": [
         "github\\.com/grpc/grpc\\.git[\\s\\S]{0,200}?GIT_TAG v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
@@ -16,8 +16,8 @@
     },
     {
       "customType": "regex",
-      "description": "zxing-cpp FetchContent tag in CMakeLists",
-      "managerFilePatterns": ["/^CMakeLists\\.txt$/"],
+      "description": "zxing-cpp FetchContent tag in cmake/Dependencies.cmake",
+      "managerFilePatterns": ["/^cmake/Dependencies\\.cmake$/"],
       "matchStrings": [
         "github\\.com/zxing-cpp/zxing-cpp\\.git[\\s\\S]{0,300}?GIT_TAG v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
