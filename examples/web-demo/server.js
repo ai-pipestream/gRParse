@@ -17,18 +17,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
 const { TARGET, PORT, UI_BASE } = require("./server/config");
-// Stages and loads gRParse's own contracts, so it comes before the check below.
+// Stages and loads gRParse's own contracts.
 const { parseClient } = require("./server/grparse-clients");
 const peers = require("./peers");
-
-// `node server.js --check-protos` loads the four gRParse contracts (already
-// staged above) and every peer contract in KNOWN_UIS without dialing
-// anything, then exits nonzero naming the failures. The Dockerfile runs it
-// as a build gate so an image that would answer "proto unavailable" for a
-// tab never ships.
-if (process.argv.includes("--check-protos")) {
-  process.exit(peers.reportCheck(peers.checkProtos()));
-}
 
 const { registry, aggregatedUis, proxyToFrontend } = require("./server/shell");
 
@@ -123,6 +114,16 @@ surface.use(require("./server/enrich-bridge"));
 surface.use(require("./server/vlm-convert-bridge"));
 
 app.use(UI_BASE || "/", surface);
+
+// `node server.js --check-protos` loads the four gRParse contracts (already
+// staged above) and every peer contract in KNOWN_UIS without dialing
+// anything, then exits nonzero naming the failures. The Dockerfile runs it
+// as a build gate so an image that would answer "proto unavailable" for a
+// tab never ships. It comes last, so an image that lacks one of the server's
+// files fails there too.
+if (process.argv.includes("--check-protos")) {
+  process.exit(peers.reportCheck(peers.checkProtos()));
+}
 
 const listening = app.listen(PORT, (error) => {
   if (error) throw error;

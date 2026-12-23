@@ -88,3 +88,29 @@ test("a taken port is an error, not a server that says it runs", { timeout: 60_0
     return true;
   });
 });
+
+test("the image's check fails for every file of the server that is missing", { timeout: 120_000 }, async (t) => {
+  const demo = path.resolve(__dirname, "..");
+  const copy = await fs.mkdtemp(path.join(os.tmpdir(), "web-demo-image-"));
+  t.after(() => fs.rm(copy, { recursive: true }));
+  const files = ["peers.js", "image-ref.js", ...(await fs.readdir(path.join(demo, "server"))).map((name) => path.join("server", name))];
+  for (const name of ["server.js", "peer-protos", ...files]) await fs.cp(path.join(demo, name), path.join(copy, name), { recursive: true });
+  await fs.symlink(path.join(demo, "node_modules"), path.join(copy, "node_modules"));
+  const env = { PATH: process.env.PATH, TMPDIR: copy, GRPARSE_PROTO_DIR: path.resolve(demo, "..", "..") };
+  const check = async () => {
+    const run = spawn(process.execPath, ["server.js", "--check-protos"], { cwd: copy, env, stdio: ["ignore", "ignore", "pipe"] });
+    let errors = "";
+    run.stderr.setEncoding("utf8").on("data", (text) => { errors += text; });
+    const [code] = await once(run, "close");
+    return { code, errors };
+  };
+  const whole = await check();
+  assert.equal(whole.code, 0, whole.errors);
+  for (const name of files) {
+    await fs.rename(path.join(copy, name), path.join(copy, "missing"));
+    const { code, errors } = await check();
+    assert.equal(code, 1, `without ${name}: ${errors}`);
+    assert.ok(errors.includes("Cannot find module"), `without ${name}: ${errors}`);
+    await fs.rename(path.join(copy, "missing"), path.join(copy, name));
+  }
+});
