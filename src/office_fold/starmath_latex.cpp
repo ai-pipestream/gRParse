@@ -103,6 +103,7 @@ class StarMathConverter {
   };
 
   const StarMathToken& token() const { return tokens_[at_]; }
+  bool at(Kind kind) const { return token().kind == kind; }
   bool at(Group group) const { return token().group == group; }
   bool at(std::string_view key) const { return token().key == key; }
   void advance() {
@@ -544,10 +545,9 @@ class StarMathConverter {
       return scripted(std::move(out), depth, Limits::kLine);
     }
     if (at("hex")) {
-      const StarMathToken word = token();
+      const std::string_view name = token().text;
       advance();
-      const std::string_view digits = take_hex_digits();
-      return digits.empty() ? text_piece(word.text) : math_piece(digits);
+      return at(Kind::kNumber) ? word(false) : text_piece(name);
     }
     return literal();
   }
@@ -814,7 +814,7 @@ class StarMathConverter {
     if (key == "size") {
       const size_t sign = at_;
       if (at("+") || at("-") || at("*") || at("/")) advance();
-      if (take_number().empty()) at_ = sign;
+      if (!skip_number()) at_ = sign;
     } else if (key == "font") {
       const std::string name = lowered(token().text);
       if (name == "serif" || name == "sans" || name == "fixed") advance();
@@ -826,7 +826,7 @@ class StarMathConverter {
   void skip_color() {
     if (at("hex") || at("#")) {
       while (at("hex") || at("#")) advance();
-      if (take_run(end_of_color(token().begin)).empty()) take_hex_digits();
+      skip_number();
       return;
     }
     if (!at_color_name()) return;
@@ -834,7 +834,7 @@ class StarMathConverter {
     advance();
     if (name == "dvip" && at_color_name()) advance();
     const int values = name == "rgb" ? 3 : name == "rgba" ? 4 : 0;
-    for (int i = 0; i < values && !take_number().empty(); i++) {
+    for (int i = 0; i < values && skip_number(); i++) {
       if (i + 1 < values && token().text == ",") advance();
     }
   }
@@ -842,19 +842,6 @@ class StarMathConverter {
   // The one colour that is a function elsewhere is tan.
   bool at_color_name() const {
     return token().kind == Kind::kIdentifier || at("tan");
-  }
-
-  // Where the six digits of a colour end that may be small letters, which the
-  // core has no word for. The start when they are fewer.
-  size_t end_of_color(size_t begin) const {
-    size_t end = begin;
-    while (end < command_.size() && end < begin + 6 &&
-           std::isxdigit(static_cast<unsigned char>(command_[end])) != 0) {
-      end++;
-    }
-    const bool more = end < command_.size() &&
-                      std::isxdigit(static_cast<unsigned char>(command_[end])) != 0;
-    return end == begin + 6 && !more ? end : begin;
   }
 
   static std::string lowered(std::string_view text) {
@@ -865,49 +852,13 @@ class StarMathConverter {
     return out;
   }
 
-  // A hexadecimal number, in the capitals the core reads. Empty when there is
-  // none.
-  std::string_view take_hex_digits() {
-    size_t end = token().begin;
-    while (end < command_.size() &&
-           std::string_view("0123456789ABCDEF").contains(command_[end])) {
-      end++;
-    }
-    return take_run(end);
-  }
-
-  // A decimal number. A comma belongs to it where a digit follows, and the
-  // letters after it do not.
-  std::string_view take_number() {
-    const auto digit = [this](size_t at) {
-      return at < command_.size() &&
-             std::isdigit(static_cast<unsigned char>(command_[at])) != 0;
-    };
-    size_t end = token().begin;
-    while (digit(end) || (end < command_.size() && command_[end] == '.' &&
-                          (end > token().begin || digit(end + 1))) ||
-           (end > token().begin && end < command_.size() &&
-            command_[end] == ',' && digit(end + 1))) {
-      end++;
-    }
-    return take_run(end);
-  }
-
-  // The characters from the token up to there, which words may be cut from in
-  // other places.
-  std::string_view take_run(size_t end) {
-    const size_t begin = token().begin;
-    while (token().kind != Kind::kEnd && token().end <= end) advance();
-    StarMathToken& next = tokens_[at_];
-    if (next.kind != Kind::kEnd && next.begin < end) {
-      // The rest of a word the number took the start of.
-      next.kind = Kind::kIdentifier;
-      next.group = Group::kNone;
-      next.key = next.latex = {};
-      next.text = command_.substr(end, next.end - end);
-      next.begin = end;
-    }
-    return command_.substr(begin, end - begin);
+  // A number of a size or a colour, with a dot at its end.
+  bool skip_number() {
+    if (!at(Kind::kNumber)) return false;
+    const size_t end = token().end;
+    advance();
+    if (token().begin == end && token().text == ".") advance();
+    return true;
   }
 
   std::string_view command_;

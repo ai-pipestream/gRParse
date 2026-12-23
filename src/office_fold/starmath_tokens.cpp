@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <map>
+#include <utility>
 
 #include "grparse/office_fold/latex_symbols.h"
 
@@ -258,7 +259,10 @@ class Scanner {
   explicit Scanner(std::string_view command) : command_(command) {}
 
   std::vector<StarMathToken> scan() {
-    while (skip_blanks()) next_token();
+    while (skip_blanks()) {
+      next_token();
+      hex_digits();
+    }
     add(Kind::kEnd, at_, at_);
     pair_braces();
     return std::move(tokens_);
@@ -344,6 +348,32 @@ class Scanner {
       }
     }
     return end;
+  }
+
+  bool hex_digit_at(size_t at) const {
+    return at < command_.size() &&
+           std::isxdigit(static_cast<unsigned char>(command_[at])) != 0;
+  }
+
+  // The digits after "hex", which the words after them may touch. The core
+  // reads capitals. The six digits of a colour may be small letters too.
+  void hex_digits() {
+    const std::string_view key = tokens_.back().key;
+    const bool mark = key == "hex" || key == "#";
+    const bool of_color = std::exchange(in_color_, key == "color" || (in_color_ && mark));
+    if (key != "hex" && !(of_color && mark)) return;
+    if (!skip_blanks()) return;
+    size_t end = at_;
+    while (hex_digit_at(end) && end < at_ + 6) end++;
+    if (!of_color || end < at_ + 6 || hex_digit_at(end)) {
+      end = at_;
+      while (hex_digit_at(end) && std::islower(static_cast<unsigned char>(command_[end])) == 0) {
+        end++;
+      }
+    }
+    if (end == at_) return;
+    add(Kind::kNumber, at_, end);
+    in_color_ = false;
   }
 
   void quoted_text() {
@@ -466,6 +496,9 @@ class Scanner {
 
   std::string_view command_;
   size_t at_ = 0;
+  // Whether nothing but "color" and the marks of a hexadecimal number came
+  // before.
+  bool in_color_ = false;
   std::vector<StarMathToken> tokens_;
 };
 

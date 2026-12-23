@@ -474,6 +474,19 @@ void verify_settings_take_only_their_numbers() {
   starmath("color rgb 1 2 3A", "A");
   starmath("color rgb 1, 2, 3 x", "x");
   starmath("color dvip tan x", "x");
+  // What touches a number is still a word of the language.
+  starmath("color hex FF00FFsin x", "\\sin x");
+  starmath("color hex aabbccsqrt x", "\\sqrt{x}");
+  starmath("color hex FF00FFover b", "\\frac{}{b}");
+  starmath("hex FFsqrt x", "FF\\sqrt{x}");
+  starmath("size 12sqrt x", "\\sqrt{x}");
+  // The exponent is a part of the number.
+  starmath("size 12e5 x", "x");
+  starmath("size 12.3e+4 over 2", "\\frac{}{2}");
+  starmath("color rgb 1e2 3 4 x", "x");
+  // A mark that parts cells is none of a colour.
+  starmath("matrix {color hex FF0000 # AB}", "\\begin{matrix}&AB\\end{matrix}");
+  starmath("matrix {color #FF0000 a # AB}", "\\begin{matrix}a&AB\\end{matrix}");
 }
 
 void verify_double_brackets() {
