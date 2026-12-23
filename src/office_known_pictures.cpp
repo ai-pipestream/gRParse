@@ -179,8 +179,10 @@ double worst_square(const cv::Mat& shown, const cv::Mat& picture) {
   cv::Mat wanted;
   shown.convertTo(page, CV_32F);
   picture.convertTo(wanted, CV_32F);
-  cv::subtract(page, cv::mean(page), page);
-  cv::subtract(wanted, cv::mean(wanted), wanted);
+  // One shade for all colors: another in each of them would be another color.
+  const auto shade = [](const cv::Mat& image) { return cv::Scalar::all(cv::mean(image.reshape(1))[0]); };
+  cv::subtract(page, shade(page), page);
+  cv::subtract(wanted, shade(wanted), wanted);
   const double spread = wanted.dot(wanted);
   const double gain = spread > 0 ? page.dot(wanted) / spread : 0;
   wanted *= gain;
@@ -211,9 +213,17 @@ double worst_square(const cv::Mat& shown, const cv::Mat& picture) {
   return std::max(worst_inside(3), worst_inside(1) * kSameDifference / kSameEdgeDifference);
 }
 
-// How far the page at the detection, whose box can be off by a little, is from
-// the picture: 1 for something else. Takes the pixels it looks at from work.
-double difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv::Mat& picture,
+// How far the page is from a picture, 1 for something else: in gray, and in
+// gray or color, whichever is more. The document can show a picture in gray or
+// washed out, so a drawing that differs in color only can be one of it.
+struct Difference {
+  double in_gray = 1;
+  double in_color = 1;
+};
+
+// The difference at the detection, whose box can be off by a little. Takes the
+// pixels it looks at from work.
+Difference difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv::Mat& picture,
                      double twips_per_pixel, double* work) {
   const double slack_x = 2 * kEdgeShare * picture.cols + 1;
   const double slack_y = 2 * kEdgeShare * picture.rows + 1;
@@ -224,7 +234,7 @@ double difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv
   const cv::Rect around =
       cv::Rect(left, top, right - left, bottom - top) & cv::Rect(0, 0, raster.cols, raster.rows);
   // A picture that hangs over the edge of the page is not shown whole.
-  if (around.width < picture.cols || around.height < picture.rows) return 1;
+  if (around.width < picture.cols || around.height < picture.rows) return {};
   *work -= std::max(kFirstLookPixels, kReadShare * around.area());
   cv::Mat shown;
   cv::Mat gray;
@@ -243,16 +253,16 @@ double difference_at(const cv::Mat& raster, const TopDownBox& detected, const cv
   const cv::Mat small_picture = smaller(gray, {4, 4});
   if (best_match(smaller(shown, small_picture.size()), small_picture).correlation <
       kFirstCorrelation) {
-    return 1;
+    return {};
   }
   *work -= picture.cols * static_cast<double>(picture.rows);
   const Match match = best_match(shown, gray);
-  if (match.correlation < kFirstCorrelation) return 1;
+  if (match.correlation < kFirstCorrelation) return {};
   const cv::Rect at(match.at, picture.size());
   const double in_gray = worst_square(shown(at), gray);
-  if (in_gray > kLikeDifference) return in_gray;
+  if (in_gray > kSameDifference) return {.in_gray = in_gray};
   // Two colors of a chart can be the same gray.
-  return std::max(in_gray, worst_square(raster(around)(at), picture));
+  return {.in_gray = in_gray, .in_color = std::max(in_gray, worst_square(raster(around)(at), picture))};
 }
 
 }  // namespace
@@ -341,13 +351,13 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
         image = as_drawn(*known.picture, known.box, twips_per_pixel, *paper, &work);
         if (image.empty() || work < 0) return;
       }
-      const double difference = difference_at(raster, detections[d], image, twips_per_pixel, &work);
+      const Difference difference = difference_at(raster, detections[d], image, twips_per_pixel, &work);
       if (work < 0) return;
-      if (difference > kLikeDifference) continue;
+      if (difference.in_gray > kLikeDifference) continue;
       images[k] = image;
       drawings[k].push_back(d);
       pictures[d].push_back(k);
-      if (!known.seen_at.has_value() && difference <= kSameDifference) is_known[d] = true;
+      if (!known.seen_at.has_value() && difference.in_color <= kSameDifference) is_known[d] = true;
     }
   };
   for (size_t k = 0; k < known_.size(); ++k) {
@@ -369,7 +379,7 @@ std::vector<bool> OfficeKnownPictures::drawn_at(std::span<const TopDownBox> dete
     }
     if (drawings[k].empty()) continue;
     const auto looks_alike = [&](const TopDownBox& box) {
-      return difference_at(raster, box, images[k], twips_per_pixel, &work) <= kLikeDifference;
+      return difference_at(raster, box, images[k], twips_per_pixel, &work).in_gray <= kLikeDifference;
     };
     // A picture that was found at its place is drawn there, also under a mark
     // that makes the page look different.

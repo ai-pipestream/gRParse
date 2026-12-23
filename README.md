@@ -1222,7 +1222,7 @@ first page's opening heading block becomes the `TitleItem`; run-in headings
 (`4.2 CAPS WORDS Sentence...`) and checkbox or `Label: ____` rows split into
 their own items with provenance cut proportionally. Pictures the office CV
 enrichment detects are deduplicated against the collector's own pictures (by
-place, and by size for a picture drawn away from its anchor), tables and
+place, and by size and pixels for a picture drawn away from its anchor), tables and
 formulas, and placed after the paragraph they sit beside, in page order, so output is
 identical run to run; spreadsheets skip that enrichment. Office charts map to
 one `CHART` picture with a bound `TableItem` (series as columns, categories

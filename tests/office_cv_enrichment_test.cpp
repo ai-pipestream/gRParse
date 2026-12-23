@@ -635,11 +635,26 @@ void verify_a_recolored_copy_is_new() {
     return image;
   };
   const cv::Mat green = colored({71, 173, 112});
-  for (const auto& [shown, added] : {std::pair{green, 0}, std::pair{colored({49, 125, 237}), 1}}) {
+  // The whole picture in another tint of the same gray.
+  cv::Mat tinted = green * 0.7;
+  tinted += cv::Scalar(52, 0, -20);
+  for (const auto& [shown, added] :
+       {std::pair{green, 0}, std::pair{colored({49, 125, 237}), 1}, std::pair{tinted, 1}}) {
     docv1::Document document = drawn_page({{shown, figure}});
     add_known(png_of(green), anchor, &document);
     require_equal(enrich_with({figure}, &document).pictures_added, added, "only the recolored copy is added");
   }
+  // The picture itself can be shown in gray. It counts as drawn all the same,
+  // so a copy in its colors with a small change is one drawing more.
+  const cv::Rect lower(20, 220, 200, 160);
+  cv::Mat gray;
+  cv::cvtColor(green, gray, cv::COLOR_BGR2GRAY);
+  cv::cvtColor(gray, gray, cv::COLOR_GRAY2BGR);
+  cv::Mat changed = green.clone();
+  cv::rectangle(changed, {250, 20, 12, 12}, cv::Scalar::all(250), -1);
+  docv1::Document document = drawn_page({{gray, figure}, {changed, lower}});
+  add_known(png_of(green), anchor, &document);
+  require_equal(enrich_with({figure, lower}, &document).pictures_added, 2, "the copy beside a gray drawing is added");
 }
 
 // Reading pictures takes time as well: past a page's share of it the figures
