@@ -22,9 +22,11 @@ async function startBridge(t, env) {
     cwd: path.resolve(__dirname, ".."),
     // Nothing of the caller's: a proxy or UI_BASE there would change the answers.
     env: { PATH: process.env.PATH, TMPDIR: scratch, PORT: "0", ...env },
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
-  const gone = once(bridge, "exit");
+  let errors = "";
+  bridge.stderr.setEncoding("utf8").on("data", (text) => { errors += text; });
+  const gone = once(bridge, "close");
   t.after(async () => {
     bridge.kill();
     await gone;
@@ -32,9 +34,13 @@ async function startBridge(t, env) {
   });
   for await (const line of readline.createInterface({ input: bridge.stdout })) {
     const [before, after] = line.split("gRParse web demo on ");
-    if (before === "" && after) return after.split(" ")[0];
+    if (before === "" && after) {
+      t.after(() => { if (errors) t.diagnostic(errors); });
+      return after.split(" ")[0];
+    }
   }
-  throw new Error(`the server ended before it listened: ${await gone}`);
+  const [code] = await gone;
+  throw new Error(`the server ended with ${code} before it listened: ${errors}`);
 }
 
 async function postWarc(base) {
@@ -76,5 +82,9 @@ test("a taken port is an error, not a server that says it runs", { timeout: 60_0
   const other = net.createServer().listen(0);
   await once(other, "listening");
   t.after(() => other.close());
-  await assert.rejects(startBridge(t, { PORT: String(other.address().port) }), { message: "the server ended before it listened: 1," });
+  await assert.rejects(startBridge(t, { PORT: String(other.address().port) }), ({ message }) => {
+    assert.ok(message.startsWith("the server ended with 1 before it listened: "), message);
+    assert.ok(message.includes("EADDRINUSE"), message);
+    return true;
+  });
 });
