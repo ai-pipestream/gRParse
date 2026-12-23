@@ -660,6 +660,7 @@ if(BUILD_TESTING)
     docling-map-office-layout-test
     office-formula-item-test
     office-formula-latex-test
+    office-formula-signs-test
     office-formula-structure-test
     collector-route-by-bytes-test
     content-sniff-precedence-test

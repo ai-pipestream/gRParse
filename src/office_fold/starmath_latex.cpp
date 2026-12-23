@@ -43,7 +43,7 @@ class StarMathConverter {
     if (at(Kind::kEnd)) return false;
     do {
       skip_settings();
-    } while (take("{") || take("}") || take("bold"));
+    } while (take("{") || take("}") || take("bold") || take_blank());
     return at(Kind::kEnd);
   }
 
@@ -536,6 +536,13 @@ class StarMathConverter {
       advance();
     } while (in_script && token().begin == end && at_letters());
     return out;
+  }
+
+  // A quoted text that shows nothing.
+  bool take_blank() {
+    if (!at(Kind::kText) || !quoted_piece(unquoted(token().text)).text.empty()) return false;
+    advance();
+    return true;
   }
 
   // The token by itself, whatever it does elsewhere.

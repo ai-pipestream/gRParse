@@ -83,7 +83,7 @@ struct DrawnCharacter {
   std::string_view latex;
 };
 
-constexpr std::array<DrawnCharacter, 21> kDrawnCharacters = {{
+constexpr std::array<DrawnCharacter, 28> kDrawnCharacters = {{
     {"Α", "\\mathrm{A}"}, {"Β", "\\mathrm{B}"}, {"Ε", "\\mathrm{E}"},
     {"Ζ", "\\mathrm{Z}"}, {"Η", "\\mathrm{H}"}, {"Ι", "\\mathrm{I}"},
     {"Κ", "\\mathrm{K}"}, {"Μ", "\\mathrm{M}"}, {"Ν", "\\mathrm{N}"},
@@ -91,6 +91,10 @@ constexpr std::array<DrawnCharacter, 21> kDrawnCharacters = {{
     {"Χ", "\\mathrm{X}"}, {"∆", "\\Delta"}, {"ħ", "\\hbar"},
     {"ƛ", "{\\mkern0.75mu\\mathchar'26\\mkern-9.75mu\\lambda}"},
     {"≔", "\\mathrel{:=}"}, {"‰", "\\mbox{\\textperthousand}"},
+    {"‱", "\\mbox{\\textpertenthousand}"}, {"€", "\\mbox{\\texteuro}"},
+    {"¢", "\\mbox{\\textcent}"}, {"©", "\\mbox{\\textcopyright}"},
+    {"®", "\\mbox{\\textregistered}"}, {"™", "\\mbox{\\texttrademark}"},
+    {"№", "\\mbox{\\textnumero}"},
     {"⊶", "\\mathrel{\\circ\\mkern-4mu-\\mkern-4mu\\bullet}"},
     {"⊷", "\\mathrel{\\bullet\\mkern-4mu-\\mkern-4mu\\circ}"},
     {"⋰", "\\mathinner{\\mkern1mu\\raise1pt\\hbox{.}\\mkern2mu\\raise4pt\\hbox{.}"

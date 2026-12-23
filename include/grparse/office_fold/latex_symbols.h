@@ -26,6 +26,10 @@ void append_math_character(char32_t c, std::string* out);
 // text has.
 bool needs_math(char32_t c);
 
+// Whether math sets the character with space around it: an operator, a
+// relation or an arrow.
+bool spaced_sign(char32_t c);
+
 // Whether the character is a space of any width, or a line break.
 bool is_space(char32_t c);
 

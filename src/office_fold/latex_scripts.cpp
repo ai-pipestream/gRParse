@@ -164,7 +164,7 @@ LatexPiece character_piece(char32_t c) {
     piece.blank_before = piece.blank_after = true;
     return piece;
   }
-  piece.spaced = std::u32string_view(U"=+-−±×·÷<>≤≥≠≈≡∼→⇒∈∪∩").contains(c);
+  piece.spaced = spaced_sign(c);
   append_math_character(c, &piece.text);
   piece.limits = takes_limits(trim_latex(piece.text));
   piece.unit = !piece.text.starts_with("\\frac") && !piece.text.starts_with('{');

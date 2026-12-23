@@ -33,6 +33,14 @@ const std::map<char32_t, std::string_view>& symbols() {
       {U'∡', "measuredangle"}, {U'∢', "sphericalangle"}, {U'□', "square"},
       {U'△', "triangle"}, {U'⊤', "top"}, {U'⊥', "perp"}, {U'§', "S"},
       {U'¶', "P"}, {U'¥', "yen"}, {U'†', "dagger"}, {U'‡', "ddagger"},
+      {U'∁', "complement"}, {U'ð', "eth"}, {U'Ϝ', "digamma"}, {U'ı', "imath"},
+      {U'𝚤', "imath"}, {U'𝚥', "jmath"}, {U'∎', "blacksquare"},
+      {U'■', "blacksquare"}, {U'▪', "blacksquare"}, {U'▲', "blacktriangle"},
+      {U'▼', "blacktriangledown"}, {U'▶', "blacktriangleright"},
+      {U'◀', "blacktriangleleft"}, {U'▽', "triangledown"}, {U'▷', "triangleright"},
+      {U'◁', "triangleleft"}, {U'◆', "blacklozenge"}, {U'◊', "lozenge"},
+      {U'◇', "diamond"}, {U'○', "bigcirc"}, {U'●', "bullet"}, {U'★', "bigstar"},
+      {U'☆', "star"}, {U'✓', "checkmark"}, {U'∟', "llcorner"}, {U'£', "pounds"},
       // Dots
       {U'…', "ldots"}, {U'⋯', "cdots"}, {U'⋮', "vdots"}, {U'⋱', "ddots"},
       // Binary operators
@@ -44,6 +52,12 @@ const std::map<char32_t, std::string_view>& symbols() {
       {U'⊕', "oplus"}, {U'⊖', "ominus"}, {U'⊗', "otimes"}, {U'⊘', "oslash"},
       {U'⊙', "odot"}, {U'∖', "setminus"}, {U'≀', "wr"}, {U'¬', "neg"},
       {U'⋄', "diamond"},
+      {U'∔', "dotplus"}, {U'⋒', "Cap"}, {U'⋓', "Cup"}, {U'⊟', "boxminus"},
+      {U'⊠', "boxtimes"}, {U'⊡', "boxdot"}, {U'⊞', "boxplus"},
+      {U'⋇', "divideontimes"}, {U'⋉', "ltimes"}, {U'⋊', "rtimes"},
+      {U'⋋', "leftthreetimes"}, {U'⋌', "rightthreetimes"}, {U'⋏', "curlywedge"},
+      {U'⋎', "curlyvee"}, {U'⊼', "barwedge"}, {U'⊻', "veebar"}, {U'⊺', "intercal"},
+      {U'⊛', "circledast"}, {U'⊚', "circledcirc"}, {U'⊝', "circleddash"},
       // Relations
       {U'≠', "neq"}, {U'≤', "leq"}, {U'≥', "geq"}, {U'⩽', "leqslant"},
       {U'⩾', "geqslant"}, {U'≦', "leqq"}, {U'≧', "geqq"}, {U'≪', "ll"},
@@ -63,6 +77,25 @@ const std::map<char32_t, std::string_view>& symbols() {
       {U'∵', "because"}, {U'≝', "triangleq"}, {U'∍', "backepsilon"},
       {U'⟂', "perp"}, {U'≲', "lesssim"}, {U'≳', "gtrsim"}, {U'≰', "nleq"},
       {U'≱', "ngeq"},
+      {U'⋘', "lll"}, {U'⋙', "ggg"}, {U'⋖', "lessdot"}, {U'⋗', "gtrdot"},
+      {U'≶', "lessgtr"}, {U'⋚', "lesseqgtr"}, {U'≷', "gtrless"},
+      {U'⋛', "gtreqless"}, {U'≑', "doteqdot"}, {U'≒', "fallingdotseq"},
+      {U'≓', "risingdotseq"}, {U'∽', "backsim"}, {U'≊', "approxeq"},
+      {U'⋍', "backsimeq"}, {U'⋞', "curlyeqprec"}, {U'⋟', "curlyeqsucc"},
+      {U'⋜', "eqslantless"}, {U'⋝', "eqslantgtr"}, {U'⊲', "vartriangleleft"},
+      {U'⊳', "vartriangleright"}, {U'⊴', "trianglelefteq"},
+      {U'⊵', "trianglerighteq"}, {U'⋐', "Subset"}, {U'⋑', "Supset"},
+      {U'⊩', "Vdash"}, {U'⊪', "Vvdash"}, {U'≖', "eqcirc"}, {U'≗', "circeq"},
+      {U'≏', "bumpeq"}, {U'≎', "Bumpeq"}, {U'≬', "between"}, {U'⋔', "pitchfork"},
+      {U'⪅', "lessapprox"}, {U'⪆', "gtrapprox"}, {U'⪯', "preceq"},
+      {U'⪰', "succeq"}, {U'⫅', "subseteqq"}, {U'⫆', "supseteqq"}, {U'⌢', "frown"},
+      {U'⌣', "smile"}, {U'≁', "nsim"}, {U'≇', "ncong"}, {U'≨', "lneqq"},
+      {U'≩', "gneqq"}, {U'⪇', "lneq"}, {U'⪈', "gneq"}, {U'⋦', "lnsim"},
+      {U'⋧', "gnsim"}, {U'⋠', "npreceq"}, {U'⋡', "nsucceq"}, {U'⋨', "precnsim"},
+      {U'⋩', "succnsim"}, {U'⊬', "nvdash"}, {U'⊭', "nvDash"}, {U'⊮', "nVdash"},
+      {U'⊯', "nVDash"}, {U'⋪', "ntriangleleft"}, {U'⋫', "ntriangleright"},
+      {U'⋬', "ntrianglelefteq"}, {U'⋭', "ntrianglerighteq"}, {U'⫋', "subsetneqq"},
+      {U'⫌', "supsetneqq"},
       // Arrows
       {U'←', "leftarrow"}, {U'↑', "uparrow"}, {U'→', "rightarrow"},
       {U'↓', "downarrow"}, {U'↔', "leftrightarrow"}, {U'↕', "updownarrow"},
@@ -77,6 +110,21 @@ const std::map<char32_t, std::string_view>& symbols() {
       {U'⟷', "longleftrightarrow"}, {U'⟹', "Longrightarrow"},
       {U'⟸', "Longleftarrow"}, {U'⟺', "Longleftrightarrow"},
       {U'⟼', "longmapsto"},
+      {U'↚', "nleftarrow"}, {U'↛', "nrightarrow"}, {U'↮', "nleftrightarrow"},
+      {U'⇍', "nLeftarrow"}, {U'⇏', "nRightarrow"}, {U'⇎', "nLeftrightarrow"},
+      {U'⇠', "dashleftarrow"}, {U'⇢', "dashrightarrow"}, {U'↿', "upharpoonleft"},
+      {U'↾', "upharpoonright"}, {U'⇃', "downharpoonleft"},
+      {U'⇂', "downharpoonright"}, {U'⇋', "leftrightharpoons"},
+      {U'⇇', "leftleftarrows"}, {U'⇉', "rightrightarrows"}, {U'⇈', "upuparrows"},
+      {U'⇊', "downdownarrows"}, {U'⇆', "leftrightarrows"},
+      {U'⇄', "rightleftarrows"}, {U'↫', "looparrowleft"}, {U'↬', "looparrowright"},
+      {U'↢', "leftarrowtail"}, {U'↣', "rightarrowtail"}, {U'↰', "Lsh"},
+      {U'↱', "Rsh"}, {U'⇚', "Lleftarrow"}, {U'⇛', "Rrightarrow"},
+      {U'↞', "twoheadleftarrow"}, {U'↠', "twoheadrightarrow"},
+      {U'↶', "curvearrowleft"}, {U'↷', "curvearrowright"},
+      {U'↺', "circlearrowleft"}, {U'↻', "circlearrowright"}, {U'⊸', "multimap"},
+      {U'↭', "leftrightsquigarrow"}, {U'↝', "rightsquigarrow"},
+      {U'⇝', "rightsquigarrow"},
       // Fences
       {U'\u27e8', "langle"}, {U'\u27e9', "rangle"}, {U'\u3008', "langle"},
       {U'\u3009', "rangle"}, {U'\u2329', "langle"}, {U'\u232a', "rangle"},
@@ -111,6 +159,19 @@ const std::map<char32_t, std::string_view>& spellings() {
       {U'ℳ', "\\mathcal{M}"}, {U'ℛ', "\\mathcal{R}"}, {U'ℯ', "e"},
       {U'ℊ', "g"}, {U'ℴ', "o"}, {U'⟦', "[\\!["}, {U'⟧', "]\\!]"}, {U'ℭ', "\\mathfrak{C}"},
       {U'ℌ', "\\mathfrak{H}"}, {U'ℨ', "\\mathfrak{Z}"}, {U'ℎ', "h"},
+      {U'≢', " \\not\\equiv "}, {U'≄', " \\not\\simeq "},
+      {U'≉', " \\not\\approx "}, {U'≭', " \\not\\asymp "}, {U'∸', "\\dot{-}"},
+      {U'↤', " \\leftarrow\\!\\shortmid "}, {U'⟻', " \\longleftarrow\\!\\shortmid "},
+      {U'∶', ":"}, {U'∷', "::"}, {U'│', "|"}, {U'║', " \\Vert "}, {U'╱', "/"},
+      {U'∛', "{}^{3}\\surd "}, {U'∜', "{}^{4}\\surd "},
+      {U'Å', "\\mathring{A}"}, {U'\u212b', "\\mathring{A}"},
+      // The upright letters of a differential and of constants
+      {U'ⅅ', "D"}, {U'ⅆ', "d"}, {U'ⅇ', "e"}, {U'ⅈ', "i"}, {U'ⅉ', "j"},
+      {U'⅓', "\\frac{1}{3}"}, {U'⅔', "\\frac{2}{3}"}, {U'⅕', "\\frac{1}{5}"},
+      {U'⅖', "\\frac{2}{5}"}, {U'⅗', "\\frac{3}{5}"}, {U'⅘', "\\frac{4}{5}"},
+      {U'⅙', "\\frac{1}{6}"}, {U'⅚', "\\frac{5}{6}"}, {U'⅐', "\\frac{1}{7}"},
+      {U'⅛', "\\frac{1}{8}"}, {U'⅜', "\\frac{3}{8}"}, {U'⅝', "\\frac{5}{8}"},
+      {U'⅞', "\\frac{7}{8}"}, {U'⅑', "\\frac{1}{9}"}, {U'⅒', "\\frac{1}{10}"},
       {U'\u2003', "\\quad "}, {U'\u2009', "\\, "},
   };
   return table;
@@ -297,6 +358,17 @@ bool needs_math(char32_t c) {
          (c >= 0x2100 && (symbols().contains(c) || spellings().contains(c)));
 }
 
+bool spaced_sign(char32_t c) {
+  if (c < 0x100) return std::u32string_view(U"=+-<>±×·÷").contains(c);
+  // Arrows, and operators and relations between two operands: no letters,
+  // roots, angles or large operators.
+  return (c >= 0x2190 && c < 0x2200) || (c >= 0x2208 && c < 0x220E) ||
+         (c >= 0x2212 && c < 0x221A) || c == U'∝' || (c >= 0x2223 && c < 0x222B) ||
+         (c >= 0x2234 && c < 0x22A4) || (c >= 0x22A5 && c < 0x22BE) ||
+         (c >= 0x22C4 && c < 0x22EE) || (c >= 0x27F0 && c < 0x2800) ||
+         (c >= 0x2A7D && c < 0x2B00);
+}
+
 bool is_space(char32_t c) {
   return c == U' ' || c == U'\t' || c == U'\n' || c == 0xA0 || c == 0x1680 ||
          (c >= 0x2000 && c < 0x200B) || c == 0x202F || c == 0x205F || c == 0x3000;
@@ -382,8 +454,11 @@ std::string function_command(std::string_view name) {
       "sec",    "sin",    "sinh",   "sup", "tan",    "tanh",   "liminf",
       "limsup"};
   static const std::set<std::string_view> kOperators = {
-      "arccot", "arcosh", "arcoth", "argmax", "argmin", "arsinh", "artanh",
-      "csch",   "mod",    "norm",   "sech",   "sgn"};
+      "Cov",    "Tr",     "Var",    "arccot", "arccsc", "arcosh", "arcoth",
+      "arcsec", "argmax", "argmin", "arsinh", "artanh", "csch",   "curl",
+      "diag",   "erf",    "erfc",   "grad",   "lcm",    "mod",    "norm",
+      "rank",   "sech",   "sgn",    "sign",   "sinc",   "span",   "supp",
+      "tr"};
   if (kNames.contains(name)) return "\\" + std::string(name);
   if (kOperators.contains(name)) {
     return "\\operatorname{" + std::string(name) + "}";
