@@ -1,6 +1,9 @@
 """Each check on a canned Document that passes it and on a broken twin that fails it."""
 
 import copy
+import subprocess
+import sys
+from pathlib import Path
 
 from s3.checks import CHECKS, mask_descriptive, run_checks
 from s3.sourcefacts import SourceFacts
@@ -32,6 +35,13 @@ def failing(document, key, **kwargs):
 def test_every_check_is_documented_once() -> None:
     names = [entry.name for entry in CHECKS]
     assert len(names) == len(set(names)) and all(entry.doc for entry in CHECKS)
+
+
+def test_the_checks_load_from_the_repository_root() -> None:
+    code = "import eval.s3.checks; print(*(entry.name for entry in eval.s3.checks.CHECKS))"
+    loaded = subprocess.run([sys.executable, "-E", "-c", code], cwd=Path(__file__).resolve().parents[3],
+                            capture_output=True, text=True, check=True)
+    assert loaded.stdout.split() == [entry.name for entry in CHECKS]
 
 
 def test_word_document_passes_its_battery() -> None:
