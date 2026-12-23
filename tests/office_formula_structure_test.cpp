@@ -411,6 +411,14 @@ void verify_a_table_of_commands_parses() {
   for (const std::string& command : kCommands) require_parses(command);
 }
 
+// Under the sanitizer each command takes some thirty times as long, so the
+// tests that generate commands try fewer of them there.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr int kShare = 8;
+#else
+constexpr int kShare = 1;
+#endif
+
 // A small generator with the same sequence everywhere.
 class Numbers {
  public:
@@ -467,7 +475,7 @@ void verify_generated_commands_parse() {
       "\xc0\x80", "\xed\xa0\x80", std::string(1, '\0'), "\r", "\x1b",
       "matrix { a # b }", "nroot {matrix { a # b ## c # d }}"};
   Numbers numbers(618);
-  for (int i = 0; i < 40000; i++) require_parses(generated(&numbers, kMore));
+  for (int i = 0; i < 40000 / kShare; i++) require_parses(generated(&numbers, kMore));
 }
 
 // The words of a command that no rule reads stay: each Q, a letter nothing
@@ -475,7 +483,7 @@ void verify_generated_commands_parse() {
 void verify_generated_commands_keep_their_letters() {
   static const std::vector<std::string> kLetters(40, "Q");
   Numbers numbers(28);
-  for (int i = 0; i < 20000; i++) {
+  for (int i = 0; i < 20000 / kShare; i++) {
     const std::string command = generated(&numbers, kLetters);
     if (command.contains("%%")) continue;  // A comment says nothing.
     const std::string latex = starmath_to_latex(command);
@@ -618,7 +626,7 @@ void require_consistent(const LatexPiece& piece) {
 
 void verify_pieces_know_their_parts() {
   Numbers numbers(618);
-  for (int i = 0; i < 60000; i++) {
+  for (int i = 0; i < 60000 / kShare; i++) {
     require_consistent(generated_piece(&numbers, numbers.below(8)));
   }
 }
@@ -646,7 +654,7 @@ std::string generated_operand(Numbers* numbers) {
 // raised digit came between.
 void verify_scripts_reach_all_of_an_operand() {
   Numbers numbers(3);
-  for (int i = 0; i < 20000; i++) {
+  for (int i = 0; i < 20000 / kShare; i++) {
     const std::string operand = generated_operand(&numbers);
     for (const std::string& base : {operand, operand + " \u00b2"}) {
       const std::string plain = starmath_to_latex(base);
@@ -671,7 +679,7 @@ void verify_limits_keep_their_scripts() {
       "(n+1)", "left ( n right )", "color red 0", "nroot 3 n", "2max", "sqrt n",
       "bold hat x", "- y", "frac 1 2", "evaluate y from c to d", "nospace 2n", "lim x", "%alpha"};
   Numbers numbers(5);
-  for (int i = 0; i < 20000; i++) {
+  for (int i = 0; i < 20000 / kShare; i++) {
     const std::string operand =
         numbers.below(3) == 0
             ? kOperands[numbers.below(static_cast<uint32_t>(kOperands.size()))]
@@ -765,7 +773,7 @@ Reading generated_power(Numbers* numbers, int depth) {
 // many of them stand in each other.
 void verify_nested_limits_read_as_with_braces() {
   Numbers numbers(6);
-  for (int i = 0; i < 40000; i++) {
+  for (int i = 0; i < 40000 / kShare; i++) {
     const Reading reading = generated_power(&numbers, 4);
     const std::string plain = starmath_to_latex(reading.plain);
     const std::string braced = starmath_to_latex(reading.braced);
@@ -795,7 +803,7 @@ void verify_functions_hold_the_group_after_them() {
     return of[numbers->below(static_cast<uint32_t>(of.size()))];
   };
   Numbers numbers(4);
-  for (int i = 0; i < 20000; i++) {
+  for (int i = 0; i < 20000 / kShare; i++) {
     std::string command = any(&numbers, kBefore) + any(&numbers, kNames);
     for (uint32_t left = numbers.below(4); left > 0; left--) command += any(&numbers, kScripts);
     command += any(&numbers, kInBraces) + any(&numbers, kBetween) + " {x + y}" +
@@ -831,7 +839,7 @@ void verify_deep_nesting_parses() {
 void verify_every_word_can_nest_deeply() {
   for (const std::string& word : words()) {
     for (const std::string& unit : {word + " { ", "a " + word + " { ", "{ x " + word + " "}) {
-      const std::string command = repeated(unit, 10000) + "Q";
+      const std::string command = repeated(unit, 10000 / kShare) + "Q";
       const std::string latex = starmath_to_latex(command);
       const std::string problem = LatexReader(latex).problem();
       require(problem.empty(), problem + " from nested '" + unit + "'");
@@ -850,12 +858,17 @@ void verify_tokens_know_their_place() {
   }
 }
 
-// Processor time, which other programs on the machine do not add to. The
-// limit is far above the time a pass over the command takes and far below
-// that of a pass for every operator.
+double seconds_for(const std::string& command) {
+  const std::clock_t start = std::clock();
+  require(!starmath_to_latex(command).empty(), "a long command gives nothing");
+  return static_cast<double>(std::clock() - start) / static_cast<double>(CLOCKS_PER_SEC);
+}
+
+// Eight times the length takes about eight times as long, on any machine, and
+// sixty-four times where every part takes a pass over the whole. It is
+// processor time, which other programs still disturb, so it has three tries.
 void verify_long_commands_take_linear_time() {
-  constexpr int kRepeats = 60000;
-  constexpr double kSeconds = 6;
+  constexpr int kRepeats = 4000 / kShare;
   for (const std::string_view unit :
        {" over a", " overbrace a", " underbrace a", " wideslash a", " widebslash a",
         " + a", " cdot a", "^a", " lsub a", " newline a", " a", " left ( a right )",
@@ -864,14 +877,14 @@ void verify_long_commands_take_linear_time() {
         " {\u00b2}", " \"\u00b2+\"", " csup a", " sin {a}", " evaluate x from a_",
         " evaluate x from a_1 to b", " sum from evaluate x from a_0 to sqrt",
         "\u1d43", " color hex aabbccA"}) {
-    const std::string command = "a" + repeated(unit, kRepeats);
-    const std::clock_t start = std::clock();
-    const std::string latex = starmath_to_latex(command);
-    const double seconds =
-        static_cast<double>(std::clock() - start) / static_cast<double>(CLOCKS_PER_SEC);
-    require(seconds < kSeconds, "a chain of '" + std::string(unit) + "' took " +
-                                    std::to_string(seconds) + " s");
-    require_parses(command);
+    const std::string part = "a" + repeated(unit, kRepeats);
+    const std::string whole = "a" + repeated(unit, 8 * kRepeats);
+    bool linear = false;
+    for (int tries = 0; tries < 3 && !linear; tries++) {
+      linear = seconds_for(whole) < 24 * seconds_for(part) + 0.02;
+    }
+    require(linear, "a chain of '" + std::string(unit) + "' takes more than linear time");
+    require_parses(whole);
   }
 }
 
