@@ -41,10 +41,10 @@ def parent_ref(item: dict[str, Any]) -> str:
     return str((item.get("parent") or {}).get("$ref") or "")
 
 
-def read_places(text: str, provs: list[dict[str, Any]]) -> tuple[list[tuple[int, int, int]], int]:
-    """The (start, end, page) of each place whose charspan has characters of the text in it, and the page
-    for what no charspan covers: that of the first place that states no characters, else 0. A later page's
-    charspans that restart at 0 are shifted past the earlier part."""
+def read_places(text: str, provs: list[dict[str, Any]]) -> tuple[list[tuple[int, int, int]], int | None]:
+    """The (start, end, page) of each place whose charspan has characters of the text in it, and the page of
+    the first place that states none. A later page's charspans that restart at 0 are shifted past the earlier
+    part."""
     spans: list[tuple[int, int, int]] = []
     silent: list[int] = []
     offset, last_page, high = 0, None, 0
@@ -58,7 +58,7 @@ def read_places(text: str, provs: list[dict[str, Any]]) -> tuple[list[tuple[int,
             continue
         offset, last_page, high = shift, page, max(high, end)
         spans.append((start, end, page))
-    return spans, silent[0] if silent else 0
+    return spans, silent[0] if silent else None
 
 
 def fit(text: str, spans: list[tuple[int, int, int]]) -> tuple[int, bool]:
@@ -71,18 +71,31 @@ def fit(text: str, spans: list[tuple[int, int, int]]) -> tuple[int, bool]:
     return sum(map(between_words, ends)), max(ends, default=0) == len(text)
 
 
+def counted_text(orig: str, text: str, provs: list[dict[str, Any]]) -> str:
+    """The one of `orig` and `text` that an item's charspans count the characters of: `orig`, as a list item's
+    do, or `text` where that was repaired and they were moved along."""
+    if orig == text:
+        return orig
+    spans, _ = read_places(text, provs)
+    # Two lines have a blank between them until a repair joins the word that was parted there.
+    if {start for start, _, _ in spans} & {end for _, end, _ in spans}:
+        return text
+    return max((orig, text), key=lambda found: fit(found, read_places(found, provs)[0]))
+
+
 def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
-    """An item's words per page, each of them once. A word that a charspan has only a part of stands on that
-    charspan's page, and one that two pages have parts of is parted between them. The words of no charspan
-    stand at the first place that states no characters, or on no page (0) when each place left states some."""
+    """An item's words per page, each of them once. An item on one page stands there whole, and one without a
+    place on no page (0). Over several pages a word stands on the page of the charspan that has it, or a part
+    of it, and is parted only where two pages have parts of it. A word that no charspan has stands at the
+    first place that states no characters, or else with the word after it."""
     provs = item.get("prov") or []
     orig = item.get("orig") or item.get("text") or ""
     text = item.get("text") or orig
-    # Charspans count the characters of `orig`, or those of `text` where it was repaired and they were moved along.
-    counted = orig if orig == text else max((orig, text), key=lambda found: fit(found, read_places(found, provs)[0]))
-    spans, rest = read_places(counted, provs)
-    if len(spans) == 1 and spans[0][0] <= 0 and spans[0][1] >= len(counted):
-        return {spans[0][2]: text}
+    pages = [int(prov.get("page_no") or 0) for prov in provs]
+    if len(set(pages)) < 2:
+        return {next(iter(pages), 0): text}
+    counted = counted_text(orig, text, provs)
+    spans, silent = read_places(counted, provs)
     page_of: list[int | None] = [None] * len(counted)
     reach = 0
     for start, end, page in sorted(spans):
@@ -90,25 +103,29 @@ def item_pages(doc: dict[str, Any], item: dict[str, Any]) -> dict[int, str]:
         if start < end:
             page_of[start:end] = [page] * (end - start)
             reach = end
-    pieces: dict[int, list[str]] = defaultdict(list)
+    pieces: list[tuple[int | None, str]] = []
     at = 0
     for word in counted.split():
         at = counted.index(word, at)
         letters, at = page_of[at:at + len(word)], at + len(word)
-        pages = [page for page in letters if page is not None] or [rest]
-        if len(set(pages)) == 1:
-            pieces[pages[0]].append(word)
+        own = [page for page in letters if page is not None] or [silent]
+        if len(set(own)) == 1:
+            pieces.append((own[0], word))
             continue
         # A letter that no charspan has goes with the one after it.
-        page, parts = pages[-1], defaultdict(list)
-        for letter, own in zip(reversed(word), reversed(letters), strict=True):
-            page = page if own is None else own
+        page, parts = own[-1], defaultdict(list)
+        for letter, has in zip(reversed(word), reversed(letters), strict=True):
+            page = page if has is None else has
             parts[page].append(letter)
-        for page, part in parts.items():
-            pieces[page].append("".join(reversed(part)))
-    if len(pieces) <= 1:
-        return {next(iter(pieces), rest): text}
-    return {page: " ".join(found) for page, found in pieces.items()}
+        pieces.extend((page, "".join(reversed(part))) for page, part in parts.items())
+    page = next((page for page, _ in reversed(pieces) if page is not None), pages[0])
+    found: dict[int, list[str]] = defaultdict(list)
+    for has, piece in reversed(pieces):
+        page = page if has is None else has
+        found[page].append(piece)
+    if len(found) < 2:
+        return {page: text}
+    return {page: " ".join(reversed(part)) for page, part in found.items()}
 
 
 def page_words(doc: dict[str, Any]) -> dict[int, Counter[str]]:
