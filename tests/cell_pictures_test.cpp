@@ -69,6 +69,7 @@ enum class Fault {
   kPicturesNoDone,  // it ends well without its done event
   kPicturesStall,   // it sends nothing until the client gives up
   kSecondSheet,     // the stream of the cells fails inside the second sheet
+  kCellsStall,      // it sends the first sheet's cells and nothing after them
 };
 
 // A workbook of one or two sheets, each with a text in A3 and #VALUE! in B3 and
@@ -123,6 +124,9 @@ class CellPictureCalamineService final : public calaminev1::CalamineService::Ser
       if (two_sheets) {
         event.mutable_range()->set_sheet_index(1);
         stream->Write(event);
+      }
+      while (fault == Fault::kCellsStall && !context->IsCancelled()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
       if (fault == Fault::kSecondSheet) return {grpc::StatusCode::INTERNAL, "sheet lost"};
     }
@@ -270,14 +274,19 @@ void verify_metafiles_have_a_mimetype() {
 // can carry, which would cost the cells too.
 void verify_the_pictures_have_a_size_limit() {
   CellPictureCalamineService service;
-  service.pictures = {{.column = 1, .data = std::string(100U << 20U, 'a')},
-                      {.column = 2, .data = std::string(40U << 20U, 'b')}};
+  service.pictures = {{.column = 1, .data = std::string(50U << 20U, 'a')},
+                      {.column = 2, .data = std::string(20U << 20U, 'b')}};
   ServerFixture server(&service);
   const auto outcome = grparse::collect_calamine_document(server.channel(), "bytes");
-  require_lost(outcome, "more than 128 MB");
+  require_lost(outcome, "more than 64 MB");
   require(outcome.document.pictures_size() == 1 && cell(outcome.document, 0, 1).has_ref() &&
               cell(outcome.document, 0, 2).text() == "#VALUE!",
           "the pictures up to the limit stay");
+  // The one that a later picture of the cell replaces does not count.
+  service.pictures.insert(service.pictures.begin(), {.column = 2, .data = std::string(40U << 20U, 'c')});
+  service.pictures[1].data.resize(20U << 20U);
+  require(grparse::collect_calamine_document(server.channel(), "bytes").warnings.empty(),
+          "40 MB replaced by 20 MB, and 20 MB more");
 }
 
 void verify_calamine_names_lost_cell_pictures() {
@@ -301,10 +310,14 @@ void verify_calamine_names_lost_cell_pictures() {
   }
   CellPictureCalamineService service;
   ServerFixture server(&service);
-  require_lost(grparse::collect_calamine_document(
-                   server.channel(),
-                   package({"xl/richData/richValueRel.xml", "xl/media/image1.webp"})),
-               "a format the reader does not know");
+  // calamine reads a folder of one spelling, and formats it has names for.
+  for (const char* image : {"xl/MEDIA/image1.png", "xl\\media\\image1.png", "xl/media/image1.webp"}) {
+    require_lost(grparse::collect_calamine_document(
+                     server.channel(), package({"xl/richData/richValueRel.xml", image})),
+                 "images that the reader does not know");
+  }
+  service.pictures = {{.column = 1, .data = ""}, {.column = 2}};
+  require_lost(grparse::collect_calamine_document(server.channel(), "bytes"), "holds nothing");
 }
 
 // A time limit that cuts the pictures short is a partial reading, not a
@@ -321,6 +334,15 @@ void verify_a_time_limit_on_the_pictures_is_reported() {
   require(service.picture_deadline.load() < deadline - std::chrono::seconds(1),
           "the pictures get half of the time that is left");
   require(std::chrono::system_clock::now() < deadline, "the request still has time");
+  // When the cells take all of it, the pictures are not asked for.
+  service.fault = Fault::kCellsStall;
+  service.picture_calls = 0;
+  const auto late = grparse::collect_calamine_document(
+      server.channel(), "bytes", std::chrono::system_clock::now() + std::chrono::seconds(1));
+  require(late.success && service.picture_calls == 0 && !late.warnings.empty() &&
+              late.warnings.back().message.starts_with("no time was left") &&
+              late.warnings.back().ran_out_of_time,
+          "and that is said");
 }
 
 // The caller that leaves is not kept waiting for the pictures.
@@ -355,7 +377,7 @@ void verify_a_failed_sheet_leaves_the_pictures_of_the_others() {
 void verify_the_exports_show_a_picture_in_its_cell() {
   CellPictureCalamineService service;
   ServerFixture server(&service);
-  const docv1::Document document =
+  docv1::Document document =
       grparse::collect_calamine_document(server.channel(), "bytes").document;
   const auto once_in_a_cell = [](const std::string& text, const std::string& picture) {
     const size_t at = text.find(picture);
@@ -365,8 +387,17 @@ void verify_the_exports_show_a_picture_in_its_cell() {
   };
   const std::string html = grparse::render_html(document);
   require(once_in_a_cell(html, "<figure>"), "HTML has the figure in the cell, got: " + html);
+  // In LaTeX the row goes on after the picture: no float, and no comment.
+  const std::string latex = grparse::render_latex(document);
+  require(latex.contains("apple & [image] & \\#VALUE! \\\\ \\hline"), "LaTeX has the whole row, got: " + latex);
   const std::string doclang = grparse::render_doclang(document);
   require(once_in_a_cell(doclang, "<picture"), "DocLang has the picture in the cell, got: " + doclang);
+  // A cell of another reader can have a text beside its picture.
+  document.mutable_tables(0)->mutable_data()->mutable_table_cells(1)->set_text("5 < 6");
+  for (const std::string& text : {grparse::render_html(document), grparse::render_doclang(document)}) {
+    require(once_in_a_cell(text, "5 &lt; 6"), "and the cell's own text, got: " + text);
+  }
+  require(grparse::render_latex(document).contains("5 < 6 [image] &"), "in LaTeX as well");
 }
 
 }  // namespace

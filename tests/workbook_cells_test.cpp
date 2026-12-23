@@ -761,8 +761,9 @@ void verify_a_display_of_the_readers_locale_is_not_kept() {
   }
 }
 
-// One reader rounds a fraction of a second and the other cuts it off, across
-// midnight too. A time further apart is another moment.
+// One reader rounds a fraction of a second and the other cuts it off. Across
+// midnight the display would say another day than the value. A time further
+// apart is another moment.
 void verify_dates_a_rounded_second_apart_are_the_same() {
   Workbook libre("libreoffice");
   auto* left = libre.sheet("S");
@@ -789,7 +790,7 @@ void verify_dates_a_rounded_second_apart_are_the_same() {
   grparse::adopt_calamine_cells(calamine.document(), {}, &libre.document(), &warnings);
   const auto& result = libre.document().tables(0).data();
   require_equal(at(result, 0, 0)->text(), std::string("shown"), "a rounded second");
-  require_equal(at(result, 0, 1)->text(), std::string("shown"), "rounded into the next day");
+  require_equal(at(result, 0, 1)->text(), std::string("stored"), "rounded into the next day");
   require_equal(at(result, 0, 2)->text(), std::string("stored"), "two seconds apart");
   require_equal(at(result, 0, 3)->text(), std::string("stored"), "an hour apart");
 }

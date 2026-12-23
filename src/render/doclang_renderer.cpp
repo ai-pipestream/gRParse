@@ -645,6 +645,7 @@ class DoclangRenderer : RendererBase {
       const auto& picture = document_.pictures(ref.index);
       if (excluded_layer(picture.content_layer()) || !consume(cell->ref().ref())) return false;
       line(depth, "<" + tag + attributes + ">");
+      if (!cell->text().empty()) line(depth + 1, escape_xml_text(cell->text()));
       render_picture(picture, depth + 1);
       line(depth, "</" + tag + ">");
       return true;

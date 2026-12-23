@@ -104,9 +104,10 @@ int64_t wall_clock_seconds(const docv1::CivilDateTime& when) {
 }
 
 // True when the two readers name the same moment. A stored date can have a
-// fraction of a second, which one reader rounds and the other cuts off.
+// fraction of a second, which one reader rounds and the other cuts off. Where
+// that makes it another day, the display says another day than the value.
 bool same_datetime(const docv1::CivilDateTime& a, const docv1::CivilDateTime& b) {
-  return std::abs(wall_clock_seconds(a) - wall_clock_seconds(b)) <= 1;
+  return a.day() == b.day() && std::abs(wall_clock_seconds(a) - wall_clock_seconds(b)) <= 1;
 }
 
 // True when no display of the date is the document's own: its number format

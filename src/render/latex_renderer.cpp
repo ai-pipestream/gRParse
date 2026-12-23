@@ -613,7 +613,8 @@ class LatexRenderer : RendererBase {
   // -- tables -----------------------------------------------------------------
 
   // One cell's text: a plain cell escapes its own text; a rich cell renders
-  // the group it points at through the cell-block idiom below. Both fold
+  // what it points at (docling's RichTableCell.ref) through the cell-block
+  // idiom below, after its own text when that is a picture. Both fold
   // their newlines into spaces, so a cell's block structure lands on the row
   // line (an itemize environment or a nested tabular survives on one line,
   // as the reference's RichTableCell path emits it; no p{} column or
@@ -622,7 +623,8 @@ class LatexRenderer : RendererBase {
     std::string text;
     if (cell.has_ref()) {
       const std::string& ref = cell.ref().ref();
-      if (consume(ref)) text = serialize_cell(ref);
+      if (consume(ref)) text = serialize_cell_block(ref);
+      if (parse_ref(ref).kind == ArenaRef::kPicture) text = join({escape_latex(cell.text()), text}, " ");
     } else {
       text = escape_latex(cell.text());
     }
@@ -632,17 +634,6 @@ class LatexRenderer : RendererBase {
       out.push_back(c == '\n' ? ' ' : c);
     }
     return out;
-  }
-
-  // A rich cell's reference names the group holding its blocks (docling's
-  // RichTableCell.ref); any other reference falls back to the item
-  // serializer.
-  std::string serialize_cell(const std::string& ref) {
-    const ArenaRef parsed = parse_ref(ref);
-    if (parsed.kind == ArenaRef::kGroup && parsed.index < document_.groups_size()) {
-      return serialize_cell_group(document_.groups(parsed.index));
-    }
-    return serialize(ref, 0, false);
   }
 
   // The blocks of one rich cell, joined the way block parts join: a list
@@ -660,7 +651,9 @@ class LatexRenderer : RendererBase {
   }
 
   // One block inside a rich cell: a nested table renders as the bare
-  // tabular (a table float cannot live inside a tabular cell) and a heading
+  // tabular (a table float cannot live inside a tabular cell), a picture as a
+  // word for it (nor can a figure float, and the comment that is its placeholder
+  // would take the rest of the row with it), and a heading
   // degrades to its text (a section command cannot live there either, and a
   // \title would hoist into the preamble); anything else serializes as at
   // the top level.
@@ -671,6 +664,12 @@ class LatexRenderer : RendererBase {
     }
     if (parsed.kind == ArenaRef::kTable && parsed.index < document_.tables_size()) {
       return tabular(document_.tables(parsed.index).data());
+    }
+    if (parsed.kind == ArenaRef::kPicture && parsed.index < document_.pictures_size()) {
+      const docv1::PictureItem& picture = document_.pictures(parsed.index);
+      const docv1::TableData* chart = chart_data(picture);
+      return join({"[image]", serialized_captions(picture.captions()), serialized_footnotes(picture.footnotes()),
+                   chart != nullptr ? tabular(*chart) : std::string()}, " ");
     }
     if (parsed.kind == ArenaRef::kText && parsed.index < document_.texts_size()) {
       const auto& item = document_.texts(parsed.index);

@@ -161,8 +161,8 @@ std::string error_text(calaminev1::CellErrorType error) {
 // The most bytes of pictures inside cells one document takes. A file can put
 // one image in thousands of cells, and each is a picture of its own in the
 // document and in its exports, which have to fit in one response
-// (kMaxMessageBytes).
-constexpr size_t kMaxCellPictureBytes = 128U * 1024U * 1024U;
+// (kMaxMessageBytes). Several exports of one request each hold them as base64.
+constexpr size_t kMaxCellPictureBytes = 64U * 1024U * 1024U;
 
 // By the bytes, but by the file's extension for the two metafile formats, which
 // the sniffer does not know.
@@ -719,6 +719,10 @@ void read_cell_pictures(calaminev1::CalamineService::Stub* stub, const std::stri
   calaminev1::ParseWorkbookResponse event;
   while (stream->Read(&event)) {
     if (event.has_picture()) {
+      if (event.picture().has_picture() && event.picture().picture().name().empty()
+          && event.picture().picture().data().empty()) {
+        why = "an image holds nothing";
+      }
       if (event.picture().has_picture()
           && !fold->place_cell_picture(std::move(*event.mutable_picture()->mutable_picture()))) {
         too_large = true;
@@ -742,14 +746,14 @@ void read_cell_pictures(calaminev1::CalamineService::Stub* stub, const std::stri
     why = status.error_message();
   } else if (!done_seen) {
     why = "the stream ended without its done event";
-  } else if (why.empty() && parts.unread_format) {
-    why = "the workbook has images in a format the reader does not know";
   }
   // With every such cell filled, whatever went wrong was a floating picture's.
-  if (why.empty() || !fold->may_miss_cell_pictures()) return;
+  if ((why.empty() && !parts.unread_image) || !fold->may_miss_cell_pictures()) return;
   Warning unread(docv1::WARNING_CODE_COLLECTOR_STREAM_INCOMPLETE,
-                 "the pictures inside cells were not all read (" + why
-                     + "); a cell without its picture shows #VALUE!");
+                 why.empty() ? "the workbook has images that the reader does not know; "
+                               "a cell that shows #VALUE! may hold one of them"
+                             : "the pictures inside cells were not all read (" + why
+                                   + "); a cell without its picture shows #VALUE!");
   if (timed_out) unread = std::move(unread).out_of_time();
   warnings->push_back(std::move(unread));
 }
