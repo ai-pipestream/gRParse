@@ -218,6 +218,10 @@ add_library(grparse_core STATIC
   src/in_memory_document.cpp
   src/consensus_page_source.cpp
   src/remote_page_source.cpp
+  src/remote_page_source/page_source_raster.cpp
+  src/remote_page_source/page_source_session.cpp
+  src/remote_page_source/page_source_text.cpp
+  src/remote_page_source/parse_stream_session.cpp
   src/raster_adopt.cpp
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp

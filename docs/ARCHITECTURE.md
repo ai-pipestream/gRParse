@@ -354,6 +354,9 @@ are the stable include paths; the units below sit behind them.
   `bookmark_levels`.
 - Enrichment: `src/chart_derender.cpp` (the call) over `src/chart_derender/`:
   `candidates` (what is sent), `annotation_folds` (what comes back).
+- Remote PDF backend: `src/remote_page_source.cpp` (channels, the factory)
+  over `src/remote_page_source/`: the parse stream, and the page source in
+  three parts, its session, its text and its raster.
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
   `src/collectors/collector_support.{h,cpp}` (stream drain, status text,
   deadlines).
