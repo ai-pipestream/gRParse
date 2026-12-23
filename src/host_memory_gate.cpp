@@ -16,6 +16,8 @@ namespace {
 using SteadyClock = std::chrono::steady_clock;
 
 constexpr uint64_t kMib = 1024 * 1024;
+// A trim that brought less than this is not logged.
+constexpr uint64_t kWorthSaying = 64 * kMib;
 
 int64_t milliseconds_since(SteadyClock::time_point start) {
   return std::chrono::duration_cast<std::chrono::milliseconds>(SteadyClock::now() - start).count();
@@ -192,34 +194,34 @@ void await_startup_memory(const HostMemoryOptions& options, const HostMemoryGate
   }
 }
 
-IdleHeapTrim::Heap IdleHeapTrim::process_heap() {
-  return {.resident = [] { return keyed_number("/proc/self/status", "RssAnon:").value_or(0) * 1024; },
-          .trim = [] { malloc_trim(0); }};
+HostMemoryRelief::HostMemoryRelief(HostMemoryOptions options, HostMemoryGate::Probe available, Trim trim,
+                                   std::chrono::milliseconds rest)
+    : options_(options),
+      available_(std::move(available)),
+      trim_(trim ? std::move(trim) : [] { malloc_trim(0); }),
+      rest_(rest) {
+  if (options_.page_bytes == 0) return;
+  thread_ = std::jthread([this](const std::stop_token& stop) { run(stop); });
 }
 
-IdleHeapTrim::IdleHeapTrim(std::function<bool()> idle, std::chrono::milliseconds poll, Heap heap)
-    : idle_(std::move(idle)),
-      poll_(poll),
-      heap_(std::move(heap)),
-      thread_([this](const std::stop_token& stop) { run(stop); }) {}
-
-void IdleHeapTrim::run(const std::stop_token& stop) {
-  // What the process held after the last trim; it can do with that much.
-  uint64_t floor = 0;
-  bool was_idle = false;
-  std::unique_lock<std::mutex> lock(mutex_);
-  while (!stopped_.wait_for(lock, stop, poll_, [&] { return stop.stop_requested(); })) {
-    // A document gives up its place just before it frees its memory, so the
-    // heap is only looked at when the look before found nothing to do either.
-    const bool idle = idle_();
-    if (!std::exchange(was_idle, idle) || !idle) continue;
-    const uint64_t before = heap_.resident();
-    floor = std::min(floor, before);
-    if (before - floor < kWorthReturning) continue;
-    heap_.trim();
-    floor = heap_.resident();
-    std::println("gRParse: idle, handed {} MiB back to the host and kept {} MiB",
-                 (before - std::min(before, floor)) / kMib, floor / kMib);
+void HostMemoryRelief::run(const std::stop_token& stop) {
+  std::chrono::milliseconds pause = options_.poll;
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      stopped_.wait_for(lock, stop, pause, [&] { return stop.stop_requested(); });
+    }
+    if (stop.stop_requested()) return;
+    pause = options_.poll;
+    const std::optional<uint64_t> before = available_();
+    if (!before.has_value() || *before >= options_.page_bytes) continue;
+    trim_();
+    pause = rest_;
+    const uint64_t after = available_().value_or(*before);
+    if (after > *before && after - *before >= kWorthSaying) {
+      std::println("gRParse: {} MiB free on the host, {} MiB after handing back unused memory", *before / kMib,
+                   after / kMib);
+    }
   }
 }
 

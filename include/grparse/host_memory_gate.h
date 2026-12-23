@@ -149,40 +149,39 @@ class HostMemoryGate final {
 void await_startup_memory(const HostMemoryOptions& options,
                           const HostMemoryGate::Probe& probe = [] { return available_host_memory(); });
 
-// Hands the memory that finished documents left in the heap back to the host,
-// once nothing has been in progress for a whole `poll`. glibc keeps what a
+// Hands heap memory this process no longer uses back to the host while the
+// host is short of it, for the other processes there. glibc keeps what a
 // program frees for its next allocation: over a gigabyte after the engines are
-// built or a large workbook is converted. On a host that shares its memory the
-// next converter is killed for want of it. A page of this process that is
-// short of memory takes it back itself (HostMemoryGate); another process
-// cannot.
-class IdleHeapTrim final {
+// built or a large workbook is converted. A page of this process that finds
+// too little takes that back itself (HostMemoryGate); a converter in another
+// process cannot, and is killed or gets this process killed.
+//
+// Short means less than options.page_bytes free, too little for one page. The
+// check runs every options.poll, whatever is in progress, so it also helps
+// against a converter that grows while this process waits for it.
+class HostMemoryRelief final {
  public:
-  // The process's own heap, or a test's stand-in.
-  struct Heap {
-    std::function<uint64_t()> resident;
-    std::function<void()> trim;
-  };
-  static Heap process_heap();
+  using Trim = std::function<void()>;
 
-  // Less than this is not worth a trim: the next document would only have to
-  // ask for it again.
-  static constexpr uint64_t kWorthReturning = 128 * 1024 * 1024;
-
-  explicit IdleHeapTrim(std::function<bool()> idle, std::chrono::milliseconds poll = std::chrono::seconds(1),
-                        Heap heap = process_heap());
-  IdleHeapTrim(const IdleHeapTrim&) = delete;
-  IdleHeapTrim& operator=(const IdleHeapTrim&) = delete;
+  // `trim` returns unused heap memory, malloc_trim unless a test says
+  // otherwise. After one there is none for `rest`: a host that stays short
+  // must not keep the heap's locks busy.
+  explicit HostMemoryRelief(HostMemoryOptions options,
+                            HostMemoryGate::Probe available = [] { return available_host_memory(); },
+                            Trim trim = {}, std::chrono::milliseconds rest = std::chrono::seconds(5));
+  HostMemoryRelief(const HostMemoryRelief&) = delete;
+  HostMemoryRelief& operator=(const HostMemoryRelief&) = delete;
 
  private:
   void run(const std::stop_token& stop);
 
-  const std::function<bool()> idle_;
-  const std::chrono::milliseconds poll_;
-  const Heap heap_;
+  const HostMemoryOptions options_;
+  const HostMemoryGate::Probe available_;
+  const Trim trim_;
+  const std::chrono::milliseconds rest_;
   std::mutex mutex_;
   std::condition_variable_any stopped_;
-  std::jthread thread_;  // last: it uses all of the above
+  std::jthread thread_;  // last: it uses all of the above; none when the check is off
 };
 
 }  // namespace grparse

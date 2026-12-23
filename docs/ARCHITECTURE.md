@@ -138,9 +138,9 @@ Env knobs:
   (default 0, off; the arm64 CUDA image sets 768 and 1536).
   `GRPARSE_MEMORY_WAIT_SECONDS=<0..86400>` is how long they wait for it
   before failing (default 300; include/grparse/host_memory_gate.h).
-  With `GRPARSE_PAGE_MEMORY_MIB` set, the server also hands memory it freed
-  back to the host when no document has been in progress for a second or two
-  and it is 128 MiB or more, for the other converters on the host to use.
+  While less than `GRPARSE_PAGE_MEMORY_MIB` is free, the server also hands
+  back heap memory it no longer uses, every five seconds at most, for the
+  other processes on the host.
 - `GRPARSE_PDF_PAGE_BYTES_PER_PIXEL`, `GRPARSE_IMAGE_PAGE_BYTES_PER_PIXEL=<0..4096>`
   — a page larger than `GRPARSE_PAGE_MEMORY_MIB` covers asks for its pixels
   times this instead (default 44 and 16; 0 ignores the size). On an Orin Nano

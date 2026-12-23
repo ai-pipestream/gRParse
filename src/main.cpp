@@ -306,6 +306,8 @@ int main() {
                    host_memory.pdf_bytes_per_pixel, host_memory.image_bytes_per_pixel);
     }
     grparse::await_startup_memory(host_memory);
+    // From before the engines are built: that is when the most is freed.
+    const grparse::HostMemoryRelief host_memory_relief(host_memory);
     const auto engines =
         grparse::build_engine_pool(process.models_dir, workers.inference_workers, workers.gpu_index);
     const auto layout = grparse::build_layout_engine(process.models_dir);
@@ -398,11 +400,6 @@ int main() {
     MetricsLine metrics_line(scheduler, *engines, options);
     MetricsLogLoop metrics_log(metrics_config.interval_seconds,
                                [&metrics_line] { return metrics_line.next(); });
-    // Where pages wait for the host's memory, others wait for it too.
-    std::optional<grparse::IdleHeapTrim> idle_heap_trim;
-    if (host_memory.page_bytes != 0) {
-      idle_heap_trim.emplace([inflight] { return inflight->in_use() == 0; });
-    }
     // Nothing is left to build or bind: from here both health surfaces say
     // serving, and Health says with what.
     health->mark_startup_complete();

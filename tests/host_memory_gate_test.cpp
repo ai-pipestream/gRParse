@@ -3,7 +3,7 @@
 // waiting until memory is back, pages under way counting against what is
 // free, the clean failure once the wait is over, cancel and shutdown ending a
 // wait, the startup check, and the scheduler answering with the failure. Then
-// how an idle server hands unused memory back.
+// how the server hands unused memory back while the host is short.
 
 #include <algorithm>
 #include <atomic>
@@ -270,28 +270,48 @@ bool soon(Condition&& condition) {
   return true;
 }
 
-void verify_an_idle_server_trims_what_is_worth_it() {
-  std::atomic<bool> idle{false};
-  std::atomic<uint64_t> resident{1000 * kMib};
+void verify_unused_memory_goes_back_only_while_the_host_is_short() {
+  std::atomic<uint64_t> available{150 * kMib};
+  std::atomic<int> looks{0};
   std::atomic<int> trims{0};
-  const grparse::IdleHeapTrim trim([&] { return idle.load(); }, 1ms,
-                                   {.resident = [&] { return resident.load(); },
-                                    .trim =
-                                        [&] {
-                                          resident = 300 * kMib;
-                                          ++trims;
-                                        }});
+  const auto probe = [&] {
+    ++looks;
+    return std::optional<uint64_t>(available.load());
+  };
+  const auto looked = [&](int times) {
+    const int from = looks;
+    return soon([&, from] { return looks >= from + times; });
+  };
+  {
+    const grparse::HostMemoryRelief relief(options(60s), probe, [&] { ++trims; }, 5ms);
+    require(looked(5), "it keeps looking");
+    require_equal(trims.load(), 0, "enough is free: the heap stays as it is");
+    available = 50 * kMib;
+    require(soon([&] { return trims >= 3; }), "too little for a page: memory goes back, and again while it lasts");
+    available = 150 * kMib;
+    require(looked(3), "it still looks");
+    const int before = trims;
+    require(looked(5), "it still looks");
+    require_equal(trims.load(), before, "enough is free again: no more of it");
+  }
+  trims = 0;
+  available = 50 * kMib;
+  {
+    const grparse::HostMemoryRelief relief(options(60s), probe, [&] { ++trims; }, 1h);
+    require(soon([&] { return trims == 1; }), "too little is free");
+    std::this_thread::sleep_for(50ms);
+    require_equal(trims.load(), 1, "it rests after a trim, though the host is still short");
+  }  // and ends at once, not after the hour
+  HostMemoryOptions off = options(60s);
+  off.page_bytes = 0;
+  const int before = looks;
+  const grparse::HostMemoryRelief relief(off, probe, [&] { ++trims; });
   std::this_thread::sleep_for(50ms);
-  require_equal(trims.load(), 0, "a document in progress keeps its memory");
-  idle = true;
-  require(soon([&] { return trims == 1; }), "once idle, the memory goes back");
-  resident = 400 * kMib;
-  std::this_thread::sleep_for(50ms);
-  require_equal(trims.load(), 1, "100 MiB more are not worth a trim");
-  resident = 500 * kMib;
-  require(soon([&] { return trims == 2; }), "200 MiB more are");
+  require_equal(looks.load(), before, "with the check off it does not look");
 }
 
+// Not under the sanitizers that bring an allocator of their own: malloc_trim
+// has nothing to give back there.
 #if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
 uint64_t resident_now() {
   std::ifstream status("/proc/self/status");
@@ -301,11 +321,11 @@ uint64_t resident_now() {
   throw std::runtime_error("no RssAnon in /proc/self/status");
 }
 
-void verify_the_heap_of_a_finished_document_goes_back_to_the_host() {
+void verify_the_host_gets_what_a_finished_document_left() {
   // Small blocks, a few of which stay: the free ones between them are what
   // glibc keeps.
   constexpr size_t kBlock = 4000;
-  std::vector<std::unique_ptr<char[]>> blocks(600 * kMib / kBlock);
+  std::vector<std::unique_ptr<char[]>> blocks(200 * kMib / kBlock);
   for (auto& block : blocks) {
     block = std::make_unique_for_overwrite<char[]>(kBlock);
     std::fill_n(block.get(), kBlock, 'x');
@@ -314,9 +334,9 @@ void verify_the_heap_of_a_finished_document_goes_back_to_the_host() {
   for (size_t i = 0; i < blocks.size(); ++i) {
     if (i % 1000 != 999) blocks[i].reset();
   }
-  require(resident_now() + 100 * kMib > full, "glibc keeps what the document freed");
-  const grparse::IdleHeapTrim trim([] { return true; }, 5ms);
-  require(soon([&] { return resident_now() + 500 * kMib < full; }), "the host has it back");
+  require(resident_now() + 50 * kMib > full, "glibc keeps what the document freed");
+  const grparse::HostMemoryRelief relief(options(60s), [] { return std::optional<uint64_t>(50 * kMib); });
+  require(soon([&] { return resident_now() + 150 * kMib < full; }), "the host has it back");
 }
 #endif
 
@@ -337,9 +357,9 @@ int main() {
       verify_the_check_can_be_off_or_blind,
       verify_startup_waits_then_fails,
       verify_the_scheduler_fails_the_document_with_it,
-      verify_an_idle_server_trims_what_is_worth_it,
+      verify_unused_memory_goes_back_only_while_the_host_is_short,
 #if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
-      verify_the_heap_of_a_finished_document_goes_back_to_the_host,
+      verify_the_host_gets_what_a_finished_document_left,
 #endif
   });
 }
