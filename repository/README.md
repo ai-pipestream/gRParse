@@ -31,4 +31,4 @@ fails on any byte of difference, the same rule the collector contracts follow
 (`collectors/README.md`). To update, re-copy the files from one protomolt
 commit and move all 18 pins to it in the same change. A new import in
 `document_service.proto` means a new file here, a new row there and a new
-`configure_file` line in the repository block of `CMakeLists.txt`.
+`configure_file` line in `cmake/RepositoryTarget.cmake`.
