@@ -123,9 +123,17 @@ class View:
 
     def first_page_under(self, node: Node) -> int:
         """The first page of anything below the item, a list group's items included; 0 without one."""
-        below = [self.arena[ref] for ref in self.children_refs(node) if ref in self.arena]
-        pages = [page for child in below for page in (self.first_page(child), self.first_page_under(child)) if page > 0]
-        return min(pages, default=0)
+        pages = set()
+        seen = set()
+        refs = self.children_refs(node)
+        while refs:
+            ref = refs.pop()
+            if ref in seen or ref not in self.arena:
+                continue
+            seen.add(ref)
+            pages.add(self.first_page(self.arena[ref]))
+            refs.extend(self.children_refs(self.arena[ref]))
+        return min(pages - {0}, default=0)
 
     def pages_of(self, node: Node) -> list[int]:
         """Every page the item has provenance on, in order."""

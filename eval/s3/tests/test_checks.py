@@ -301,6 +301,14 @@ def test_slides() -> None:
         b.text("list_item", "a bullet", outline, page=page, box=(720, 2520, 13679, 9646))
     found, _ = failing(b.build(), "d.pptx")
     assert "out of page order" in found["slides"].cause, "a slide that holds only a list still has its page"
+    # Groups that name each other are walked once.
+    doc = b.build()
+    groups = {group["self_ref"]: group for group in doc["groups"]}
+    slide_ref = next(ref for ref, group in groups.items() if group["label"].endswith("SLIDE"))
+    inner = next(group for group in doc["groups"] if group["parent"]["ref"] == slide_ref)
+    inner["children"].append({"ref": slide_ref})
+    found, _ = failing(doc, "d.pptx")
+    assert "out of page order" in found["slides"].cause, found["slides"].cause
 
 
 def test_docx_pictures() -> None:
