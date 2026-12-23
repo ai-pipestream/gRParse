@@ -102,6 +102,7 @@ add_library(grparse_core STATIC
   src/office_fold/sheet_header_band.cpp
   src/office_fold/starmath_latex.cpp
   src/office_fold/starmath_tokens.cpp
+  src/office_fold/starmath_words.cpp
   src/office_fold/value_convert.cpp
   src/office_fold/writer_fold.cpp
   src/document_merge.cpp
