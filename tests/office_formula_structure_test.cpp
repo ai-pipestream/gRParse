@@ -687,6 +687,93 @@ void verify_limits_keep_their_scripts() {
   }
 }
 
+// A command the core has a reading for, and the same with braces around each of
+// its parts, which leave no doubt about what belongs to what.
+struct Reading {
+  std::string plain;
+  std::string braced;
+  // Whether a limit or a script written after it would be taken by its end.
+  bool takes_limit = false;
+  bool takes_script = false;
+};
+
+Reading generated_power(Numbers* numbers, int depth);
+
+// What stands between two scripts: a word, or a construct that reads on.
+Reading generated_term(Numbers* numbers, int depth) {
+  static const std::vector<std::string> kWords = {"x", "ab", "2", "(n+1)", "%alpha", "nospace b"};
+  static const std::vector<std::string> kPrefixes = {"hat ", "neg ", "sqrt "};
+  const uint32_t kind = depth > 0 ? numbers->below(8) : 0;
+  if (kind < 3) {
+    const std::string word = kWords[numbers->below(static_cast<uint32_t>(kWords.size()))];
+    return {.plain = word, .braced = "{" + word + "}"};
+  }
+  if (kind == 3) {
+    const std::string& prefix = kPrefixes[numbers->below(3)];
+    Reading inside = generated_power(numbers, depth - 1);
+    return {.plain = prefix + inside.plain,
+            .braced = "{" + prefix + "{" + inside.braced + "}}",
+            .takes_limit = inside.takes_limit,
+            .takes_script = true};
+  }
+  // A line takes limits until a script ends it, an operator in front of what
+  // it stands for.
+  const bool line = kind > 4;
+  const std::string name = line ? "evaluate" : "sum";
+  Reading out{.plain = name, .braced = "{" + name, .takes_limit = true, .takes_script = true};
+  bool open = false;
+  const auto add = [&](const std::string& word, const Reading& part) {
+    out.plain += word + part.plain;
+    out.braced += word + "{" + part.braced + "}";
+    open = part.takes_limit;
+  };
+  if (line) add(" ", generated_power(numbers, depth - 1));
+  const uint32_t first = numbers->below(2);
+  const uint32_t limits = numbers->below(3);
+  for (uint32_t i = 0; i < limits && !open; i++) {
+    const Reading limit = line ? generated_term(numbers, depth - 1)
+                               : generated_power(numbers, depth - 1);
+    add(i == first ? " from " : " to ", limit);
+    out.takes_script = limit.takes_script;
+  }
+  if (!line) {
+    const Reading body = generated_power(numbers, depth - 1);
+    add(" ", body);
+    out.takes_limit = body.takes_limit;
+    out.takes_script = true;
+  }
+  out.braced += "}";
+  return out;
+}
+
+Reading generated_power(Numbers* numbers, int depth) {
+  Reading out = generated_term(numbers, depth);
+  const uint32_t first = numbers->below(2);
+  const uint32_t scripts = numbers->below(3);
+  for (uint32_t i = 0; i < scripts && !out.takes_script; i++) {
+    const Reading script = generated_term(numbers, depth - 1);
+    const std::string mark = i == first ? " ^ " : " _ ";
+    out.plain += mark + script.plain;
+    out.braced += mark + "{" + script.braced + "}";
+    out.takes_limit = script.takes_limit;
+    out.takes_script = script.takes_script;
+  }
+  return out;
+}
+
+// Limits and scripts belong to the construct the core gives them to, however
+// many of them stand in each other.
+void verify_nested_limits_read_as_with_braces() {
+  Numbers numbers(6);
+  for (int i = 0; i < 40000; i++) {
+    const Reading reading = generated_power(&numbers, 4);
+    const std::string plain = starmath_to_latex(reading.plain);
+    const std::string braced = starmath_to_latex(reading.braced);
+    require(plain == braced, "'" + reading.plain + "' gives '" + plain + "', but '" +
+                                 reading.braced + "' gives '" + braced + "'");
+  }
+}
+
 // A group after the name of a function shows where it ends, whatever scripts
 // the name has and wherever it stands.
 void verify_functions_hold_the_group_after_them() {
@@ -799,6 +886,7 @@ int main() {
       verify_pieces_know_their_parts,
       verify_scripts_reach_all_of_an_operand,
       verify_limits_keep_their_scripts,
+      verify_nested_limits_read_as_with_braces,
       verify_functions_hold_the_group_after_them,
       verify_deep_nesting_parses,
       verify_every_word_can_nest_deeply,

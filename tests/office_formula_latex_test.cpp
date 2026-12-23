@@ -592,9 +592,43 @@ void verify_scripts_after_the_limits_of_a_line() {
            "\\sum_{{\\left.x\\right|_{a}^{b}}_{1}}^{n}y");
   starmath("sum to k from evaluate x from a_0 to a_1 y",
            "\\sum_{\\left.x\\right|_{a_{0}}^{a_{1}}}^{k}y");
+  // The lines around it take the limits that follow, one after the other.
+  starmath("evaluate evaluate x from a_1 to b", "\\left.{\\left.x\\right|_{a}}_{1}\\right|^{b}");
+  starmath("evaluate evaluate y from 0 to evaluate x from a_1 to n from m",
+           "\\left.{\\left.y\\right|_{0}^{\\left.x\\right|_{a}}}_{1}\\right|_{m}^{n}");
+  starmath("evaluate evaluate y from 0 to nospace evaluate x from a_1 to n",
+           "\\left.{\\left.y\\right|_{0}^{\\left.x\\right|_{a}}}_{1}\\right|^{n}");
+  starmath("evaluate evaluate evaluate x from a_1 to b_2 from d to c",
+           "\\left.{\\left.{\\left.x\\right|_{a}}_{1}\\right|^{b}}_{2}\\right|_{d}^{c}");
+  starmath("evaluate evaluate evaluate x from a_1 to nospace evaluate y from b_2 to n",
+           "\\left.{\\left.{\\left.x\\right|_{a}}_{1}\\right|^{\\left.y\\right|_{b}}}_{2}\\right|^{n}");
+  starmath("evaluate evaluate x from d to a_evaluate z from b^2 to c",
+           "\\left.{\\left.x\\right|_{d}^{a}}_{\\left.z\\right|_{b}}^{2}\\right|^{c}");
+  starmath("evaluate x from hat evaluate y from a_1 to n",
+           "\\left.x\\right|_{\\hat{{\\left.y\\right|_{a}}_{1}}}^{n}");
+  // Where none of them has the place, the script is that of the limit.
+  starmath("evaluate x from 0 to b_1 to n", "{\\left.x\\right|_{0}^{b_{1}}}^{n}");
+  starmath("evaluate sum from 0 to evaluate x from a_1 to n",
+           "\\left.\\sum_{0}^{\\left.x\\right|_{a_{1}}^{n}}\\right|");
+  starmath("evaluate evaluate evaluate x from a_1 to b to c",
+           "\\left.\\left.\\left.x\\right|_{a_{1}}^{b}\\right|^{c}\\right|");
+  starmath("evaluate evaluate x from a_1 to b_sqrt n from m",
+           "\\left.\\left.x\\right|_{a_{1}}^{b_{\\sqrt{n}}}\\right|_{m}");
+  starmath("evaluate x from hat evaluate y to a_1 from n",
+           "\\left.x\\right|_{\\hat{\\left.y\\right|_{n}^{a_{1}}}}");
+  starmath("evaluate x from 0 to hat evaluate y to a_1 from n",
+           "\\left.x\\right|_{0}^{\\hat{\\left.y\\right|_{n}^{a_{1}}}}");
+  // Nothing waits for a limit in brackets.
+  starmath("sum from (a from b) to c y", "\\sum_{(\\underset{b}{a})}^{c}y");
+  starmath("sum from left ( a from b right ) to c y",
+           "\\sum_{\\left(\\underset{b}{a}\\right)}^{c}y");
   // What was read to find the limit counts where it stands.
   starmath("sum from evaluate x from a_0 to sqrt n^2 y",
            "\\sum_{{\\left.x\\right|_{a}}_{0}}^{\\sqrt{n^{2}}}y");
+  starmath("sum from evaluate x from a_1 to 2a^2 y",
+           "\\sum_{{\\left.x\\right|_{a}}_{1}}^{2}a^{2}y");
+  starmath("sum from evaluate x from a_1 to * b y",
+           "\\sum_{{\\left.x\\right|_{a}}_{1}}^{\\ast b}y");
 }
 
 void verify_settings_take_only_their_numbers() {
