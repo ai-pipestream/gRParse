@@ -370,16 +370,16 @@ are the stable include paths; the units below sit behind them.
 - Tests: `tests/<unit>_test.cpp`, plain executables over
   `tests/support/check.h` (`require`, `require_equal`, `run_test_main`) and
   `tests/support/document_builder.h`; registered in blocks in
-  `CMakeLists.txt` under the `grparse` label. `streaming_service_test.cpp`
-  runs the cases of `tests/streaming_service/`, a file per subject
-  (`cmake/TestCases.cmake`).
+  `CMakeLists.txt` under the `grparse` label. A test too long for one file
+  keeps `main()` there and has its cases in `tests/<unit>/`, a file per
+  subject, listed in `cmake/TestCases.cmake`; it is still one executable.
 - Build: `CMakeLists.txt` lists the core sources and the tests. The files it
   includes from `cmake/` hold a subject each: `Dependencies` (what every build
   fetches or finds, and the libraries that sit right on it: `miniz`,
-  `rapidocr`, and this repository's `grparse_ort_ep`), `Contracts` (the contracts every build shares), and one per
-  optional leg, with its contract, its sources and its tests. A leg that needs
-  something of its own, such as HiGHS or an accelerator SDK, fetches or finds
-  it in its own file.
+  `rapidocr`, and this repository's `grparse_ort_ep`), `Contracts` (the
+  contracts every build shares), and one per optional leg, with its contract,
+  its sources and its tests. A leg that needs something of its own, such as
+  HiGHS or an accelerator SDK, fetches or finds it in its own file.
 
 ## Java ownership (external; tracked with `area:java` here)
 

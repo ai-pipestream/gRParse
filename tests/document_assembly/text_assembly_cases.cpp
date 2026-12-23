@@ -1,0 +1,681 @@
+// Lines and regions: labels, provenance, headers, lists and reading order.
+
+#include "cases.h"
+#include "common.h"
+
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <google/protobuf/arena.h>
+
+#include "ai/pipestream/document/v1/document.pb.h"
+#include "ai/pipestream/parse/v1/parse_stream.pb.h"
+#include "grparse/document_assembly.h"
+#include "grparse/ocr_types.h"
+#include "support/check.h"
+
+namespace document_assembly_test {
+
+namespace {
+
+grparse::OcrLine sized_line(std::string text, int top, int height) {
+  return grparse::OcrLine{std::move(text),
+                          {{10, top}, {90, top}, {90, top + height}, {10, top + height}},
+                          0.875F};
+}
+
+// The base of whichever arm assembly chose for the item; the choice itself
+// is asserted where it matters.
+const ai::pipestream::document::v1::TextItemBase& item_base(
+    const ai::pipestream::document::v1::BaseTextItem& item) {
+  namespace docv1 = ai::pipestream::document::v1;
+  switch (item.item_case()) {
+    case docv1::BaseTextItem::kTitle: return item.title().base();
+    case docv1::BaseTextItem::kSectionHeader: return item.section_header().base();
+    case docv1::BaseTextItem::kListItem: return item.list_item().base();
+    case docv1::BaseTextItem::kFormula: return item.formula().base();
+    case docv1::BaseTextItem::kText: return item.text().base();
+    default: throw std::runtime_error("unexpected text item arm");
+  }
+}
+
+}  // namespace
+
+void verify_contract_shape() {
+  const auto* document = ai::pipestream::document::v1::Document::descriptor();
+  require(document->FindFieldByName("texts")->number() == 7, "Document.texts field changed");
+  require(document->FindFieldByName("pictures")->number() == 8, "Document.pictures field changed");
+  require(document->FindFieldByName("tables")->number() == 9, "Document.tables field changed");
+  require(document->FindFieldByName("pages")->number() == 12, "Document.pages field changed");
+
+  const auto* page = ai::pipestream::parse::v1::PageData::descriptor();
+  require(page->FindFieldByName("texts")->number() == 3, "PageData.texts field changed");
+  require(page->FindFieldByName("text_offsets")->number() == 6, "PageData.text_offsets field changed");
+  const auto* offset = ai::pipestream::parse::v1::TextOffset::descriptor();
+  require(offset->FindFieldByName("confidence")->number() == 4, "TextOffset.confidence field changed");
+  require(offset->FindFieldByName("source")->number() == 5, "TextOffset.source field changed");
+}
+
+void verify_offsets_and_provenance() {
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage first{100, 200, {line("h\xC3\xA9", 10), line("\xE4\xB8\x96\xE7\x95\x8C", 30)}};
+  grparse::OcrPage second{100, 200, {line("x", 10)}};
+
+  google::protobuf::Arena arena;
+  auto* first_page = google::protobuf::Arena::Create<ai::pipestream::parse::v1::PageData>(&arena);
+  grparse::append_page_data(first, 1, &cursor, first_page);
+
+  require(first_page->texts_size() == 2, "first page text count");
+  require(first_page->text_offsets_size() == 2, "first page offset count");
+  require(first_page->texts(0).text().base().self_ref() == "#/texts/0", "first stable reference");
+  require(first_page->texts(1).text().base().self_ref() == "#/texts/1", "second stable reference");
+  require(first_page->texts(0).text().base().parent().ref() == "#/body", "stream parent reference");
+  require(first_page->texts(0).text().base().prov(0).charspan().start() == 0, "local charspan start");
+  require(first_page->texts(0).text().base().prov(0).charspan().end() == 2, "UTF charspan length");
+  require(first_page->text_offsets(0).utf_start() == 0 && first_page->text_offsets(0).utf_end() == 2,
+          "first running offset");
+  require(first_page->text_offsets(1).utf_start() == 3 && first_page->text_offsets(1).utf_end() == 5,
+          "second running offset includes separator");
+  require(first_page->text_offsets(0).has_confidence() &&
+              first_page->text_offsets(0).confidence() == 0.875F,
+          "OCR confidence metadata");
+  require(first_page->text_offsets(0).source() == ai::pipestream::parse::v1::TEXT_SOURCE_OCR,
+          "OCR source metadata");
+
+  auto* second_page = google::protobuf::Arena::Create<ai::pipestream::parse::v1::PageData>(&arena);
+  grparse::append_page_data(second, 2, &cursor, second_page);
+  require(second_page->texts(0).text().base().self_ref() == "#/texts/2", "cross-page stable reference");
+  require(second_page->text_offsets(0).utf_start() == 6 && second_page->text_offsets(0).utf_end() == 7,
+          "cross-page running offset");
+}
+
+void verify_whitespace_only_line_is_no_item() {
+  // The recognizer read a stamp on court/4074526 p520 as a lone space; that
+  // line is no text, so it takes no item and no index.
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{100, 200, {line("before", 10), line(" ", 30), line("\t \n", 50),
+                                   line("after", 70)}};
+  google::protobuf::Arena arena;
+  auto* data = google::protobuf::Arena::Create<ai::pipestream::parse::v1::PageData>(&arena);
+  grparse::append_page_data(page, 1, &cursor, data);
+  require(data->texts_size() == 2, "the blank lines leave no item");
+  require(data->texts(0).text().base().text() == "before", "first text kept");
+  require(data->texts(1).text().base().text() == "after", "last text kept");
+  require(data->texts(1).text().base().self_ref() == "#/texts/1", "refs stay dense");
+  require(data->text_offsets_size() == 2, "one offset per kept item");
+}
+
+void verify_layout_regions_map_labels_and_emit_items() {
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 1000,
+                        {line("Heading", 10), line("body text", 100), line("cell", 300)}};
+  page.regions = {
+      {"title", 0.9F, 0, 0, 1000, 40},
+      {"table", 0.8F, 0, 250, 1000, 400},
+      {"picture", 0.7F, 0, 500, 1000, 800},
+  };
+
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(page, 1, &cursor, &data);
+  require(data.texts_size() == 2, "layout page text count: the table carries its own line");
+  require(data.texts(0).has_title() &&
+              item_base(data.texts(0)).label() ==
+                  ai::pipestream::document::v1::DOC_ITEM_LABEL_TITLE,
+          "a line inside a title region becomes a TITLE item on the title arm");
+  require(data.texts(1).text().base().label() == ai::pipestream::document::v1::DOC_ITEM_LABEL_TEXT,
+          "a line outside every region stays TEXT");
+  require(data.tables_size() == 1 && data.tables(0).self_ref() == "#/tables/0" &&
+              data.tables(0).label() == ai::pipestream::document::v1::DOC_ITEM_LABEL_TABLE,
+          "table region must become a TableItem");
+  require(data.tables(0).prov_size() == 1 && data.tables(0).prov(0).page_no() == 1 &&
+              data.tables(0).prov(0).bbox().t() == 250,
+          "table item carries region provenance");
+  require(data.pictures_size() == 1 && data.pictures(0).self_ref() == "#/pictures/0" &&
+              data.pictures(0).label() == ai::pipestream::document::v1::DOC_ITEM_LABEL_PICTURE,
+          "figure region must become a PictureItem");
+  require(!data.pictures(0).has_image(), "no captured bytes means no ImageRef");
+
+  const auto& table_data = data.tables(0).data();
+  require(table_data.num_rows() == 1 && table_data.num_cols() == 1,
+          "single line in a table region yields a 1x1 geometry grid");
+  require(table_data.table_cells_size() == 1 && table_data.table_cells(0).text() == "cell",
+          "cell text comes from the bound line");
+  require(table_data.grid_size() == 1 && table_data.grid(0).cells_size() == 1 &&
+              table_data.grid(0).cells(0).text() == "cell",
+          "row grid mirrors the flat cell list");
+  const auto& cell = table_data.table_cells(0);
+  require(cell.row_span() == 1 && cell.col_span() == 1 && cell.start_row_offset_idx() == 0 &&
+              cell.end_row_offset_idx() == 1 && cell.start_col_offset_idx() == 0 &&
+              cell.end_col_offset_idx() == 1,
+          "geometry cells carry unit spans and grid offsets");
+  require(cell.bbox().l() == 10 && cell.bbox().t() == 300 && cell.bbox().r() == 90 &&
+              cell.bbox().b() == 310,
+          "cell bbox is the bound line box");
+  require(!cell.column_header() && !cell.row_header(),
+          "geometry structure must not guess header roles");
+
+  // The unary document path carries the same items and references them.
+  grparse::AssemblyCursor document_cursor;
+  ai::pipestream::document::v1::Document document;
+  std::string plain_text;
+  grparse::append_page_to_document(page, 1, &document_cursor, &document, &plain_text);
+  require(document.tables_size() == 1 && document.pictures_size() == 1,
+          "document must own the region items");
+  require(document.tables(0).data().num_rows() == 1 &&
+              document.tables(0).data().table_cells(0).text() == "cell",
+          "unary path carries the same table cells as the stream");
+  require(document.body().children_size() == 4, "body references texts, table, and picture");
+  require(document.body().children(0).ref() == "#/texts/0" &&
+              document.body().children(1).ref() == "#/texts/1" &&
+              document.body().children(2).ref() == "#/tables/0" &&
+              document.body().children(3).ref() == "#/pictures/0",
+          "floats join the body graph at their reading-order anchors");
+  require(plain_text == "Heading\nbody text",
+          "table interior text lives in the table, not the text stream");
+}
+
+// A region label outside every known vocabulary falls back to TEXT, but
+// the raw spelling is kept on label_raw and the fallback is named in the
+// warnings channel; a structural label (table/picture/text) keeping TEXT
+// by design is neither a fallback nor a warning.
+void verify_unknown_region_label_falls_back_loudly() {
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 1000, {line("mystery block", 10)}};
+  page.regions = {{"aside", 0.9F, 0, 0, 1000, 40}};
+
+  std::vector<grparse::Warning> warnings;
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(page, 1, &cursor, &data, &warnings);
+  require(data.texts_size() == 1, "one region, one block");
+  const auto& base = data.texts(0).text().base();
+  require(base.label() == ai::pipestream::document::v1::DOC_ITEM_LABEL_TEXT,
+          "an unknown label lands on the TEXT catch-all");
+  require(base.has_label_raw() && base.label_raw() == "aside",
+          "the raw spelling rides label_raw, so version skew loses nothing");
+  require(warnings.size() == 1 && warnings[0].message.contains("unknown region label") &&
+              warnings[0].message.contains("'aside'"),
+          "the fallback is named, once: "
+          + (warnings.empty() ? std::string("no warning") : warnings[0].message));
+
+  grparse::OcrPage plain{1000, 1000, {line("inside", 10)}};
+  plain.regions = {{"text", 0.9F, 0, 0, 1000, 40}};
+  warnings.clear();
+  ai::pipestream::parse::v1::PageData second;
+  grparse::append_page_data(plain, 2, &cursor, &second, &warnings);
+  require(warnings.empty() && !second.texts(0).text().base().has_label_raw(),
+          "a structural label keeping TEXT by design is not a fallback");
+}
+
+// The detector's full vocabulary has to survive assembly: every structural
+// label reaches the Document as its own DocItemLabel instead of collapsing
+// into plain text.
+void verify_every_region_label_reaches_the_document() {
+  namespace docv1 = ai::pipestream::document::v1;
+  const struct {
+    const char* region;
+    docv1::DocItemLabel label;
+  } kExpected[] = {
+      {"caption", docv1::DOC_ITEM_LABEL_CAPTION},
+      {"footnote", docv1::DOC_ITEM_LABEL_FOOTNOTE},
+      {"formula", docv1::DOC_ITEM_LABEL_FORMULA},
+      {"list_item", docv1::DOC_ITEM_LABEL_LIST_ITEM},
+      {"page_footer", docv1::DOC_ITEM_LABEL_PAGE_FOOTER},
+      {"page_header", docv1::DOC_ITEM_LABEL_PAGE_HEADER},
+      {"section_header", docv1::DOC_ITEM_LABEL_SECTION_HEADER},
+      {"text", docv1::DOC_ITEM_LABEL_TEXT},
+      {"title", docv1::DOC_ITEM_LABEL_TITLE},
+      {"document_index", docv1::DOC_ITEM_LABEL_DOCUMENT_INDEX},
+      {"code", docv1::DOC_ITEM_LABEL_CODE},
+      {"checkbox_selected", docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED},
+      {"checkbox_unselected", docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED},
+      {"form", docv1::DOC_ITEM_LABEL_FORM},
+      {"key_value_region", docv1::DOC_ITEM_LABEL_KEY_VALUE_REGION},
+      {"list", docv1::DOC_ITEM_LABEL_LIST_ITEM},
+  };
+  for (const auto& expected : kExpected) {
+    grparse::AssemblyCursor cursor;
+    grparse::OcrPage page{1000, 1000, {line("labelled line", 100)}};
+    page.regions = {{expected.region, 0.9F, 0, 90, 1000, 130}};
+    ai::pipestream::parse::v1::PageData data;
+    grparse::append_page_data(page, 1, &cursor, &data);
+    require(data.texts_size() == 1, std::string("one item for a ") + expected.region + " region");
+    if (expected.label == docv1::DOC_ITEM_LABEL_CODE) {
+      // CodeItem keeps its fields inline instead of a nested base.
+      require(data.texts(0).has_code() && data.texts(0).code().label() == expected.label,
+              "a line inside a code region becomes a CodeItem");
+      continue;
+    }
+    require(item_base(data.texts(0)).label() == expected.label,
+            std::string("a line inside a ") + expected.region + " region takes that label");
+  }
+}
+
+// Running headers and footers are furniture: they carry the furniture layer,
+// parent the furniture group, and link there rather than into the body, so a
+// renderer walking the body never picks up a page number.
+void verify_headers_and_footers_are_furniture() {
+  namespace docv1 = ai::pipestream::document::v1;
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 1000,
+                        {line("running header", 10), line("body text", 500),
+                         line("page 3", 950)}};
+  page.regions = {
+      {"page_header", 0.9F, 0, 0, 1000, 40},
+      {"text", 0.9F, 0, 480, 1000, 540},
+      {"page_footer", 0.9F, 0, 930, 1000, 1000},
+  };
+
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(page, 1, &cursor, &data);
+  require(data.texts_size() == 3, "every line still becomes an item");
+  const auto& header = data.texts(0).text().base();
+  const auto& body = data.texts(1).text().base();
+  const auto& footer = data.texts(2).text().base();
+  require(header.content_layer() == docv1::CONTENT_LAYER_FURNITURE &&
+              footer.content_layer() == docv1::CONTENT_LAYER_FURNITURE,
+          "headers and footers land on the furniture layer");
+  require(header.parent().ref() == "#/furniture" && footer.parent().ref() == "#/furniture",
+          "furniture items parent the furniture group");
+  require(body.content_layer() == docv1::CONTENT_LAYER_BODY && body.parent().ref() == "#/body",
+          "body prose is untouched");
+
+  docv1::Document document;
+  grparse::AssemblyCursor document_cursor;
+  std::string plain_text;
+  grparse::append_page_to_document(page, 1, &document_cursor, &document, &plain_text);
+  require(document.body().children_size() == 1 &&
+              document.body().children(0).ref() == "#/texts/1",
+          "only the body item links into the body");
+  require(document.furniture().children_size() == 2 &&
+              document.furniture().children(0).ref() == "#/texts/0" &&
+              document.furniture().children(1).ref() == "#/texts/2",
+          "both furniture items link into the furniture group");
+}
+
+// Every emitted item is attributable: texts, tables, and pictures carry a
+// CollectorSource naming grparse and the engine that produced them, so
+// additive merges with other collectors never collide silently.
+void verify_items_carry_collector_sources() {
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 1000, {line("ocr line", 100), line("digital line", 200)}};
+  page.lines[1].origin = grparse::TextOrigin::kDigitalPdf;
+  grparse::LayoutRegion geometry_table{"table", 0.8F, 0, 250, 1000, 400};
+  grparse::LayoutRegion structured_table{"table", 0.85F, 0, 420, 1000, 480};
+  structured_table.structured_cells = {{0, 0, 1, 1, false, 0, 420, 1000, 480}};
+  grparse::LayoutRegion figure{"picture", 0.7F, 0, 500, 1000, 800};
+  page.regions = {geometry_table, structured_table, figure};
+  page.layout_model = "layout-heron";
+
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(page, 1, &cursor, &data);
+
+  const auto& ocr_source = data.texts(0).text().base().source(0).collector();
+  require(data.texts(0).text().base().source_size() == 1 &&
+              ocr_source.collector() == "grparse" && ocr_source.model() == "rapidocr" &&
+              ocr_source.has_confidence() && ocr_source.confidence() > 0.87,
+          "OCR text names rapidocr with its line confidence");
+  const auto& digital_source = data.texts(1).text().base().source(0).collector();
+  require(digital_source.model() == "pdf-text",
+          "digital text names the PDF text layer");
+  require(data.tables(0).source(0).collector().model() == "geometry" &&
+              data.tables(1).source(0).collector().model() == "slanet-plus",
+          "tables name geometry or the structure model by cell origin");
+  require(data.tables(1).source(0).collector().confidence() > 0.84,
+          "table source carries the region confidence");
+  require(data.pictures(0).source(0).collector().collector() == "grparse" &&
+              data.pictures(0).source(0).collector().model() == "layout-heron",
+          "pictures name the layout detector");
+}
+
+// Consecutive lines of one prose region merge into a single item whose
+// provenance keeps every member line's box and charspan; the offset row
+// spans the merged text and carries the weakest member confidence.
+void verify_region_lines_merge_into_one_item() {
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 1000, {line("line one", 100), line("line two", 120)}};
+  page.lines[1].confidence = 0.5F;
+  page.regions = {{"text", 0.9F, 0, 90, 1000, 140}};
+
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(page, 1, &cursor, &data);
+  require(data.texts_size() == 1, "one region, one item");
+  const auto& base = data.texts(0).text().base();
+  require(base.text() == "line one line two", "members join with a space");
+  require(base.prov_size() == 2, "one provenance entry per member line");
+  require(base.prov(0).charspan().start() == 0 && base.prov(0).charspan().end() == 8,
+          "first member charspan");
+  require(base.prov(1).charspan().start() == 9 && base.prov(1).charspan().end() == 17,
+          "second member charspan skips the separator");
+  require(base.prov(0).bbox().t() == 100 && base.prov(1).bbox().t() == 120,
+          "each member keeps its own box");
+  require(data.text_offsets_size() == 1, "one offset row for the merged item");
+  require(data.text_offsets(0).utf_start() == 0 && data.text_offsets(0).utf_end() == 17,
+          "offset row spans the merged text");
+  require(data.text_offsets(0).confidence() == 0.5F,
+          "the row is as trustworthy as its shakiest member");
+}
+
+// Heading depth comes from clustering heights across the document: the
+// tallest cluster is level 1, each visibly smaller cluster one deeper, and
+// levels a producer already set stay untouched.
+void verify_section_header_levels() {
+  namespace docv1 = ai::pipestream::document::v1;
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 2000,
+                        {sized_line("Chapter", 100, 40), sized_line("Subsection", 300, 20),
+                         sized_line("Another chapter", 600, 40), line("prose", 900)}};
+  page.regions = {
+      {"section_header", 0.9F, 0, 90, 1000, 150},
+      {"section_header", 0.9F, 0, 290, 1000, 330},
+      {"section_header", 0.9F, 0, 590, 1000, 650},
+  };
+
+  ai::pipestream::document::v1::Document document;
+  std::string plain_text;
+  grparse::append_page_to_document(page, 1, &cursor, &document, &plain_text);
+  // A producer-set level, as an office collector would emit it.
+  auto* preset = document.add_texts()->mutable_section_header();
+  preset->mutable_base()->set_self_ref("#/texts/9");
+  preset->set_level(3);
+
+  grparse::assign_section_header_levels(&document);
+  require(document.texts(0).section_header().level() == 1, "tallest cluster is level 1");
+  require(document.texts(1).section_header().level() == 2, "smaller heights go one deeper");
+  require(document.texts(2).section_header().level() == 1, "equal heights share a level");
+  require(document.texts(4).section_header().level() == 3, "producer-set levels stay untouched");
+}
+
+// Numbering in the heading text sets depth; a taller title block that
+// opens the first page sits above the numbered sections.
+void verify_numbered_section_header_levels() {
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 2000,
+                        {sized_line("Report Title", 100, 60), sized_line("1 Scope", 400, 30),
+                         sized_line("1.1 Purpose", 600, 30), sized_line("Overview", 800, 30),
+                         line("prose", 900)}};
+  page.regions = {
+      {"section_header", 0.9F, 0, 90, 1000, 170},
+      {"section_header", 0.9F, 0, 390, 1000, 440},
+      {"section_header", 0.9F, 0, 590, 1000, 640},
+      {"section_header", 0.9F, 0, 790, 1000, 840},
+  };
+  ai::pipestream::document::v1::Document document;
+  std::string plain_text;
+  grparse::append_page_to_document(page, 1, &cursor, &document, &plain_text);
+  grparse::assign_section_header_levels(&document);
+  require(document.texts(0).item_case() == ai::pipestream::document::v1::BaseTextItem::kTitle,
+          "the taller heading block opening page 1 becomes the title item");
+  require(document.texts(1).section_header().level() == 1, "a depth-1 number is level 1");
+  require(document.texts(2).section_header().level() == 2, "a depth-2 number is level 2");
+  require(document.texts(3).section_header().level() == 1,
+          "an unnumbered heading the size of the depth-1 cluster joins it");
+}
+
+// A rotated line keeps its exact quad in provenance; an axis-aligned line
+// adds no polygon because the box already says everything.
+void verify_rotated_lines_keep_their_quad() {
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 1000, {line("straight", 100)}};
+  page.lines.push_back(grparse::OcrLine{
+      "slanted", {{10, 200}, {90, 220}, {86, 250}, {6, 230}}, 0.9F});
+
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(page, 1, &cursor, &data);
+  require(data.texts_size() == 2, "both lines emit");
+  require(data.texts(0).text().base().prov(0).polygon_size() == 0,
+          "axis-aligned lines carry no polygon");
+  const auto& prov = data.texts(1).text().base().prov(0);
+  require(prov.polygon_size() == 4, "rotated lines keep all four vertices");
+  require(prov.polygon(0).x() == 10 && prov.polygon(0).y() == 200 &&
+              prov.polygon(1).x() == 90 && prov.polygon(1).y() == 220,
+          "vertices arrive in source order");
+  require(prov.bbox().l() == 6 && prov.bbox().r() == 90 && prov.bbox().t() == 200 &&
+              prov.bbox().b() == 250,
+          "bbox stays the axis-aligned hull");
+}
+
+// PageData names the page's body order directly, and a text-less float on a
+// two-column page anchors into its own column rather than the left one.
+void verify_body_order_and_column_anchoring() {
+  const auto column_line = [](std::string text, int left, int top) {
+    return grparse::OcrLine{
+        std::move(text),
+        {{left, top}, {left + 80, top}, {left + 80, top + 10}, {left, top + 10}},
+        0.9F};
+  };
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 1000,
+                        {column_line("left one", 10, 100), column_line("left two", 10, 400),
+                         column_line("right one", 510, 100),
+                         column_line("right two", 510, 400)}};
+  // A picture with no interior text, sitting in the right column between
+  // that column's two lines.
+  page.regions = {{"picture", 0.8F, 500, 200, 1000, 350}};
+
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(page, 1, &cursor, &data);
+  std::vector<std::string> order;
+  for (const auto& ref : data.body_order()) order.push_back(ref.ref());
+  require(order.size() == 5, "body order names every body item");
+  require(order[0] == "#/texts/0" && order[1] == "#/texts/1",
+          "the left column reads first");
+  require(order[2] == "#/texts/2" && order[3] == "#/pictures/0" &&
+              order[4] == "#/texts/3",
+          "the float lands between its own column's lines");
+}
+
+// A text-less float with nothing beside it (a corner logo above a title that
+// never reaches its column) heads the page's body order instead of closing
+// it, and a signature image between a line above and a dated line below
+// reads between them.
+void verify_lonely_floats_anchor_by_their_top_edge() {
+  const auto wide_line = [](std::string text, int left, int top, int width, int height) {
+    return grparse::OcrLine{std::move(text),
+                            {{left, top}, {left + width, top}, {left + width, top + height},
+                             {left, top + height}},
+                            0.9F};
+  };
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage slide{1000, 1500,
+                         {wide_line("EU Network Codes", 60, 300, 500, 40),
+                          wide_line("Mike Thorne", 60, 650, 300, 20)}};
+  slide.regions = {{"picture", 0.8F, 760, 60, 960, 180}};
+  ai::pipestream::parse::v1::PageData slide_data;
+  grparse::append_page_data(slide, 1, &cursor, &slide_data);
+  std::vector<std::string> order;
+  for (const auto& ref : slide_data.body_order()) order.push_back(ref.ref());
+  require(order == std::vector<std::string>{"#/pictures/0", "#/texts/0", "#/texts/1"},
+          "a corner logo above the title reads first");
+
+  grparse::OcrPage signed_page{1000, 1500,
+                               {wide_line("SO ORDERED.", 90, 700, 150, 20),
+                                wide_line("DATE: August 5, 2016", 60, 1200, 300, 20)}};
+  signed_page.regions = {{"picture", 0.8F, 450, 800, 780, 950}};
+  ai::pipestream::parse::v1::PageData signed_data;
+  grparse::append_page_data(signed_page, 2, &cursor, &signed_data);
+  order.clear();
+  for (const auto& ref : signed_data.body_order()) order.push_back(ref.ref());
+  require(order == std::vector<std::string>{"#/texts/2", "#/pictures/1", "#/texts/3"},
+          "a signature image reads between the order and the date");
+}
+
+// A turn orientation recovery applied reaches the page's typed quality
+// slot; a page read as it came carries no quality block for it.
+void verify_recovered_rotation_reaches_page_quality() {
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage turned{200, 100, {line("upright now", 10)}};
+  turned.rotation_degrees = 270;
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(turned, 1, &cursor, &data);
+  require(data.page_meta().has_quality() && data.page_meta().quality().has_rotation_degrees(),
+          "a recovered turn must land in PageItem.quality");
+  require(data.page_meta().quality().rotation_degrees() == 270.0, "the turn is the degrees kept");
+  require(data.page_meta().size().width() == 200 && data.page_meta().size().height() == 100,
+          "the page size is the upright raster's");
+
+  grparse::AssemblyCursor plain_cursor;
+  grparse::OcrPage plain{100, 200, {line("as fed", 10)}};
+  ai::pipestream::parse::v1::PageData plain_data;
+  grparse::append_page_data(plain, 1, &plain_cursor, &plain_data);
+  require(!plain_data.page_meta().has_quality() ||
+              !plain_data.page_meta().quality().has_rotation_degrees(),
+          "an unturned page claims no rotation");
+}
+
+// A picture whose text was to be read from a sharper render of the page,
+// and was read from the page raster because that render failed, reads like
+// any other picture. The loss is said, typed: on the page and on the picture
+// item where there is one, on the page alone for the image areas that are no
+// picture item of their own (the PDF's image placements). A page whose reads
+// came as configured says nothing.
+void verify_a_failed_sharper_render_is_a_typed_warning() {
+  namespace docv1 = ai::pipestream::document::v1;
+  grparse::AssemblyCursor cursor;
+  grparse::OcrPage page{1000, 1000, {line("body text", 10)}};
+  grparse::LayoutRegion chart{"picture", 0.9F, 0, 200, 500, 600};
+  chart.read_at_page_resolution = true;
+  // Too small to have been read at all, so it has nothing to report.
+  const grparse::LayoutRegion icon{"picture", 0.9F, 600, 200, 620, 220};
+  page.regions = {chart, icon};
+  page.sharper_render_failure = grparse::OcrPage::SharperRenderFailure{"backend down", 1};
+
+  std::vector<grparse::Warning> warnings;
+  ai::pipestream::parse::v1::PageData data;
+  grparse::append_page_data(page, 4, &cursor, &data, &warnings);
+  require(data.pictures_size() == 2, "both pictures are still items");
+  std::string chart_ref;
+  for (const auto& picture : data.pictures()) {
+    if (picture.prov(0).bbox().r() == 500) chart_ref = picture.self_ref();
+  }
+  require(warnings.size() == 1,
+          "the picture read at page resolution is one warning: " + std::to_string(warnings.size()));
+  require(warnings[0].code == docv1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION,
+          "the warning is typed: " + docv1::WarningCode_Name(warnings[0].code));
+  require(warnings[0].page_no == 4 && !chart_ref.empty() && warnings[0].item_ref == chart_ref,
+          "it names the page and the picture item: '" + warnings[0].item_ref + "'");
+  require(warnings[0].message.contains("page 4") && warnings[0].message.contains(chart_ref) &&
+              warnings[0].message.contains("backend down") &&
+              warnings[0].message.contains("page resolution"),
+          "its words say what happened and why: " + warnings[0].message);
+
+  // Three reads, one of them the picture: the other two were image
+  // placements, which stand for no item, so the page says it for them.
+  page.sharper_render_failure->reads = 3;
+  warnings.clear();
+  grparse::AssemblyCursor mixed_cursor;
+  ai::pipestream::parse::v1::PageData mixed;
+  grparse::append_page_data(page, 4, &mixed_cursor, &mixed, &warnings);
+  require(warnings.size() == 2, "one warning for the picture and one for the page: " +
+                                    std::to_string(warnings.size()));
+  int for_the_picture = 0;
+  int for_the_page = 0;
+  for (const grparse::Warning& warning : warnings) {
+    require(warning.code == docv1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION &&
+                warning.page_no == 4,
+            "every one is typed and names the page: " + warning.message);
+    if (warning.item_ref.empty()) {
+      ++for_the_page;
+      require(warning.message.contains("2 image areas") && warning.message.contains("backend down"),
+              "the page's warning counts the reads no item stands for: " + warning.message);
+    } else {
+      ++for_the_picture;
+    }
+  }
+  require(for_the_picture == 1 && for_the_page == 1, "one of each");
+
+  // Only placements were read: the page alone says so.
+  grparse::OcrPage placements{1000, 1000, {line("body text", 10)}};
+  placements.sharper_render_failure = grparse::OcrPage::SharperRenderFailure{"backend down", 1};
+  warnings.clear();
+  grparse::AssemblyCursor placements_cursor;
+  ai::pipestream::parse::v1::PageData placements_data;
+  grparse::append_page_data(placements, 2, &placements_cursor, &placements_data, &warnings);
+  require(warnings.size() == 1 && warnings[0].page_no == 2 && warnings[0].item_ref.empty() &&
+              warnings[0].code == docv1::WARNING_CODE_PICTURE_OCR_AT_PAGE_RESOLUTION &&
+              warnings[0].message.contains("1 image area "),
+          "a page with no picture item still says its reads were weaker");
+
+  // The reads came from the sharper render, or the source has none.
+  grparse::OcrPage sharp{1000, 1000, {line("body text", 10)}};
+  sharp.regions = {{"picture", 0.9F, 0, 200, 500, 600}};
+  warnings.clear();
+  grparse::AssemblyCursor sharp_cursor;
+  ai::pipestream::parse::v1::PageData sharp_data;
+  grparse::append_page_data(sharp, 1, &sharp_cursor, &sharp_data, &warnings);
+  require(warnings.empty(), "a picture read as configured raises nothing");
+}
+
+// Consecutive body list items become one LIST group, in body order and
+// across what were page boundaries; a single item gets its own group, and
+// everything else stays where it was.
+void verify_list_items_join_a_list_group() {
+  namespace docv1 = ai::pipestream::document::v1;
+  docv1::Document document;
+  document.mutable_body()->set_self_ref("#/body");
+  const auto add = [&document](bool list_item) {
+    const std::string ref = "#/texts/" + std::to_string(document.texts_size());
+    auto* text = document.add_texts();
+    docv1::TextItemBase* base = list_item ? text->mutable_list_item()->mutable_base()
+                                          : text->mutable_text()->mutable_base();
+    base->set_self_ref(ref);
+    base->mutable_parent()->set_ref("#/body");
+    base->set_label(list_item ? docv1::DOC_ITEM_LABEL_LIST_ITEM : docv1::DOC_ITEM_LABEL_TEXT);
+    document.mutable_body()->add_children()->set_ref(ref);
+  };
+  for (const bool list_item : {false, true, true, false, true}) add(list_item);
+  require(grparse::group_list_items(&document) == 2, "two runs make two groups");
+  const auto& body = document.body().children();
+  require(body.size() == 4 && body[0].ref() == "#/texts/0" && body[1].ref() == "#/groups/0" &&
+              body[2].ref() == "#/texts/3" && body[3].ref() == "#/groups/1",
+          "each run is replaced in the body by its group");
+  const auto& first = document.groups(0);
+  require(first.label() == docv1::GROUP_LABEL_LIST && first.parent().ref() == "#/body" &&
+              first.children_size() == 2 && first.children(0).ref() == "#/texts/1" &&
+              first.children(1).ref() == "#/texts/2",
+          "the group holds its run in order");
+  require(document.texts(1).list_item().base().parent().ref() == "#/groups/0" &&
+              document.texts(4).list_item().base().parent().ref() == "#/groups/1",
+          "the items name their group as parent");
+  require(document.texts(0).text().base().parent().ref() == "#/body",
+          "other items keep their parent");
+  require(grparse::group_list_items(&document) == 0, "a grouped document is left as it is");
+}
+
+// p772: the detector drew a text box around one End Bal amount, scoring it
+// above the table. The amount belongs to its cell, not after the table's
+// stray ".00" from a lower row.
+// What a page's source said about its read of the page (a PDF backend that
+// skipped content) leaves the fold through the caller's warnings, typed as
+// it came. A backend repeats a document-level finding on every page call,
+// so the same warning on a later page is not said again.
+void verify_source_warnings_reach_the_folds_caller() {
+  namespace docv1 = ai::pipestream::document::v1;
+  const grparse::Warning document_wide(docv1::WARNING_CODE_BACKEND_CONTENT_SKIPPED,
+                                       "backend repaired the cross-reference table");
+  const grparse::Warning on_first =
+      grparse::Warning(docv1::WARNING_CODE_BACKEND_CONTENT_SKIPPED, "backend skipped a stream")
+          .on_page(1);
+  const grparse::Warning on_second =
+      grparse::Warning(docv1::WARNING_CODE_BACKEND_COUNT_MISMATCH, "3 text cells lost")
+          .on_page(2);
+  grparse::OcrPage first{1000, 1000, {line("first page", 100)}};
+  first.source_warnings = {document_wide, on_first};
+  grparse::OcrPage second{1000, 1000, {line("second page", 100)}};
+  second.source_warnings = {document_wide, on_second};
+
+  ai::pipestream::document::v1::Document document;
+  grparse::AssemblyCursor cursor;
+  std::string plain_text;
+  std::vector<grparse::Warning> warnings;
+  grparse::append_page_to_document(first, 1, &cursor, &document, &plain_text, nullptr, &warnings);
+  grparse::append_page_to_document(second, 2, &cursor, &document, &plain_text, nullptr,
+                                   &warnings);
+  require(warnings == std::vector<grparse::Warning>{document_wide, on_first, on_second},
+          "each source warning reaches the caller once, typed, in page order (got " +
+              std::to_string(warnings.size()) + ")");
+}
+
+}  // namespace document_assembly_test
+

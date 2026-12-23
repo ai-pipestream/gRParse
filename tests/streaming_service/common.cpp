@@ -1,4 +1,6 @@
-// The one helper of common.h that is not in the header.
+// What the header does not define: the sanitizer build turns three checks off
+// in a file that includes message_differencer.h itself (see CMakeLists.txt),
+// so that header is included here and in no header.
 
 #include "common.h"
 

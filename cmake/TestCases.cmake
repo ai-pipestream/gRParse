@@ -5,6 +5,55 @@ if(NOT BUILD_TESTING)
   return()
 endif()
 
+target_sources(chart-derender-test PRIVATE
+  tests/chart_derender/candidate_cases.cpp
+  tests/chart_derender/failure_cases.cpp
+  tests/chart_derender/fold_cases.cpp)
+
+target_sources(convert-options-test PRIVATE
+  tests/convert_options/model_option_cases.cpp
+  tests/convert_options/option_check_cases.cpp
+  tests/convert_options/option_result_cases.cpp)
+
+target_sources(doclang-renderer-test PRIVATE
+  tests/doclang_renderer/archive_cases.cpp
+  tests/doclang_renderer/element_cases.cpp
+  tests/doclang_renderer/nested_cases.cpp)
+
+target_sources(document-assembly-test PRIVATE
+  tests/document_assembly/float_assembly_cases.cpp
+  tests/document_assembly/text_assembly_cases.cpp)
+
+target_sources(document-collectors-test PRIVATE
+  tests/document_collectors/asr_cases.cpp
+  tests/document_collectors/calamine_cases.cpp
+  tests/document_collectors/calamine_fanout_cases.cpp
+  tests/document_collectors/ebcdic_cases.cpp
+  tests/document_collectors/email_cases.cpp
+  tests/document_collectors/epub_cases.cpp
+  tests/document_collectors/fastwarc_cases.cpp
+  tests/document_collectors/lol_html_cases.cpp
+  tests/document_collectors/lol_html_fold_cases.cpp
+  tests/document_collectors/pdf_cases.cpp
+  tests/document_collectors/pdf_routing_cases.cpp
+  tests/document_collectors/xml_cases.cpp)
+
+target_sources(document-render-test PRIVATE
+  tests/document_render/grid_bound_cases.cpp
+  tests/document_render/markdown_cases.cpp
+  tests/document_render/markup_cases.cpp
+  tests/document_render/structured_cases.cpp)
+
+target_sources(document-repair-test PRIVATE
+  tests/document_repair/common.cpp
+  tests/document_repair/continuation_cases.cpp
+  tests/document_repair/furniture_cases.cpp
+  tests/document_repair/hyphenation_cases.cpp)
+
+target_sources(repository-target-test PRIVATE
+  tests/repository_target/refusal_cases.cpp
+  tests/repository_target/save_cases.cpp)
+
 target_sources(streaming-service-test PRIVATE
   tests/streaming_service/chunk_cases.cpp
   tests/streaming_service/collector_leg_cases.cpp
@@ -26,3 +75,12 @@ target_sources(streaming-service-test PRIVATE
   tests/streaming_service/unary_cases.cpp
   tests/streaming_service/upload_cases.cpp
   tests/streaming_service/vlm_pipeline_cases.cpp)
+
+target_sources(targets-test PRIVATE
+  tests/targets/bundle_cases.cpp
+  tests/targets/object_store_cases.cpp)
+
+target_sources(vlm-convert-test PRIVATE
+  tests/vlm_convert/limit_cases.cpp
+  tests/vlm_convert/mapping_cases.cpp
+  tests/vlm_convert/stream_cases.cpp)
