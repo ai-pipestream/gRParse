@@ -189,12 +189,14 @@ class StarMathConverter {
     while (!closes()) {
       const size_t before = at_;
       // A group right after the name of a function is its operand, unless it
-      // holds nothing but scripts of the name.
+      // is empty or holds nothing but scripts of the name.
       const bool named = function_end_ == at_;
       while (at(Group::kFont)) skip_font();
       if (named && at("{")) function_operand_ = at_;
       LatexPiece next = relation(depth);
-      if (named && next.hanging != 0 && next.tail == 0) function_end_ = at_;
+      if (named && (next.text.empty() || (next.hanging != 0 && next.tail == 0))) {
+        function_end_ = at_;
+      }
       append_piece(std::move(next), &out);
       if (at_ == before) append_piece(literal(), &out);
     }
@@ -392,7 +394,7 @@ class StarMathConverter {
         of_limits = of_limits || limit_after_scripts();
         if (of_limits) {
           slot = up_to_limit([&] {
-            return with_characters(scripted(as_item(std::move(*slot)), depth + 1), depth + 1);
+            return with_characters(scripted(std::move(*slot), depth + 1), depth + 1);
           });
         }
       } else {
@@ -561,10 +563,7 @@ class StarMathConverter {
       case Group::kAttribute: {
         const std::string open = std::string(token().latex) + "{";
         advance();
-        const LatexPiece inside = power(depth + 1);
-        LatexPiece out = wrapped(open, inside, "}");
-        out.function = inside.function;
-        return out;
+        return wrapped(open, power(depth + 1), "}");
       }
       case Group::kFont:
         while (at(Group::kFont)) skip_font();
@@ -600,7 +599,11 @@ class StarMathConverter {
     if (take("evaluate")) {
       LatexPiece out = wrapped(
           "\\left.", up_to_limit([&] { return operand(depth + 1); }), "\\right|");
-      return at(Group::kLimit) ? scripted(std::move(out), depth, Limits::kLine) : out;
+      if (!at(Group::kLimit)) return out;
+      out = scripted(std::move(out), depth, Limits::kLine);
+      // A later script in the place of a limit that is not there would be it.
+      out.taken = kBothScripts;
+      return out;
     }
     if (at("hex")) {
       const std::string_view name = token().text;

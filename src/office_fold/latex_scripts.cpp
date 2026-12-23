@@ -67,18 +67,18 @@ bool greek_letter(char32_t c) {
   return (c >= 0x386 && c < 0x400 && c != 0x387) || (c >= 0x1F00 && c < 0x2000);
 }
 
-// Whether a Greek letter comes in words only: one with an accent, or the
-// sigma that ends a word.
-bool greek_word_letter(char32_t c) {
-  return c < 0x391 || c == 0x3C2 || (c >= 0x3AA && c < 0x3B1) ||
-         (c >= 0x3CA && c < 0x3CF) || c >= 0x1F00;
+// Whether a Greek letter has an accent, which it has in words only.
+bool greek_accent(char32_t c) {
+  return c < 0x391 || (c >= 0x3AA && c < 0x3B1) || (c >= 0x3CA && c < 0x3CF) ||
+         c >= 0x1F00;
 }
 
 // Greek letters side by side.
 struct GreekLetters {
   size_t end = 0;
-  // Whether they are a word and no symbols: three of them that are not all
-  // capitals, or two with one that comes in words only.
+  // Whether they are a word and no symbols: one has an accent, the last of
+  // several is the sigma that ends a word, or there are three of them that are
+  // not all capitals.
   bool word = false;
 };
 
@@ -87,15 +87,16 @@ GreekLetters greek_letters(std::string_view utf8, size_t at) {
   letters.end = at;
   int count = 0;
   bool small = false;
-  bool of_words = false;
+  char32_t last = 0;
   for (size_t next = at; next < utf8.size(); letters.end = next) {
     const char32_t c = next_code_point(utf8, &next);
     if (!greek_letter(c)) break;
     count++;
     small = small || c >= 0x3B1;
-    of_words = of_words || greek_word_letter(c);
+    letters.word = letters.word || greek_accent(c);
+    last = c;
   }
-  letters.word = (count > 2 && small) || (count > 1 && of_words);
+  letters.word = letters.word || (count > 2 && small) || (count > 1 && last == U'ς');
   return letters;
 }
 

@@ -435,6 +435,7 @@ void verify_scripts_alone_join_the_ones_after_them() {
   starmath("x^2 {₁ oper ³ y}", "{x^{2}}_{1}^{3} y");
   starmath("x_1 {² \"₁a\"}", "{x_{1}}^{2}_{1}a");
   starmath("y {₁ \"²a\"}", "y_{1}^{2}a");
+  starmath("{² ^ 2} _ 1", "{{}^{2}{}^{2}}_{1}");
 }
 
 // The core reads a raised digit after a number as one of its digits. After a
@@ -461,7 +462,9 @@ void verify_an_accent_keeps_its_scripts() {
   // Braces hold these.
   starmath("{hat x}_1 ^2", "\\hat{x}_{1}^{2}");
   starmath("{{hat x}^2 + 1} ^ 3", "{\\hat{x}^{2}+1}^{3}");
-  starmath("{{hat x}^2 y} '", "{\\hat{x}^{2}y}'");
+  starmath("{{hat x}^2 y^2} '", "{\\hat{x}^{2}y^{2}}'");
+  starmath("{{hat x}^2 \\}^2} '", "{\\hat{x}^{2}\\}^{2}}'");
+  starmath("{hat \\}}^2 '", "{\\hat{\\}}^{2}{}}'");
   starmath("{overline x}^2 '", "{\\overline{x}^{2}}'");
 }
 
@@ -484,6 +487,8 @@ void verify_a_function_holds_the_group_after_it() {
   starmath("sin {x + y} ^ 2", "\\sin(x+y)^{2}");
   starmath("sin {x + y} ²", "\\sin(x+y)^{2}");
   starmath("sin {10} ^ 2", "\\sin 10^{2}");
+  starmath("sin {x} ²", "\\sin x^{2}");
+  starmath("sin {} + 1", "\\sin +1");
   // The brackets of the core's own stay the only ones where they match.
   starmath("sin {[x]}", "\\sin[x]");
   starmath("sin {[x)}", "\\sin([x))");
@@ -505,6 +510,8 @@ void verify_scripts_leave_the_function_its_group() {
   starmath("sin {²}", "\\sin^{2}");
   starmath("sin {'}", "\\sin'");
   starmath("sin {²} {x+y}", "\\sin^{2}(x+y)");
+  starmath("sin {² a} {x+y}", "\\sin^{2}ax+y");
+  starmath("sin { } {x+y}", "\\sin(x+y)");
   starmath("- sin ² _ 1 {x + y}", "-\\sin^{2}_{1}(x+y)");
   starmath("- sin ' ^ 2 {x + y}", "-\\sin^{\\prime2}(x+y)");
   starmath("- func f ² _ 1 {x + y}", "-\\operatorname{f}^{2}_{1}(x+y)");
@@ -528,7 +535,9 @@ void verify_scripts_after_the_limits_of_a_line() {
   starmath("evaluate {F(x)} from {a} to {b} ^ 2", "{\\left.F(x)\\right|_{a}^{b}}^{2}");
   starmath("evaluate {F(x)} from a to b_1", "{\\left.F(x)\\right|_{a}^{b}}_{1}");
   starmath("evaluate x from 0 to 1 _ 2", "{\\left.x\\right|_{0}^{1}}_{2}");
-  starmath("evaluate x^2 from a^2", "\\left.x^{2}\\right|_{a}^{2}");
+  starmath("evaluate x^2 from a^2", "{\\left.x^{2}\\right|_{a}}^{2}");
+  starmath("evaluate x to b _ 2", "{\\left.x\\right|^{b}}_{2}");
+  starmath("evaluate x from a ²", "{\\left.x\\right|_{a}}^{2}");
   starmath("evaluate x from 0 csup 2", "\\overset{2}{\\left.x\\right|_{0}}");
   starmath("evaluate x from 0 from 1", "{\\left.x\\right|_{0}}_{1}");
   starmath("sum from evaluate x from a_0 to n y",
@@ -541,6 +550,9 @@ void verify_scripts_after_the_limits_of_a_line() {
   starmath("evaluate x from a ² to b ²", "\\left.x\\right|_{a^{2}}^{b^{2}}");
   starmath("evaluate x from 2a_-1 to b", "\\left.x\\right|_{2a_{-1}}^{b}");
   starmath("evaluate x to b_2i from a", "\\left.x\\right|_{a}^{b_{2i}}");
+  starmath("evaluate x from a_{n+1} to b", "\\left.x\\right|_{a_{n+1}}^{b}");
+  starmath("evaluate x from a_bold sqrt n to b",
+           "\\left.x\\right|_{a_{\\boldsymbol{\\sqrt{n}}}}^{b}");
 }
 
 void verify_settings_take_only_their_numbers() {
@@ -572,9 +584,14 @@ void verify_settings_take_only_their_numbers() {
   starmath("size 12e5 x", "x");
   starmath("size 12.3e+4 over 2", "\\frac{}{2}");
   starmath("color rgb 1e2 3 4 x", "x");
+  starmath("size 12 . x", ".x");
+  starmath("font sans x font y", "xy");
+  // Small letters are digits only as the six of a colour.
+  starmath("hex abcdef", "\\text{hex}abcdef");
+  starmath("color hex abcdefa x", "abcdefax");
   // A mark that parts cells is none of a colour.
-  starmath("matrix {color hex FF0000 # AB}", "\\begin{matrix}&AB\\end{matrix}");
-  starmath("matrix {color #FF0000 a # AB}", "\\begin{matrix}a&AB\\end{matrix}");
+  starmath("matrix {color hex FF0000 # ABsin}", "\\begin{matrix}&ABsin\\end{matrix}");
+  starmath("matrix {color #FF0000 a # ABsin}", "\\begin{matrix}a&ABsin\\end{matrix}");
 }
 
 void verify_double_brackets() {
@@ -623,6 +640,8 @@ void verify_math_signs_leave_text() {
   starmath("\"όπου α > 0\"", "\\text{όπου } \\alpha \\text{ > 0}");
   starmath("\"ΑΒΓ\"", "ΑΒ \\Gamma");
   starmath("\"Άνω\"", "\\text{Άνω}");
+  starmath("\"ως x\"", "\\text{ως x}");
+  starmath("\"x ή ς\"", "\\text{x ή } \\varsigma");
 }
 
 void verify_characters_and_symbol_names() {
