@@ -63,7 +63,11 @@ other parsers together 0.2 GB.
 | Speech and video to text (whisper base) | asr on the CPU | 0.45 GB |
 | The web page and the page of each parser | proxy, shell, the `-ui` services | 0.02 to 0.06 GB each, and about six times the size of a file while it is uploaded |
 
-The web page takes files up to about 100 MB. Send larger ones over gRPC.
+The Document page takes files up to about 100 MB, and a scan of that size left
+0.3 GB of memory. Send larger ones over gRPC.
+The pages of single parsers that count the bytes of an upload (PDF, EPUB,
+markup, email) stop at files of more than a few MB with a message that no bytes
+arrived. They do that on every machine, so use the Document page for those.
 
 ## Run it on a PC
 

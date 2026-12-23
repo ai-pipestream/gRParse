@@ -98,11 +98,13 @@ services:
   # The two Java services take their heap from the limit, a quarter of it
   # unless told otherwise, and may use as much again outside the heap. Half
   # for the heap and a fixed share outside it leave room for the rest of the
-  # process and for /tmp, which counts too.
+  # process and for /tmp, which counts too. With so little memory Java picks a
+  # collector that never gives the heap back; G1 does, within a minute of
+  # the last call.
   email:
     environment:
       GRPC_EMAIL_MAX_CONCURRENT_PARSES: "2"
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:MaxDirectMemorySize=64m"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:MaxDirectMemorySize=64m -XX:+UseG1GC -XX:G1PeriodicGCInterval=15000"
     mem_limit: 640m
 
   enrich:
@@ -110,7 +112,7 @@ services:
       ENRICH_VLM_URL: "${ENRICH_VLM_URL:-}"
       ENRICH_VLM_MODEL: "${ENRICH_VLM_MODEL:-Qwen2.5-VL-7B-Instruct}"
       ENRICH_VLM_API_KEY: "${ENRICH_VLM_API_KEY:-}"
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:MaxDirectMemorySize=128m"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=50 -XX:MaxDirectMemorySize=128m -XX:+UseG1GC -XX:G1PeriodicGCInterval=15000"
     mem_limit: 1g
 
   # It may hold 512 MB of page images for all its streams unless told
