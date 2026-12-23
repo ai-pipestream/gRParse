@@ -711,6 +711,8 @@ void verify_a_date_keeps_the_display_of_its_format() {
   date(right, 0, 0, 1, "2024-03-01")->mutable_value()->set_number_format_id(164);
   date(right, 0, 1, 9, "2024-03-09");
   date(right, 0, 2, 3, "2024-03-03")->mutable_value()->set_number_format_id(14);
+  date(left, 0, 3, 4, "#FMT")->mutable_value()->set_number_format("[h]:mm");
+  date(right, 0, 3, 4, "2024-03-04")->mutable_value()->set_number_format_id(164);
   std::vector<grparse::Warning> warnings;
   grparse::adopt_calamine_cells(calamine.document(), {}, &libre.document(), &warnings);
   const auto& result = libre.document().tables(0).data();
@@ -720,6 +722,8 @@ void verify_a_date_keeps_the_display_of_its_format() {
                 "a date the readers do not agree on is the stored one");
   require_equal(at(result, 0, 2)->text(), std::string("2024-03-03"),
                 "a format of the reader's locale is no display of the document");
+  require_equal(at(result, 0, 3)->text(), std::string("2024-03-04"),
+                "a date its format cannot show is the stored one");
 }
 
 // The formats whose display is the reader's, by id and by name, and the dates

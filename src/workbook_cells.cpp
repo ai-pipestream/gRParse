@@ -152,7 +152,9 @@ docv1::TableCell adopted_cell(const docv1::TableCell& calamine, bool rounded_up,
   // The same for a date whose format is the document's own. A moment that was
   // rounded up to a second is displayed cut off to the one before it, which can
   // be another minute, hour or day: 01:29 for a sum of times that means 01:30.
+  // "#FMT" is what LibreOffice writes for a date its format cannot show.
   const bool same_formatted_date = libre->has_value() && calamine.has_value()
+      && libre->text() != "#FMT"
       && libre->value().has_number_format() && libre->value().has_datetime()
       && calamine.value().has_datetime() && !rounded_up
       && same_datetime(calamine.value().datetime(), libre->value().datetime())

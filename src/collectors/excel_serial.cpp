@@ -33,10 +33,13 @@ constexpr void civil_from_days(int64_t z, int64_t* year, unsigned* month,
 
 // How far under a second a display still shows that second. A spreadsheet
 // rounds the serial to about fifteen digits first, so that depends on how many
-// of them the days take.
+// of them the days take. LibreOffice shows the dates with a time of 1942 to
+// 1999 with a digit more, in either date system.
 double display_leeway(double whole_days) {
+  const double days = std::abs(whole_days);
+  if (days >= 10000 && days <= 36525) return 4.9e-7;
   double seconds = 4.9e-10;
-  for (double days = std::abs(whole_days); days >= 10; days /= 10) seconds *= 10;
+  for (double left = days; left >= 10; left /= 10) seconds *= 10;
   return seconds;
 }
 
@@ -50,8 +53,10 @@ bool excel_serial_civil(const calamine::v1::ExcelDateTime& serial,
   const double exact_seconds = (serial.value() - whole_days) * 86400.0;
   int64_t days = static_cast<int64_t>(whole_days);
   int64_t seconds = static_cast<int64_t>(std::llround(exact_seconds));
-  const bool cut_off =
-      static_cast<double>(seconds) - exact_seconds > display_leeway(whole_days);
+  // A midnight is a whole number, so a time just under one is always a sum, and
+  // a display shows that as 23:59 however little is missing.
+  const double missing = static_cast<double>(seconds) - exact_seconds;
+  const bool cut_off = seconds == 86400 || missing > display_leeway(whole_days);
   // A time that rounds up to midnight is the next day's 00:00:00.
   if (seconds >= 86400) {
     seconds -= 86400;

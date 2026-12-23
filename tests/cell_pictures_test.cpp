@@ -459,6 +459,21 @@ void verify_dates_that_are_rounded_up_are_named() {
           "to the moment they mean");
 }
 
+// A day of quarter hours added up ends a hair under midnight, and dates of the
+// last century are displayed with a digit more than today's.
+void verify_the_ends_of_a_day_and_older_dates_are_named() {
+  CellPictureCalamineService service;
+  // 24:00 as 96 quarter hours, the typed 24:00, then 1996-05-18 16:51 and
+  // 2024-05-18 16:51, each with fifteen digits and with all of them.
+  service.dates = {0.9999999999999986, 1.0,           35203.7020833333,
+                   35203 + 1011 / 1440.0, 45430.7020833333, 45430 + 1011 / 1440.0};
+  ServerFixture server(&service);
+  const auto outcome = grparse::collect_calamine_document(server.channel(), "bytes");
+  require(outcome.rounded_up_dates == grparse::RoundedUpDates{{0, {{2, 3}, {2, 5}}}},
+          "the added up midnight and the short date of 1996 are displayed cut off");
+  require(cell(outcome.document, 0, 5).text() == "1996-05-18 16:51:00", "to the minute it means");
+}
+
 // A cell that a merged area covers is dropped, and the dates after it are still
 // told apart.
 void verify_a_merged_area_does_not_move_the_dates() {
@@ -498,6 +513,7 @@ int main() {
       verify_a_failed_sheet_leaves_the_pictures_of_the_others,
       verify_the_exports_show_a_picture_in_its_cell,
       verify_dates_that_are_rounded_up_are_named,
+      verify_the_ends_of_a_day_and_older_dates_are_named,
       verify_a_merged_area_does_not_move_the_dates,
   });
 }
