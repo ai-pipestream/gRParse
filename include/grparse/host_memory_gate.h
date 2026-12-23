@@ -25,8 +25,10 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace grparse {
@@ -146,5 +148,41 @@ class HostMemoryGate final {
 // then throws HostMemoryExhausted. Called before the models load.
 void await_startup_memory(const HostMemoryOptions& options,
                           const HostMemoryGate::Probe& probe = [] { return available_host_memory(); });
+
+// Hands the memory that finished documents left in the heap back to the host,
+// once nothing has been in progress for a whole `poll`. glibc keeps what a
+// program frees for its next allocation: over a gigabyte after the engines are
+// built or a large workbook is converted. On a host that shares its memory the
+// next converter is killed for want of it. A page of this process that is
+// short of memory takes it back itself (HostMemoryGate); another process
+// cannot.
+class IdleHeapTrim final {
+ public:
+  // The process's own heap, or a test's stand-in.
+  struct Heap {
+    std::function<uint64_t()> resident;
+    std::function<void()> trim;
+  };
+  static Heap process_heap();
+
+  // Less than this is not worth a trim: the next document would only have to
+  // ask for it again.
+  static constexpr uint64_t kWorthReturning = 128 * 1024 * 1024;
+
+  explicit IdleHeapTrim(std::function<bool()> idle, std::chrono::milliseconds poll = std::chrono::seconds(1),
+                        Heap heap = process_heap());
+  IdleHeapTrim(const IdleHeapTrim&) = delete;
+  IdleHeapTrim& operator=(const IdleHeapTrim&) = delete;
+
+ private:
+  void run(const std::stop_token& stop);
+
+  const std::function<bool()> idle_;
+  const std::chrono::milliseconds poll_;
+  const Heap heap_;
+  std::mutex mutex_;
+  std::condition_variable_any stopped_;
+  std::jthread thread_;  // last: it uses all of the above
+};
 
 }  // namespace grparse

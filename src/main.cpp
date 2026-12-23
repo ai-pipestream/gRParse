@@ -398,6 +398,11 @@ int main() {
     MetricsLine metrics_line(scheduler, *engines, options);
     MetricsLogLoop metrics_log(metrics_config.interval_seconds,
                                [&metrics_line] { return metrics_line.next(); });
+    // Where pages wait for the host's memory, others wait for it too.
+    std::optional<grparse::IdleHeapTrim> idle_heap_trim;
+    if (host_memory.page_bytes != 0) {
+      idle_heap_trim.emplace([inflight] { return inflight->in_use() == 0; });
+    }
     // Nothing is left to build or bind: from here both health surfaces say
     // serving, and Health says with what.
     health->mark_startup_complete();

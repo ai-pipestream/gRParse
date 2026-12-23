@@ -192,4 +192,35 @@ void await_startup_memory(const HostMemoryOptions& options, const HostMemoryGate
   }
 }
 
+IdleHeapTrim::Heap IdleHeapTrim::process_heap() {
+  return {.resident = [] { return keyed_number("/proc/self/status", "RssAnon:").value_or(0) * 1024; },
+          .trim = [] { malloc_trim(0); }};
+}
+
+IdleHeapTrim::IdleHeapTrim(std::function<bool()> idle, std::chrono::milliseconds poll, Heap heap)
+    : idle_(std::move(idle)),
+      poll_(poll),
+      heap_(std::move(heap)),
+      thread_([this](const std::stop_token& stop) { run(stop); }) {}
+
+void IdleHeapTrim::run(const std::stop_token& stop) {
+  // What the process held after the last trim; it can do with that much.
+  uint64_t floor = 0;
+  bool was_idle = false;
+  std::unique_lock<std::mutex> lock(mutex_);
+  while (!stopped_.wait_for(lock, stop, poll_, [&] { return stop.stop_requested(); })) {
+    // A document gives up its place just before it frees its memory, so the
+    // heap is only looked at when the look before found nothing to do either.
+    const bool idle = idle_();
+    if (!std::exchange(was_idle, idle) || !idle) continue;
+    const uint64_t before = heap_.resident();
+    floor = std::min(floor, before);
+    if (before - floor < kWorthReturning) continue;
+    heap_.trim();
+    floor = heap_.resident();
+    std::println("gRParse: idle, handed {} MiB back to the host and kept {} MiB",
+                 (before - std::min(before, floor)) / kMib, floor / kMib);
+  }
+}
+
 }  // namespace grparse
