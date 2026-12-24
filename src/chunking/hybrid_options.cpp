@@ -88,8 +88,8 @@ std::optional<std::string> model_folder(std::string_view name) {
   return std::string(organization) + "--" + std::string(model);
 }
 
-// Longer than any model's input. A tokenizer that knows no limit writes a
-// number far beyond it.
+// Longer than the input of any model that embeds text. A tokenizer that knows
+// no limit writes a number far beyond it.
 constexpr std::int64_t kLongestInput = 1'000'000;
 
 // A limit, nothing when none is stated, or what is wrong with the one that is.
@@ -110,7 +110,8 @@ Limit limit_in(const json::Value& object, std::string_view member) {
   using Kind = json::Value::Kind;
   const json::Value* limit = stated(object, member);
   if (limit == nullptr) return std::nullopt;
-  // A whole number may be written like any other: 512.0.
+  // A whole number may be written like any other: 512.0. The tools these files
+  // are written for read a double, so what is whole as a double is whole here.
   const double tokens = limit->kind == Kind::kInteger  ? static_cast<double>(limit->integer)
                         : limit->kind == Kind::kNumber ? limit->number
                                                        : 0;
@@ -162,8 +163,9 @@ std::expected<std::int64_t, std::string> input_limit(const ModelFile& tokenizer)
   if (!read.has_value()) return std::unexpected(read.error());
   if (!read->has_value()) {
     return std::unexpected(
-        "the model states no limit, neither as max_seq_length in sentence_bert_config.json nor "
-        "as model_max_length in tokenizer_config.json");
+        "the model states no limit up to " + std::to_string(kLongestInput) +
+        ", neither as max_seq_length in sentence_bert_config.json nor as model_max_length in "
+        "tokenizer_config.json");
   }
   // The tokenizer may read more than the model has positions for.
   const Limit positions = limit_beside(tokenizer, "config.json", "max_position_embeddings");

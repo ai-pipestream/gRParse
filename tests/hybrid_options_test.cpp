@@ -226,9 +226,9 @@ void verify_where_the_limit_is_read() {
   require_equal(budget(counting_with(kModel)), 30, "sentence_bert_config.json goes first");
   directory.write(fs::path(kFolder) / kLimit, R"({"max_seq_length": 256, "max_seq_length": 64})");
   require_equal(budget(counting_with(kModel)), 62, "of a member written twice the last counts");
-  for (const std::string_view whole : {"128.0", "1.28e2"}) {
+  for (const std::string_view whole : {"128.0", "1.28e2", "128.00000000000001"}) {
     directory.write(fs::path(kFolder) / kLimit, std::format(R"({{"max_seq_length": {}}})", whole));
-    require_equal(budget(counting_with(kModel)), 126, std::format("{} is a whole number", whole));
+    require_equal(budget(counting_with(kModel)), 126, std::format("{} is 128 as a double", whole));
   }
   directory.write(fs::path(kFolder) / kLimit, R"({"max_seq_length": 1000000})");
   require_equal(budget(counting_with(kModel)), 999'998, "a million is a limit");
@@ -269,7 +269,9 @@ void verify_the_positions_of_a_model_bound_its_limit() {
   for (const std::string_view config :
        {R"({"max_position_embeddings": "512"})", R"({"max_position_embeddings": 0})",
         R"({"text_config": {"max_position_embeddings": "512"}})",
-        R"({"text_config": {"max_position_embeddings": 1000000.5}})", "[]", ""}) {
+        R"({"text_config": {"max_position_embeddings": 1000000.5}})",
+        R"({"max_position_embeddings": "512", "text_config": {"max_position_embeddings": 64}})",
+        "[]", ""}) {
     directory.write(positions, config);
     const std::string message = refusal(counting_with(kModel));
     require(message.contains("max_tokens") && message.contains("config.json"),
@@ -297,7 +299,7 @@ void verify_a_model_without_a_limit_needs_a_budget() {
     const TokenizerDirectory directory;
     directory.model(kFolder, config, content);
     const std::string message = refusal(counting_with(kModel));
-    require(message.contains("max_tokens") && message.contains("states no limit"),
+    require(message.contains("max_tokens") && message.contains("states no limit up to 1000000"),
             std::format("{} in {} is refused with: {}", content, config, message));
     require_equal(budget(within(7, counting_with(kModel))), 7,
                   "with a budget the model's limit is not asked for");
