@@ -174,6 +174,10 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
   size_t output_floats = 0;
   for (int id : ir_.outputs) {
     const Shape& shape = values[size_t(id)].shape;
+    if (reduce_rows_ && !has_rows(shape)) {
+      throw std::invalid_argument(std::format("graph output {}: rows of a last axis, got {}", ir_.values[size_t(id)].name,
+                                              shown(shape)));
+    }
     output_floats += ((reduce_rows_ ? numel(shape) / size_t(shape.back()) * 4 : numel(shape)) + 15) / 16 * 16;
   }
   grow(&arena_, &arena_elements_, arena_end + kArenaSlack + arena_tail, esize_, false);

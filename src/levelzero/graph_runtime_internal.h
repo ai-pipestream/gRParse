@@ -39,6 +39,9 @@ inline std::string shown(const Shape& shape) {
   return out + "]";
 }
 
+// Whether the shape is rows along a last axis: not a single number, and the axis is not empty.
+inline bool has_rows(const Shape& shape) { return !shape.empty() && shape.back() != 0; }
+
 // Elements of slack before and after the arena, whose blocks are placed on
 // 64-byte boundaries.
 inline constexpr size_t kArenaSlack = 64;

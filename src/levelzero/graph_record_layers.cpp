@@ -203,7 +203,8 @@ std::function<void(char*)> GraphModel::record_matmul(Recording& r, size_t index)
     g = {m * groups, n, k, 0, k, 1, 0, n, 1, 0, n, 1, 2, int(node.activation), node.alpha, node.beta};
     groups = 1;
   } else {
-    if (bv.shape.size() != a.shape.size() || bv.shape[bv.shape.size() - 2] != k) {
+    if (bv.shape.size() < 2 || bv.shape.size() != a.shape.size() || bv.shape[bv.shape.size() - 2] != k ||
+        !std::equal(a.shape.begin(), a.shape.end() - 2, bv.shape.begin())) {
       refuse(node, "a MatMul of " + shown(a.shape) + " by " + shown(bv.shape));
     }
     g = {m, n, k, m * k, k, 1, k * n, n, 1, m * n, n, 1, 0, 0, 0.0F, 0.0F};

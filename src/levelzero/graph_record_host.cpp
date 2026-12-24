@@ -93,6 +93,7 @@ void GraphModel::record_host(Recording& r, size_t index) {
       out.shape = shape;
       return;
     }
+    if (shape.size() > 6) refuse(node, "more than six dimensions");
     out.shape = shape;
     r.place(out);
     NdArgs nd{.rank = int(shape.size())};
@@ -125,6 +126,7 @@ void GraphModel::record_host(Recording& r, size_t index) {
     }
     Shape shape = a.shape;
     const size_t axis = size_t(node.axis < 0 ? node.axis + int(shape.size()) : node.axis);
+    if (axis >= shape.size()) refuse(node, "a Concat along an axis of " + shown(shape));
     shape[axis] = 0;
     for (int id : node.inputs) shape[axis] += r.values[size_t(id)].shape.at(axis);
     out.shape = shape;

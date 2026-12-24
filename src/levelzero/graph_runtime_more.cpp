@@ -179,6 +179,7 @@ void GraphModel::record_more(Recording& r, size_t index) {
     });
   } else if (node.op == IrOp::kReduce) {
     if (node.ints.size() != 1 || axis_of(node.ints[0]) != rank - 1) fail("a reduction over the last axis");
+    if (!has_rows(a.shape)) fail("rows of a last axis, got " + shown(a.shape));
     const int cols = int(a.shape.back()), rows = int(numel(a.shape) / size_t(a.shape.back())), op = int(node.reduce);
     out.shape = a.shape;
     if (node.keepdims) {

@@ -21,7 +21,7 @@ std::function<void(char*)> GraphModel::record_rows(Recording& r, size_t index) {
   const IrNode& node = ir_.nodes[index];
   Value& out = r.values[size_t(node.output)];
   Value& a = r.operand(node, 0);
-  if (a.shape.empty()) refuse(node, "rows of a last axis, got a single number");
+  if (!has_rows(a.shape)) refuse(node, "rows of a last axis, got " + shown(a.shape));
   const int cols = int(a.shape.back());
   const int rows = int(numel(a.shape) / size_t(cols));
   if (node.op == IrOp::kReduceMean) {
@@ -139,6 +139,7 @@ std::function<void(char*)> GraphModel::record_global_average_pool(Recording& r, 
   const IrNode& node = ir_.nodes[index];
   Value& out = r.values[size_t(node.output)];
   Value& a = r.operand(node, 0);
+  if (a.shape.size() != 4) refuse(node, "a 4-D input, got " + shown(a.shape));
   out.shape = {a.shape[0], a.shape[1], 1, 1};
   r.place(out);
   const int planes = int(a.shape[0] * a.shape[1]), hw = int(a.shape[2] * a.shape[3]);
@@ -169,16 +170,21 @@ std::function<void(char*)> GraphModel::record_resize(Recording& r, size_t index)
   const IrNode& node = ir_.nodes[index];
   Value& out = r.values[size_t(node.output)];
   Value& a = r.operand(node, 0);
+  if (a.shape.size() != 4) refuse(node, "a 4-D input, got " + shown(a.shape));
   float scale_h = 0, scale_w = 0;
   int oh = 0, ow = 0;
   const int ih = int(a.shape[2]), iw = int(a.shape[3]);
   if (node.inputs.size() > 3 && node.inputs[3] >= 0 && r.operand(node, 3).host && !r.operand(node, 3).ints.empty()) {
-    oh = int(r.operand(node, 3).ints[2]);
-    ow = int(r.operand(node, 3).ints[3]);
+    const std::vector<int64_t>& sizes = r.operand(node, 3).ints;
+    if (sizes.size() != 4) refuse(node, std::format("a resize to four sizes, got {}", sizes.size()));
+    oh = int(sizes[2]);
+    ow = int(sizes[3]);
     scale_h = float(oh) / float(ih);
     scale_w = float(ow) / float(iw);
   } else {
-    const IrValue& scales = ir_.values[size_t(node.inputs.at(2))];
+    const int at = node.inputs.at(2);
+    if (at < 0) refuse(node, "a resize by constant scales");
+    const IrValue& scales = ir_.values[size_t(at)];
     if (!scales.constant || scales.host || scales.shape != Shape{4}) refuse(node, "a resize by constant scales");
     scale_h = ir_.weights[scales.weights + 2];
     scale_w = ir_.weights[scales.weights + 3];
