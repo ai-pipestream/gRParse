@@ -406,9 +406,11 @@ message DocumentComplete {
   // collector_document instead.
   optional ai.pipestream.document.v1.DocumentMeta source_meta = 9;
   // The steps ConvertSource runs on this document under its default options
-  // that this stream did not run, in enum order. What they add is absent
-  // from the stream's events for that reason alone; the document itself may
-  // or may not have had any of it. Empty when the stream left no step out.
+  // that the events of this stream lack, in enum order: the stream did not run
+  // them, or, as STREAM_OMITTED_STEP_PDF_CATALOG says of itself, ran one too
+  // late. What a step adds that did not run is absent for that reason alone;
+  // the document itself may or may not have had any of it. Empty when the
+  // stream left no step out.
   // A step the stream ran and that failed is not named here: its warning
   // on this event says so (WARNING_CODE_FORM_FIELDS_UNREADABLE for the
   // widgets; the enrichment leg's own statements, per item where it knows

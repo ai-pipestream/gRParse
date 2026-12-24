@@ -2075,8 +2075,7 @@ message ConvertDocumentOptions {
   optional bool do_ocr = 4;
   // Recognize every page at full-page scope and let the recognized text
   // replace the embedded text layer. Unset or false keeps the selective
-  // default. True combined with do_ocr false, or with a pipeline that runs
-  // no model (PROCESSING_PIPELINE_NATIVE), is contradictory and rejected.
+  // default. True is rejected with do_ocr false or PROCESSING_PIPELINE_NATIVE.
   optional bool force_ocr = 5;
   // OCR engine selection
   optional OcrEngine ocr_engine = 6;
