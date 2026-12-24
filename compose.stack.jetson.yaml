@@ -69,9 +69,15 @@ services:
       GRPC_POPPLER_CACHE_MAX_BYTES: "134217728"
     mem_limit: 1g
 
+  # The C library keeps what this service frees. After heavy papers and big
+  # scans that was 0.4 GB, and a deck of 130 slides on the web page then left
+  # the board less than 0.1 GB. With two heaps and a fixed limit for what one
+  # keeps, it is about half, at the same speed.
   pdf-inspector:
     environment:
       GRPC_PDF_MAX_CONCURRENT_PARSES: "2"
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"
     mem_limit: 768m
 
   calamine:
@@ -134,8 +140,9 @@ services:
       GRPC_ASR_CONCURRENCY: "1"
     mem_limit: 1g
 
-  # The web page holds an upload about six times over while it hands it on:
-  # 0.6 GB for 100 MB. The LibreOffice page below held 0.3 GB for that.
+  # The web page holds an upload and its answer up to ten times over: 0.4 GB
+  # for a scan of 41 MB, and this whole limit for one of 98 MB. More than this
+  # does not help there: gRParse then waits for the memory the page holds.
   shell:
     mem_limit: 1g
 
@@ -145,8 +152,10 @@ services:
   lol-html-ui:
     mem_limit: 512m
 
+  # It holds the upload and the whole answer: 0.7 GB for a Word file with
+  # 111 MB of pictures.
   libreoffice-ui:
-    mem_limit: 512m
+    mem_limit: 1g
 
   calamine-ui:
     mem_limit: 512m

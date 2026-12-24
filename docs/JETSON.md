@@ -3,15 +3,10 @@
 One Compose file runs every parser of the stack on an Orin Nano with
 JetPack 7. The GPU and all processes of the board share 7.3 GB, so this page
 says what runs there, how much memory each part takes, and what to run on a
-PC. The numbers were measured on such a board, which had no swap.
-
-They hold for images that have two fixes:
-
-- Without [#628](https://github.com/ai-pipestream/gRParse/pull/628) a big slide
-  deck right after a big workbook does not fit.
-- Without [grpc-pdfium #46](https://github.com/ai-pipestream/grpc-pdfium/pull/46)
-  PDFs can take minutes after a few papers with dense drawings, because the PDF
-  service keeps 1 GB.
+PC. The numbers were measured on such a board, which had no swap, with the
+images published on 2026-12-24. Older ones keep more memory. If you have
+`latest` images from before that day, fetch the current ones:
+`docker compose -f compose.jetson.yaml pull`.
 
 ## Start it
 
@@ -43,14 +38,14 @@ desktop, a browser or another model server takes from the same memory.
 
 ## Runs on the board
 
-The whole stack takes about 2.3 GB when it has just started: gRParse 1.2 GB,
-speech 0.4 GB, the two Java services 0.2 GB, the web pages 0.3 GB, and all
-other parsers together 0.2 GB.
+The whole stack takes about 2 GB when it has just started: gRParse 1.2 GB,
+speech 0.3 GB, the web pages 0.3 GB, the two Java services 0.15 GB, and all
+other parsers together 0.1 GB.
 
 | Feature | Services that do it | Their memory at work |
 | --- | --- | --- |
 | PDFs and scans: text, OCR, layout, tables, picture classes | grparse on the GPU | 2 to 2.3 GB with 4 files at once |
-| The PDF file itself | pdfium, pdf-inspector | 0.3 GB and 0.15 GB for most files, up to 1.2 GB and 0.4 GB for four papers with dense drawings at once |
+| The PDF file itself | pdfium, pdf-inspector | 0.3 GB and 0.15 GB for most files, up to 1.2 GB and 0.25 GB for four papers with dense drawings at once |
 | Images (PNG, JPEG, TIFF) | grparse on the GPU | as for PDFs |
 | Word and PowerPoint | libreoffice | 0.6 to 1 GB; 1.7 GB for 130 slides with 1,500 pictures |
 | Excel and ODS | libreoffice, and calamine beside it | 0.6 to 1 GB and 0.15 GB; a workbook of 35 million characters takes up to 1.5 GB more in grparse |
@@ -61,21 +56,24 @@ other parsers together 0.2 GB.
 | EPUB | epub, and markup for its chapters | 0.05 GB |
 | XML, mainframe files, web archives | xml, ebcdic, fastwarc | 0.02 GB, 0.1 GB, and less than 0.01 GB |
 | Speech and video to text (whisper base) | asr on the CPU | 0.45 GB |
-| The web page and the page of each parser | proxy, shell, the `-ui` services | 0.02 to 0.06 GB each. While a file is uploaded, the Document page takes about six times its size and the LibreOffice page three times |
+| The web page and the page of each parser | proxy, shell, the `-ui` services | 0.02 to 0.06 GB each. While a file is converted, the Document page takes about ten times its size and the LibreOffice page six times |
 
-The Document page takes one file of up to about 100 MB at a time, and less when
-the answer holds very large tables. A scan of that size left 0.3 GB of memory.
-Send larger files over gRPC.
+Give the Document page one file of up to about 40 MB at a time; a scan of 41 MB
+took 80 seconds. With a scan of 98 MB the page itself needs 1 GB. That worked
+once, but later the page restarted or gave up after 10 minutes. Send larger
+files over gRPC, where the same scan took 2 minutes.
 
-It converts every file twice, once to show the progress. A deck of 130 slides
-took 3 minutes there. An office file that takes much longer can run into the
-limit of 5 minutes, so send it over gRPC, where it is converted once.
+The page converts every file twice, once to show the progress. A deck of 130
+slides took 3 minutes there and left 0.2 GB of memory. An office file that takes
+much longer can run into the limit of 5 minutes, so send it over gRPC, where it
+is converted once.
 
-The LibreOffice, FastWARC and ASR pages take large files too. The PDF, EPUB,
-markup, XML, email, mainframe and LOL HTML pages stop at files of more than a few
-MB, with a message that no bytes arrived. This is so on every machine. Use the
-Document page for larger PDF, EPUB, markup, XML and email files, and gRPC for
-larger mainframe files and for picking parts of a page.
+The LibreOffice, FastWARC and ASR pages take larger files; the LibreOffice page
+converted a Word file with 111 MB of pictures. The PDF, EPUB, markup, XML,
+email, mainframe and LOL HTML pages stop at files of more than a few MB, with a
+message that no bytes arrived. This is so on every machine. Use the Document
+page for larger PDF, EPUB, markup, XML and email files, and gRPC for larger
+mainframe files and for picking parts of a page.
 
 ## Run it on a PC
 
@@ -135,8 +133,9 @@ A page converted by a vision model goes to another server. `VLM_ENDPOINT` and
   can still be the one it stops.
 - gRParse starts a page only when 768 MB are free for it, and otherwise waits
   up to 5 minutes for them. When PDFs suddenly take minutes, that is why.
-- The heaviest files tried one after the other: workbooks of 35 million
-  characters, then a deck of 130 slides, with at least 0.5 GB left.
+- The heaviest files tried one after the other over gRPC: workbooks of 35
+  million characters, a deck of 130 slides, and a scan of 98 MB, with at least
+  0.3 GB left.
 - To leave something out, stop it:
   `docker compose -f compose.jetson.yaml stop asr email enrich` gives 0.6 GB
   back. Files that need a stopped service then fail.
