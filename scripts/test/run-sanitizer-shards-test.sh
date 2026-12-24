@@ -321,10 +321,12 @@ check "no container: the cache step's exit code" 0 "$taken"
 check "no container: what the save step is told" "" "$(cat "$work/output")"
 
 # When the runner runs them: the cache step always, the save step only for a
-# cache worth restoring.
+# cache worth restoring, and on main, the one place whose cache every run can
+# restore.
 check "the cache step's condition" '${{ always() }}' "$(cat "$work/take.sh.if")"
 check "the save step's condition" \
-  "\${{ always() && steps.compile-cache.outputs.kept == 'true' }}" "$(cat "$work/save.sh.if")"
+  "\${{ always() && steps.compile-cache.outputs.kept == 'true' && github.ref == 'refs/heads/main' }}" \
+  "$(cat "$work/save.sh.if")"
 # The id that condition names is the cache step's own, and that step comes
 # first; with either wrong the condition is never true and no cache is saved.
 check "the step whose id the save step names, and the next step" \
