@@ -766,6 +766,14 @@ void verify_detections_over_formulas_are_dropped() {
   for (const int x : {0, 60}) cv::line(boxed, {x, 2}, {x, 35}, cv::Scalar::all(0));
   cv::line(boxed, {0, 2}, {60, 2}, cv::Scalar::all(0));
   require_equal(beside(boxed, formula), 0, "the formula in a table's column is dropped");
+  // A frame whose sides stop at a gap, below or on the right.
+  for (const std::vector<cv::Point>& line :
+       {std::vector<cv::Point>{{5, 34}, {0, 34}, {0, 0}, {60, 0}, {60, 28}},
+        std::vector<cv::Point>{{60, 5}, {60, 0}, {0, 0}, {0, 35}, {54, 35}}}) {
+    boxed.setTo(cv::Scalar::all(255));
+    cv::polylines(boxed, line, false, cv::Scalar::all(0));
+    require_equal(beside(boxed, formula), 1, "the open box around a formula was added");
+  }
 
   // So are boxes and lines that are smaller than a tall formula, and lines that
   // go out from it to the corners. The corner of a table is not.
