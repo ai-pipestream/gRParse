@@ -261,6 +261,8 @@ case_each_registry_is_asked() {
 
 case_unreadable_registry_fails() {
   ! FAKE_INSPECT_ERROR='429 Too Many Requests' publish_commit "$older" '' >/dev/null 2>&1 && created || return 1
+  # An image the registry has only in part is no free name either.
+  ! FAKE_INSPECT_ERROR="content at $arm64: not found" publish_commit "$older" '' >/dev/null 2>&1 && created || return 1
   echo 'no json' >"$FAKE_IMAGE_JSON"
   ! publish_commit "$older" '' >/dev/null 2>&1 && created
 }

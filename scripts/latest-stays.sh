@@ -67,7 +67,7 @@ fi
 answer=$(mktemp -d)
 trap 'rm -rf "$answer"' EXIT
 if ! docker buildx imagetools inspect "$name" --format '{{json .Image}}' >"$answer/image" 2>"$answer/errors"; then
-  [[ "$(<"$answer/errors")" == *": not found"* ]] && exit 0
+  [[ "$(<"$answer/errors")" == *"$name: not found"* ]] && exit 0
   cat "$answer/errors" >&2
   exit 1
 fi
