@@ -13,6 +13,7 @@
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_service.grpc.pb.h"
 #include "collectors/collector_support.h"
 #include "grparse/consensus_page_source.h"
+#include "grparse/document_geometry.h"
 #include "grparse/pdf_page_frame.h"
 #include "grparse/remote_page_source.h"
 #include "pdf_links.h"
@@ -97,7 +98,10 @@ void fill_meta_field_strings(const docv1::DocumentMeta& from, docv1::DocumentMet
 
 void apply_page_fields(const PdfPageCatalog& from, docv1::PageItem* to) {
   if (from.page_label.has_value() && !to->has_page_label()) to->set_page_label(*from.page_label);
-  if (from.media_size.has_value() && !to->has_media_size()) *to->mutable_media_size() = *from.media_size;
+  if (from.media_size.has_value() && !to->has_media_size()) {
+    *to->mutable_media_size() =
+        turned_size(from.media_size->width(), from.media_size->height(), turn_of(*to));
+  }
   if (from.user_unit.has_value() && !to->has_user_unit()) to->set_user_unit(*from.user_unit);
 }
 
@@ -118,17 +122,7 @@ void flatten_outline(const google::protobuf::RepeatedPtrField<pdfv1::OutlineNode
 }
 
 docv1::Size rotated_box_size(const pdfv1::BoundingBox& box, int rotation) {
-  docv1::Size size;
-  const double width = std::abs(box.x1() - box.x0());
-  const double height = std::abs(box.y1() - box.y0());
-  if (rotation % 180 != 0) {
-    size.set_width(height);
-    size.set_height(width);
-  } else {
-    size.set_width(width);
-    size.set_height(height);
-  }
-  return size;
+  return turned_size(std::abs(box.x1() - box.x0()), std::abs(box.y1() - box.y0()), rotation);
 }
 
 bool boxes_differ(const pdfv1::BoundingBox& a, const pdfv1::BoundingBox& b) {

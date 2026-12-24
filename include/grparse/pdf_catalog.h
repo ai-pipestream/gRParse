@@ -88,6 +88,8 @@ void lend_pdf_catalog(const ai::pipestream::document::v1::Document& from,
 // when the rectangle goes around all its lines: one that is lower than the cell
 // has to lie near its middle. The copies of a cell in the grid have its links.
 // What is linked already stays as it is, and code has no place for a link.
+//
+// A page that was turned to be read has its links and its sheet turned as well.
 void apply_pdf_catalog(const PdfCatalog& catalog,
                        ai::pipestream::document::v1::Document* document);
 

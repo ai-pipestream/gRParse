@@ -141,6 +141,14 @@ void inspector_lend_keeps_cv_page_geometry() {
   require_equal(page.page_no(), 1, "CV page_no kept");
 }
 
+void a_sheet_turns_with_its_page() {
+  docv1::Document cv = cv_document();
+  cv.mutable_pages()->at(1).mutable_quality()->set_rotation_degrees(270);
+  grparse::lend_pdf_catalog(inspector_document(), {}, &cv);
+  require_equal(cv.pages().at(1).media_size().width(), 810.0, "the sheet's height is its width");
+  require_equal(cv.pages().at(1).media_size().height(), 630.0, "and its width its height");
+}
+
 void inspector_lend_does_not_clobber_cv_meta() {
   docv1::Document cv = cv_document();
   cv.mutable_source_meta()->set_title("CV title");
@@ -201,7 +209,10 @@ void backend_families_map_onto_typed_fields() {
   info.mutable_media_box()->set_y1(810);
   info.mutable_crop_box()->set_x1(kWidth);
   info.mutable_crop_box()->set_y1(kHeight);
-  std::map<uint32_t, pdfv1::PageInfo> pages{{0, info}};
+  pdfv1::PageInfo turned = info;
+  turned.set_page_index(1);
+  turned.set_rotation_degrees(90);
+  std::map<uint32_t, pdfv1::PageInfo> pages{{0, info}, {1, turned}};
 
   pdfv1::Hyperlink external;
   external.mutable_bbox()->set_x0(72);
@@ -240,6 +251,9 @@ void backend_families_map_onto_typed_fields() {
                 "attachment id");
   require(catalog.pages.contains(1), "page catalog");
   require(catalog.pages.at(1).media_size.has_value(), "media_size when media != crop");
+  require_equal(catalog.pages.at(1).media_size->width(), 630.0, "the width of the sheet");
+  require_equal(catalog.pages.at(2).media_size->width(), 810.0, "a turned sheet on its side");
+  require_equal(catalog.pages.at(2).media_size->height(), 630.0, "and as high as it was wide");
   require_equal(catalog.hyperlinks.size(), size_t{2}, "hyperlinks mapped");
 
   docv1::Document cv = cv_document();
@@ -358,7 +372,8 @@ void page_data_takes_label_and_links() {
 int main() {
   return grparse_test::run_test_main(
       "pdf-catalog-test", "passed",
-      {inspector_lend_keeps_cv_page_geometry, inspector_lend_does_not_clobber_cv_meta,
-       inspector_links_are_lent_with_the_rest, backend_families_map_onto_typed_fields,
-       fake_backend_round_trip, page_data_takes_label_and_links});
+      {inspector_lend_keeps_cv_page_geometry, a_sheet_turns_with_its_page,
+       inspector_lend_does_not_clobber_cv_meta, inspector_links_are_lent_with_the_rest,
+       backend_families_map_onto_typed_fields, fake_backend_round_trip,
+       page_data_takes_label_and_links});
 }

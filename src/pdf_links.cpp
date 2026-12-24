@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -56,6 +55,21 @@ TopDownBox share_of_page(const docv1::BoundingBox& box, const docv1::Size& page)
   const TopDownBox down = top_down_box(box, page.height());
   return {down.left / page.width(), down.top / page.height(), down.right / page.width(),
           down.bottom / page.height()};
+}
+
+// Where a box is on its page, in shares of its sides, after the page was turned
+// clockwise.
+TopDownBox turned(const TopDownBox& box, int degrees) {
+  switch (degrees) {
+    case 90:
+      return {1 - box.bottom, box.left, 1 - box.top, box.right};
+    case 180:
+      return {1 - box.right, 1 - box.bottom, 1 - box.left, 1 - box.top};
+    case 270:
+      return {box.top, 1 - box.right, box.bottom, 1 - box.left};
+    default:
+      return box;
+  }
 }
 
 struct PlacedLink {
@@ -168,10 +182,12 @@ class UnitsOnPage {
 };
 
 // A page with links on it: the size that what was read there is measured
-// against, the size of the page in the file, and the links, the smallest first.
+// against, the size of the page in the file, how it was turned to be read, and
+// the links, the smallest first.
 struct Page {
   docv1::Size size;
   docv1::Size size_in_file;
+  int turn = 0;
   std::vector<PlacedLink> links;
   UnitsOnPage units;
 };
@@ -337,24 +353,30 @@ void put(const LinkedPicture& picture) {
 // The links of a catalog and what lies under them.
 class Links {
  public:
-  // `size_read` says how large a page is that was read, and nothing for a page
-  // whose links are not wanted.
-  template <typename SizeRead>
-  Links(const PdfCatalog& catalog, const SizeRead& size_read) {
+  // `page_read` gives a page as it was read, and null for one whose links are
+  // not wanted.
+  template <typename PageRead>
+  Links(const PdfCatalog& catalog, const PageRead& page_read) {
     for (const PdfHyperlinkRegion& link : catalog.hyperlinks) {
       if (link.uri.empty() && link.dest_page_no <= 0) continue;
       auto page = pages_.find(link.page_no);
       if (page == pages_.end()) {
-        const std::optional<docv1::Size> read = size_read(link.page_no);
-        if (!read.has_value()) continue;
+        const docv1::PageItem* read = page_read(link.page_no);
+        if (read == nullptr) continue;
         page = pages_.try_emplace(link.page_no).first;
         const auto listed = catalog.pages.find(link.page_no);
         docv1::Size in_file;
         if (listed != catalog.pages.end()) in_file = listed->second.size.value_or(in_file);
-        page->second.size_in_file = known_size(in_file, *read);
-        page->second.size = known_size(*read, in_file);
+        const int turn = turn_of(*read);
+        const auto turned_too = [turn](const docv1::Size& size) {
+          return turned_size(size.width(), size.height(), turn);
+        };
+        page->second.turn = turn;
+        page->second.size_in_file = known_size(in_file, turned_too(read->size()));
+        page->second.size = known_size(read->size(), turned_too(in_file));
       }
-      const TopDownBox box = share_of_page(link.bbox, page->second.size_in_file);
+      const TopDownBox box =
+          turned(share_of_page(link.bbox, page->second.size_in_file), page->second.turn);
       if (box.width() > 0 && box.height() > 0) page->second.links.push_back({box, &link});
     }
     for (auto& [page_no, page] : pages_) {
@@ -473,14 +495,14 @@ class Links {
 void put_links(const PdfCatalog& catalog, docv1::Document* document) {
   Links links(catalog, [document](int page_no) {
     const auto page = document->pages().find(page_no);
-    return std::optional(page != document->pages().end() ? page->second.size() : docv1::Size());
+    return page != document->pages().end() ? &page->second : &docv1::PageItem::default_instance();
   });
   links.put_on(document);
 }
 
 void put_links(const PdfCatalog& catalog, parsev1::PageData* page) {
   Links links(catalog, [page](int page_no) {
-    return page_no == page->page_number() ? std::optional(page->page_meta().size()) : std::nullopt;
+    return page_no == page->page_number() ? &page->page_meta() : nullptr;
   });
   links.put_on(page);
 }

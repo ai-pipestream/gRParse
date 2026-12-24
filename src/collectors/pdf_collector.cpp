@@ -53,20 +53,12 @@ std::vector<PdfHyperlinkRegion> links_of(const pdfv1::PdfMetadata& metadata) {
   return links;
 }
 
-docv1::Size turned_size(double width, double height, uint32_t rotation) {
-  const bool on_its_side = rotation % 180 == 90;
-  docv1::Size size;
-  size.set_width(on_its_side ? height : width);
-  size.set_height(on_its_side ? width : height);
-  return size;
-}
-
 // The size of a page as it is shown: the crop box as far as it lies in the
 // media box, turned like the page. Nothing for a page without a box.
 std::optional<docv1::Size> shown_size(const pdfv1::PageGeometry& page) {
   const auto is_box = [](const pdfv1::Rect& box) { return box.width() > 0 && box.height() > 0; };
-  const pdfv1::Rect& media = is_box(page.media_box()) ? page.media_box() : page.crop_box();
-  const pdfv1::Rect& crop = is_box(page.crop_box()) ? page.crop_box() : media;
+  const pdfv1::Rect& crop = page.crop_box();
+  const pdfv1::Rect& media = is_box(page.media_box()) ? page.media_box() : crop;
   if (!is_box(media)) return std::nullopt;
   double width = std::min(media.x() + media.width(), crop.x() + crop.width()) -
                  std::max(media.x(), crop.x());
@@ -76,7 +68,7 @@ std::optional<docv1::Size> shown_size(const pdfv1::PageGeometry& page) {
     width = media.width();
     height = media.height();
   }
-  return turned_size(width, height, page.rotation());
+  return turned_size(width, height, static_cast<int>(page.rotation()));
 }
 
 // What the file's metadata states of its pages: the links, and what the
@@ -97,7 +89,8 @@ PdfCatalog catalog_of_pages(std::vector<PdfHyperlinkRegion> links,
     const pdfv1::Rect& crop = page.crop_box();
     if (page.has_media_box() && page.has_crop_box() &&
         (sheet.width() != crop.width() || sheet.height() != crop.height())) {
-      listed.media_size = turned_size(sheet.width(), sheet.height(), page.rotation());
+      listed.media_size =
+          turned_size(sheet.width(), sheet.height(), static_cast<int>(page.rotation()));
     }
     if (page.user_unit() > 0 && page.user_unit() != 1) listed.user_unit = page.user_unit();
   }

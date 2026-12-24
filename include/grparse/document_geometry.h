@@ -45,6 +45,14 @@ struct TopDownBox {
 
 TopDownBox top_down_box(const ai::pipestream::document::v1::BoundingBox& box, double page_height);
 
+// The degrees a page was turned clockwise before it was read: 0, 90, 180 or
+// 270. Its size and the boxes on it are those of the turned page. What the file
+// says of the page is not.
+int turn_of(const ai::pipestream::document::v1::PageItem& page);
+
+// The size of what was `width` by `height` after a turn of so many degrees.
+ai::pipestream::document::v1::Size turned_size(double width, double height, int degrees);
+
 // Where an arena item sits: its first page and the union of its boxes on
 // that page, top-down. A group's placement is the union of its children's.
 // Absent when the item names no page, has no box on it, or the page's

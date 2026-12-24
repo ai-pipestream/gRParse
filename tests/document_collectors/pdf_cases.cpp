@@ -156,6 +156,8 @@ void verify_pdf_says_what_the_file_has_ahead_of_the_pages() {
       {kLetter, kPart, 90, "300x400", "792x612"},
       {kLetter, kPart, 180, "400x300", "612x792"},
       {kLetter, kPart, 270, "300x400", "792x612"},
+      {kLetter, Box{0, 0, 612, 700}, 0, "612x700", "612x792"},
+      {kLetter, Box{0, 0, 500, 792}, 0, "500x792", "612x792"},
       {kLetter, Box{-50, -50, 500, 1000}, 0, "450x792", "612x792"},
       {kLetter, Box{700, 0, 100, 100}, 0, "612x792", "612x792"},
       {std::nullopt, kPart, 0, "400x300"},
@@ -219,7 +221,7 @@ void verify_pdf_says_what_the_file_has_ahead_of_the_pages() {
                   std::format("the sheet of page {}", page_no));
     require_equal(listed.page_label.value_or("none"), std::string(page_no == 1 ? "iv" : "none"),
                   std::format("the printed number of page {}", page_no));
-    require_equal(listed.user_unit.value_or(0), page_no == 2 ? 2.5 : 0.0,
+    require_equal(listed.user_unit.value_or(-1), page_no == 2 ? 2.5 : -1.0,
                   std::format("the unit of page {}", page_no));
   }
 

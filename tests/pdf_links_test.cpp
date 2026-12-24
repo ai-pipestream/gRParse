@@ -6,17 +6,24 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/parse/v1/parse_stream.pb.h"
 #include "chunking/token_counter.h"
+#include "grparse/document_assembly.h"
 #include "grparse/document_geometry.h"
 #include "grparse/document_repair.h"
+#include "grparse/ocr_types.h"
+#include "grparse/orientation_recovery.h"
 #include "grparse/pdf_catalog.h"
 #include "support/check.h"
 #include "support/document_builder.h"
@@ -35,6 +42,7 @@ constexpr double kPointsWide = 612;
 constexpr double kPointsHigh = 792;
 constexpr double kPixelsWide = 1700;
 constexpr double kPixelsHigh = 2200;
+constexpr double kScale = kPixelsWide / kPointsWide;
 
 // The pages are set in Helvetica, in lines of so many points. These are the
 // widths of its letters in thousandths of that, from the space to the tilde.
@@ -117,7 +125,6 @@ docv1::Document page_as_read(int pages = 1) {
 }
 
 void set_place(const Place& place, docv1::BoundingBox* box) {
-  constexpr double kScale = kPixelsWide / kPointsWide;
   box->set_l(place.left * kScale);
   box->set_t(place.top * kScale);
   box->set_r(place.right * kScale);
@@ -810,21 +817,69 @@ void a_paragraph_joined_over_a_hyphen_has_its_links() {
                 "both halves");
 }
 
-// A side of a page that only one reading knows is taken for the other's.
+// A scan that was fed in on its side or upside down is turned before its words
+// are read. The file has the link where it was before.
+void links_turn_with_their_page() {
+  for (const int degrees : {90, 180, 270}) {
+    const cv::Rect in_file =
+        degrees == 180 ? cv::Rect(400, 500, 160, 30) : cv::Rect(400, 500, 30, 160);
+    cv::Mat sheet = cv::Mat::zeros(static_cast<int>(kPixelsHigh), static_cast<int>(kPixelsWide),
+                                   CV_8UC1);
+    sheet(in_file).setTo(255);
+    const cv::Mat upright = grparse::turn_raster(sheet, degrees);
+    const auto word = [](const std::string& text, const cv::Rect& box) {
+      return grparse::OcrLine{text, {box.tl(), {box.br().x, box.y}, box.br(), {box.x, box.br().y}}};
+    };
+    const cv::Point middle = (in_file.tl() + in_file.br()) / 2;
+    grparse::OcrPage read{upright.cols, upright.rows,
+                          {word("paper", cv::boundingRect(upright)),
+                           word("elsewhere", {middle.x - 80, middle.y - 15, 160, 30})}};
+    read.rotation_degrees = degrees;
+
+    grparse::AssemblyCursor cursor;
+    parsev1::PageData page;
+    grparse::append_page_data(read, 1, &cursor, &page);
+    const Place link{in_file.x / kScale, in_file.y / kScale, in_file.br().x / kScale,
+                     in_file.br().y / kScale};
+    grparse::apply_pdf_catalog_to_page(
+        grparse::catalog_from_inspector_document(inspected(), in_the_file({{link}})), &page);
+    std::vector<std::string> links;
+    for (const docv1::BaseTextItem& text : page.texts()) {
+      std::ranges::move(links_of(*grparse::text_base_of(text)), std::back_inserter(links));
+    }
+    require(links == std::vector{"paper -> " + kFirst},
+            "the link on a page turned by " + std::to_string(degrees) + " degrees");
+  }
+}
+
+// A side of a page that only one reading knows is taken for the other's. On a
+// page that was turned to be read it is the other side.
 void a_page_without_a_size_is_measured_like_the_other() {
   const Piece text = line("See the paper");
-  for (const bool the_file_knows : {true, false}) {
-    docv1::Document file = inspected();
-    docv1::Document document = inspected();
-    docv1::TextItemBase* base = add_words(&document, text.text);
-    docv1::BoundingBox* box = add_place(base, text.place, 0, 13)->mutable_bbox();
-    box->set_l(text.place.left);
-    box->set_t(text.place.top);
-    box->set_r(text.place.right);
-    box->set_b(text.place.bottom);
-    (the_file_knows ? document : file).mutable_pages()->at(1).clear_size();
-    grparse::lend_pdf_catalog(file, in_the_file({{under(text, "paper")}}), &document);
-    require_links(*base, {"paper -> " + kFirst}, "the size is known from the other side");
+  const Place paper = under(text, "paper");
+  const Place before_the_turn{paper.top, kPointsHigh - paper.right, paper.bottom,
+                              kPointsHigh - paper.left};
+  for (const bool on_its_side : {false, true}) {
+    for (const bool the_file_knows : {true, false}) {
+      docv1::Document file = inspected();
+      docv1::Document document = inspected();
+      docv1::PageItem* page = &document.mutable_pages()->at(1);
+      if (on_its_side) {
+        page->mutable_size()->set_width(kPointsHigh);
+        page->mutable_size()->set_height(kPointsWide);
+        page->mutable_quality()->set_rotation_degrees(90);
+      }
+      docv1::TextItemBase* base = add_words(&document, text.text);
+      docv1::BoundingBox* box = add_place(base, text.place, 0, 13)->mutable_bbox();
+      box->set_l(text.place.left);
+      box->set_t(text.place.top);
+      box->set_r(text.place.right);
+      box->set_b(text.place.bottom);
+      (the_file_knows ? *page : file.mutable_pages()->at(1)).clear_size();
+      grparse::lend_pdf_catalog(file, in_the_file({{on_its_side ? before_the_turn : paper}}),
+                                &document);
+      require_links(*base, {"paper -> " + kFirst}, "the size is known from the other side");
+    }
   }
 }
 
@@ -946,7 +1001,7 @@ int main() {
        a_cell_is_linked_when_its_words_are_certain, every_copy_of_a_cell_has_its_links,
        a_text_that_is_one_link_says_so, a_picture_has_the_link_over_its_middle,
        a_link_stays_on_its_page, a_link_goes_on_over_a_page_break,
-       a_paragraph_joined_over_a_hyphen_has_its_links,
+       a_paragraph_joined_over_a_hyphen_has_its_links, links_turn_with_their_page,
        a_page_without_a_size_is_measured_like_the_other, what_nobody_can_place_gets_no_link,
        a_page_of_many_links_is_done_soon, a_text_over_many_pages_is_done_soon});
 }
