@@ -53,6 +53,38 @@ bool has_text(const docv1::Document& document, const std::string& text) {
   });
 }
 
+using Clock = std::chrono::steady_clock;
+
+// The request's limit ended the wait for `what` since `started`. Without it a
+// call waits for its own limit, 300 s or for form fields 120 s, and by then the
+// request's has run out as well.
+void require_ended_by(std::chrono::milliseconds limit, Clock::time_point started,
+                      const std::string& what) {
+  require(Clock::now() - started < limit + 30s,
+          "the request's own limit ended the wait for " + what);
+}
+
+// Collects `what` with `collect`; its slow part ends in the way `slow` says.
+// Giving up comes first: that run shows how long the rest takes on this
+// machine. The limit that ends a stall then leaves the rest four times that,
+// and a second more. A pause in the first run must not stretch the second past
+// the test's own time.
+template <typename Collect>
+grparse::CollectorOutcome collect_around(const std::string& what, Slow slow,
+                                         Clock::duration& rest_took, const Collect& collect) {
+  const auto started = Clock::now();
+  if (slow == Slow::kGivesUp) {
+    grparse::CollectorOutcome outcome = collect(in(60s));
+    rest_took = Clock::now() - started;
+    return outcome;
+  }
+  const auto limit = std::min<std::chrono::milliseconds>(
+      1s + std::chrono::ceil<std::chrono::milliseconds>(4 * rest_took), 20s);
+  grparse::CollectorOutcome outcome = collect(in(limit));
+  require_ended_by(limit, started, what);
+  return outcome;
+}
+
 void verify_limit_names() {
   using grparse::kNoCollectorDeadline;
   using grparse::time_limit_name;
@@ -66,16 +98,18 @@ void verify_limit_names() {
 }
 
 void verify_email_body_timeout_keeps_the_rest() {
-  for (const Slow slow : {Slow::kStalls, Slow::kGivesUp}) {
+  Clock::duration rest_took{};
+  for (const Slow slow : {Slow::kGivesUp, Slow::kStalls}) {
     TwoBodyEmail email;
     SlowPageMarkup markup(slow);
     Served email_server(&email);
     Served markup_server(&markup);
-    const auto outcome = grparse::collect_email_document(
-        email_server.channel(), markup_server.channel(), "d", "m.eml", "message/rfc822", "x",
-        in(slow == Slow::kStalls ? 1000ms : 60000ms));
-    require(outcome.success && has_text(outcome.document, "read: fast"),
-            "the body that finished is kept: " + outcome.error);
+    const auto outcome = collect_around("the email", slow, rest_took, [&](auto deadline) {
+      return grparse::collect_email_document(email_server.channel(), markup_server.channel(), "d",
+                                             "m.eml", "message/rfc822", "x", deadline);
+    });
+    require(outcome.success, "the message is kept: " + outcome.error);
+    require(has_text(outcome.document, "read: fast"), "the body that finished is kept");
     require(require_cut(outcome.warnings,
                         slow == Slow::kStalls ? "the request's deadline ran out"
                                               : "the service's own limit ran out",
@@ -100,16 +134,18 @@ void verify_a_cancelled_call_is_not_a_timeout() {
 }
 
 void verify_epub_chapter_timeout_keeps_the_rest() {
-  for (const Slow slow : {Slow::kStalls, Slow::kGivesUp}) {
+  Clock::duration rest_took{};
+  for (const Slow slow : {Slow::kGivesUp, Slow::kStalls}) {
     TwoChapterEpub epub;
     SlowPageMarkup markup(slow);
     Served epub_server(&epub);
     Served markup_server(&markup);
-    const auto outcome =
-        grparse::collect_epub_book(epub_server.channel(), markup_server.channel(), "PK",
-                                   in(slow == Slow::kStalls ? 1000ms : 60000ms));
-    require(outcome.success && has_text(outcome.document, "read: fast"),
-            "the chapter that finished is kept: " + outcome.error);
+    const auto outcome = collect_around("the book", slow, rest_took, [&](auto deadline) {
+      return grparse::collect_epub_book(epub_server.channel(), markup_server.channel(), "PK",
+                                        deadline);
+    });
+    require(outcome.success, "the book is kept: " + outcome.error);
+    require(has_text(outcome.document, "read: fast"), "the chapter that finished is kept");
     require(require_cut(outcome.warnings,
                         slow == Slow::kStalls ? "the request's deadline ran out"
                                               : "the service's own limit ran out",
@@ -121,14 +157,18 @@ void verify_epub_chapter_timeout_keeps_the_rest() {
 
 void verify_sheet_timeout_keeps_the_rest() {
   for (const bool handles : {false, true}) {
-    for (const Slow slow : {Slow::kStalls, Slow::kGivesUp}) {
+    Clock::duration rest_took{};
+    for (const Slow slow : {Slow::kGivesUp, Slow::kStalls}) {
       SlowSheetCalamine calamine(slow, handles);
       Served server(&calamine);
-      const auto outcome = grparse::collect_calamine_document(
-          server.channel(), "bytes", in(slow == Slow::kStalls ? 1000ms : 60000ms));
-      require(outcome.success && outcome.document.tables_size() >= 1 &&
+      const auto* what = handles ? "the workbook by its handle" : "the workbook";
+      const auto outcome = collect_around(what, slow, rest_took, [&](auto deadline) {
+        return grparse::collect_calamine_document(server.channel(), "bytes", deadline);
+      });
+      require(outcome.success, "the workbook is kept: " + outcome.error);
+      require(outcome.document.tables_size() >= 1 &&
                   outcome.document.tables(0).data().table_cells_size() == 1,
-              "the sheet that finished is kept: " + outcome.error);
+              "the sheet that finished is kept");
       const auto cut = require_cut(outcome.warnings,
                                     slow == Slow::kStalls ? "the request's deadline ran out"
                                                           : "the service's own limit ran out",
@@ -145,8 +185,11 @@ void verify_form_field_timeout_is_flagged() {
     Served server(&backend);
     ::setenv("GRPARSE_PDF_BACKEND", server.address().c_str(), 1);
     docv1::Document document = empty_document();
-    const auto warnings = grparse::fold_pdf_form_widgets_from_backend(
-        "%PDF-form", in(slow == Slow::kStalls ? 500ms : 60000ms), &document);
+    const auto limit = slow == Slow::kStalls ? 500ms : 60000ms;
+    const auto started = Clock::now();
+    const auto warnings =
+        grparse::fold_pdf_form_widgets_from_backend("%PDF-form", in(limit), &document);
+    require_ended_by(limit, started, "the form fields");
     ::unsetenv("GRPARSE_PDF_BACKEND");
     const auto cut = require_cut(warnings,
                                   slow == Slow::kStalls ? "the request's deadline ran out"
@@ -191,7 +234,9 @@ void verify_preview_timeout_is_flagged() {
   grparse_test::ScopedPdfBackend pdf_backend;
   pdf_backend.backend().add_document(pdf, pages);
   pdf_backend.backend().block_open(pdf);
+  const auto started = Clock::now();
   require(!previews_cut(pdf, 200ms).page_no.has_value(), "an unopened document names no page");
+  require_ended_by(200ms, started, "the document to open");
   pdf_backend.backend().release_opens();
 
   // A request that ended another way has no limit to report.
