@@ -76,9 +76,11 @@ DocumentStreamReactor::~DocumentStreamReactor() {
   // pin is still outstanding, and the last unpin can destroy this reactor
   // on another thread. Joining from both places races the jthread.
   stop_cv_deadline_watch();
-  // Every page was read, and the call was over before the catalog came. The
-  // recognition is counted all the same.
-  if (cv_end_waits_) record_collector_done_cv_locked(grpc::Status::OK);
+  // The call was over before the recognition was, or before the catalog that
+  // every page waited for. The recognition is counted all the same.
+  record_collector_done_cv_locked(
+      cv_end_waits_ ? grpc::Status::OK
+                    : grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled"));
   record_stream_completion_locked();
   if (inflight_ != nullptr) inflight_->release(charged_bytes_);
   return_slot();

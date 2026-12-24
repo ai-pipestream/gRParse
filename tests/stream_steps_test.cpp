@@ -53,8 +53,11 @@ class Pictures final : public grparse::PageSource {
 class Reader final : public grparse::PageRecognizer {
  public:
   grparse::OcrPage extract_page(const cv::Mat&) override {
+    if (on_page) on_page();
     return {100, 200, {{"a line", {{1, 2}, {90, 2}, {90, 12}, {1, 12}}, 0.95F}}};
   }
+
+  std::function<void()> on_page;  // Runs while a page is being read.
 };
 
 // Its Document breaks a rule: a group with nothing in it.
@@ -279,35 +282,40 @@ void verify_a_failed_recognition_is_counted_at_once() {
 }
 
 // So is a recognition the client no longer waits for: as it ended, or as cut
-// short when the client had left before.
+// short when the client left while a page was being read, or as the last was.
 void verify_a_recognition_nobody_waits_for_is_counted() {
-  for (const bool left_before : {false, true}) {
+  enum class Leaves { kDuringAPage, kAfterThePages, kDuringTheWait };
+  for (const Leaves leaves :
+       {Leaves::kDuringAPage, Leaves::kAfterThePages, Leaves::kDuringTheWait}) {
     ScopedPdfBackend pdfs;
     pdfs.backend().hold_parses();
     grparse::reset_pipeline_telemetry();
-    std::atomic<bool> recognized = false;
-    std::atomic<bool> waiting = false;
+    std::atomic<bool> may_leave = false;
     std::atomic<bool> left = false;
+    const auto wait_for_that = [&] {
+      may_leave = true;
+      comes_about([&left] { return left.load(); }, 10s);
+    };
     {
       Bench bench([&](StreamStep step) {
-        if (step == StreamStep::kWaiting) waiting = true;
-        if (step != StreamStep::kRecognized) return;
-        recognized = true;
-        if (left_before) comes_about([&left] { return left.load(); }, 10s);
+        if (leaves == Leaves::kDuringTheWait && step == StreamStep::kWaiting) may_leave = true;
+        if (leaves == Leaves::kAfterThePages && step == StreamStep::kRecognized) wait_for_that();
       });
+      if (leaves == Leaves::kDuringAPage) bench.reader.on_page = wait_for_that;
       grpc::ClientContext context;
       const auto call = bench.send(&context, first_page());
-      const std::atomic<bool>& moment = left_before ? recognized : waiting;
-      require(comes_about([&moment] { return moment.load(); }, 5s), "recognition did not end");
+      require(comes_about([&may_leave] { return may_leave.load(); }, 5s), "nothing was read");
       context.TryCancel();
       require_equal(static_cast<int>(call->Finish().error_code()),
                     static_cast<int>(grpc::StatusCode::CANCELLED), "the call is cancelled");
       require(comes_about([&bench] { return bench.streaming.active_streams() == 0; }, 5s),
               "the server did not hear of it");
+      std::this_thread::sleep_for(100ms);  // gRPC is done with the call.
       left = true;
     }
-    require_equal(counted(CollectorCallStatus::kOk), left_before ? 0 : 1, "a page was read");
-    require_equal(counted(CollectorCallStatus::kError), left_before ? 1 : 0,
+    const bool all_read = leaves == Leaves::kDuringTheWait;
+    require_equal(counted(CollectorCallStatus::kOk), all_read ? 1 : 0, "a page was read");
+    require_equal(counted(CollectorCallStatus::kError), all_read ? 0 : 1,
                   "and nobody was there for it");
   }
 }
