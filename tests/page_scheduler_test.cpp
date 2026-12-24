@@ -2174,26 +2174,58 @@ class IncompleteDigitalSource final : public grparse::PageSource {
   cv::Mat render_page(int) const override { return cv::Mat(32, 32, CV_8UC3, cv::Scalar(200)); }
 };
 
-class SleepingRecognizer final : public grparse::PageRecognizer {
+// Two stages meet here: each one waits inside its call until the other has
+// started. Stages that run one after the other never meet, however fast the
+// machine is, and the first one gives up so the page still finishes.
+class StageMeeting {
  public:
+  void arrive() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    ++arrived_;
+    changed_.notify_all();
+    if (!changed_.wait_for(lock, 5s, [this] { return arrived_ == 2; })) missed_ = true;
+  }
+  bool met() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return arrived_ == 2 && !missed_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  int arrived_{0};
+  bool missed_{false};
+};
+
+class MeetingRecognizer final : public grparse::PageRecognizer {
+ public:
+  explicit MeetingRecognizer(StageMeeting* meeting) : meeting_(meeting) {}
   grparse::OcrPage extract_page(const cv::Mat& image) override {
-    std::this_thread::sleep_for(100ms);
+    meeting_->arrive();
     return grparse::OcrPage{image.cols, image.rows,
                             {{"ocr", {{0, 0}, {8, 0}, {8, 8}, {0, 8}}}}};
   }
+
+ private:
+  StageMeeting* meeting_;
 };
 
-class SleepingDetector final : public grparse::RegionDetector {
+class MeetingDetector final : public grparse::RegionDetector {
  public:
+  explicit MeetingDetector(StageMeeting* meeting) : meeting_(meeting) {}
   std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
-    std::this_thread::sleep_for(100ms);
+    meeting_->arrive();
     return {grparse::LayoutRegion{"title", 0.9F, 0, 0, 16, 8}};
   }
+
+ private:
+  StageMeeting* meeting_;
 };
 
 void verify_digital_layer_overlaps_layout_with_ocr() {
-  SleepingRecognizer recognizer;
-  SleepingDetector detector;
+  StageMeeting meeting;
+  MeetingRecognizer recognizer(&meeting);
+  MeetingDetector detector(&meeting);
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
       [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
@@ -2201,13 +2233,11 @@ void verify_digital_layer_overlaps_layout_with_ocr() {
       },
       &detector);
   Result result;
-  const auto started = std::chrono::steady_clock::now();
   scheduler.submit(std::make_shared<const std::string>("memory"), true, callbacks_for(&result));
   wait_until_finished(&result);
-  const auto elapsed = std::chrono::steady_clock::now() - started;
   require(!result.failure, "overlapped digital-layer page failed");
   require(result.completed_pages.size() == 1, "the overlapped page is delivered");
-  require(elapsed < 150ms, "layout and OCR overlap on a digital-layer page");
+  require(meeting.met(), "layout and OCR overlap on a digital-layer page");
 }
 
 class SharedRasterSource final : public grparse::PageSource {
