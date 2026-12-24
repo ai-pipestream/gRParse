@@ -166,6 +166,28 @@ std::optional<Checkbox> take_checkbox(officev1::Paragraph* paragraph) {
   return taken;
 }
 
+long long add_number(officev1::Paragraph* heading) {
+  // It looks like the text after it, and is in none of its links or fields.
+  officev1::TextRun number = heading->runs(0);
+  number.clear_hyperlink_url();
+  number.clear_hyperlink_target();
+  number.clear_hyperlink_name();
+  number.clear_field_code();
+  number.clear_field_target();
+  number.clear_escapement();
+  number.clear_checked();
+  number.set_char_offset(-1);
+  number.set_text(heading->list_label() + " ");
+  long long length = 0;
+  for (const char byte : number.text()) length += (static_cast<unsigned char>(byte) & 0xC0) != 0x80;
+  number.set_char_length(length);
+  google::protobuf::RepeatedPtrField<officev1::TextRun> runs;
+  *runs.Add() = std::move(number);
+  runs.MergeFrom(heading->runs());
+  heading->mutable_runs()->Swap(&runs);
+  return length;
+}
+
 google::protobuf::RepeatedPtrField<officev1::TextRun> cell_runs(const officev1::TableCellData& cell) {
   google::protobuf::RepeatedPtrField<officev1::TextRun> runs;
   std::string text;

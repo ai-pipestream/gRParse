@@ -29,6 +29,10 @@ struct Checkbox {
 // no other.
 std::optional<Checkbox> take_checkbox(officev1::Paragraph* paragraph);
 
+// Puts the number a heading is shown with before its text, and a space. Returns
+// how many characters that adds. The paragraph has a run.
+long long add_number(officev1::Paragraph* heading);
+
 // The runs of all paragraphs of a text table's cell, with a line break between
 // two of them. Nothing when they are not the cell's text, as with a table in it.
 google::protobuf::RepeatedPtrField<officev1::TextRun> cell_runs(const officev1::TableCellData& cell);

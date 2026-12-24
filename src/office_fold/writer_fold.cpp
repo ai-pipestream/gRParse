@@ -109,17 +109,43 @@ TextHandle WriterFold::add_paragraph_item(
   return arena_.add_text(TextKind::kText, label, docv1::CONTENT_LAYER_BODY, "#/body");
 }
 
+namespace {
+
+// The lines of a paragraph whose item lacks its first characters, or has a
+// number before them when taken is negative. The number is on the first line.
+google::protobuf::RepeatedPtrField<officev1::LineBox> moved_lines(const officev1::Paragraph& paragraph,
+                                                                  long long taken) {
+  google::protobuf::RepeatedPtrField<officev1::LineBox> lines = paragraph.line_rects();
+  for (officev1::LineBox& line : lines) {
+    if (line.char_end() <= line.char_start() || line.char_start() < 0) continue;
+    const long long start = line.char_start() == 0 ? 0 : std::max(0LL, line.char_start() - taken);
+    line.set_char_start(clamp32(start));
+    line.set_char_end(clamp32(std::max(start, line.char_end() - taken)));
+  }
+  return lines;
+}
+
+}  // namespace
+
 void WriterFold::on_paragraph(const officev1::Paragraph& event) {
   // The label of a checkbox line says what its mark shows. Titles, headings and
   // list items have a label of their own and keep the mark.
   officev1::Paragraph line;
   std::optional<Checkbox> checkbox;
+  // How many characters of the paragraph its item does not have, negative for
+  // those that it has more.
+  long long taken = 0;
   if (event.style() != "Title" && event.outline_level() < 1 && event.list_level() < 0
       && std::ranges::any_of(event.runs(), [](const officev1::TextRun& run) { return run.has_checked(); })) {
     line = event;
     checkbox = take_checkbox(&line);
+    if (checkbox) taken = checkbox->length;
+  } else if (event.style() != "Title" && event.outline_level() >= 1 && event.list_numbered()
+             && !event.list_label().empty() && !blank_text(concat_runs(event.runs()))) {
+    line = event;
+    taken = -add_number(&line);
   }
-  const officev1::Paragraph& paragraph = checkbox ? line : event;
+  const officev1::Paragraph& paragraph = taken != 0 ? line : event;
   const std::string text = concat_runs(paragraph.runs());
   if (!checkbox && record_empty_paragraph(paragraph, text)) {
     // No item comes of a blank paragraph; what it lost is still a loss.
@@ -142,12 +168,10 @@ void WriterFold::on_paragraph(const officev1::Paragraph& event) {
   // The paragraph's extent in the document-absolute character space, which
   // is where comments, tracked changes, and bookmarks anchor.
   if (paragraph.char_offset() >= 0) {
-    const long long taken = checkbox ? checkbox->length : 0;
     anchors_.add_body_span(paragraph.char_offset(), paragraph.char_offset() + taken + length, handle.ref, taken);
   }
   if (!paragraph.line_rects().empty()) {
-    arena_.add_line_prov(handle.base->mutable_prov(), paragraph.line_rects(), 0,
-                         length);
+    arena_.add_line_prov(handle.base->mutable_prov(), moved_lines(paragraph, taken), 0, length);
   } else {
     arena_.add_caret_prov(handle.base->mutable_prov(), paragraph.page_index(),
                           paragraph.start(), paragraph.end(), 0, length);

@@ -128,8 +128,61 @@ void verify_runs_of_a_cell() {
   require_equal(data.table_cells(1).spans_size(), 0, "no span where the runs are not the whole text");
 }
 
+void verify_numbers_of_headings() {
+  grparse::DoclingMapper mapper;
+  long long offset = 0;
+  const auto heading = [&](const std::string& label, bool numbered, const std::vector<std::pair<std::string, long long>>& runs) {
+    officev1::StreamPagesResponse event;
+    officev1::Paragraph* paragraph = event.mutable_paragraph();
+    paragraph->set_outline_level(2);
+    paragraph->set_list_level(label.empty() ? -1 : 1);
+    paragraph->set_list_label(label);
+    paragraph->set_list_numbered(numbered);
+    paragraph->set_char_offset(offset);
+    long long in_line = 0;
+    for (const auto& [text, length] : runs) {
+      add_run(text, length, paragraph)->set_char_offset(offset);
+      officev1::LineBox* line = paragraph->add_line_rects();
+      line->set_char_start(static_cast<int>(in_line));
+      line->set_char_end(static_cast<int>(in_line + length));
+      line->set_width_twips(100);
+      line->set_height_twips(20);
+      offset += length;
+      in_line += length;
+    }
+    if (runs.size() > 1) paragraph->mutable_runs(1)->set_hyperlink_url("https://example.com/a");
+    ++offset;
+    mapper.consume(event);
+  };
+  heading("第1.1", true, {{"Scope ", 6}, {"né", 2}});
+  heading("•", false, {{"Bullet", 6}});
+  heading("", false, {{"Plain", 5}});
+  heading("1.2", true, {{" ", 1}});
+  officev1::StreamPagesResponse event;
+  officev1::Comment* comment = event.mutable_comment();
+  comment->set_text("note");
+  comment->set_char_start(6);
+  comment->set_char_end(8);
+  mapper.consume(event);
+  const docv1::Document document = finish(&mapper);
+  const docv1::TextItemBase& scope = document.texts(0).section_header().base();
+  require_equal(scope.text(), std::string("第1.1 Scope né"), "the heading has its number");
+  require_equal(scope.spans_size(), 1, "the link");
+  require(scope.spans(0).range().start() == 11 && scope.spans(0).range().end() == 13, "the link is on its word");
+  require(scope.comments_size() == 1 && scope.comments(0).range().start() == 11 && scope.comments(0).range().end() == 13,
+          "the comment is on its word");
+  require(scope.prov_size() == 2 && scope.prov(0).charspan().start() == 0 && scope.prov(0).charspan().end() == 11 &&
+              scope.prov(1).charspan().start() == 11 && scope.prov(1).charspan().end() == 13,
+          "the first line has the number");
+  require_equal(document.texts(1).section_header().base().text(), std::string("Bullet"), "a bullet is no number");
+  require_equal(document.texts(2).section_header().base().text(), std::string("Plain"), "no number, no change");
+  for (const docv1::BaseTextItem& text : document.texts()) {
+    require(!text.has_section_header() || !text.section_header().base().text().starts_with("1.2"), "no heading of a number alone");
+  }
+}
+
 }  // namespace
 
 int main() {
-  return grparse_test::run_test_main("office_text_runs_test", "ok", {verify_checkbox_lines, verify_runs_of_a_cell});
+  return grparse_test::run_test_main("office_text_runs_test", "ok", {verify_checkbox_lines, verify_runs_of_a_cell, verify_numbers_of_headings});
 }
