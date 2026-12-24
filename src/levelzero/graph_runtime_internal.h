@@ -1,15 +1,24 @@
 #pragma once
 
-// What the two files of the graph runtime share (graph_runtime.cpp and
-// graph_runtime_more.cpp): a value during the recording of a plan, the
-// recording's arena and launch list, and the helpers that set a kernel's
-// arguments.
+// What the files of the graph runtime share: a value during the recording of
+// a plan, the recording's arena and launch list, and the helpers that set a
+// kernel's arguments.
+//
+//   graph_runtime.cpp          the model on its device, its runs and its plans
+//   graph_weights.cpp          the weights, laid out again for each kernel
+//   graph_record.cpp           a plan from start to end
+//   graph_record_host.cpp      its operations on shapes and other host integers
+//   graph_record_layers.cpp    its convolutions, pools and matrix products
+//   graph_record_elements.cpp  its operations over elements, rows and planes
+//   graph_runtime_more.cpp     the operations of a query-based detector
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <initializer_list>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +37,21 @@ inline std::string shown(const Shape& shape) {
   std::string out = "[";
   for (size_t i = 0; i < shape.size(); ++i) out += (i ? "," : "") + std::to_string(shape[i]);
   return out + "]";
+}
+
+// Whether the shape is rows along a last axis: not a single number, and the axis is not empty.
+inline bool has_rows(const Shape& shape) { return !shape.empty() && shape.back() != 0; }
+
+// Elements of slack before and after the arena, whose blocks are placed on
+// 64-byte boundaries.
+inline constexpr size_t kArenaSlack = 64;
+
+// Where an image call's valid widths start in the input staging buffer:
+// after the bytes, on a 4-byte boundary.
+inline size_t image_widths_at(const Shape& shape) { return (numel(shape) + 3) / 4 * 4; }
+
+[[noreturn]] inline void refuse(const IrNode& node, const std::string& why) {
+  throw std::invalid_argument(std::format("graph node {} ({}): {}", node.name, node.onnx_op, why));
 }
 
 inline uint32_t groups_for(size_t count, uint32_t group) { return uint32_t((count + group - 1) / group); }
@@ -101,6 +125,9 @@ struct GraphModel::Recording {
   // `out` becomes `source`'s data under another shape.
   std::function<void(Value& out, Value& source, Shape shape)> view;
   std::vector<std::pair<size_t, std::function<void(char*)>>>& launches;
+  size_t& arena_tail;  // elements past the last block that conv_planes_xmx's 32-plane reads may touch
+
+  Value& operand(const IrNode& node, size_t i) const { return values[size_t(node.inputs[i])]; }
 };
 
 }  // namespace grparse::levelzero::graph

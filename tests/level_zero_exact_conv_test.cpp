@@ -14,8 +14,9 @@
 // Sigmoid, the HardSwish operator, the HardSwish and Swish patterns) after
 // each kind of convolution, so every kernel's epilogue is held to the
 // activation's definition; those compare within rounding, the sums under
-// them still being exact.  Needs an Intel GPU and no model file (skip 77
-// without the GPU).
+// them still being exact.  Last, operations on shapes they do not take
+// have to be refused by name.  Needs an Intel GPU and no model file (skip
+// 77 without the GPU).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -27,8 +28,11 @@
 #include <fstream>
 #include <print>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "levelzero/device.h"
@@ -188,6 +192,83 @@ bool matches(float got, float want, const Conv& conv, bool fp16) {
   return std::abs(got - want) <= tolerance * std::max(1.0F, std::abs(want));
 }
 
+// An operation on a shape it does not take, and what is said about it. `number` squeezes the input to a single
+// number first.
+struct Misfit {
+  std::string_view refusal;
+  std::vector<int64_t> input;
+  lz::graph::IrNode node;
+  bool number = false;
+  bool reduce_rows = false;
+};
+
+const std::vector<Misfit>& misfits() {
+  using lz::graph::IrOp;
+  static const std::vector<Misfit> all = {
+      {"a MatMul of [] by []", {1, 1}, {.op = IrOp::kMatMulConst, .inputs = {1}, .k = 1, .n = 4}, true},
+      {"a MatMul of [] by []", {1, 1}, {.op = IrOp::kMatMul, .inputs = {1, 1}}, true},
+      {"rows of a last axis, got []", {1, 1}, {.op = IrOp::kSoftmax, .inputs = {1}, .axis = -1}, true},
+      {"rows of a last axis, got []", {1, 1}, {.op = IrOp::kLayerNorm, .inputs = {1}}, true},
+      {"rows of a last axis, got []", {1, 1}, {.op = IrOp::kReduceMean, .inputs = {1}, .ints = {-1}}, true},
+      {"a Concat along an axis of []", {1, 1}, {.op = IrOp::kHost, .onnx_op = "Concat", .inputs = {1, 1}}, true},
+      {"rows of a last axis, got []", {1, 1}, {.op = IrOp::kUnary, .inputs = {1}}, true, true},
+      {"a MatMul of [33] by [33]", {33}, {.op = IrOp::kMatMul, .inputs = {0, 0}}},
+      {"rows of a last axis, got [2,0]", {2, 0}, {.op = IrOp::kSoftmax, .inputs = {0}, .axis = -1}},
+      {"rows of a last axis, got [2,0]", {2, 0}, {.op = IrOp::kReduce, .inputs = {0}, .ints = {-1}}},
+      {"a 4-D input, got [2,3,4]", {2, 3, 4}, {.op = IrOp::kGlobalAveragePool, .inputs = {0}}},
+      {"a 4-D input, got [2,3,4]", {2, 3, 4}, {.op = IrOp::kResize, .inputs = {0, -1, 2}}},
+      {"a resize to four sizes, got 2", {1, 2, 4, 4}, {.op = IrOp::kResize, .inputs = {0, -1, -1, 5}}},
+      {"a resize by constant scales", {1, 2, 4, 4}, {.op = IrOp::kResize, .inputs = {0, -1, -1}}},
+      {"a MatMul of [2,4,4] by [1,4,4]", {2, 4, 4}, {.op = IrOp::kMatMul, .inputs = {0, 6}}},
+      {"more than six dimensions",
+       {4, 1, 1, 2, 1, 1, 4},
+       {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 5}}},
+  };
+  return all;
+}
+
+// Every one of them has to be refused by name. Returns the failures.
+int refuse_misfits(lz::Device& device) {
+  using lz::graph::IrOp;
+  int failures = 0;
+  for (const Misfit& misfit : misfits()) {
+    lz::graph::IrGraph graph;
+    // The input, a single number, constant scales, the output, two starts, two ends or sizes, a constant matrix.
+    graph.values.resize(7);
+    graph.values[2] = {.constant = true, .shape = {4}};
+    graph.values[3].name = "last";
+    graph.values[4] = {.constant = true, .host = true, .shape = {2}, .ints = {0, 0}};
+    graph.values[5] = {.constant = true, .host = true, .shape = {2}, .ints = {1, 1}};
+    graph.values[6] = {.constant = true, .shape = {1, 4, 4}};
+    graph.weights.assign(16, 1.0F);
+    graph.input = 0;
+    if (misfit.number) {
+      graph.nodes.push_back({.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .output = 1, .ints = {0, 1},
+                             .name = "number"});
+    }
+    graph.nodes.push_back(misfit.node);
+    graph.nodes.back().output = 3;
+    graph.nodes.back().name = "last";
+    graph.outputs = {3};
+    const int op = static_cast<int>(misfit.node.op);
+    std::println("operation {} is refused: {}", op, misfit.refusal);
+    std::fflush(stdout);
+    const std::vector<float> input(33, 1.0F);
+    std::string said = "nothing";
+    try {
+      lz::graph::GraphModel(device, std::move(graph), "a misfit", {.reduce_rows = misfit.reduce_rows})
+          .run(input.data(), misfit.input);
+    } catch (const std::invalid_argument& error) {
+      said = error.what();
+    }
+    const bool named = said.starts_with("graph node last ") || said.starts_with("graph output last: ");
+    if (named && said.ends_with(misfit.refusal)) continue;
+    ++failures;
+    std::println(stderr, "FAIL operation {}, expected \"{}\", got: {}", op, misfit.refusal, said);
+  }
+  return failures;
+}
+
 }  // namespace
 
 int main() {
@@ -248,6 +329,7 @@ int main() {
   for (const Case& c : kActivated) {
     for (const Activation activation : kActivations) check(c, activation);
   }
+  failures += refuse_misfits(*device);
   if (failures != 0) {
     std::println(stderr, "level-zero-exact-conv-test: {} failures in {} runs", failures, runs);
     return EXIT_FAILURE;
