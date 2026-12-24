@@ -331,10 +331,11 @@ void the_places_of_a_text_come_in_any_order() {
 
 // Some scripts have no spaces between their words.
 void letters_without_spaces_are_linked_one_by_one() {
-  // "Please see the paper for details" in Chinese, and "see the report" in Thai,
-  // Burmese and Khmer.
+  // "Please see the paper for details" and "please read the PDF file" in Chinese,
+  // and "see the report" in Thai, Burmese and Khmer.
   for (const std::vector<std::string>& parts :
        {std::vector<std::string>{"\u8bf7\u53c2\u9605", "\u8bba\u6587", "\u4e86\u89e3\u8be6\u60c5"},
+        {"\u8bf7\u9605\u8bfb", "PDF", "\u6587\u4ef6"},
         {"\u0e14\u0e39", "\u0e23\u0e32\u0e22\u0e07\u0e32\u0e19", "\u0e19\u0e35\u0e49"},
         {"\u1012\u102e", "\u1021\u1005\u102e\u101b\u1004\u103a", "\u1000\u102d\u102f"},
         {"\u1798\u17be\u179b", "\u179a\u1794\u17b6\u1799", "\u1780\u17b6\u179a\u178e\u17cd"}}) {

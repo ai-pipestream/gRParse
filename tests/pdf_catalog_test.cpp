@@ -3,6 +3,7 @@
 // words get a link is tested in pdf_links_test.cpp. The fetch runs against an
 // in-process fake backend.
 
+#include <algorithm>
 #include <chrono>
 #include <map>
 #include <string>
@@ -431,6 +432,22 @@ void a_catalog_adds_what_another_leaves_open() {
   grparse::PdfCatalog on_page_3 = one;
   on_page_3.hyperlinks.front().page_no = 3;
   require(adds_to_pages(on_page_3, one, 1, 3), "and so does the same link on another page");
+
+  grparse::PdfCatalog other_address = one;
+  other_address.hyperlinks.front().uri = "https://b.invalid/";
+  require(adds_to_pages(other_address, one, 1, 3), "and one to another address");
+  grparse::PdfCatalog to_page_3 = plain;
+  states[1].second(&to_page_3);
+  grparse::PdfCatalog to_page_1 = to_page_3;
+  to_page_1.hyperlinks.front().dest_page_no = 1;
+  require(adds_to_pages(to_page_1, to_page_3, 1, 3), "and one to another page");
+  grparse::PdfCatalog both = one;
+  both.hyperlinks.push_back(other_address.hyperlinks.front());
+  grparse::PdfCatalog both_the_other_way = both;
+  std::ranges::reverse(both_the_other_way.hyperlinks);
+  require(!adds_to_pages(both, both_the_other_way, 1, 3) &&
+              !adds_to_pages(both_the_other_way, both, 1, 3),
+          "the same links in another order add nothing");
 }
 
 }  // namespace

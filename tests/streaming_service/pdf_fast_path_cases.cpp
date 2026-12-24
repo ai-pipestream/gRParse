@@ -355,6 +355,7 @@ class SlicingPdfInspector final : public pdfv1::PdfParseService::Service {
         box->set_b(50);
         box->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
         if (page_no == 1) {
+          page.set_page_label("i");
           docv1::InlineSpan* span = base->add_spans();
           span->mutable_range()->set_start(15);
           span->mutable_range()->set_end(16);
@@ -487,9 +488,10 @@ void verify_streaming_pdf_hands_the_rest_to_the_cv_path() {
   }
 }
 
-// The inspector's pages have its links on their words already. At the end the
-// links of the file go only on the pages that recognition read, whether the
-// inspector lists them or, when it fails, the PDF backend.
+// The inspector's pages have its links on their words already, and their
+// labels. At the end the links of the file go only on the pages that
+// recognition read, whether the inspector lists them or, when it fails, the PDF
+// backend. Without a repair event nothing is missing that was on time.
 void verify_streaming_pdf_leaves_the_links_of_the_inspector_s_pages_alone() {
   const std::string address = "https://example.invalid/notes";
   grparse_test::FakePdfPage linked = grparse_test::text_page({"Linked"});
@@ -504,16 +506,28 @@ void verify_streaming_pdf_leaves_the_links_of_the_inspector_s_pages_alone() {
                                      {linked, linked, grparse_test::text_page({"Three"})});
   for (const bool fails : {false, true}) {
     const std::string source = fails ? "from the backend" : "from the inspector";
-    SlicingPdfInspector inspector(/*needs_ocr_page=*/2);
-    inspector.link_pages(address);
-    if (fails) inspector.fail_after_the_pages();
-    PdfInspectorServer inspector_server(&inspector);
-    const StreamPdfRun run = run_stream_pdf(
-        inspector_server.target(), false, "%PDF-in-memory",
-        [&inspector](const pipestream::parse::v1::DocumentStreamEvent& event) {
-          if (event.has_page() && event.page().page_number() == 1) inspector.first_page_read();
-        });
-    require(run.status.ok(), "the handed-over stream failed: " + run.status.error_message());
+    const auto stream = [&](std::optional<bool> repair_delta) {
+      SlicingPdfInspector inspector(/*needs_ocr_page=*/2);
+      inspector.link_pages(address);
+      if (fails) inspector.fail_after_the_pages();
+      PdfInspectorServer inspector_server(&inspector);
+      StreamPdfRun run = run_stream_pdf(
+          inspector_server.target(), false, "%PDF-in-memory",
+          [&inspector](const pipestream::parse::v1::DocumentStreamEvent& event) {
+            if (event.has_page() && event.page().page_number() == 1) inspector.first_page_read();
+          },
+          /*slim_collector_documents=*/false, repair_delta);
+      require(run.status.ok(), "the handed-over stream failed: " + run.status.error_message());
+      return run;
+    };
+    const StreamPdfRun unrepaired = stream(false);
+    require(unrepaired.events.front().page().page_meta().page_label() == "i",
+            source + ": page one came with its label");
+    require(!std::ranges::contains(
+                unrepaired.events.back().complete().omitted_steps(),
+                static_cast<int>(pipestream::parse::v1::STREAM_OMITTED_STEP_PDF_CATALOG)),
+            source + ": and nothing that the file says of a page was left out");
+    const StreamPdfRun run = stream(std::nullopt);
     const docv1::Document rebuilt = rebuild_streamed_pdf(run, source);
     require_equal(rebuilt.texts_size(), 3, source + ": a text on each page");
     std::vector<std::string> links;

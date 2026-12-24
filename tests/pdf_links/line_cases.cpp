@@ -29,6 +29,13 @@ Place twice_as_large(Place place) {
   return place;
 }
 
+// The place of a word whose line is printed in letters less than half as wide.
+Place narrow(Place place) {
+  place.left = kLeft + 0.45 * (place.left - kLeft);
+  place.right = kLeft + 0.45 * (place.right - kLeft);
+  return place;
+}
+
 }  // namespace
 
 // An address broken over two lines comes as one word, in a box around both.
@@ -40,8 +47,8 @@ void a_word_broken_over_two_lines_is_linked_as_one() {
   const std::string address = "https://example.invalid/data";
   pieces.push_back({address, {kLeft, kTop, kRight, kTop + 2 * kLine}});
   for (const Piece& word : words_of(after)) pieces.push_back(word);
-  const Link first{{kRight - 10, kTop, kRight, kTop + kLine}};
-  const Link second{{kLeft, kTop + kLine, 180, kTop + 2 * kLine}};
+  const Link first{{kRight - 10, kTop + 2, kRight, kTop + kLine - 2}};
+  const Link second{{kLeft, kTop + kLine + 2, 180, kTop + 2 * kLine - 2}};
   for (const std::vector<Link>& links :
        {std::vector{first, second}, std::vector{first}, std::vector{second}}) {
     require_lent(pieces, links, {address + " -> " + kFirst}, "the address has the link");
@@ -58,6 +65,12 @@ void a_word_broken_over_two_lines_is_linked_as_one() {
   large.place.bottom += 0.4 * kLine;
   require_lent({large, line("The data", kTop, 200), line("and more", kTop, 300)}, {{number}},
                {"3 -> " + kFirst}, "a word in larger letters is not broken");
+
+  const Piece print = line("See Annex7 to the report");
+  std::vector<Piece> narrow_words = words_of(print);
+  for (Piece& word : narrow_words) word.place = narrow(word.place);
+  require_lent(narrow_words, {{narrow(under(print, "7"))}}, {"7 -> " + kFirst},
+               "a word is no higher than those beside it");
 
   // A line of a title is twice as high, and has several words.
   const Piece title = line("Annual Report 2024 Download");
@@ -132,6 +145,8 @@ void a_lone_word_that_does_not_fit_in_a_line_is_broken() {
     for (const Link& at_end : {first, indented}) {
       for (const Link& at_start : {last, wide}) {
         require_lent(std::vector{word}, {at_end, at_start}, whole, "the address has the link");
+        require_lent(std::vector{Piece{" " + address + " ", word.place}}, {at_end, at_start}, whole,
+                     "spaces around it");
         require_lent({number, word}, {at_end, at_start}, whole, "a small number before it");
         require_lent({word, bracket}, {at_end, {at_start.place, kSecond}, {bracket.place, kThird}},
                      {"5 -> " + kThird}, "two links on it, and nobody says where one ends");
@@ -209,7 +224,8 @@ void a_paragraph_in_one_box_is_linked_as_a_whole() {
                       "\u4eba\u90fd\u53ef\u4ee5\u9605\u8bfb\u6709\u5173"
                       "\u5317\u65b9\u6cb3\u6d41\u548c\u6e56\u6cca\u7684\u62a5\u544a",
                       lines(kLeft, kLeft + 14 * kLine, 0, 2)},
-                     {lines(kLeft, kLeft + 5 * kLine, 1, 2)});
+                     {lines(kLeft + 9 * kLine, kLeft + 14 * kLine, 0, 1),
+                      lines(kLeft, kLeft + 5 * kLine, 1, 2)});
   // A text without a word.
   const Piece blank{"   ", lines(kLeft, kLeft + 2, 0, 1)};
   require_lent(std::vector{blank}, {{blank.place}}, {}, "only spaces");
