@@ -10,10 +10,12 @@
 # travel into the manifest list untouched.
 #
 # Usage:
-#   publish-manifests.sh --suffix SUFFIX --version VERSION \
+#   publish-manifests.sh --revision COMMIT --suffix SUFFIX --version VERSION \
 #       --platforms linux/amd64[,linux/arm64] \
 #       --repo REPO [--repo REPO ...] DIGEST...
 #
+#   COMMIT    the commit the digests were built from; the current directory
+#             has to be a clone with its history
 #   SUFFIX    the variant suffix, '' for the CUDA image, -cpu, -openvino
 #   VERSION   the release version, or '' to publish only latest<SUFFIX>
 #   REPO      a repository the digests were pushed to
@@ -28,19 +30,26 @@
 # fails unless it lists exactly the requested platforms and carries one
 # attestation manifest per platform. The docker binary comes from PATH, so a
 # test can stand in a fake one (scripts/test-publish-manifests.sh).
+#
+# latest<SUFFIX> never goes back to an earlier commit: when latest-stays.sh says
+# so, it stays, and the run only gives out its version.
 set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 usage() {
   sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' | head -n -1 >&2
   exit 64
 }
 
+revision=
 suffix=
 version=
 platforms=
 repos=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --revision) [[ $# -ge 2 ]] || usage; revision=$2; shift 2 ;;
     --suffix) [[ $# -ge 2 ]] || usage; suffix=$2; shift 2 ;;
     --version) [[ $# -ge 2 ]] || usage; version=$2; shift 2 ;;
     --platforms) [[ $# -ge 2 ]] || usage; platforms=$2; shift 2 ;;
@@ -50,7 +59,7 @@ while [[ $# -gt 0 ]]; do
     *) break ;;
   esac
 done
-[[ ${#repos[@]} -gt 0 && -n "$platforms" ]] || usage
+[[ ${#repos[@]} -gt 0 && -n "$platforms" && -n "$revision" ]] || usage
 
 # Every digest is normalised to the sha256:<hex> form the registry reference
 # needs, whether it arrived that way or as the bare hex an artifact filename
@@ -72,17 +81,24 @@ if [[ ${#digests[@]} -ne ${#expected_platforms[@]} ]]; then
   exit 1
 fi
 
-tags_for_run() {
-  echo "latest${suffix}"
-  [[ -n "$version" ]] && echo "${version}${suffix}"
-  return 0
+# Sets `tags` to what this run may name in a repository.
+choose_tags() {
+  local ref="$1:latest${suffix}" reason
+  tags=()
+  reason=$("$here/latest-stays.sh" "$ref" "$revision")
+  if [[ -n "$reason" ]]; then
+    echo "== publish: $ref stays: $reason"
+  else
+    tags+=("latest${suffix}")
+  fi
+  [[ -z "$version" ]] || tags+=("${version}${suffix}")
 }
 
 create_manifest_list() {
   local repo=$1 tag args=() sources=()
-  while read -r tag; do
+  for tag in "${tags[@]}"; do
     args+=(-t "${repo}:${tag}")
-  done < <(tags_for_run)
+  done
   local digest
   for digest in "${digests[@]}"; do
     sources+=("${repo}@${digest}")
@@ -121,8 +137,10 @@ verify_tag() {
 }
 
 for repo in "${repos[@]}"; do
+  choose_tags "$repo"
+  [[ ${#tags[@]} -gt 0 ]] || continue
   create_manifest_list "$repo"
-  while read -r tag; do
+  for tag in "${tags[@]}"; do
     verify_tag "${repo}:${tag}"
-  done < <(tags_for_run)
+  done
 done
