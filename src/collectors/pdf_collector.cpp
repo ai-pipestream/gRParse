@@ -53,6 +53,14 @@ std::vector<PdfHyperlinkRegion> links_of(const pdfv1::PdfMetadata& metadata) {
   return links;
 }
 
+docv1::Size turned_size(double width, double height, uint32_t rotation) {
+  const bool on_its_side = rotation % 180 == 90;
+  docv1::Size size;
+  size.set_width(on_its_side ? height : width);
+  size.set_height(on_its_side ? width : height);
+  return size;
+}
+
 // The size of a page as it is shown: the crop box as far as it lies in the
 // media box, turned like the page. Nothing for a page without a box.
 std::optional<docv1::Size> shown_size(const pdfv1::PageGeometry& page) {
@@ -68,16 +76,14 @@ std::optional<docv1::Size> shown_size(const pdfv1::PageGeometry& page) {
     width = media.width();
     height = media.height();
   }
-  const bool on_its_side = page.rotation() % 180 == 90;
-  docv1::Size size;
-  size.set_width(on_its_side ? height : width);
-  size.set_height(on_its_side ? width : height);
-  return size;
+  return turned_size(width, height, page.rotation());
 }
 
-// The links in the file's metadata with the sizes of the pages they are
-// measured on.
-PdfCatalog catalog_of_links(std::vector<PdfHyperlinkRegion> links,
+// What the file's metadata states of its pages: the links, and what the
+// inspector's Document will have of each page at the end. Its printed number,
+// its sheet when that has another size than what is shown, and its unit when
+// that is not the point.
+PdfCatalog catalog_of_pages(std::vector<PdfHyperlinkRegion> links,
                             const pdfv1::PdfMetadata& metadata) {
   PdfCatalog catalog;
   catalog.hyperlinks = std::move(links);
@@ -86,6 +92,14 @@ PdfCatalog catalog_of_links(std::vector<PdfHyperlinkRegion> links,
     PdfPageCatalog& listed = catalog.pages[page_no];
     listed.page_no = page_no;
     listed.size = shown_size(page);
+    if (!page.label().empty()) listed.page_label = page.label();
+    const pdfv1::Rect& sheet = page.media_box();
+    const pdfv1::Rect& crop = page.crop_box();
+    if (page.has_media_box() && page.has_crop_box() &&
+        (sheet.width() != crop.width() || sheet.height() != crop.height())) {
+      listed.media_size = turned_size(sheet.width(), sheet.height(), page.rotation());
+    }
+    if (page.user_unit() > 0 && page.user_unit() != 1) listed.user_unit = page.user_unit();
   }
   return catalog;
 }
@@ -364,7 +378,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   std::optional<PdfClassification> info_only;
   const auto hand_over_info = [&](const pdfv1::PdfMetadata& metadata) {
     if (!info_only.has_value()) return;
-    info_sink(*info_only, catalog_of_links(result.links, metadata));
+    info_sink(*info_only, catalog_of_pages(result.links, metadata));
     info_only.reset();
   };
   pdfv1::ParsePdfResponse event;

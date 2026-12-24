@@ -386,13 +386,15 @@ void verify_links_of_the_file_are_on_the_words_read() {
 }
 
 // A document that is recognized as a whole has pages out while the inspector
-// still reads its text. By then it has listed the links, so the pages have them.
-void verify_pages_ahead_of_the_inspector_have_their_links() {
+// still reads its text. By then it has said what the file says of its pages, so
+// they have their links, their printed numbers and the size of their sheet.
+void verify_pages_ahead_of_the_inspector_have_what_the_file_says() {
   const std::string address = "https://example.invalid/two";
   FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
   inspector.set_ocr_recommended(true);
   inspector.set_trailer_delay(1s);
   inspector.link_page(2, address);
+  inspector.set_page_labels(true);
   PdfInspectorServer inspector_server(&inspector);
   std::chrono::steady_clock::time_point last_page_at;
   const StreamPdfRun stream = run_stream_pdf(
@@ -407,6 +409,11 @@ void verify_pages_ahead_of_the_inspector_have_their_links() {
     if (!event.has_page()) continue;
     ++pages;
     require_links_on_page(event.page().texts(), 2, address, "page event");
+    const docv1::PageItem& page = event.page().page_meta();
+    require_equal(page.page_label(), std::string(event.page().page_number(), 'i'),
+                  "the printed number of the page");
+    require(page.media_size().width() == 500 && page.media_size().height() == 1000,
+            "the size of its sheet, turned like the page");
   }
   require_equal(pages, 3, "every page goes out");
 }

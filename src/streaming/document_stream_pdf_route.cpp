@@ -304,7 +304,7 @@ void DocumentStreamReactor::drop_links_of_streamed_pages_locked(PdfCatalog* cata
 // The CV run started on the info event while the inspector still
 // streams: the terminal event waits for the inspector as one more part,
 // so a failure it ends with still rides the complete event. The pages
-// recognized until then get their links from `catalog`.
+// recognized until then get what the file says of them from `catalog`.
 void DocumentStreamReactor::hold_for_inspector(PdfCatalog catalog) {
   std::lock_guard<ReactorMutex> lock(mutex_);
   inspector_waiting_ = true;

@@ -116,8 +116,8 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   // Holds the folded document and the status trailer back this long after
   // the info event: an inspector still reading a long document.
   void set_trailer_delay(std::chrono::milliseconds delay) { trailer_delay_ = delay; }
-  // Page labels the fold writes onto Document.pages, the catalog field the
-  // CV path cannot read from pixels.
+  // Page labels i, ii and iii, in the metadata event and on Document.pages, the
+  // catalog field the CV path cannot read from pixels.
   void set_page_labels(bool labels) { page_labels_ = labels; }
   // Lists a link to `uri` in the metadata event, over the one word that page
   // `page_no` of RoutableDigitalSource has. The pages are sheets of 1000 by 500
@@ -180,6 +180,7 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
       for (const uint32_t page_no : {1U, 2U, 3U}) {
         pdfv1::PageGeometry* page = event.mutable_metadata()->add_pages();
         page->set_page_no(page_no);
+        if (page_labels_) page->set_label(std::string(page_no, 'i'));
         page->set_rotation(90);
         set_box(0, 0, 1000, 500, page->mutable_media_box());
         set_box(100, 50, 800, 400, page->mutable_crop_box());

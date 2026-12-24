@@ -3,8 +3,8 @@
 #include "cases.h"
 #include "pdf_fakes.h"
 
-#include <cmath>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <optional>
 #include <string>
@@ -132,9 +132,11 @@ void verify_pdf_lists_the_links_of_the_file() {
           "the rectangle is measured up from the bottom of the page");
 }
 
-// The links come before the inspector reads a page, with the sizes that the pages
-// are shown in, and a caller that does not wait for the trailer has them then.
-void verify_pdf_lists_the_links_ahead_of_the_pages() {
+// What the file says of its pages comes before the inspector reads one, and a
+// caller that does not wait for the trailer has it then: the links with the
+// sizes that the pages are shown in, the size of the sheet when that is another,
+// the printed number and the unit.
+void verify_pdf_says_what_the_file_has_ahead_of_the_pages() {
   struct Box {
     double x, y, width, height;
   };
@@ -143,18 +145,19 @@ void verify_pdf_lists_the_links_ahead_of_the_pages() {
     std::optional<Box> crop;
     uint32_t rotation = 0;
     std::string shown;
+    std::string sheet = "unknown";
   };
   constexpr Box kLetter{0, 0, 612, 792};
   constexpr Box kPart{36, 40, 400, 300};
   const std::vector<Page> pages = {
       {kLetter, kLetter, 0, "612x792"},
       {kLetter, std::nullopt, 0, "612x792"},
-      {kLetter, kPart, 0, "400x300"},
-      {kLetter, kPart, 90, "300x400"},
-      {kLetter, kPart, 180, "400x300"},
-      {kLetter, kPart, 270, "300x400"},
-      {kLetter, Box{-50, -50, 500, 1000}, 0, "450x792"},
-      {kLetter, Box{700, 0, 100, 100}, 0, "612x792"},
+      {kLetter, kPart, 0, "400x300", "612x792"},
+      {kLetter, kPart, 90, "300x400", "792x612"},
+      {kLetter, kPart, 180, "400x300", "612x792"},
+      {kLetter, kPart, 270, "300x400", "792x612"},
+      {kLetter, Box{-50, -50, 500, 1000}, 0, "450x792", "612x792"},
+      {kLetter, Box{700, 0, 100, 100}, 0, "612x792", "612x792"},
       {std::nullopt, kPart, 0, "400x300"},
       {std::nullopt, std::nullopt, 0, "unknown"},
   };
@@ -172,6 +175,9 @@ void verify_pdf_lists_the_links_ahead_of_the_pages() {
     if (page.media.has_value()) set_box(*page.media, sheet.mutable_media_box());
     if (page.crop.has_value()) set_box(*page.crop, sheet.mutable_crop_box());
   }
+  sheets[0].set_label("iv");
+  sheets[0].set_user_unit(1);
+  sheets[1].set_user_unit(2.5);
   pdfv1::LinkTarget link;
   link.set_page_no(2);
   link.set_uri("https://example.invalid/data");
@@ -199,13 +205,22 @@ void verify_pdf_lists_the_links_ahead_of_the_pages() {
               catalog.hyperlinks[0].uri == link.uri(),
           "the link of the file");
   require_equal(catalog.pages.size(), pages.size(), "all pages");
+  const auto words = [](const std::optional<docv1::Size>& size) {
+    return size.has_value() ? std::format("{:.0f}x{:.0f}", size->width(), size->height())
+                            : std::string("unknown");
+  };
   for (size_t index = 0; index < pages.size(); ++index) {
     const int page_no = static_cast<int>(index) + 1;
-    const auto& size = catalog.pages.at(page_no).size;
-    require_equal(size.has_value() ? std::to_string(std::lround(size->width())) + "x" +
-                                         std::to_string(std::lround(size->height()))
-                                   : std::string("unknown"),
-                  pages[index].shown, "the size of page " + std::to_string(page_no));
+    const grparse::PdfPageCatalog& listed = catalog.pages.at(page_no);
+    require_equal(listed.page_no, page_no, "a page by its number");
+    require_equal(words(listed.size), pages[index].shown,
+                  std::format("the size of page {}", page_no));
+    require_equal(words(listed.media_size), pages[index].sheet,
+                  std::format("the sheet of page {}", page_no));
+    require_equal(listed.page_label.value_or("none"), std::string(page_no == 1 ? "iv" : "none"),
+                  std::format("the printed number of page {}", page_no));
+    require_equal(listed.user_unit.value_or(0), page_no == 2 ? 2.5 : 0.0,
+                  std::format("the unit of page {}", page_no));
   }
 
   FakePdfService without(pdfv1::PDF_TYPE_TEXT_BASED, {});

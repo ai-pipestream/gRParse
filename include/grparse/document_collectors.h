@@ -357,10 +357,10 @@ using PdfPageSink = std::function<bool(PdfPageSlice slice)>;
 // Receives the classification of the info event before any page or the
 // trailer, so a caller can act on what the info event already decides (see
 // pdf_info_forces_ocr) while the rest of the stream drains. The event after
-// it is the metadata, and `catalog` has what that says of the links: where
-// they are, and how large the pages are that they are measured on. It is empty
-// when something else comes there, because the inspector could not read the
-// file's dictionaries or failed.
+// it is the metadata, and `catalog` has what that says of the pages: their
+// links, their printed numbers and their sizes. It is empty when something
+// else comes there, because the inspector could not read the file's
+// dictionaries or failed.
 using PdfInfoSink = std::function<void(const PdfClassification& info, PdfCatalog catalog)>;
 
 // The pdf client's full return: the collector outcome (its Document, which

@@ -473,8 +473,8 @@ class DocumentStreamReactor final
   std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
   std::optional<PdfCatalog> inspector_catalog_;
   std::optional<PdfCatalogAnswer> catalog_answer_;
-  // The links of a document whose recognition started on the info event, for
-  // the pages that are done before either of the two above is there.
+  // What the file says of its pages when recognition started on the info
+  // event, for those that are done before either of the two above is there.
   std::optional<PdfCatalog> early_catalog_;
   // The pages before this one the inspector streamed.
   int first_recognized_page_ = 1;

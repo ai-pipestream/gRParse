@@ -139,7 +139,7 @@ void verify_stream_without_repair_keeps_catalog_warnings();
 void verify_submitted_early_still_carries_inspector_page_labels();
 void verify_streamed_inspector_page_labels_land_on_page_events();
 void verify_links_of_the_file_are_on_the_words_read();
-void verify_pages_ahead_of_the_inspector_have_their_links();
+void verify_pages_ahead_of_the_inspector_have_what_the_file_says();
 void verify_an_inspector_without_metadata_holds_no_page();
 void verify_streamed_pdf_fallback_is_a_typed_warning();
 void verify_inspector_failure_after_an_early_cv_start_is_a_typed_warning();
