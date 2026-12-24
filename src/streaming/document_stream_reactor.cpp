@@ -31,7 +31,7 @@ DocumentStreamReactor::DocumentStreamReactor(
     std::shared_ptr<std::atomic<uint64_t>> folded_pages, CallExecutor& executor,
     std::shared_ptr<std::atomic<size_t>> active_streams, size_t max_active_streams,
     std::shared_ptr<StreamLockProbe> lock_probe)
-    : context_(context),
+    : call_deadline_(context->deadline()),
       scheduler_(scheduler),
       executor_(executor),
       lock_probe_(std::move(lock_probe)),
@@ -63,6 +63,7 @@ DocumentStreamReactor::DocumentStreamReactor(
     Finish(finish_status_);
     return;
   }
+  passwords_read_ = read_document_passwords(*context, &passwords_);
   StartRead(&incoming_);
 }
 
@@ -75,6 +76,11 @@ DocumentStreamReactor::~DocumentStreamReactor() {
   // pin is still outstanding, and the last unpin can destroy this reactor
   // on another thread. Joining from both places races the jthread.
   stop_cv_deadline_watch();
+  // The call was over before the recognition was, or before the catalog that
+  // every page waited for. The recognition is counted all the same.
+  record_collector_done_cv_locked(
+      cv_end_waits_ ? grpc::Status::OK
+                    : grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled"));
   record_stream_completion_locked();
   if (inflight_ != nullptr) inflight_->release(charged_bytes_);
   return_slot();
@@ -186,10 +192,11 @@ void DocumentStreamReactor::return_slot() {
   }
 }
 
-// True once the client is gone: it cancelled or stopped reading.
-bool DocumentStreamReactor::client_gone() {
+// True once the stream has its end: the client is gone (it cancelled or stopped
+// reading), or the server finished the call. Nothing more goes out then.
+bool DocumentStreamReactor::is_over() {
   std::lock_guard<ReactorMutex> lock(mutex_);
-  return client_cancelled_ || context_->IsCancelled();
+  return finish_requested_;
 }
 
 void DocumentStreamReactor::record_part_failure_locked(pipestream::parse::v1::Collector collector,

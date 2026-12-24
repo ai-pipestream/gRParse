@@ -41,7 +41,7 @@ set(GRPARSE_TIER_LOOPBACK
   prometheus-metrics-test page-scheduler-test page-previews-test time-limits-test
   ort-session-ep-test service-health-test repository-target-test
   table-cell-offsets-test webvtt-parity-test dclx-archive-parity-test
-  pdf-catalog-test forced-recognition-test
+  pdf-catalog-test forced-recognition-test stream-steps-test
   iwork-cell-values-test renderer-parity-518-test track-schema-112-test
   preset-enums-test selector-enums-test asr-keep-media-test asr-mlx-audio-test asr-preset-test)
 set(GRPARSE_TIER_MODELS

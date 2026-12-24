@@ -66,8 +66,8 @@ void DocumentStreamReactor::start_leg(pipestream::parse::v1::Collector id, Body 
   on_collector_done(id, std::move(refused));
 }
 
-// How a leg's own calls learn the client is gone: a cancel, a client
-// that stopped reading, a failing finish, or a torn-down reactor. Pushed
+// How a leg's own calls learn the stream is over: a cancel, a client
+// that stopped reading, a finish, or a torn-down reactor. Pushed
 // through the stream's registry, so each outbound ClientContext is
 // cancelled the moment the reactor is; the gate check stays as the answer
 // for code that asks between calls.
@@ -76,13 +76,13 @@ CollectorCancelled DocumentStreamReactor::leg_cancelled(std::weak_ptr<CallbackGa
   if (const auto gate = weak_gate.lock()) registry = gate->cancel;
   return CollectorCancelled(std::move(registry), [weak_gate = std::move(weak_gate)] {
     // Pin like every other off-reactor callback: holding the gate mutex
-    // while client_gone() takes mutex_ deadlocks with a pin that holds
+    // while is_over() takes mutex_ deadlocks with a pin that holds
     // mutex_ and then needs the gate to unpin.
-    bool gone = true;
-    with_reactor(weak_gate, [&gone](DocumentStreamReactor& reactor) {
-      gone = reactor.client_gone();
+    bool over = true;
+    with_reactor(weak_gate, [&over](DocumentStreamReactor& reactor) {
+      over = reactor.is_over();
     });
-    return gone;
+    return over;
   });
 }
 

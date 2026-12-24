@@ -122,6 +122,7 @@ int main() {
         verify_unary_pdf_fast_path_names_the_page_without_a_preview();
         verify_unary_pdf_fast_path_says_when_no_preview_could_be_rendered();
         verify_unary_pdf_fast_path_renders_previews_of_an_encrypted_pdf();
+        verify_streaming_pdf_fast_path_renders_previews_of_an_encrypted_pdf();
         verify_streaming_pdf_fast_path_names_the_page_without_a_preview();
         verify_pdf_without_backend_fails_precondition();
         verify_streaming_pdf_classification_restricts_recognition();
