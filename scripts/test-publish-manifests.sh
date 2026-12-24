@@ -196,7 +196,8 @@ case_old_run_of_main_leaves_latest() {
   # all.
   local nothing answer known
   known=$(image_of "$first")
-  for nothing in '{}' null "${known/$first/}" "${known/$first/\\n}" "${known/$first/${first:0:12}}"; do
+  for nothing in '{}' null "${known/$first/}" "${known/$first/\\n}" "${known/$first/${first:0:12}}" \
+                 "${known/$first/$first\\n$first}" "${known/$first/$first\\u0000}"; do
     for answer in "$nothing" "{\"linux/amd64\":$known,\"linux/arm64\":$nothing}" \
                   "{\"linux/amd64\":$nothing,\"linux/arm64\":$known}"; do
       echo "$answer" >"$FAKE_IMAGE_JSON"
@@ -296,6 +297,20 @@ case_damaged_clone_fails() {
   ! (cd "$work/damaged" && publish_commit "$older" '') >/dev/null 2>&1 && created
 }
 
+case_git_that_fails_fails_the_run() {
+  # Neither a question git cannot answer about main nor one about the image is
+  # taken for an answer.
+  local real asked
+  real=$(command -v git)
+  mkdir -p "$work/broken"
+  published "$first"
+  for asked in 'rev-parse refs/remotes/origin/main' 'cat-file --batch-check'; do
+    printf '#!/bin/sh\n[ "$*" != "%s" ] || exit 128\nexec "%s" "$@"\n' "$asked" "$real" >"$work/broken/git"
+    chmod +x "$work/broken/git"
+    ! PATH="$work/broken:$PATH" publish_commit "$older" '' >/dev/null 2>&1 && created || return 1
+  done
+}
+
 case_nothing_is_left_behind() {
   # The cases before this one succeeded and failed in every way there is.
   [[ -z "$(ls -A "$TMPDIR")" ]]
@@ -321,6 +336,7 @@ check "an annotated tag stands for its commit" case_annotated_tag_is_its_commit
 check "a clone without history fails the run" case_shallow_clone_fails
 check "an origin that does not answer fails the run" case_origin_that_does_not_answer_fails
 check "a clone that misses a commit fails the run" case_damaged_clone_fails
+check "a git that fails fails the run" case_git_that_fails_fails_the_run
 check "no temporary file is left behind" case_nothing_is_left_behind
 
 [[ $failures -eq 0 ]] || { echo "$failures case(s) failed" >&2; exit 1; }

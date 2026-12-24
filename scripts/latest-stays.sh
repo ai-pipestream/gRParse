@@ -35,7 +35,11 @@ name=$1
 main=refs/remotes/origin/main
 
 # A whole commit id this clone has, not a name such as HEAD that stands for one.
-known() { [[ -n "$1" && "$(git rev-parse --quiet --verify "$1^{commit}")" == "$1" ]]; }
+known() {
+  local found
+  found=$(git cat-file --batch-check <<<"$1^{commit}") || { echo "git cannot look for $1" >&2; exit 1; }
+  [[ "$found" == "$1 commit "* ]]
+}
 
 # in_history_of B A: A is B or comes before it.
 in_history_of() {
@@ -53,7 +57,8 @@ commit=$(git rev-parse --quiet --verify "$2^{commit}") || { echo "this clone doe
 }
 
 git fetch --quiet --no-tags origin "+refs/heads/main:$main"
-[[ "$commit" != "$(git rev-parse "$main")" ]] || exit 0
+head=$(git rev-parse "$main")
+[[ "$commit" != "$head" ]] || exit 0
 if ! in_history_of "$main" "$commit"; then
   echo "$commit is not on main"
   exit 0
@@ -66,12 +71,14 @@ if ! docker buildx imagetools inspect "$name" --format '{{json .Image}}' >"$answ
   cat "$answer/errors" >&2
   exit 1
 fi
-# One image, or one per platform by name: a line for each, an empty one when it
-# names no commit. In a file, because $(...) drops the empty lines at the end.
-jq -r 'if type == "object" and has("config") then . else .[]? end
+# One image, or one per platform by name: its label as JSON, which is one line
+# for each, whatever is in it. No platform at all names no commit either.
+jq -c 'if type == "object" and has("config") then . else .[]? end
   | .config.Labels["org.opencontainers.image.revision"] // ""' "$answer/image" >"$answer/revisions"
-[[ -s "$answer/revisions" ]] || echo >"$answer/revisions"
+[[ -s "$answer/revisions" ]] || echo '""' >"$answer/revisions"
 while IFS= read -r now; do
+  now=${now#\"}
+  now=${now%\"}
   if ! known "$now" || ! in_history_of "$commit" "$now"; then
     echo "its image is from ${now:-a commit it does not name}, which is not known to come before $commit"
     exit 0

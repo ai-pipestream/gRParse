@@ -267,7 +267,8 @@ REPORTS = {"sanitize.yml": "asan-ubsan", "publish.yml": "publish, publish-demo-s
 for name, reported in REPORTS.items():
     job = jobs_of(".github/workflows/" + name).get("report-failure", [])
     check(f"{name}: the report cannot open an issue",
-          f"    needs: [{reported}]" in job and "      issues: write" in under(job, "permissions", 4)
+          f"    needs: [{reported}]" in job and "    runs-on: ubuntu-latest" in job
+          and "      issues: write" in under(job, "permissions", 4)
           and not any(line.startswith("    continue-on-error") for line in job)
           and under(job, "steps", 4) == ["      - uses: actions/checkout@v7", "      - env:",
                                          "          GH_TOKEN: ${{ github.token }}",
@@ -275,11 +276,12 @@ for name, reported in REPORTS.items():
 # A seed or a mirror that failed is reported on main. One that was cancelled
 # is not, whether another push took its place or it ran into its time limit.
 for name in ("publish-deps.yml", "ort-mirror.yml"):
-    for branch, result, want in (("main", "failure", True), ("main", "cancelled", False), ("main", "success", False),
-                                 ("develop", "failure", False)):
-        got = holds(condition_of(jobs_of(".github/workflows/" + name)["report-failure"]),
-                    github=other("push", branch), failure=lambda: result == "failure")
-        check(f"{name}: {result} on {branch} opens an issue is {got}", got == want)
+    for event in ("push", "schedule", "workflow_dispatch"):
+        for branch, result, want in (("main", "failure", True), ("main", "cancelled", False),
+                                     ("main", "success", False), ("develop", "failure", False)):
+            got = holds(condition_of(jobs_of(".github/workflows/" + name)["report-failure"]),
+                        github=other(event, branch), failure=lambda: result == "failure")
+            check(f"{name}: {event} on {branch}, {result}: opens an issue is {got}", got == want)
 
 # The step that answers whether the device images are built, run as the
 # runner runs it, for a pull request that changes nothing.
