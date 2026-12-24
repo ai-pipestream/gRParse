@@ -147,6 +147,8 @@ def triggered(path, github, paths=()):
     if github.event_name == "pull_request" and github.action not in filters.get(
             "types", ["opened", "synchronize", "reopened"]):
         return False
+    if "tags" in filters and not {"branches", "branches-ignore"} & set(filters):
+        return False  # tags only; no event here is one
     branch = github.base_ref or github.ref.removeprefix("refs/heads/")
     return branch in filters.get("branches", [branch]) and branch not in filters.get("branches-ignore", [])
 
@@ -244,6 +246,10 @@ for name in sorted(set(os.listdir(".github/workflows")) - {"ci.yml", "compile.ym
                 github = pull_request(base, "fix", action, draft, server=server)
                 got = jobs_that_run(path, github, True, paths=("paths",))
                 check(f"{path}: {what}, {action} on {server} runs {sorted(got)}, not {sorted(want)}", got == want)
+# A push to develop publishes no image.
+for name in sorted(os.listdir(".github/workflows")):
+    starts = triggered(".github/workflows/" + name, other("push", "develop"), paths=("paths", "tags"))
+    check(f"{name}: a push to develop starts it is {starts}", starts == (name in ("compile.yml", "publish-deps.yml")))
 # A nightly battery that fails or is stopped at the time limit is reported on
 # GitHub, one somebody started by hand is not.
 path = ".github/workflows/sanitize.yml"
@@ -330,14 +336,31 @@ for path, jobs_with_cache, branch in (("ci.yml", 4, "main"), ("publish.yml", 1, 
                   prefix.startswith("ccache-") and prefix.endswith("-") and key.startswith(prefix))
     check(f"{path}: {stored} jobs store a compile cache, not {jobs_with_cache}", stored == jobs_with_cache)
 
-# ---- The names of the images: publish-manifests.sh leaves `latest` when it
-# holds a later commit, which it can only tell in a clone with its history.
-path = ".github/workflows/publish.yml"
-naming = {name: job for name, job in jobs_of(path).items() if any("publish-manifests.sh" in line for line in job)}
-check(f"{path}: {sorted(naming)} name images", sorted(naming) == ["publish", "publish-demo-shell"])
-for name, job in naming.items():
-    check(f"{path} {name}: cannot tell an older commit from a later one",
-          "          fetch-depth: 0" in job and any('publish-manifests.sh --revision "$GITHUB_SHA" ' in line for line in job))
+# ---- The names of the images: `latest` stays when it holds a later commit,
+# which a run can only tell in a clone with its history, and from the commit
+# each image says it was built from.
+ASKS = {"publish.yml": ('publish-manifests.sh --revision "$GITHUB_SHA" ', ["publish", "publish-demo-shell"]),
+        "publish-models.yml": ('/later-image.sh "$repo:latest" "$GITHUB_SHA")', ["publish-models"])}
+for name, (asks, jobs) in ASKS.items():
+    path = ".github/workflows/" + name
+    naming = [job for job, lines in jobs_of(path).items() if any(asks in line for line in lines)]
+    check(f"{path}: {naming} ask before they name an image, not {jobs}", naming == jobs)
+    for job in naming:
+        check(f"{path} {job}: cannot tell an older commit from a later one",
+              "          fetch-depth: 0" in jobs_of(path)[job])
+    check(f"{path}: an image does not say from which commit it is",
+          "org.opencontainers.image.revision=${{ github.sha }}" in "\n".join(lines_of(path)))
+    # The step that takes the version refuses a branch, whose image would
+    # take `latest` from main's. Run as the runner runs it.
+    step = next(s for job in jobs_of(path).values() for s in steps_of(job) if "GITHUB_REF" in s["text"])
+    with open("CMakeLists.txt", encoding="utf-8") as text:
+        version = next(line for line in text if line.startswith("project(")).partition("VERSION ")[2].split()[0]
+    for ref, good in (("refs/heads/main", True), ("refs/tags/v" + version, True), ("refs/heads/develop", False),
+                      ("refs/heads/main-2", False), ("refs/tags/nightly", False)):
+        ran = subprocess.run(["bash", "-e", "-c", step["text"].partition("        run: |\n")[2]], capture_output=True,
+                             text=True, env={**os.environ, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.split("/", 2)[2],
+                                             "GITHUB_OUTPUT": os.devnull, "INPUT_VERSION": ""})
+        check(f"{path}: publishes for {ref} is {ran.returncode == 0}: {ran.stderr}", (ran.returncode == 0) == good)
 
 # ---- The seeds: legs of a kind wait for each other, none is stopped half
 # way, and a push builds what its branch needs now, whichever run it belongs

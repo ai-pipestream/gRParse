@@ -15,7 +15,8 @@ name: Publish Image
 #   push of a v* tag      the same, plus :<version>, :<version>-cpu,
 #                         :<version>-openvino, <version> = the tag minus its v
 #   workflow_dispatch     the same as main, plus the version tags when the
-#                         optional version input is given
+#                         optional version input is given; refused for any
+#                         branch but main
 # A :latest name never goes back: when it already holds the image of a later
 # commit, a rerun of an old run or a release that took longer leaves it.
 # A version has to equal the project() version in CMakeLists.txt (which is
@@ -95,7 +96,11 @@ jobs:
           set -euo pipefail
           case "$GITHUB_REF" in
             refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;;
-            *) version="$INPUT_VERSION" ;;
+            refs/heads/main) version="$INPUT_VERSION" ;;
+            *)
+              echo "::error::$GITHUB_REF is not main or a v* tag: its image would take the latest names" >&2
+              exit 1
+              ;;
           esac
           served=$(./scripts/cmake-version.sh --expect "$version")
           echo "version=$version" >> "$GITHUB_OUTPUT"

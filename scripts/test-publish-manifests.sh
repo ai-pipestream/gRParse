@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Exercises scripts/publish-manifests.sh against a fake `docker` on PATH: no
-# registry, no daemon. The fake records every invocation and answers
+# Exercises scripts/publish-manifests.sh, and scripts/later-image.sh through
+# it, against a fake `docker` on PATH: no registry, no daemon. The fake records every invocation and answers
 # `imagetools inspect --raw` with the index JSON the test chooses, so the
 # cases below pin the tags the script creates, the sources it names, the
 # gates it refuses to pass (missing leg, missing platform, missing
@@ -24,7 +24,7 @@ elif [[ "$1 $2 $3" == "buildx imagetools inspect" ]]; then
     echo "ERROR: $4: $FAKE_INSPECT_ERROR" >&2
     exit 1
   fi
-  cat "$FAKE_IMAGE_JSON"
+  if [[ "$4" == "${FAKE_OTHER_NAME:-}" ]]; then cat "$FAKE_OTHER_JSON"; else cat "$FAKE_IMAGE_JSON"; fi
 fi
 EOF
 chmod +x "$work/bin/docker"
@@ -172,19 +172,47 @@ case_first_publish_names_latest() {
   FAKE_INSPECT_ERROR='not found' publish_commit "$newer" '' >/dev/null && created latest-cpu
 }
 
+case_each_registry_is_asked() {
+  # The first registry is behind and the second is ahead, then the reverse.
+  local hub=docker.io/pipestreamai/grparse forge=git.rokkon.com/ai-pipestream/grparse behind ahead
+  published "$older" && cp "$FAKE_IMAGE_JSON" "$work/behind.json"
+  published "$newer"
+  for behind in "$hub" "$forge"; do
+    if [[ "$behind" == "$hub" ]]; then ahead=$forge; else ahead=$hub; fi
+    : >"$FAKE_DOCKER_LOG"
+    write_index linux/amd64
+    FAKE_OTHER_NAME="$behind:latest" FAKE_OTHER_JSON="$work/behind.json" \
+      "$script" --revision "$older" --suffix '' --version '' --platforms linux/amd64 \
+      --repo "$hub" --repo "$forge" "$amd64" >/dev/null &&
+    grep -qxF "buildx imagetools create -t $behind:latest $behind@$amd64" "$FAKE_DOCKER_LOG" &&
+    ! grep -qF "create -t $ahead:" "$FAKE_DOCKER_LOG" || return 1
+  done
+}
+
 case_unreadable_registry_fails() {
-  ! FAKE_INSPECT_ERROR='429 Too Many Requests' publish_commit "$newer" '' >/dev/null 2>&1 && created
+  ! FAKE_INSPECT_ERROR='429 Too Many Requests' publish_commit "$newer" '' >/dev/null 2>&1 && created || return 1
+  echo 'no json' >"$FAKE_IMAGE_JSON"
+  ! publish_commit "$newer" '' >/dev/null 2>&1 && created
 }
 
 case_unknown_own_revision_fails() {
-  published "$newer"
-  ! publish_commit ffffffffffffffffffffffffffffffffffffffff '' >/dev/null 2>&1 && created
+  ! FAKE_INSPECT_ERROR='not found' publish_commit ffffffffffffffffffffffffffffffffffffffff '' >/dev/null 2>&1 && created
 }
 
 case_shallow_clone_fails() {
   published "$newer"
   git clone -q --depth 1 "file://$work/repo" "$work/shallow" &&
   ! (cd "$work/shallow" && publish_commit HEAD '') >/dev/null 2>&1 && created
+}
+
+case_damaged_clone_fails() {
+  # Both commits are there, and the one between them is not.
+  local middle last
+  git clone -q "$work/repo" "$work/damaged" && git -C "$work/damaged" checkout -q "$newer" || return 1
+  middle=$(cd "$work/damaged" && commit middle) && last=$(cd "$work/damaged" && commit last) || return 1
+  rm -f "$work/damaged/.git/objects/${middle:0:2}/${middle:2}"
+  published "$last"
+  ! (cd "$work/damaged" && publish_commit "$older" '') >/dev/null 2>&1 && created
 }
 
 check "two platforms, two repos, version and latest tags" case_two_platforms_two_repos
@@ -197,9 +225,11 @@ check "an older commit leaves latest alone" case_older_commit_leaves_latest
 check "an older commit still gets its version tag" case_older_commit_still_gets_its_version
 check "any other commit names latest" case_other_commits_name_latest
 check "the first publish of a name works" case_first_publish_names_latest
-check "a registry that does not answer fails the run" case_unreadable_registry_fails
+check "each registry is asked for itself" case_each_registry_is_asked
+check "a registry that does not answer, or not in JSON, fails the run" case_unreadable_registry_fails
 check "a revision git does not know fails the run" case_unknown_own_revision_fails
 check "a clone without history fails the run" case_shallow_clone_fails
+check "a clone that misses a commit fails the run" case_damaged_clone_fails
 
 [[ $failures -eq 0 ]] || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "test-publish-manifests: OK"
