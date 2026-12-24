@@ -11,8 +11,11 @@ permissions:
   contents: read
 
 # A newer push to a pull request cancels the run it replaces, so superseded
-# runs stop burning runner minutes; pushes to main queue instead, so every
-# main commit keeps a complete run (#242).
+# runs stop burning runner minutes; pushes to main queue instead, so a run
+# in progress is never cut short and every main commit keeps its light jobs
+# (#242). On Forgejo a main run that is no longer the newest when it starts
+# leaves the cuda and openvino images to the newest one
+# (scripts/ci-superseded.sh).
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -36,6 +39,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       ep: ${{ steps.diff.outputs.ep }}
+      superseded: ${{ steps.tip.outputs.superseded }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,10 +57,15 @@ jobs:
           set -o pipefail
           git diff --name-only "$BASE_SHA"...HEAD | tee changed-paths.txt
           sh scripts/ci-changes.sh < changed-paths.txt | tee -a "$GITHUB_OUTPUT"
+      - name: See whether main has a newer commit by now
+        id: tip
+        if: ${{ github.event_name == 'push' }}
+        run: sh scripts/ci-superseded.sh "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   cuda-image:
     needs: changes
     if: >-
+      needs.changes.outputs.superseded != 'true' &&
       needs.changes.result == 'success' && (
       needs.changes.outputs.ep == 'true' ||
       github.event_name != 'pull_request' ||
@@ -210,6 +219,7 @@ jobs:
   openvino-image:
     needs: changes
     if: >-
+      needs.changes.outputs.superseded != 'true' &&
       needs.changes.result == 'success' && (
       needs.changes.outputs.ep == 'true' ||
       github.event_name != 'pull_request' ||
@@ -563,17 +573,20 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      # libopencv-dev pulls ~470 packages (~450 MB, VTK and Qt included; the
-      # CMake config the fuzz build needs ships only in that meta-package).
-      # When the Azure Ubuntu mirror slows to a trickle that download alone
-      # overran the 5-minute step timeout (runs 47860667372, 47860882673,
-      # 48630023228), so no fuzzer ran. The .debs are cached, keyed on the
-      # runner image, so a warm run downloads only the package indexes; a new
-      # image restores the last set and fetches only what changed. Bump the
-      # -v1 suffix when the package list below changes.
+      # Only the three OpenCV modules the raster door links. libopencv-dev,
+      # the meta-package, brings every module with VTK and Qt: 475 packages
+      # on a bare Ubuntu 26.04 where these need 243. Unpacking them overran
+      # the 5-minute step timeout on the slower self-hosted runners even
+      # with every .deb cached, so no fuzzer ran (Forgejo run 19419).
+      # When the Azure Ubuntu mirror slows to a trickle the download alone
+      # overran it too (runs 47860667372, 47860882673, 48630023228). The
+      # .debs are cached, keyed on the runner image, so a warm run downloads
+      # only the package indexes; a new image restores the last set and
+      # fetches only what changed. Bump the -v2 suffix when the package list
+      # below changes.
       # ImageOS and ImageVersion are runner process variables, not part of the
       # env context, so the key is built in a shell step. The self-hosted
-      # runner sets neither; its key is then fuzz-smoke-apt-v1-<os>--.
+      # runner sets neither; its key is then fuzz-smoke-apt-v2-<os>--.
       - name: Key the fuzz-smoke apt packages on the runner image
         id: apt-key
         # RUNNER_OS is Linux on one runner version and linux on another, and
@@ -584,15 +597,14 @@ jobs:
         # the saved key. scripts/test/fuzz-smoke-apt-key-test.sh pins it.
         run: |
           os=$(printf '%s' "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
-          echo "key=fuzz-smoke-apt-v1-${os}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+          echo "key=fuzz-smoke-apt-v2-${os}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
       - name: Restore the fuzz-smoke apt packages
         uses: actions/cache@v6
         with:
           path: ~/fuzz-smoke-apt-archives
           key: ${{ steps.apt-key.outputs.key }}
           restore-keys: |
-            fuzz-smoke-apt-v1-linux-
-            fuzz-smoke-apt-v1-Linux-
+            fuzz-smoke-apt-v2-linux-
       - name: Install Clang and the in-process door dependencies
         # The self-hosted runner image runs jobs as root and ships no sudo;
         # GitHub-hosted runners need it. Use sudo only when it exists.
@@ -610,7 +622,8 @@ jobs:
           $SUDO apt-get $APT_OPTS update
           $SUDO apt-get $APT_OPTS install -y --no-install-recommends \
             clang libclang-rt-dev ninja-build cmake pkg-config git ca-certificates \
-            libopencv-dev libprotobuf-dev protobuf-compiler
+            libopencv-core-dev libopencv-imgproc-dev libopencv-imgcodecs-dev \
+            libprotobuf-dev protobuf-compiler
           $SUDO apt-get $APT_OPTS autoclean
           $SUDO chown -R "$(id -u):$(id -g)" "$ARCHIVES"
       - name: Build the fuzzers
@@ -627,8 +640,6 @@ jobs:
       - name: Fuzz the raster ingest door
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-raster
           scripts/fuzz-smoke-run.sh ./build-fuzz/raster-source-fuzzer corpus-raster tests/data \
@@ -636,8 +647,6 @@ jobs:
       - name: Fuzz the compound-file walker
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-cfb
           scripts/fuzz-smoke-run.sh ./build-fuzz/cfb-fuzzer corpus-cfb fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
@@ -645,8 +654,6 @@ jobs:
       - name: Fuzz the content sniff
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-content-sniff
           scripts/fuzz-smoke-run.sh ./build-fuzz/content-sniff-fuzzer corpus-content-sniff tests/golden/corpus \
@@ -655,8 +662,6 @@ jobs:
       - name: Fuzz the wiki storage parser
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-confluence-storage
           scripts/fuzz-smoke-run.sh ./build-fuzz/confluence-storage-fuzzer corpus-confluence-storage \
@@ -665,8 +670,6 @@ jobs:
       - name: Fuzz base64 against its scalar oracle
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-base64
           scripts/fuzz-smoke-run.sh ./build-fuzz/base64-differential-fuzzer corpus-base64 \
@@ -675,8 +678,6 @@ jobs:
       - name: Fuzz the JSON-LD reader and fold
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-json-ld
           scripts/fuzz-smoke-run.sh ./build-fuzz/json-ld-fuzzer corpus-json-ld \
@@ -815,6 +816,8 @@ jobs:
         run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh
+      - name: A replaced main run leaves the device images to the newest one
+        run: sh scripts/test/ci-superseded-test.sh
       - name: A compile cache without a compiled object is not kept
         run: sh scripts/test/ccache-mount-test.sh
       - name: Which runs store caches and seeds, and what a batch runs

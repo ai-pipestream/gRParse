@@ -55,11 +55,11 @@ fetch and builds in about a minute. libFuzzer requires Clang.
 
 ```bash
 sudo apt-get install -y clang libclang-rt-dev ninja-build cmake pkg-config git \
-  libopencv-dev libprotobuf-dev protobuf-compiler
+  libopencv-core-dev libopencv-imgproc-dev libopencv-imgcodecs-dev \
+  libprotobuf-dev protobuf-compiler
 cmake -S fuzz -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++
 cmake --build build-fuzz
 
-export LSAN_OPTIONS=suppressions=tests/lsan.supp
 mkdir -p corpus-raster corpus-cfb corpus-content-sniff corpus-confluence-storage corpus-base64
 ./build-fuzz/raster-source-fuzzer corpus-raster tests/data -max_len=1048576
 ./build-fuzz/cfb-fuzzer corpus-cfb fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer -max_len=1048576

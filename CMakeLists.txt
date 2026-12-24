@@ -818,6 +818,8 @@ include(cmake/RepositoryTarget.cmake)
 
 include(cmake/TestCases.cmake)
 
+include(cmake/KnownLeaks.cmake)
+
 # Tier labels for every test above, the compose-stack suites, and the
 # check that keeps each test in exactly one tier (#244).
 include(cmake/TestTiers.cmake)
