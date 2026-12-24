@@ -624,8 +624,6 @@ jobs:
       - name: Fuzz the raster ingest door
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-raster
           scripts/fuzz-smoke-run.sh ./build-fuzz/raster-source-fuzzer corpus-raster tests/data \
@@ -633,8 +631,6 @@ jobs:
       - name: Fuzz the compound-file walker
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-cfb
           scripts/fuzz-smoke-run.sh ./build-fuzz/cfb-fuzzer corpus-cfb fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
@@ -642,8 +638,6 @@ jobs:
       - name: Fuzz the content sniff
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-content-sniff
           scripts/fuzz-smoke-run.sh ./build-fuzz/content-sniff-fuzzer corpus-content-sniff tests/golden/corpus \
@@ -652,8 +646,6 @@ jobs:
       - name: Fuzz the wiki storage parser
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-confluence-storage
           scripts/fuzz-smoke-run.sh ./build-fuzz/confluence-storage-fuzzer corpus-confluence-storage \
@@ -662,8 +654,6 @@ jobs:
       - name: Fuzz base64 against its scalar oracle
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-base64
           scripts/fuzz-smoke-run.sh ./build-fuzz/base64-differential-fuzzer corpus-base64 \
@@ -672,8 +662,6 @@ jobs:
       - name: Fuzz the JSON-LD reader and fold
         timeout-minutes: 4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          LSAN_OPTIONS: suppressions=tests/lsan.supp
         run: |
           mkdir -p corpus-json-ld
           scripts/fuzz-smoke-run.sh ./build-fuzz/json-ld-fuzzer corpus-json-ld \

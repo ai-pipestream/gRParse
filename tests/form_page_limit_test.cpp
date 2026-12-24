@@ -96,9 +96,8 @@ double processor_seconds() {
 }
 
 // What pages that cost only what they hold are well under. There is no time
-// limit under the sanitizer: sanitize.yml has it record a full stack for each
-// allocation, which slows these pages more than a hundred times, and by how
-// much depends on the runner. The image builds check the time.
+// limit under the sanitizer, whose own work on each allocation and access
+// would count too. The image builds check the time.
 #if defined(__SANITIZE_ADDRESS__)
 constexpr double kPagesSeconds = std::numeric_limits<double>::infinity();
 #else

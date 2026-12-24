@@ -50,7 +50,8 @@ on:
       - "src/streaming/**"
       - "src/structure_validation.h"
       - "scripts/run-sanitizer-shards.sh"
-      - "tests/lsan.supp"
+      - "cmake/KnownLeaks.cmake"
+      - "tests/support/known_leaks.cpp"
       - ".github/workflows/sanitize.yml"
 
 permissions:
@@ -127,10 +128,10 @@ jobs:
         # detect_container_overflow is off because instrumented first-party
         # code exchanges std::string/std::vector with the uninstrumented
         # fetched dependencies, which is the documented false-positive case.
-        # -DGRPARSE_ORT_PACKAGE=cpu is the seed's package. fast_unwind_on_malloc=0
-        # records full malloc stacks: the ONNX Runtime suppression in
-        # tests/lsan.supp names the first frame outside that stripped
-        # library, which the frame-pointer unwinder never reaches.
+        # -DGRPARSE_ORT_PACKAGE=cpu is the seed's package. The two leaks of
+        # the libraries are kept out by tests/support/known_leaks.cpp, not by
+        # a suppression file: that needs fast_unwind_on_malloc=0, which slows
+        # the tests up to a hundred times.
         # The checkout and the ccache directory are copied into and out of
         # the container rather than bind-mounted: on Forgejo the job itself
         # runs in a container and the Docker daemon is the host's, so "$PWD"
@@ -141,9 +142,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/ccache"
           cid=$(docker create --cap-add SYS_PTRACE -w /src \
-            -e ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:detect_container_overflow=0:fast_unwind_on_malloc=0 \
+            -e ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:detect_container_overflow=0 \
             -e UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
-            -e LSAN_OPTIONS=suppressions=/src/tests/lsan.supp \
             -e LD_LIBRARY_PATH=/opt/opencv/lib \
             -e GRPARSE_TEST_REQUIRE_MODELS=1 \
             -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=2G \
