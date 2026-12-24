@@ -77,6 +77,8 @@ if(GRPARSE_TABLE_LEVEL_ZERO)
   # under make_rapidocr_model (src/inference_model.cpp); table structure in
   # the core library uses the same device.
   target_sources(grparse_ort_ep PRIVATE src/levelzero/device.cpp src/levelzero/graph_runtime.cpp
+    src/levelzero/graph_weights.cpp src/levelzero/graph_record.cpp src/levelzero/graph_record_host.cpp
+    src/levelzero/graph_record_layers.cpp src/levelzero/graph_record_elements.cpp
     src/levelzero/graph_runtime_more.cpp src/level_zero_model.cpp
     ${embedded_graph_kernels})
   target_compile_definitions(grparse_ort_ep PRIVATE GRPARSE_TABLE_LEVEL_ZERO=1)

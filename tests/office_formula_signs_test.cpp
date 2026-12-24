@@ -75,6 +75,14 @@ void verify_blanks_beside_signs() {
   starmath("\"if\" \" \" \"-\"1", "\\text{if}\\ -1");
   starmath("\"if\" \" \" size 12 -1", "\\text{if}\\ -1");
   starmath("bold \"if\" \" \" -1", "\\boldsymbol{\\text{if}}\\ -1");
+  starmath("{x \" \" \"if\"} \" \" -1", "x\\ \\text{if}\\ -1");
+  starmath("\"α is\" \" \" -1", "\\alpha \\text{ is}\\ -1");
+  starmath("\"from 0 to ∞\" \" \" -1", "\\text{from 0 to } \\infty\\ -1");
+  starmath("{\"if\" x} \" \" -1", "\\text{if}x-1");
+  starmath("Größe \" \" -1", "\\text{Größe}\\ -1");
+  starmath("underline \"if\" \" \" -1", "\\underline{\\text{if}}\\ -1");
+  starmath("\"if\" \" \" ±1", "\\text{if}\\ \\pm 1");
+  starmath("underline \"gain\" \" \" - \" \" \"loss\"", "\\underline{\\text{gain}}-\\text{loss}");
   starmath("x \" \" {'} y", "x'y");
   starmath("10\" \"\u2126", "10\\ \\Omega");
 }
@@ -119,6 +127,21 @@ void verify_combining_marks() {
   starmath("ŷ\u0304", "\\bar{\\hat{y}}");
   starmath("xŷ\u0308z", "x\\ddot{\\hat{y}}z");
   starmath("\"50%e\u0301\"", "50\\%\\acute{e}");
+  starmath("\"50%e\u0301lan\"", "\\text{50\\%élan}");
+  // Letters with a form of their own are parts of a name, as all letters are.
+  starmath("inℓ + reℏ", "in \\ell +re \\hbar");
+  starmath("inℵ", "in \\aleph");
+  starmath("g_2℘(z)", "g_{2} \\wp (z)");
+  starmath("1 over℘", "\\frac{1}{\\wp}");
+  starmath("2 ℓ in ℝ", "2 \\ell \\in \\mathbb{R}");
+  // A quotation mark in a comment opens no text.
+  starmath("%% 5\" pipe\n%beta\u0302", "\\hat{\\beta}");
+  // An escaped percent sign starts no comment, a comment after an escaped
+  // backslash is one.
+  starmath("50\\%%alpha + xŷz", "50\\% \\alpha +x\\hat{y}z");
+  starmath("50\\%%alpha + \"50%e\u0301lan\"", "50\\% \\alpha +\\text{50\\%élan}");
+  starmath("a\\\\%% \"b\n%beta\u0302", "a \\backslash \\hat{\\beta}");
+  starmath("\\\\\"50%% e\u0301lan\"", "\\backslash \\text{50\\%\\% élan}");
   starmath("x\u0338", "\\cancel{x}");
   starmath("a = \u0304", "a=\\bar{}");
   starmath("a =\u0302 b", "a\\mathrel{\\hat{=}}b");

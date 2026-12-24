@@ -1,6 +1,7 @@
 #include "grparse/office_fold/latex_accents.h"
 
 #include <array>
+#include <cctype>
 #include <map>
 #include <utility>
 
@@ -137,6 +138,25 @@ std::string words_and_variables(std::string_view command) {
   bool symbol = false;
   bool quoted = false;
   for (size_t at = 0; at < command.size();) {
+    if (!quoted && command.substr(at).starts_with("%%")) {
+      // A comment has no quotes and no symbols.
+      const size_t end = std::min(command.find('\n', at), command.size());
+      out += command.substr(at, end - at);
+      at = end;
+      last = 0;
+      continue;
+    }
+    if (!quoted && command[at] == '\\' && at + 1 < command.size() &&
+        std::ispunct(static_cast<unsigned char>(command[at + 1])) != 0) {
+      // A sign after a backslash is only itself: it starts no text, no comment
+      // and no name of a symbol.
+      out += command.substr(at, 2);
+      last = static_cast<char32_t>(command[at + 1]);
+      last_begin = out.size() - 1;
+      symbol = false;
+      at += 2;
+      continue;
+    }
     const char32_t c = next_code_point(command, &at);
     const char32_t both = !symbol && combining_mark(c) ? composed(last, c) : 0;
     if (both != 0 && !variable(last, both, c, true)) {
@@ -145,7 +165,7 @@ std::string words_and_variables(std::string_view command) {
       append_utf8(both, &out);
       continue;
     }
-    if (c == U'"' && last != U'\\') quoted = !quoted;
+    if (c == U'"' && !(quoted && last == U'\\')) quoted = !quoted;
     symbol = (c == U'%' && !quoted) || (symbol && (ascii_letter(c) || (c >= U'0' && c <= U'9')));
     last = c;
     last_begin = out.size();
