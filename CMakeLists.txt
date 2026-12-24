@@ -92,6 +92,7 @@ add_library(grparse_core STATIC
   src/office_fold/form_fold.cpp
   src/office_fold/grid_cells.cpp
   src/office_fold/integrity_check.cpp
+  src/office_fold/list_nesting.cpp
   src/office_fold/object_fold.cpp
   src/office_fold/page_fold.cpp
   src/office_fold/run_text.cpp

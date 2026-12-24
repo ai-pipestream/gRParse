@@ -94,8 +94,15 @@ TextHandle WriterFold::add_paragraph_item(
     return handle;
   }
   if (paragraph.list_level() >= 0) {
-    return arena_.add_text(TextKind::kList, docv1::DOC_ITEM_LABEL_LIST_ITEM,
-                           docv1::CONTENT_LAYER_BODY, "#/body");
+    TextHandle handle = arena_.add_text(TextKind::kList, docv1::DOC_ITEM_LABEL_LIST_ITEM,
+                                        docv1::CONTENT_LAYER_BODY, "#/body");
+    docv1::ListItem* item = handle.item->mutable_list_item();
+    item->set_enumerated(paragraph.list_numbered());
+    // Word's round bullet is the letter o, which would read as a word.
+    const bool round = !paragraph.list_numbered() && paragraph.list_label() == "o";
+    if (!paragraph.list_label().empty()) item->set_marker(round ? "◦" : paragraph.list_label());
+    list_places_[handle.ref] = {paragraph.list_level(), paragraph.list_number()};
+    return handle;
   }
   return arena_.add_text(TextKind::kText, docv1::DOC_ITEM_LABEL_TEXT,
                          docv1::CONTENT_LAYER_BODY, "#/body");
