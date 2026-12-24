@@ -19,10 +19,11 @@ concurrency:
 
 jobs:
   # Whether this run needs the cuda and openvino legs (#241). cpu-image is
-  # the required pull request gate and always runs; the other two image legs
+  # the required pull request gate and always runs; the other image legs
   # run on a PR only when execution-provider code or the image plumbing
   # changed (scripts/ci-changes.sh), when the PR carries the `ci:full`
-  # label, and always on main pushes and manual runs.
+  # label or brings a batch together (a branch named batch/...), and always
+  # on main pushes and manual runs.
   #
   # On a push to main on GitHub the whole image set is skipped here (#240):
   # publish.yml builds, tests and smoke-tests every image of that commit
@@ -43,11 +44,13 @@ jobs:
         id: diff
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BATCH: ${{ startsWith(github.head_ref, 'batch/') }}
         run: |
-          if [ -z "$BASE_SHA" ]; then
+          if [ -z "$BASE_SHA" ] || [ "$BATCH" = true ]; then
             echo "ep=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          set -o pipefail
           git diff --name-only "$BASE_SHA"...HEAD | tee changed-paths.txt
           sh scripts/ci-changes.sh < changed-paths.txt | tee -a "$GITHUB_OUTPUT"
 
