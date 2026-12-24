@@ -71,10 +71,11 @@ It converts every file twice, once to show the progress. A deck of 130 slides
 took 3 minutes there. An office file that takes much longer can run into the
 limit of 5 minutes, so send it over gRPC, where it is converted once.
 
-The page of a single parser stops at files of more than a few MB, with a message
-that no bytes arrived. Only the LibreOffice page takes large ones. This is so on
-every machine. Use the Document page for larger PDF, EPUB, markup, XML and email
-files, and gRPC for larger mainframe files and for picking parts of a page.
+The LibreOffice, FastWARC and ASR pages take large files too. The PDF, EPUB,
+markup, XML, email, mainframe and LOL HTML pages stop at files of more than a few
+MB, with a message that no bytes arrived. This is so on every machine. Use the
+Document page for larger PDF, EPUB, markup, XML and email files, and gRPC for
+larger mainframe files and for picking parts of a page.
 
 ## Run it on a PC
 

@@ -74,7 +74,7 @@ plain, server = (json.load(open(path))["services"] for path in sys.argv[1:])
 bad = [n + " has no memory limit" for n, s in plain.items()
        if s.get("restart") != "no" and int(s.get("mem_limit", 0)) < 32 << 20]
 bad += [n + " asks for the GPU" for n, s in plain.items()
-        if n != "grparse" and (s.get("gpus") or s.get("deploy", {}).get("resources", {}).get("reservations", {}).get("devices"))]
+        if n != "grparse" and (s.get("gpus") or s.get("runtime") or s.get("deploy", {}).get("resources", {}).get("reservations", {}).get("devices"))]
 if not plain["grparse"].get("gpus"):
     bad.append("grparse does not ask for the GPU")
 if plain["asr"]["image"] != "pipestreamai/grpc-asr:9.9.9-cpu":
