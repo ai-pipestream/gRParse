@@ -12,7 +12,8 @@ from pathlib import Path
 
 from s3.tests.fixtures import FakeClient, ebcdic_document, result, scan_document, word_document
 
-from corpus.run import SKIP, load_resume_journal, main
+from corpus.resume import load_resume_journal
+from corpus.run import SKIP, main
 
 
 def _write_files(root: Path, files: dict[str, bytes]) -> None:
