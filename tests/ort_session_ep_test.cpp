@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <print>
 #include <stdexcept>
@@ -21,6 +22,28 @@ namespace {
 
 using grparse_test::require;
 using grparse_test::require_equal;
+
+int threads_running() {
+  const std::filesystem::directory_iterator tasks("/proc/self/task");
+  return static_cast<int>(std::distance(begin(tasks), end(tasks)));
+}
+
+// ONNX Runtime sends usage events unless ORT_DISABLE_TELEMETRY is set before
+// the first Env of the process: it starts a thread and writes a device id
+// below the home directory then. This runs before any other Env is made.
+void verify_onnx_runtime_reports_to_nobody() {
+  std::string home = (std::filesystem::temp_directory_path() / "ort-home-XXXXXX").string();
+  require(::mkdtemp(home.data()) != nullptr, "a home directory of its own");
+  ::setenv("HOME", home.c_str(), 1);
+  ::unsetenv("XDG_CACHE_HOME");
+  const int threads = threads_running();
+  {
+    const Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "grparse-test");
+    require_equal(threads_running(), threads, "an Env starts no thread");
+  }
+  require(std::filesystem::is_empty(home), "an Env writes nothing below the home directory");
+  std::filesystem::remove_all(home);
+}
 
 // The selection state and the hook counter are process-global and the
 // explicit-selection latch never resets, so the checks run in one fixed
@@ -628,6 +651,7 @@ void verify_cpu_selection_failure_does_not_count() {
 
 int main() {
   return grparse_test::run_test_main("ort-session-ep-test", "all checks passed", {
+      verify_onnx_runtime_reports_to_nobody,
       verify_default_selection_is_cpu,
       verify_legacy_negative_index_appends_nothing_but_counts,
       verify_selection_round_trips_and_copies,
