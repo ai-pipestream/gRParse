@@ -48,6 +48,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # and the image codecs linked in statically.
 ARG OPENCV_VERSION=5.0.0
 ARG OPENCV_SHA256=b0528f5a1d379d59d4701cb28c36e22214cc51cf64594e5b56f2d3e6c0233095
+# KleidiCV is what OpenCV resizes with on arm64; amd64 does not build it.
+# OpenCV 5.0.0 would take release 26.03, which reads one row past the bottom of
+# an image it makes slightly smaller, and gRParse dies when nothing is mapped
+# there. 26.06 no longer does that but halves a picture with an odd side by the
+# wrong filter; 26.12 does neither (opencv-resize-test). OpenCV builds without
+# KleidiCV when its own download fails, so the archive comes from here and the
+# build stops unless OpenCV names this release. KLEIDICV_SOURCE_PATH is no way
+# to choose one: naming it turns KleidiCV off in OpenCV 5.0.0.
+ARG KLEIDICV_VERSION=26.12
+ARG KLEIDICV_SHA256=ff17518acdf96c2b94301d735ad969406b91c7f2ff4bab094149eae059e85702
+RUN mkdir /tmp/kleidicv && cd /tmp/kleidicv && touch cmake-args \
+ && if [ "$(uname -m)" = aarch64 ]; then \
+      file="kleidicv-${KLEIDICV_VERSION}.tar.gz" \
+      && curl -fsSLO --retry 5 --retry-delay 5 --retry-all-errors "https://gitlab.arm.com/kleidi/kleidicv/-/archive/${KLEIDICV_VERSION}/$file" \
+      && echo "${KLEIDICV_SHA256}  $file" | sha256sum -c - \
+      && echo "-DOPENCV_KLEIDICV_URL=file:///tmp/kleidicv/ -DKLEIDICV_SRC_COMMIT=${KLEIDICV_VERSION} -DKLEIDICV_SRC_HASH=$(md5sum < "$file" | cut -d ' ' -f 1)" > cmake-args; \
+    fi
 RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/opencv.tar.gz "https://github.com/opencv/opencv/archive/refs/tags/${OPENCV_VERSION}.tar.gz" \
  && echo "${OPENCV_SHA256}  /tmp/opencv.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/opencv.tar.gz -C /tmp \
@@ -60,9 +77,11 @@ RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/opencv.tar.g
       -DWITH_WEBP=OFF -DWITH_JASPER=OFF -DWITH_AVIF=OFF \
       -DBUILD_JPEG=ON -DBUILD_PNG=ON -DBUILD_TIFF=ON -DBUILD_OPENJPEG=ON -DBUILD_ZLIB=ON \
       -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_opencv_apps=OFF \
+      $(cat /tmp/kleidicv/cmake-args) \
+ && { [ ! -s /tmp/kleidicv/cmake-args ] || grep -Fx "KLEIDICV_HAL_VERSION:INTERNAL=${KLEIDICV_VERSION}" /tmp/opencv-build/CMakeCache.txt; } \
  && cmake --build /tmp/opencv-build --parallel ${GRPARSE_BUILD_JOBS} \
  && cmake --install /tmp/opencv-build \
- && rm -rf /tmp/opencv.tar.gz "/tmp/opencv-${OPENCV_VERSION}" /tmp/opencv-build
+ && rm -rf /tmp/opencv.tar.gz "/tmp/opencv-${OPENCV_VERSION}" /tmp/opencv-build /tmp/kleidicv
 
 # The seed: one full build of this tree in the deps toolchain, pruned to
 # its third-party objects by scripts/prune-seed.sh and kept under
