@@ -48,10 +48,10 @@ git push -q origin main
 expect superseded=true "$first"
 expect superseded=false "$(git rev-parse HEAD)"
 
-# The Forgejo image legs ask; the light jobs run for every commit.
+# The two device images ask. cpu-image and the light jobs run for every commit.
 asking=$(awk '/^  [a-z0-9-]+:$/ { job = $1 }
   /needs\.changes\.outputs\.superseded != .true./ { print job }' "$ci" | sort | tr '\n' ' ')
-if [ "$asking" != "cpu-image: cuda-image: openvino-image: " ]; then
+if [ "$asking" != "cuda-image: openvino-image: " ]; then
   echo "FAIL: the jobs that ask are '$asking'" >&2
   fail=1
 fi

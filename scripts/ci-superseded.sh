@@ -6,8 +6,9 @@
 # share the one `heavy` runner with every other repository. After a burst of
 # merges each waiting run built the whole image set, hours after a newer
 # commit had replaced it. A run that starts and is no longer the newest
-# leaves the images to the run of the newest commit, which holds its changes.
-# When main cannot be read, the run builds them.
+# leaves the cuda and openvino images to the run of the newest commit, which
+# holds its changes. cpu-image runs the tests of every commit, and does not
+# wait for this answer. When main cannot be read, the run builds them all.
 #
 #   sh scripts/ci-superseded.sh <commit>
 set -eu

@@ -1883,8 +1883,10 @@ and `openvino-image` legs run only when the PR changes what they add, the
 execution-provider code and their image plumbing (`scripts/ci-changes.sh`
 lists the paths; `scripts/test/ci-changes-test.sh` pins them), or when the PR
 carries the `ci:full` label (it takes effect on the next run, so add it before
-the push you want fully built). Manual `workflow_dispatch` runs build all
-three. A push to main builds each image once: on GitHub `publish.yml` is the
+the push you want fully built). A pull request that brings several together
+for one test run comes from a branch named `batch/...`: it builds every image
+and runs the sanitizer battery once for all of them. Manual
+`workflow_dispatch` runs build all three. A push to main builds each image once: on GitHub `publish.yml` is the
 main gate (it builds, tests and smoke-tests every leg before any tag) and
 `ci.yml` runs only its non-image jobs there, while Forgejo, which skips
 `publish.yml`, builds all three in `ci.yml`.
@@ -1906,7 +1908,11 @@ Every push and PR also runs a short libFuzzer window over each in-process
 door that reads request bytes (OpenCV raster decode, the compound-file
 walker, the content sniff, the wiki storage parser, the base64 codec; PDFs
 parse in the backend service), and the nightly tier runs them for longer.
-See [fuzz/README.md](fuzz/README.md) for the standalone fuzz project. A weekly `sanitize.yml` workflow (also manually dispatchable)
+See [fuzz/README.md](fuzz/README.md) for the standalone fuzz project. The
+`sanitize.yml` workflow runs every night on main, once for a batch (above) and
+on demand (`gh workflow run sanitize.yml --ref <branch>`), not on every pull
+request: a run takes 30 to 130 minutes. A nightly one that does not pass opens
+an issue. It
 builds the whole test battery with `-DGRPARSE_SANITIZE=address,undefined` in
 the image toolchain (the `deps` stage of `Dockerfile.cpu`) under
 `docker run --cap-add SYS_PTRACE`, not inside `docker build`, whose seccomp
@@ -1943,7 +1949,9 @@ fresh scope compiles from verified hits instead of from a reused tree whose
 objects can be newer than their sources. A persistent daemon keeps the mount
 by itself; a hosted GitHub runner starts empty, so the image jobs carry it in
 the Actions cache under `ccache-<flavor>-<arch>-` keys and copy it in and out
-of the builder with `scripts/ccache-mount.sh`. ccache is installed in the
+of the builder with `scripts/ccache-mount.sh`. Only runs on main store it:
+what a pull request stores no other one can restore, and it would push main's
+out of the 10 GB a repository gets. ccache is installed in the
 build stage, below the seed marker, so no seed hash moved for it.
 
 Image job times on GitHub's hosted runners, main, before ccache (seeded

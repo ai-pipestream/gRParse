@@ -388,7 +388,11 @@ are the stable include paths; the units below sit behind them.
   `tests/support/document_builder.h`; registered in blocks in
   `CMakeLists.txt` under the `grparse` label. A test too long for one file
   keeps `main()` there and has its cases in `tests/<unit>/`, a file per
-  subject, listed in `cmake/TestCases.cmake`; it is still one executable.
+  subject, listed in `cmake/TestCases.cmake`; it is still one executable. A
+  case there that nothing runs fails the build
+  (`cmake/CheckTestCases.cmake`), so the helpers of one file are in an
+  anonymous namespace. What several of the files share is in `common.h` and
+  `common.cpp`, which holds no case.
 - Build: `CMakeLists.txt` lists the core sources and the tests. The files it
   includes from `cmake/` hold a subject each: `Dependencies` (what every build
   fetches or finds, and the libraries that sit right on it: `miniz`,

@@ -34,6 +34,6 @@ if(GRPARSE_NATIVE_TENSORRT AND BUILD_TESTING)
   target_link_libraries(tensorrt-model-test PRIVATE grparse_core grparse_ort_ep grparse_flags)
   add_test(NAME tensorrt-model-test COMMAND tensorrt-model-test)
   set_tests_properties(tensorrt-model-test PROPERTIES
-    LABELS grparse TIMEOUT 1800 SKIP_RETURN_CODE 77)
+    LABELS "grparse;models" TIMEOUT 1800 SKIP_RETURN_CODE 77)
   add_dependencies(grparse-tests tensorrt-model-test)
 endif()

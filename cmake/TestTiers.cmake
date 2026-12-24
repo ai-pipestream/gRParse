@@ -24,7 +24,10 @@
 # The image builds run `-L grparse -LE "stack|eval|bench"`; CMakePresets.json
 # names the same filters (pr, models, nightly, release), and README
 # "Development" has the table of what runs where. ctest-tiers (below) fails
-# when a test has no tier or two, so a new test has to pick one.
+# when a test has no tier or two, so a new test has to pick one. A test that
+# only one image has gets its tier where it is registered (TensorRt.cmake,
+# LevelZero.cmake), not in the lists below: a change to this file does not
+# build that image on a pull request (scripts/ci-changes.sh).
 # The eval tier (vlm-oracle-eval, structural-scorecard) keeps its own label
 # without `grparse`, as before.
 if(NOT BUILD_TESTING)
@@ -43,7 +46,7 @@ set(GRPARSE_TIER_LOOPBACK
   preset-enums-test selector-enums-test asr-keep-media-test asr-mlx-audio-test asr-preset-test)
 set(GRPARSE_TIER_MODELS
   layout-engine-test table-structure-engine-test figure-classifier-test
-  chunk-hf-model-test tensorrt-model-test)
+  chunk-hf-model-test)
 set(GRPARSE_TIER_EMBEDDINGS embedding-model-test embedding-reference-test)
 set(GRPARSE_TIER_EMULATORS
   storage-connectors-e2e-test remote-sources-e2e-test chart-outputs-e2e-test

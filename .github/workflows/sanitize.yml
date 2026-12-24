@@ -19,11 +19,11 @@
 # seed's, because changing it would rebuild every dependency; the sanitizer
 # flags add -g. The pinned models are provided as in ci.yml's cpu-image job
 # and GRPARSE_TEST_REQUIRE_MODELS=1 makes the model-backed tests run
-# instrumented instead of skipping. Nightly, on demand, and as a non-required
-# PR check when the code the models run through changes, or when the stream
-# service's StructureRequest handling does: the reactor now in src/streaming/
-# failed to compile only under ASan (#612), and structure_validation.h defines
-# the type it builds. When no seed is
+# instrumented instead of skipping. Nightly on main, on demand, and once for
+# a batch: on the pull request that brings a batch together (a branch named
+# batch/..., or the `ci:full` label), not on the pull requests in it. A run is
+# 30 to 130 minutes, and one per push was a sixth of this repository's runner
+# time while its jobs waited hours for a runner. When no seed is
 # published for the current seed inputs (find-seed.sh prints "deps"), the
 # job builds Dockerfile.cpu's deps stage and the dependencies inline, as it
 # did before.
@@ -39,20 +39,6 @@ on:
     - cron: "17 5 * * *"
   workflow_dispatch:
   pull_request:
-    paths:
-      - "patches/**"
-      - "src/layout_engine.cpp"
-      - "src/ort_session_ep.cpp"
-      - "src/ocr_engine.cpp"
-      - "src/table_structure_engine.cpp"
-      - "src/figure_classifier.cpp"
-      - "src/document_streaming_service.cpp"
-      - "src/streaming/**"
-      - "src/structure_validation.h"
-      - "scripts/run-sanitizer-shards.sh"
-      - "cmake/KnownLeaks.cmake"
-      - "tests/support/known_leaks.cpp"
-      - ".github/workflows/sanitize.yml"
 
 permissions:
   contents: read
@@ -65,6 +51,10 @@ concurrency:
 
 jobs:
   asan-ubsan:
+    if: >-
+      github.event_name != 'pull_request' ||
+      startsWith(github.head_ref, 'batch/') ||
+      contains(github.event.pull_request.labels.*.name, 'ci:full')
     runs-on: ubuntu-latest
     # A run that finds a compile cache takes about 85 minutes. One that finds
     # none had run 128 of the 236 tests after 90. The cache is often gone: the
@@ -203,8 +193,31 @@ jobs:
             echo "kept=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Save the sanitizer compile cache
-        if: ${{ always() && steps.compile-cache.outputs.kept == 'true' }}
+        # On main only: a pull request's cache helps no other run, and one of
+        # up to 2 GB pushes main's out of the repository's 10 GB.
+        if: ${{ always() && steps.compile-cache.outputs.kept == 'true' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-asan-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Nothing waits for the nightly run, and it is what checks a pull request
+  # that went in without a batch. A run stopped at the time limit is
+  # `cancelled`, not `failure`, as is one that somebody stops: neither has
+  # checked main. Whoever starts a run by hand looks at it.
+  report-failure:
+    name: Open an issue when the nightly battery does not pass
+    needs: [asan-ubsan]
+    if: >-
+      always() && needs.asan-ubsan.result != 'success' &&
+      github.event_name == 'schedule' && github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/report-workflow-failure.sh
