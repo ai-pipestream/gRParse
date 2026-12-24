@@ -32,10 +32,10 @@ set -euo pipefail
 
 [[ $# -eq 2 ]] || { echo "usage: latest-stays.sh IMAGE COMMIT" >&2; exit 64; }
 name=$1
-commit=$2
 main=refs/remotes/origin/main
 
-known() { git rev-parse --quiet --verify "$1^{commit}" >/dev/null; }
+# A whole commit id this clone has, not a name such as HEAD that stands for one.
+known() { [[ -n "$1" && "$(git rev-parse --quiet --verify "$1^{commit}")" == "$1" ]]; }
 
 # in_history_of B A: A is B or comes before it.
 in_history_of() {
@@ -45,8 +45,7 @@ in_history_of() {
   return "$answer"
 }
 
-known "$commit" || { echo "this clone does not have $commit" >&2; exit 1; }
-commit=$(git rev-parse "$commit^{commit}")
+commit=$(git rev-parse --quiet --verify "$2^{commit}") || { echo "this clone does not have $2" >&2; exit 1; }
 # Without its history a clone cannot tell which of two commits is the later.
 [[ $(git rev-parse --is-shallow-repository) == false ]] || {
   echo "this clone is a shallow one; check out with fetch-depth: 0" >&2
@@ -60,20 +59,21 @@ if ! in_history_of "$main" "$commit"; then
   exit 0
 fi
 
-errors=$(mktemp)
-trap 'rm -f "$errors"' EXIT
-if ! image=$(docker buildx imagetools inspect "$name" --format '{{json .Image}}' 2>"$errors"); then
-  [[ "$(<"$errors")" == *": not found"* ]] && exit 0
-  cat "$errors" >&2
+answer=$(mktemp -d)
+trap 'rm -rf "$answer"' EXIT
+if ! docker buildx imagetools inspect "$name" --format '{{json .Image}}' >"$answer/image" 2>"$answer/errors"; then
+  [[ "$(<"$answer/errors")" == *": not found"* ]] && exit 0
+  cat "$answer/errors" >&2
   exit 1
 fi
-# One image, or one per platform by name.
-unnamed="a commit it does not name"
-revisions=$(jq -r --arg unnamed "$unnamed" 'if type == "object" and has("config") then . else .[]? end
-  | .config.Labels["org.opencontainers.image.revision"] // $unnamed' <<<"$image")
+# One image, or one per platform by name: a line for each, an empty one when it
+# names no commit. In a file, because $(...) drops the empty lines at the end.
+jq -r 'if type == "object" and has("config") then . else .[]? end
+  | .config.Labels["org.opencontainers.image.revision"] // ""' "$answer/image" >"$answer/revisions"
+[[ -s "$answer/revisions" ]] || echo >"$answer/revisions"
 while IFS= read -r now; do
   if ! known "$now" || ! in_history_of "$commit" "$now"; then
-    echo "its image is from $now, which is not known to come before $commit"
+    echo "its image is from ${now:-a commit it does not name}, which is not known to come before $commit"
     exit 0
   fi
-done <<<"${revisions:-$unnamed}"
+done <"$answer/revisions"

@@ -23,6 +23,7 @@
 #include "ai/pipestream/parse/v1/parse_stream.pb.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
+#include "support/stage_meeting.h"
 #include "../src/targets/sha256.h"
 
 namespace {
@@ -2174,58 +2175,10 @@ class IncompleteDigitalSource final : public grparse::PageSource {
   cv::Mat render_page(int) const override { return cv::Mat(32, 32, CV_8UC3, cv::Scalar(200)); }
 };
 
-// Two stages meet here: each one waits inside its call until the other has
-// started. Stages that run one after the other never meet, however fast the
-// machine is, and the first one gives up so the page still finishes.
-class StageMeeting {
- public:
-  void arrive() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    ++arrived_;
-    changed_.notify_all();
-    if (!changed_.wait_for(lock, 5s, [this] { return arrived_ == 2; })) missed_ = true;
-  }
-  bool met() {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    return arrived_ == 2 && !missed_;
-  }
-
- private:
-  std::mutex mutex_;
-  std::condition_variable changed_;
-  int arrived_{0};
-  bool missed_{false};
-};
-
-class MeetingRecognizer final : public grparse::PageRecognizer {
- public:
-  explicit MeetingRecognizer(StageMeeting* meeting) : meeting_(meeting) {}
-  grparse::OcrPage extract_page(const cv::Mat& image) override {
-    meeting_->arrive();
-    return grparse::OcrPage{image.cols, image.rows,
-                            {{"ocr", {{0, 0}, {8, 0}, {8, 8}, {0, 8}}}}};
-  }
-
- private:
-  StageMeeting* meeting_;
-};
-
-class MeetingDetector final : public grparse::RegionDetector {
- public:
-  explicit MeetingDetector(StageMeeting* meeting) : meeting_(meeting) {}
-  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
-    meeting_->arrive();
-    return {grparse::LayoutRegion{"title", 0.9F, 0, 0, 16, 8}};
-  }
-
- private:
-  StageMeeting* meeting_;
-};
-
 void verify_digital_layer_overlaps_layout_with_ocr() {
-  StageMeeting meeting;
-  MeetingRecognizer recognizer(&meeting);
-  MeetingDetector detector(&meeting);
+  grparse_test::StageMeeting meeting;
+  grparse_test::MeetingRecognizer recognizer(&meeting);
+  grparse_test::MeetingDetector detector(&meeting);
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
       [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
