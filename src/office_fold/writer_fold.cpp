@@ -81,7 +81,7 @@ bool WriterFold::record_empty_paragraph(const officev1::Paragraph& paragraph,
 }
 
 TextHandle WriterFold::add_paragraph_item(
-    const officev1::Paragraph& paragraph, const std::optional<Checkbox>& checkbox) {
+    const officev1::Paragraph& paragraph, std::optional<bool> checkbox) {
   if (paragraph.style() == "Title") {
     return arena_.add_text(TextKind::kTitle, docv1::DOC_ITEM_LABEL_TITLE,
                            docv1::CONTENT_LAYER_BODY, "#/body");
@@ -105,22 +105,22 @@ TextHandle WriterFold::add_paragraph_item(
     return handle;
   }
   auto label = docv1::DOC_ITEM_LABEL_TEXT;
-  if (checkbox) label = checkbox->checked ? docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED : docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED;
+  if (checkbox) label = *checkbox ? docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED : docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED;
   return arena_.add_text(TextKind::kText, label, docv1::CONTENT_LAYER_BODY, "#/body");
 }
 
 namespace {
 
-// The lines of a paragraph whose item lacks its first characters, or has a
-// number before them when taken is negative. The number is on the first line.
+// The lines of a paragraph whose item has more characters at its start, which
+// are on the first line.
 google::protobuf::RepeatedPtrField<officev1::LineBox> moved_lines(const officev1::Paragraph& paragraph,
-                                                                  long long taken) {
+                                                                  long long added) {
   google::protobuf::RepeatedPtrField<officev1::LineBox> lines = paragraph.line_rects();
   for (officev1::LineBox& line : lines) {
     if (line.char_end() <= line.char_start() || line.char_start() < 0) continue;
-    const long long start = line.char_start() == 0 ? 0 : std::max(0LL, line.char_start() - taken);
+    const long long start = line.char_start() == 0 ? 0 : line.char_start() + added;
     line.set_char_start(clamp32(start));
-    line.set_char_end(clamp32(std::max(start, line.char_end() - taken)));
+    line.set_char_end(clamp32(line.char_end() + added));
   }
   return lines;
 }
@@ -128,26 +128,17 @@ google::protobuf::RepeatedPtrField<officev1::LineBox> moved_lines(const officev1
 }  // namespace
 
 void WriterFold::on_paragraph(const officev1::Paragraph& event) {
-  // The label of a checkbox line says what its mark shows. Titles, headings and
-  // list items have a label of their own and keep the mark.
-  officev1::Paragraph line;
-  std::optional<Checkbox> checkbox;
-  // How many characters of the paragraph its item does not have, negative for
-  // those that it has more.
-  long long taken = 0;
-  if (event.style() != "Title" && event.outline_level() < 1 && event.list_level() < 0
-      && std::ranges::any_of(event.runs(), [](const officev1::TextRun& run) { return run.has_checked(); })) {
-    line = event;
-    checkbox = take_checkbox(&line);
-    if (checkbox) taken = checkbox->length;
-  } else if (event.style() != "Title" && event.outline_level() >= 1 && event.list_numbered()
-             && !event.list_label().empty() && !blank_text(concat_runs(event.runs()))) {
-    line = event;
-    taken = -add_number(&line);
+  const bool heading = event.style() != "Title" && event.outline_level() >= 1;
+  officev1::Paragraph numbered;
+  // How many characters the item has before the paragraph's own.
+  long long added = 0;
+  if (heading && event.list_numbered() && !event.list_label().empty() && !blank_text(concat_runs(event.runs()))) {
+    numbered = event;
+    added = add_number(&numbered);
   }
-  const officev1::Paragraph& paragraph = taken != 0 ? line : event;
+  const officev1::Paragraph& paragraph = added > 0 ? numbered : event;
   const std::string text = concat_runs(paragraph.runs());
-  if (!checkbox && record_empty_paragraph(paragraph, text)) {
+  if (record_empty_paragraph(paragraph, text)) {
     // No item comes of a blank paragraph; what it lost is still a loss.
     arena_.report_gap_of(paragraph, "paragraph", paragraph.page_index(),
                          std::string());
@@ -156,7 +147,7 @@ void WriterFold::on_paragraph(const officev1::Paragraph& event) {
   const long long length = runs_length(paragraph.runs());
   // Provenance charspans are 0-indexed within the item's own text; the
   // document-absolute paragraph offset stays on the office wire only.
-  TextHandle handle = add_paragraph_item(paragraph, checkbox);
+  TextHandle handle = add_paragraph_item(paragraph, starting_checkbox(paragraph.runs()));
   arena_.report_gap_of(paragraph, "paragraph", paragraph.page_index(),
                        handle.ref);
   paragraph_starts_[{paragraph.page_index(), paragraph.start().x(),
@@ -168,10 +159,10 @@ void WriterFold::on_paragraph(const officev1::Paragraph& event) {
   // The paragraph's extent in the document-absolute character space, which
   // is where comments, tracked changes, and bookmarks anchor.
   if (paragraph.char_offset() >= 0) {
-    anchors_.add_body_span(paragraph.char_offset(), paragraph.char_offset() + taken + length, handle.ref, taken);
+    anchors_.add_body_span(paragraph.char_offset(), paragraph.char_offset() + length - added, handle.ref, added);
   }
   if (!paragraph.line_rects().empty()) {
-    arena_.add_line_prov(handle.base->mutable_prov(), moved_lines(paragraph, taken), 0, length);
+    arena_.add_line_prov(handle.base->mutable_prov(), moved_lines(paragraph, added), 0, length);
   } else {
     arena_.add_caret_prov(handle.base->mutable_prov(), paragraph.page_index(),
                           paragraph.start(), paragraph.end(), 0, length);

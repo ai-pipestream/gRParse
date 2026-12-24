@@ -18,16 +18,9 @@ std::string concat_runs(const TextRuns& runs);
 bool blank_text(const std::string& text);
 long long runs_length(const TextRuns& runs);
 
-// The checkbox a paragraph starts with, and how many characters its mark and the
-// blanks after it are.
-struct Checkbox {
-  bool checked = false;
-  long long length = 0;
-};
-
-// Takes the checkbox out of the runs of a paragraph that starts with one and has
-// no other.
-std::optional<Checkbox> take_checkbox(officev1::Paragraph* paragraph);
+// Whether the checkbox that a paragraph starts with is checked. Nothing when the
+// paragraph starts with something else or has another checkbox.
+std::optional<bool> starting_checkbox(const TextRuns& runs);
 
 // Puts the number a heading is shown with before its text, and a space. Returns
 // how many characters that adds. The paragraph has a run.

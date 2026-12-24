@@ -139,36 +139,29 @@ long long runs_length(const TextRuns& runs) {
   return total;
 }
 
-std::optional<Checkbox> take_checkbox(officev1::Paragraph* paragraph) {
-  auto* runs = paragraph->mutable_runs();
-  int first = 0;
-  while (first < runs->size() && runs->Get(first).text().empty()) ++first;
-  if (first == runs->size() || !runs->Get(first).has_checked()) return std::nullopt;
-  Checkbox taken{.checked = runs->Get(first).checked()};
-  const int after = first + 1;
-  for (int i = after; i < runs->size(); ++i) {
-    if (runs->Get(i).has_checked()) return std::nullopt;
-  }
-  for (int i = 0; i < after; ++i) taken.length += runs->Get(i).char_length();
-  runs->DeleteSubrange(0, after);
-  while (!runs->empty()) {
-    officev1::TextRun* run = runs->Mutable(0);
-    const size_t text = std::min(run->text().find_first_not_of(" \t"), run->text().size());
-    taken.length += static_cast<long long>(text);
-    if (text < run->text().size()) {
-      run->mutable_text()->erase(0, text);
-      run->set_char_length(run->char_length() - static_cast<long long>(text));
-      if (run->char_offset() >= 0) run->set_char_offset(run->char_offset() + static_cast<long long>(text));
-      break;
+std::optional<bool> starting_checkbox(const TextRuns& runs) {
+  std::optional<bool> state;
+  bool over = false;
+  for (const officev1::TextRun& run : runs) {
+    if (run.text().empty()) continue;
+    if (!run.has_checked()) {
+      if (!state) return std::nullopt;
+      over = true;
+    } else if (over || (state && *state != run.checked())) {
+      return std::nullopt;
+    } else {
+      state = run.checked();
     }
-    runs->DeleteSubrange(0, 1);
   }
-  return taken;
+  return state;
 }
 
 long long add_number(officev1::Paragraph* heading) {
-  // It looks like the text after it, and is in none of its links or fields.
-  officev1::TextRun number = heading->runs(0);
+  // It looks like the text after it, not like a link, and is in no link or field.
+  const auto plain = std::ranges::find_if(heading->runs(), [](const officev1::TextRun& run) {
+    return run.hyperlink_url().empty() && !run.text().empty();
+  });
+  officev1::TextRun number = plain == heading->runs().end() ? heading->runs(0) : *plain;
   number.clear_hyperlink_url();
   number.clear_hyperlink_target();
   number.clear_hyperlink_name();

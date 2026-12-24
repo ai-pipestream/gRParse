@@ -34,7 +34,8 @@ struct Piece {
 };
 
 // Adds a body paragraph and moves the offset on.
-void add_line(const std::vector<Piece>& pieces, long long* offset, grparse::DoclingMapper* mapper, int list_level = -1) {
+void add_line(const std::vector<Piece>& pieces, long long* offset, grparse::DoclingMapper* mapper, int list_level = -1,
+              float weight = 100) {
   officev1::StreamPagesResponse event;
   officev1::Paragraph* paragraph = event.mutable_paragraph();
   paragraph->set_list_level(list_level);
@@ -42,6 +43,7 @@ void add_line(const std::vector<Piece>& pieces, long long* offset, grparse::Docl
   for (const Piece& piece : pieces) {
     officev1::TextRun* run = add_run(piece.text, piece.length, paragraph);
     run->set_char_offset(*offset);
+    run->set_weight(weight);
     if (piece.box >= 0) run->set_checked(piece.box == 1);
     *offset += piece.length;
   }
@@ -65,6 +67,9 @@ void verify_checkbox_lines() {
   add_line({{"say ", 4}, {"☒", 1, 1}}, &offset, &mapper);
   add_line({{"☒", 1, 1}, {" item", 5}}, &offset, &mapper, 0);
   add_line({{"☐", 1, 0}}, &offset, &mapper);
+  add_line({{"☒ I", 3, 1}, {" agree", 6, 1}}, &offset, &mapper);  // Words in the control itself.
+  add_line({{"☒", 1, 1}, {"☐", 1, 0}, {" both", 5}}, &offset, &mapper);
+  add_line({{"☑", 1, 1}, {" bold", 5}}, &offset, &mapper, -1, 150);
   // Comments on "done" of the first line and on the mark of the second.
   for (const auto& [start, end] : {std::pair(3, 7), std::pair(8, 9)}) {
     officev1::StreamPagesResponse event;
@@ -81,18 +86,25 @@ void verify_checkbox_lines() {
     require(base.label() == label && base.text() == text && base.orig() == text,
             "line " + std::to_string(index) + " reads: " + base.text());
   };
-  expect(0, docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED, "done");
-  expect(1, docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED, "open");
+  expect(0, docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED, "☒  done");
+  expect(1, docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED, "☐ open");
   expect(2, docv1::DOC_ITEM_LABEL_TEXT, "☐ yes ☒ no");
   expect(3, docv1::DOC_ITEM_LABEL_TEXT, "say ☒");
   require_equal(document.texts(4).list_item().base().text(), std::string("☒ item"), "a list item keeps the mark");
-  expect(5, docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED, "");
+  expect(5, docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED, "☐");
+  expect(6, docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED, "☒ I agree");
+  expect(7, docv1::DOC_ITEM_LABEL_TEXT, "☒☐ both");
+  expect(8, docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED, "☑ bold");
   const auto& done = document.texts(0).text().base().comments();
-  require(done.size() == 1 && done[0].range().start() == 0 && done[0].range().end() == 4, "the comment is on the word");
+  require(done.size() == 1 && done[0].range().start() == 3 && done[0].range().end() == 7, "the comment is on the word");
   const auto& open = document.texts(1).text().base().comments();
-  require(open.size() == 1 && open[0].range().start() == 0 && open[0].range().end() == 0,
-          "the comment on the mark is at the start of the line");
-  require(grparse::render_markdown(document).starts_with("- [x] done\n"), "the Markdown has the box");
+  require(open.size() == 1 && open[0].range().start() == 0 && open[0].range().end() == 1,
+          "the comment is on the mark");
+  const std::string markdown = grparse::render_markdown(document);
+  for (const char* line : {"- [x] done\n", "- [ ] open\n", "- [x] I agree\n", "- [x] **bold**"}) {
+    require(markdown.contains(line), std::string("the Markdown has ") + line + " in " + markdown);
+  }
+  require(grparse::render_html(document).contains("<p>☒  done</p>"), "the HTML shows the state");
 }
 
 void verify_runs_of_a_cell() {

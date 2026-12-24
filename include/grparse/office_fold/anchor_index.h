@@ -23,9 +23,9 @@ namespace grparse::office_fold {
 class AnchorIndex {
  public:
   // One body item's extent in the character space, in arrival order (which
-  // is ascending offset order). left_out is how many characters at its start
-  // the item's text does not have.
-  void add_body_span(long long start, long long end, std::string ref, long long left_out = 0);
+  // is ascending offset order). added is how many characters the item's
+  // text has before the paragraph's own.
+  void add_body_span(long long start, long long end, std::string ref, long long added = 0);
 
   // A comment item waiting for the body index to be complete so its
   // anchored item can be found and back-linked.
@@ -62,7 +62,7 @@ class AnchorIndex {
     long long start = 0;
     long long end = 0;
     std::string ref;
-    long long left_out = 0;
+    long long added = 0;
   };
   struct PendingComment {
     std::string ref;

@@ -155,12 +155,10 @@ void verify_each_run_of_list_items_is_one_list() {
   require(refs(document.body().children()) ==
               std::vector<std::string>{"#/groups/0", "#/texts/3", "#/groups/2"},
           "each list stands where its items stood");
-  require(refs(document.groups(0).children()) == std::vector<std::string>{"#/texts/0", "#/texts/2"},
+  require(refs(document.groups(0).children()) == std::vector<std::string>{"#/texts/0", "#/groups/1", "#/texts/2"},
           "a run of items is one list");
   require(refs(document.groups(1).children()) == std::vector<std::string>{"#/texts/1"}, "the nested item has a list");
-  require(document.groups(1).parent().ref() == "#/texts/0" &&
-              refs(document.texts(0).list_item().base().children()) == std::vector<std::string>{"#/groups/1"},
-          "the nested list is under the item before it");
+  require(document.groups(1).parent().ref() == "#/groups/0", "the nested list is in the list around it");
   require(refs(document.groups(2).children()) == std::vector<std::string>{"#/texts/4"},
           "one item is a list");
   for (const docv1::GroupItem& group : document.groups()) {
@@ -194,6 +192,29 @@ void verify_labels_and_depth_reach_the_markdown() {
 
 - star)"),
                 "the Markdown");
+}
+
+// No export may lose an item or move it.
+void verify_every_export_has_all_items_in_order() {
+  const std::vector<std::string> words = {"fruit", "apple", "pear", "seeds", "talk", "roots"};
+  const docv1::Document document = fold({{words[0], 0, "1.", true, 1},
+                                         {words[1], 1, "a)", true, 1},
+                                         {words[2], 1, "b)", true, 1},
+                                         {words[3], 2, "•", false, 2},
+                                         {words[4], 1, "•", false, 2},
+                                         {words[5], 0, "2.", true, 1}});
+  const std::vector<std::pair<std::string, std::string>> exports = {
+      {"Markdown", grparse::render_markdown(document)},   {"HTML", grparse::render_html(document)},
+      {"HTML by page", grparse::render_html_split_page(document)},
+      {"DocTags", grparse::render_doctags(document)},     {"LaTeX", grparse::render_latex(document)},
+      {"Google Docs", grparse::render_gdocs_json(document)}, {"DocLang", grparse::render_doclang(document)}};
+  for (const auto& [name, text] : exports) {
+    std::size_t at = 0;
+    for (const std::string& word : words) {
+      at = text.find(word, at);
+      require(at != std::string::npos, name + " has no " + word + " in its place: " + text);
+    }
+  }
 }
 
 // A list can start deep, and go up from there.
@@ -235,6 +256,7 @@ int main() {
   return grparse_test::run_test_main("office_text_lists_test", "ok", {
       verify_each_run_of_list_items_is_one_list,
       verify_labels_and_depth_reach_the_markdown,
+      verify_every_export_has_all_items_in_order,
       verify_a_list_that_starts_deep,
       verify_a_figure_between_list_items_stays_there,
       verify_a_document_without_list_items_has_no_list,

@@ -1240,7 +1240,7 @@ Excel's English notice for older programs is one item for each comment of the
 thread. The list items of a text document stand in `LIST` groups, one for each
 run of them, nested as in the document, and keep their label as `marker`. A
 numbered heading starts with its number. A paragraph that starts with a checkbox
-is a `CHECKBOX_SELECTED` or `CHECKBOX_UNSELECTED` item. The text of a formula object is LaTeX, converted from the StarMath
+is a `CHECKBOX_SELECTED` or `CHECKBOX_UNSELECTED` item, its mark still in the text. The text of a formula object is LaTeX, converted from the StarMath
 command the office core keeps for it, and `orig` holds that command. The origin
 mimetype is resolved from the declared type, then magic bytes and zip entries,
 then the extension, with the evidence on the origin.

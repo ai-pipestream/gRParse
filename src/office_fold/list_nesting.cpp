@@ -60,10 +60,9 @@ void group_office_lists(const std::map<std::string, ListPlace>& places, docv1::D
       children.Add()->set_ref(document->groups(group).self_ref());
       open.push_back({group, place});
     } else if (open.back().place.level < place.level) {
-      const auto& items = document->groups(open.back().group).children();
-      docv1::TextItemBase* above = list_item(items[items.size() - 1].ref(), document);
-      const int group = add_list(above->self_ref(), document);
-      above->add_children()->set_ref(document->groups(group).self_ref());
+      const int above = open.back().group;
+      const int group = add_list(document->groups(above).self_ref(), document);
+      document->mutable_groups(above)->add_children()->set_ref(document->groups(group).self_ref());
       open.push_back({group, place});
     }
     docv1::GroupItem* group = document->mutable_groups(open.back().group);
