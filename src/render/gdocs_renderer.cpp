@@ -474,11 +474,12 @@ class GdocsRenderer : RendererBase {
 
   // The list whose `level` labels its items as `opened` says: this one, grown
   // to the level where need be, or a new one when a list before it at the same
-  // depth is of another kind or starts at another number.
-  std::size_t list_for(std::size_t list, int level, ListLevel opened) {
+  // depth is of another kind or starts at another number, or when it is fresh:
+  // right after a list that would else go on in it.
+  std::size_t list_for(std::size_t list, int level, ListLevel opened, bool fresh) {
     const auto depth = static_cast<std::size_t>(level);
     std::vector<ListLevel> levels = lists_[list];
-    if (levels.size() > depth && levels[depth] == opened) return list;
+    if (!fresh && levels.size() > depth && levels[depth] == opened) return list;
     const bool own = levels.size() <= depth;
     levels.resize(depth, opened);
     levels.push_back(opened);
@@ -492,8 +493,8 @@ class GdocsRenderer : RendererBase {
 
   // Emits one bulleted paragraph per item of a list group. A nested list
   // group keeps the identifier and steps the nesting level.
-  void render_list(const docv1::GroupItem& group, std::size_t list, int level) {
-    list = list_for(list, level, level_of(group));
+  void render_list(const docv1::GroupItem& group, std::size_t list, int level, bool fresh = false) {
+    list = list_for(list, level, level_of(group), fresh);
     for (const auto& child : group.children()) {
       const ArenaRef ref = parse_ref(child.ref());
       if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
@@ -515,10 +516,11 @@ class GdocsRenderer : RendererBase {
 
   // The lists under one list item, a level deeper.
   void render_sublists(const docv1::TextItemBase& base, std::size_t list, int level) {
+    bool fresh = false;
     for (const auto& child : base.children()) {
       const docv1::GroupItem* nested = list_at(child.ref());
       if (nested != nullptr && consume(child.ref())) {
-        render_list(*nested, list, std::min(level + 1, kMaxNestingLevel));
+        render_list(*nested, list, std::min(level + 1, kMaxNestingLevel), std::exchange(fresh, true));
       }
     }
   }

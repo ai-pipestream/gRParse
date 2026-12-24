@@ -282,6 +282,9 @@ void verify_typed_markers_count_on() {
   }
   require(grparse::render_html(list({"3.", "3."})).contains("<ol><li value=\"3\">x</li><li>x</li></ol>"),
           "the first number starts the count");
+  require(grparse::render_html(list({"0.", "0.", "0."})).contains("<ol><li value=\"0\">x</li><li>x</li><li>x</li></ol>"),
+          "zero starts the count once");
+  require(grparse::render_doclang(list({"0.", "0.", "0."})).contains("ordinal=\"2\""), "in DocLang too");
   require(grparse::render_html(list({"一、", "二、"})).contains("'二、 '"), "a sign of another script is a label");
   require(grparse::render_doclang(list({"2147483647."})).contains("ordinal=\"1\""), "no number of ten digits");
 }
@@ -293,6 +296,17 @@ void verify_lists_of_one_depth_are_two_in_google_docs() {
                                                             {"c", 0, "3.", true, 1}, {"dot", 1, "•", false, 2}}));
   require(json.contains("kix.list1") && !json.contains("kix.list2\": {") && json.contains("\"startNumber\": 5"),
           "a list of numbers after one of bullets: " + json);
+}
+
+// A list that starts again after one item is another list, though its number is
+// the same, and keeps its labels.
+void verify_a_restart_after_one_item() {
+  const docv1::Document document = fold({{"top", 0, "1.", true, 1}, {"p", 1, "a)", true, 1}, {"q", 1, "a)", true, 1},
+                                         {"r", 1, "b)", true, 1}});
+  require(grparse::render_html(document).contains(
+              "top<ol><li style=\"list-style-type: 'a) '\">p</li></ol><ol><li style=\"list-style-type: 'a) '\">q</li>"),
+          "two lists under the item: " + grparse::render_html(document));
+  require(grparse::render_gdocs_json(document).contains("kix.list1"), "two in Google Docs");
 }
 
 // A label of its own does not move LaTeX's count on.
@@ -361,6 +375,7 @@ int main() {
       verify_the_printed_numbers_reach_the_exports,
       verify_typed_markers_count_on,
       verify_lists_of_one_depth_are_two_in_google_docs,
+      verify_a_restart_after_one_item,
       verify_latex_counts_on_after_a_label,
       verify_a_deep_list_stays_in_what_latex_nests,
       verify_a_list_that_starts_deep,

@@ -18,7 +18,7 @@ struct ListPlace {
 
 // Wraps each run of list items in the body in LIST groups. An item deeper than
 // the one before it starts a group under that item, and an item of another list
-// starts a group beside it. places holds the items by their reference.
+// starts a group beside it, as does one with the number of the item before. places holds the items by their reference.
 void group_office_lists(const std::map<std::string, ListPlace>& places,
                         ai::pipestream::document::v1::Document* document);
 

@@ -15,6 +15,8 @@ namespace {
 struct OpenList {
   int group = 0;
   ListPlace place;
+  // The number of its last item, as printed.
+  std::string number = {};
 };
 
 // The list item with this reference, or null.
@@ -52,7 +54,11 @@ void group_office_lists(const std::map<std::string, ListPlace>& places, docv1::D
     const auto known = places.find(child.ref());
     const ListPlace place = known == places.end() ? ListPlace{} : known->second;
     while (!open.empty() && open.back().place.level > place.level) open.pop_back();
-    if (!open.empty() && open.back().place.level == place.level && open.back().place.list != place.list) {
+    const docv1::ListItem& own = document->texts(*arena_index(child.ref(), "#/texts/")).list_item();
+    const std::string number = own.enumerated() ? own.marker() : std::string();
+    // The same number again is a list that starts anew.
+    if (!open.empty() && open.back().place.level == place.level &&
+        (open.back().place.list != place.list || (!number.empty() && open.back().number == number))) {
       open.pop_back();
     }
     if (open.empty()) {
@@ -66,6 +72,7 @@ void group_office_lists(const std::map<std::string, ListPlace>& places, docv1::D
       above->add_children()->set_ref(document->groups(group).self_ref());
       open.push_back({group, place});
     }
+    open.back().number = number;
     docv1::GroupItem* group = document->mutable_groups(open.back().group);
     item->mutable_parent()->set_ref(group->self_ref());
     group->add_children()->set_ref(child.ref());

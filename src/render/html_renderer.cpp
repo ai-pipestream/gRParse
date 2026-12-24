@@ -417,12 +417,14 @@ class HtmlRenderer : RendererBase {
     const bool printed = printed_labels(group);
     // The number the browser shows for the next item.
     int next = 1;
+    bool first = true;
     for (const auto& child : group.children()) {
       const ArenaRef ref = parse_ref(child.ref());
       if (const docv1::GroupItem* nested = list_at(child.ref())) {
         if (consume(child.ref())) {
           out.append("<li>" + render_list(*nested) + "</li>");
           ++next;
+          first = false;
         }
         continue;
       }
@@ -431,7 +433,7 @@ class HtmlRenderer : RendererBase {
       const auto& item = document_.texts(ref.index);
       const auto* base = text_base(item);
       if (base == nullptr || excluded_layer(base->content_layer())) continue;
-      out.append("<li" + (tag == "ol" ? shown_label(item, printed, &next) : std::string()) + ">" +
+      out.append("<li" + (tag == "ol" ? shown_label(item, printed, std::exchange(first, false), &next) : std::string()) + ">" +
                  item_inline_or_escaped_text(item, *base) + render_sublists(*base) + "</li>");
     }
     out.append("</" + tag + ">");
@@ -450,10 +452,10 @@ class HtmlRenderer : RendererBase {
 
   // The attribute that makes an item of a numbered list show its own label
   // where counting on would show another one. Moves the count on.
-  static std::string shown_label(const docv1::BaseTextItem& item, bool printed, int* next) {
+  static std::string shown_label(const docv1::BaseTextItem& item, bool printed, bool first, int* next) {
     const int counted = (*next)++;
     if (const auto number = printed_number(item)) {
-      if (*number == counted || (!printed && counted != 1)) return std::string();
+      if (*number == counted || (!printed && !first)) return std::string();
       *next = *number + 1;
       return " value=\"" + std::to_string(*number) + "\"";
     }

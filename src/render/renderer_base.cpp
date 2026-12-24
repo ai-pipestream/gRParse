@@ -732,7 +732,7 @@ bool RendererBase::printed_labels(const docv1::GroupItem& list) const {
     const ArenaRef ref = parse_ref(child.ref());
     if (ref.kind != ArenaRef::kText || ref.index >= document_.texts_size()) continue;
     const docv1::BaseTextItem& item = document_.texts(ref.index);
-    if (item.item_case() != docv1::BaseTextItem::kListItem || item.list_item().marker().empty()) continue;
+    if (!item.list_item().enumerated() || item.list_item().marker().empty()) continue;
     const std::string& marker = item.list_item().marker();
     // A byte of a longer character is a letter here, as in "一、".
     const bool says_something = std::ranges::any_of(
