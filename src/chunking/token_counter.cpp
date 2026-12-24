@@ -11,7 +11,9 @@
 #include <system_error>
 #include <utility>
 
-#include <tokenizers_cpp.h>
+#include <tokenizers_c.h>
+
+#include "grparse/json_reader.h"
 
 namespace grparse::chunking {
 namespace {
@@ -225,22 +227,30 @@ std::string hf_tokenizer_dir() {
   return models_dir();
 }
 
-std::optional<std::string> confine_request_tokenizer_path(std::string_view requested) {
+std::optional<std::filesystem::path> resolve_in_tokenizer_dir(
+    const std::filesystem::path& requested) {
   namespace fs = std::filesystem;
-  if (requested.empty()) return std::nullopt;
   std::error_code error;
   const fs::path dir = fs::canonical(hf_tokenizer_dir(), error);
   if (error) return std::nullopt;
-  fs::path candidate{std::string(requested)};
-  if (candidate.is_relative()) candidate = dir / candidate;
-  // Symlinks and ".." resolve before the containment test, so neither can
-  // step outside the directory.
-  const fs::path resolved = fs::canonical(candidate, error);
+  // An absolute path takes the place of the directory here. Symlinks and ".."
+  // resolve before the containment test, so none of them can step outside.
+  const fs::path resolved = fs::canonical(dir / requested, error);
   if (error) return std::nullopt;
   const auto [dir_end, _] = std::mismatch(dir.begin(), dir.end(), resolved.begin(), resolved.end());
-  if (dir_end != dir.end() || resolved == dir) return std::nullopt;
-  if (!fs::is_regular_file(resolved, error) || error) return std::nullopt;
-  return resolved.string();
+  if (dir_end != dir.end()) return std::nullopt;
+  return resolved;
+}
+
+std::optional<std::string> confine_request_tokenizer_path(std::string_view requested) {
+  if (requested.empty()) return std::nullopt;
+  const std::optional<std::filesystem::path> resolved =
+      resolve_in_tokenizer_dir(std::filesystem::path(std::string(requested)));
+  std::error_code error;
+  if (!resolved.has_value() || !std::filesystem::is_regular_file(*resolved, error) || error) {
+    return std::nullopt;
+  }
+  return resolved->string();
 }
 
 namespace {
@@ -283,15 +293,20 @@ struct JsonCursor {
     return false;  // unterminated
   }
 
-  bool skip_value() {
+  // How deep the values of a member may nest. The tokenizers crate reads no
+  // file that nests deeper, and the walk down must not run out of stack.
+  static constexpr int kDeepestNesting = 128;
+
+  bool skip_value(int nesting_left = kDeepestNesting) {
     skip_ws();
     if (pos >= text.size()) return false;
     if (text[pos] == '"') return skip_string();
+    if ((text[pos] == '{' || text[pos] == '[') && nesting_left == 0) return false;
     if (text[pos] == '{') {
       ++pos;
       if (consume('}')) return true;
       while (true) {
-        if (!skip_string() || !consume(':') || !skip_value()) return false;
+        if (!skip_string() || !consume(':') || !skip_value(nesting_left - 1)) return false;
         if (consume(',')) continue;
         return consume('}');
       }
@@ -300,7 +315,7 @@ struct JsonCursor {
       ++pos;
       if (consume(']')) return true;
       while (true) {
-        if (!skip_value()) return false;
+        if (!skip_value(nesting_left - 1)) return false;
         if (consume(',')) continue;
         return consume(']');
       }
@@ -323,14 +338,15 @@ grpc::Status invalid_tokenizer_json(std::string_view path, std::string_view why)
 
 }  // namespace
 
-grpc::Status load_hf_tokenizer_json(std::string_view path, std::string* json_out) {
+grpc::Status read_tokenizer_file(std::string_view path, std::string* out) {
   // Only a regular file of bounded size is read: a device, a FIFO or a
   // directory would read forever, block, or fail late.
   std::error_code error;
   const std::filesystem::path file{std::string(path)};
   if (!std::filesystem::is_regular_file(file, error) || error) {
-    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                        "tokenizer file '" + std::string(path) + "' is not a readable regular file");
+    return grpc::Status(
+        grpc::StatusCode::INVALID_ARGUMENT,
+        "tokenizer file '" + std::string(path) + "' is not a readable regular file");
   }
   const std::uintmax_t size = std::filesystem::file_size(file, error);
   if (error || size > kMaximumTokenizerBytes) {
@@ -352,6 +368,13 @@ grpc::Status load_hf_tokenizer_json(std::string_view path, std::string* json_out
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         "tokenizer file '" + std::string(path) + "' failed while reading");
   }
+  *out = std::move(raw);
+  return grpc::Status::OK;
+}
+
+grpc::Status load_hf_tokenizer_json(std::string_view path, std::string* json_out) {
+  std::string raw;
+  if (grpc::Status read = read_tokenizer_file(path, &raw); !read.ok()) return read;
   return strip_hf_tokenizer_json(raw, path, json_out);
 }
 
@@ -370,12 +393,12 @@ grpc::Status strip_hf_tokenizer_json(std::string_view raw, std::string_view path
       cursor.skip_ws();
       const std::size_t member_start = cursor.pos;
       if (!cursor.skip_string()) return invalid_tokenizer_json(path, "bad member name");
-      const std::size_t key_start = member_start + 1;
-      const std::size_t key_end = cursor.pos - 1;
+      // The library knows a member by its name with the escapes resolved.
+      const std::string name =
+          json::parse(view.substr(member_start, cursor.pos - member_start)).value.string;
       if (!cursor.consume(':')) return invalid_tokenizer_json(path, "missing ':'");
       if (!cursor.skip_value()) return invalid_tokenizer_json(path, "bad member value");
-      const std::string_view key = view.substr(key_start, key_end - key_start);
-      if (key != "padding" && key != "truncation") {
+      if (name != "padding" && name != "truncation") {
         kept.push_back(view.substr(member_start, cursor.pos - member_start));
       }
       if (cursor.consume(',')) continue;
@@ -398,16 +421,13 @@ grpc::Status strip_hf_tokenizer_json(std::string_view raw, std::string_view path
   return grpc::Status::OK;
 }
 
-TokenCounter::TokenCounter() = default;
-TokenCounter::~TokenCounter() = default;
-TokenCounter::TokenCounter(TokenCounter&&) noexcept = default;
-TokenCounter& TokenCounter::operator=(TokenCounter&&) noexcept = default;
+void TokenCounter::Free::operator()(void* tokenizer) const { tokenizers_free(tokenizer); }
 
 grpc::Status TokenCounter::huggingface(std::string_view path, TokenCounter* out) {
   std::string json;
   grpc::Status load = load_hf_tokenizer_json(path, &json);
   if (!load.ok()) return load;
-  std::unique_ptr<tokenizers::Tokenizer> tokenizer = tokenizers::Tokenizer::FromBlobJSON(json);
+  std::unique_ptr<void, Free> tokenizer(tokenizers_new_from_str(json.data(), json.size()));
   if (tokenizer == nullptr) {
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                         "tokenizer file '" + std::string(path) +
@@ -418,6 +438,22 @@ grpc::Status TokenCounter::huggingface(std::string_view path, TokenCounter* out)
   return grpc::Status::OK;
 }
 
+namespace {
+
+// The tokens of `text`, which must be well-formed UTF-8, with or without
+// those the model puts around it. Nothing when the tokenizer cannot encode
+// it; the patched library has logged why.
+std::optional<int> encoded_length(void* tokenizer, const std::string& text, bool with_special) {
+  TokenizerEncodeResult tokens{};
+  tokenizers_encode(tokenizer, text.data(), text.size(), with_special ? 1 : 0, &tokens);
+  if (tokens.token_ids == nullptr) return std::nullopt;
+  const auto length = static_cast<int>(tokens.len);
+  tokenizers_free_encode_results(&tokens, 1);
+  return length;
+}
+
+}  // namespace
+
 int TokenCounter::count(std::string_view text) const {
   if (hf_ == nullptr) return count_tokens(text);
   // The Rust core unwraps a UTF-8 view of the input, so a malformed byte
@@ -425,14 +461,28 @@ int TokenCounter::count(std::string_view text) const {
   // through this module's codec first: malformed bytes become U+FFFD, the
   // same degradation wordish/1 gives them.
   const std::vector<char32_t> points = decode_utf8(text);
-  const std::string clean = encode_utf8(points.data(), points.data() + points.size());
-  return static_cast<int>(hf_->Encode(clean).size());
+  return count(points.data(), points.data() + points.size());
 }
 
 int TokenCounter::count(const char32_t* begin, const char32_t* end) const {
   if (hf_ == nullptr) return count_tokens(begin, end);
-  // encode_utf8 output is well-formed by construction, so no sanitize pass.
-  return static_cast<int>(hf_->Encode(encode_utf8(begin, end)).size());
+  // encode_utf8 output is well-formed by construction.
+  const std::optional<int> length =
+      encoded_length(hf_.get(), encode_utf8(begin, end), /*with_special=*/false);
+  if (!length.has_value()) {
+    throw UncountableText(
+        "chunking option 'tokenizer': its tokenizer.json cannot encode a text of this document; "
+        "most often it lacks a token for one of the letters and its own unknown token too");
+  }
+  return *length;
+}
+
+std::optional<int> TokenCounter::special_tokens() const {
+  if (hf_ == nullptr) return 0;
+  const std::optional<int> with = encoded_length(hf_.get(), "", /*with_special=*/true);
+  const std::optional<int> without = encoded_length(hf_.get(), "", /*with_special=*/false);
+  if (!with.has_value() || !without.has_value()) return std::nullopt;
+  return *with - *without;
 }
 
 }  // namespace grparse::chunking

@@ -128,10 +128,12 @@ jobs:
         # detect_container_overflow is off because instrumented first-party
         # code exchanges std::string/std::vector with the uninstrumented
         # fetched dependencies, which is the documented false-positive case.
-        # -DGRPARSE_ORT_PACKAGE=cpu is the seed's package. The one leak
-        # of a library is kept out by tests/support/known_leaks.cpp, not by a
-        # suppression file: that needs fast_unwind_on_malloc=0, which slows
-        # the tests several times over.
+        # -DGRPARSE_ORT_PACKAGE=cpu is the seed's package, and
+        # -DGRPARSE_TEST_TIMEOUT=3000 its time limit of a test: without a seed
+        # the default of 120 seconds held. The one leak of a library is kept
+        # out by tests/support/known_leaks.cpp, not by a suppression file: that
+        # needs fast_unwind_on_malloc=0, which slows the tests several times
+        # over.
         # The checkout and the ccache directory are copied into and out of
         # the container rather than bind-mounted: on Forgejo the job itself
         # runs in a container and the Docker daemon is the host's, so "$PWD"
@@ -157,7 +159,8 @@ jobs:
               ccache --zero-stats
               cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
                 -DBUILD_TESTING=ON -DGRPARSE_SANITIZE=address,undefined \
-                -DGRPARSE_ORT_PACKAGE=cpu -DOpenCV_DIR=/opt/opencv/lib/cmake/opencv5 \
+                -DGRPARSE_ORT_PACKAGE=cpu -DGRPARSE_TEST_TIMEOUT=3000 \
+                -DOpenCV_DIR=/opt/opencv/lib/cmake/opencv5 \
                 -DGRPARSE_COMPILER_LAUNCHER=ccache
               # The libraries first, then the tests a shard of executables at a
               # time (run-sanitizer-shards.sh): all 228 test executables at once were

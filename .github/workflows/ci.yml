@@ -70,10 +70,12 @@ jobs:
     # (64g/20cpu). nas-1/nas-2 cap jobs at 16g/5cpu and openvino-image failed
     # there (run 453). GitHub has no `heavy` runner, so it keeps ubuntu-latest.
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'heavy' }}
-    # Longest observed leg is 23 min with a cold seed and 58 min when a seed
-    # input changed; 75 min keeps that case green and still ends a hung
+    # Longest finished leg is 46 min with a seed and 69 min without one.
+    # Without a seed (a seed input changed) and with an empty compile cache,
+    # 75 min ended it twice at about 2,900 of 3,287 build steps (#627).
+    # 120 min leaves room for the rest and the tests, and still ends a hung
     # build hours before GitHub's 6 h default (#242).
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Log in to dhi.io

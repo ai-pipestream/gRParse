@@ -43,5 +43,9 @@ slanet_plus.vocab                    6df9c4ae78ad9f390833b5bf7f7980fb05692ba3dbe
 figure_classifier_upstream.onnx      27ffc48c27ae4e12c99b6f6de0dd730005245e47b70dd0c1339e62cbac3ec4c0  16940439   figure-upstream MIT         https://huggingface.co/docling-project/DocumentFigureClassifier-v2.5/resolve/main/model.onnx
 figure_classifier.onnx               8f24abc627f0451aae9a4320af887fba4b6c0a82af0142f4c32c7b40cba27fbc  16938738   figure          MIT         patch:figure_classifier_upstream.onnx
 
-# Chunk tokenizer for the hf/1 counter (opt-in)
+# Chunk tokenizer (opt-in): the file the hf/1 counter loads with the one that says
+# how long an input its model takes, and both again under the name of the model
 chunk/tokenizer.json                 be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037  466247     tokenizer       Apache-2.0  https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json
+chunk/sentence_bert_config.json      fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7  53         tokenizer       Apache-2.0  https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/sentence_bert_config.json
+sentence-transformers--all-MiniLM-L6-v2/tokenizer.json be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037  466247     tokenizer       Apache-2.0  https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json
+sentence-transformers--all-MiniLM-L6-v2/sentence_bert_config.json fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7  53         tokenizer       Apache-2.0  https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/sentence_bert_config.json
