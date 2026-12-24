@@ -137,6 +137,14 @@ std::string words_and_variables(std::string_view command) {
   bool symbol = false;
   bool quoted = false;
   for (size_t at = 0; at < command.size();) {
+    if (!quoted && command.substr(at).starts_with("%%")) {
+      // A comment has no quotes and no symbols.
+      const size_t end = std::min(command.find('\n', at), command.size());
+      out += command.substr(at, end - at);
+      at = end;
+      last = 0;
+      continue;
+    }
     const char32_t c = next_code_point(command, &at);
     const char32_t both = !symbol && combining_mark(c) ? composed(last, c) : 0;
     if (both != 0 && !variable(last, both, c, true)) {
