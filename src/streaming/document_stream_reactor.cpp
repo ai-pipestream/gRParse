@@ -147,6 +147,15 @@ void DocumentStreamReactor::OnCancel() {
 }
 
 void DocumentStreamReactor::OnDone() {
+  // A leg still running has nobody left to deliver to.
+  cancel_registry_->cancel();
+  {
+    // Wake the watcher without joining it on this gRPC thread. The join
+    // happens in the destructor, after the last pin drops, so OnDone never
+    // waits on the watcher.
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    cv_deadline_watch_.request_stop();
+  }
   // gRPC's callback API transfers ownership of the reactor; OnDone must
   // delete it, but not on this event-manager thread if a pinned callback
   // is still computing. The gate mutex is held only to null the pointer
@@ -154,20 +163,21 @@ void DocumentStreamReactor::OnDone() {
   // defers the delete to the last unpin, so OnDone never waits on a
   // document-sized repair or delta.
   const auto gate = callback_gate_;
-  DocumentStreamReactor* dying = nullptr;
+  const auto probe = lock_probe_;
+  bool pinned = false;
   {
     std::lock_guard<std::mutex> lock(gate->mutex);
     gate->reactor = nullptr;
-    if (gate->pins == 0) dying = this;
-    else gate->orphaned = this;
+    pinned = gate->pins > 0;
+    if (pinned) gate->orphaned = this;
   }
-  // Wake the watcher without joining it on this gRPC thread. The join
-  // happens in the destructor, after the last pin drops, so OnDone never
-  // waits on the watcher and never races the unpin that deletes us.
-  if (cv_deadline_watch_.joinable()) cv_deadline_watch_.request_stop();
-  // A leg still running has nobody left to deliver to.
-  cancel_registry_->cancel();
-  if (dying != nullptr) delete dying;
+  if (!pinned) {
+    delete this;
+    return;
+  }
+  // The last unpin deletes this reactor and may have done so already: nothing
+  // from here on may touch it.
+  if (probe != nullptr && probe->on_step) probe->on_step(StreamStep::kLetGo);
 }
 
 // Takes one of the server's stream slots, or answers false at the cap.
