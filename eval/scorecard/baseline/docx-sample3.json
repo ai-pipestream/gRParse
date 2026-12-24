@@ -38,22 +38,23 @@
  ],
  "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
  "counts": {
-  "body_items": 35,
+  "body_items": 34,
   "by_label": {
+   "group:list": 1,
    "list_item": 8,
-   "picture": 4,
+   "picture": 2,
    "section_header": 9,
    "table": 2,
    "text": 12
   },
   "form_items": 0,
   "furniture_items": 0,
-  "groups": 0,
+  "groups": 1,
   "headings": 9,
   "key_value_items": 0,
   "orphans": 0,
   "pages": 3,
-  "pictures": 4,
+  "pictures": 2,
   "reading_chars": 2593,
   "tables": 2,
   "texts": 29
@@ -62,7 +63,15 @@
  "filename": "sample3.docx",
  "format": "docx",
  "furniture_reading": [],
- "groups": [],
+ "groups": [
+  {
+   "children": 8,
+   "depth": 1,
+   "label": "list",
+   "name": "list",
+   "ref": "#/groups/0"
+  }
+ ],
  "headings": [
   {
    "level": 1,
@@ -111,10 +120,10 @@
   }
  ],
  "markdown": {
-  "chars": 3634,
+  "chars": 3602,
   "headings": 9,
   "images": 0,
-  "sha256": "50bfe1b733a0d5b3fe5db0f41242ddac61ab5190d107477e7b06123e78b043e0",
+  "sha256": "488a3509f759268d5e05dfb996ef5750bc76acc56976fd6b087616d87884836a",
   "table_rows": 15
  },
  "origin_mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -136,34 +145,6 @@
    "parent_name": "",
    "preceding_heading": "Images",
    "ref": "#/pictures/0"
-  },
-  {
-   "caption": "",
-   "classification": "engineering_drawing",
-   "collectors": [
-    "grparse"
-   ],
-   "image": null,
-   "page": 1,
-   "parent": "#/body",
-   "parent_label": "body",
-   "parent_name": "",
-   "preceding_heading": "Images",
-   "ref": "#/pictures/2"
-  },
-  {
-   "caption": "",
-   "classification": "pie_chart",
-   "collectors": [
-    "grparse"
-   ],
-   "image": null,
-   "page": 2,
-   "parent": "#/body",
-   "parent_label": "body",
-   "parent_name": "",
-   "preceding_heading": "Images",
-   "ref": "#/pictures/3"
   },
   {
    "caption": "",
@@ -229,6 +210,14 @@
    "label": "text",
    "ref": "#/texts/5",
    "text": "The following outline of the sections of this document is an"
+  },
+  {
+   "hash": "37b8e1b694aa16fc",
+   "key": "list",
+   "label": "group:list",
+   "name": "list",
+   "ref": "#/groups/0",
+   "text": "list"
   },
   {
    "hash": "a3e7821cf681efe3",
@@ -331,13 +320,6 @@
    "text": ""
   },
   {
-   "hash": "",
-   "key": "",
-   "label": "picture",
-   "ref": "#/pictures/2",
-   "text": ""
-  },
-  {
    "hash": "72534e08763602fd",
    "key": "alt text should communicate what an",
    "label": "text",
@@ -350,13 +332,6 @@
    "label": "text",
    "ref": "#/texts/20",
    "text": "Some images, such as charts or graphs, require long descript"
-  },
-  {
-   "hash": "",
-   "key": "",
-   "label": "picture",
-   "ref": "#/pictures/3",
-   "text": ""
   },
   {
    "hash": "3624f3b104bb8e00",
