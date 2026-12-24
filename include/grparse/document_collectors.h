@@ -300,16 +300,27 @@ struct PdfRouteDecision {
   // explicit kOff request still outranks this, as it outranks every
   // classification hint.
   bool force_ocr = false;
+  // True when the request itself has every page recognized, whatever the
+  // classification says.
+  bool ocr_requested = false;
 };
 
 PdfRouteDecision route_pdf_by_classification(const PdfClassification& classification);
 
-// The route for a request: route_pdf_by_classification, except that a request whose
-// enrichment needs layout items the collector's Document lacks (formula enrichment with
-// no formula item, code enrichment with no code item) never takes the fast path: without
-// them the enrichment asked for would find nothing to rewrite.
+// What a request asks for that the collector's own Document cannot give.
+struct PdfRouteRequest {
+  // Enrichment of layout items that Document lacks (formula enrichment with no
+  // formula item, code enrichment with no code item): it would find nothing to
+  // rewrite.
+  bool needs_layout_items = false;
+  // force_ocr: every page as its pixels read, not as its text layer does.
+  bool forces_ocr = false;
+};
+
+// The route for a request: route_pdf_by_classification, except that a request
+// for either of those never takes the fast path.
 PdfRouteDecision route_pdf_for_request(const PdfClassification& classification,
-                                       bool needs_layout_items);
+                                       const PdfRouteRequest& request);
 
 // Whether the info event alone already settles force_ocr: `info` is the
 // classification as the info event left it, before any page or the

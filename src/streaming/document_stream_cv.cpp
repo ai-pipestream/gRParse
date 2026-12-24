@@ -206,6 +206,8 @@ void DocumentStreamReactor::drain_ready_cv_pages() {
         page_catalog = inspector_catalog_;
       } else if (catalog_answer_.has_value() && catalog_answer_->answered) {
         page_catalog = catalog_answer_->catalog;
+      } else {
+        pages_before_catalog_.push_back(next_page_);
       }
     }
     if (page_catalog.has_value()) {
@@ -296,25 +298,24 @@ void DocumentStreamReactor::on_scheduler_finish(std::exception_ptr failure) {
 // this stream, the inspector already failed, or an early CV start whose
 // inspector then failed. The inspector still in flight holds the bytes
 // until release_inspector_hold decides.
+//
+// The read is queued under the lock, so pages wait for an answer, and the
+// stream counts one more part, only when one is on its way. A read that
+// the full queue refuses is a warning on the complete event.
 void DocumentStreamReactor::start_backend_catalog_fetch() {
   std::shared_ptr<const std::string> bytes;
-  {
-    std::lock_guard<ReactorMutex> lock(mutex_);
-    if (client_cancelled_ || finish_requested_) return;
-    if (catalog_fetch_started_ || inspector_waiting_ || inspector_catalog_.has_value() ||
-        catalog_bytes_ == nullptr) {
-      return;
-    }
-    catalog_fetch_started_ = true;
-    bytes = std::move(catalog_bytes_);
-    catalog_bytes_.reset();
-    ++pending_parts_;
+  std::lock_guard<ReactorMutex> lock(mutex_);
+  if (client_cancelled_ || finish_requested_) return;
+  if (catalog_fetch_started_ || inspector_waiting_ || inspector_catalog_.has_value() ||
+      catalog_bytes_ == nullptr) {
+    return;
   }
+  bytes = std::exchange(catalog_bytes_, nullptr);
   const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
   const std::chrono::system_clock::time_point deadline = context_->deadline();
   std::string refused;
   try {
-    const bool queued = executor_.submit([weak_gate, bytes, deadline] {
+    catalog_fetch_started_ = executor_.submit([weak_gate, bytes, deadline] {
       PdfCatalogAnswer answer;
       try {
         answer = fetch_pdf_catalog_from_backend(*bytes, deadline, {}, leg_cancelled(weak_gate));
@@ -326,39 +327,37 @@ void DocumentStreamReactor::start_backend_catalog_fetch() {
         reactor.on_catalog_done(std::move(answer));
       });
     });
-    if (queued) return;
+    if (catalog_fetch_started_) {
+      ++pending_parts_;
+      return;
+    }
     refused = "the stream worker queue is full (GRPARSE_STREAM_QUEUE)";
   } catch (const std::exception& error) {
     refused = error.what();
   }
-  PdfCatalogAnswer answer;
-  answer.warnings.emplace_back(pipestream::document::v1::WARNING_CODE_UNSPECIFIED,
-                               "PDF catalog not read: " + refused);
-  std::unique_lock<ReactorMutex> lock(mutex_);
-  catalog_answer_ = std::move(answer);
-  settle_part(lock);
+  catalog_answer_.emplace().warnings.emplace_back(
+      pipestream::document::v1::WARNING_CODE_UNSPECIFIED, "PDF catalog not read: " + refused);
 }
 
+// The backend's catalog is here, or the reason why not: the pages that
+// waited for it go out, and the catalog's own part settles. Settling comes
+// after assembly_mutex_ is let go, because the last part to settle folds the
+// document under it.
 void DocumentStreamReactor::on_catalog_done(PdfCatalogAnswer answer) {
   std::optional<std::exception_ptr> deferred_finish;
   {
     std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
     {
-      std::unique_lock<ReactorMutex> lock(mutex_);
+      std::lock_guard<ReactorMutex> lock(mutex_);
       if (client_cancelled_ || finish_requested_) return;
       catalog_answer_ = std::move(answer);
     }
     drain_ready_cv_pages();
-    std::unique_lock<ReactorMutex> lock(mutex_);
+    std::lock_guard<ReactorMutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) return;
-    deferred_finish = std::move(deferred_cv_finish_);
-    deferred_cv_finish_.reset();
-    if (!deferred_finish.has_value()) {
-      settle_part(lock);
-      return;
-    }
+    deferred_finish = std::exchange(deferred_cv_finish_, std::nullopt);
   }
-  on_scheduler_finish(std::move(*deferred_finish));
+  if (deferred_finish.has_value()) on_scheduler_finish(std::move(*deferred_finish));
   std::unique_lock<ReactorMutex> lock(mutex_);
   if (client_cancelled_ || finish_requested_) return;
   settle_part(lock);

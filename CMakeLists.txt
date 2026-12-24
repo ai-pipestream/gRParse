@@ -397,6 +397,7 @@ if(BUILD_TESTING)
     check-box-mark-test
     unmapped-characters-test
     page-layer-route-test
+    forced-recognition-test
     pdf-source-unmapped-test
     assembly-blocks-test
     region-geometry-test

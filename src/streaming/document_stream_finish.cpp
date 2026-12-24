@@ -131,11 +131,13 @@ void DocumentStreamReactor::finish_last_part() {
 // event. A step is named here when this stream did not run it on a
 // document it delivered: no event could carry what the step adds
 // (post_steps_deliverable), or, for the widgets, the pages came from
-// neither the PDF collector nor the CV pipeline. Each is named only when
-// ConvertSource with default options would have run it for this document
-// on this deployment, so the complete event never lets a stream pass for
-// the unary result where it is not. A step that ran and failed is not
-// named: its warning on the complete event says what it could not add.
+// neither the PDF collector nor the CV pipeline. What a PDF's catalog says
+// of its pages (links, labels) is named the same way when it says something
+// of a page that went out ahead of it. Each is named only when
+// ConvertSource with default options would have run it for this document on
+// this deployment, so the complete event never lets a stream pass for the
+// unary result where it is not. A step that ran and failed is not named:
+// its warning on the complete event says what it could not add.
 void DocumentStreamReactor::name_omitted_steps_locked(
     pipestream::parse::v1::DocumentComplete* complete) const {
   if (pdf_ && pdf_form_widget_backend_configured() && !form_widgets_ran_) {
@@ -143,6 +145,14 @@ void DocumentStreamReactor::name_omitted_steps_locked(
   }
   if (enrichment_configured() && enrichment_left_out_) {
     complete->add_omitted_steps(pipestream::parse::v1::STREAM_OMITTED_STEP_ENRICHMENT);
+  }
+  // A backend that did not answer leaves a catalog that says nothing.
+  const PdfCatalog* const catalog = inspector_catalog_.has_value() ? &*inspector_catalog_
+                                    : catalog_answer_.has_value()  ? &catalog_answer_->catalog
+                                                                   : nullptr;
+  if (catalog != nullptr && describes_any_of(*catalog, pages_before_catalog_) &&
+      !repair_delta_wanted()) {
+    complete->add_omitted_steps(pipestream::parse::v1::STREAM_OMITTED_STEP_PDF_CATALOG);
   }
 }
 
