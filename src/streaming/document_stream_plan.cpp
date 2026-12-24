@@ -141,7 +141,8 @@ DocumentStreamReactor::StreamPlan DocumentStreamReactor::resolve_plan() {
       request_finish_locked(unsupported);
       return plan;
     }
-    const grpc::Status option_status = validate_options(*convert_options_, kStreamSurface);
+    // With what the chunk sets beside them, which can contradict an option.
+    const grpc::Status option_status = validate_options(effective, kStreamSurface);
     if (!option_status.ok()) {
       request_finish_locked(option_status);
       return plan;

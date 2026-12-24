@@ -305,7 +305,7 @@ class DocumentStreamReactor final
   void note_preview_failures(std::vector<Warning> warnings);
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced);
   void hold_for_inspector();
-  void release_inspector_hold(const CollectorOutcome& outcome);
+  void release_inspector_hold(const CollectorOutcome& outcome, bool ocr_requested);
   void note_pdf_fallback(const CollectorOutcome& outcome);
 
   // The CV leg and the PDF catalog its pages wait for
@@ -472,6 +472,9 @@ class DocumentStreamReactor final
   std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
   std::optional<PdfCatalog> inspector_catalog_;
   std::optional<PdfCatalogAnswer> catalog_answer_;
+  // The CV pages that went out while neither of them was here, in order. What
+  // the catalog states of them is the repair event's to carry.
+  std::vector<int> pages_before_catalog_;
   // What the CV pages held for the table and figure passes, and the tuning
   // they ran under: together they decide which pass the deployment runs
   // without is named on the complete event (model_pass_report.h).

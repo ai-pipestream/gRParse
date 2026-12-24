@@ -44,9 +44,9 @@ void verify_pdf_routing_decision_logic() {
   text_based.pdf_class = grparse::PdfClass::kTextBased;
   require(grparse::route_pdf_by_classification(text_based).fast_path,
           "text-based with no OCR pages is the fast path");
-  require(grparse::route_pdf_for_request(text_based, false).fast_path,
+  require(grparse::route_pdf_for_request(text_based, {}).fast_path,
           "a request without formula or code enrichment keeps the fast path");
-  const auto enriched = grparse::route_pdf_for_request(text_based, true);
+  const auto enriched = grparse::route_pdf_for_request(text_based, {.needs_layout_items = true});
   require(!enriched.fast_path && enriched.ocr_pages.empty() && !enriched.force_ocr,
           "formula or code enrichment takes a text-based document through layout, "
           "reading its text layer");
@@ -119,6 +119,25 @@ void verify_pdf_ocr_recommendation_routing() {
   require(!mixed.fast_path && !mixed.force_ocr && mixed.ocr_pages == std::vector<int>({2}),
           "a mixed document recommended for its scanned pages alone keeps the recommendation "
           "on the pages it names, and the text pages keep their layers");
+
+  // A request for recognition of every page leaves no text page its layer, and
+  // the document's warning does not say otherwise.
+  const auto said = [&text_beside_scan](const grparse::PdfRouteDecision& route) {
+    return grparse::cv_route_warning(text_beside_scan, route, false).message;
+  };
+  const std::string recommended =
+      "pdf inspector classified the document as mixed; it recommended OCR for the scanned pages "
+      "it named";
+  grparse_test::require_equal(
+      said(mixed),
+      recommended + ", and the other pages keep their text layers; recognition restricted to "
+                    "the 1 page(s) needing OCR",
+      "the warning of the recommendation alone");
+  grparse_test::require_equal(
+      said(grparse::route_pdf_for_request(text_beside_scan, {.forces_ocr = true})),
+      recommended + "; the request asked for recognition on every page in place of the embedded "
+                    "layer",
+      "the warning of a request for every page");
 
   // A form whose text sits over a page-sized background image: detection
   // names the scanned page, but the recommendation also covers the others.
