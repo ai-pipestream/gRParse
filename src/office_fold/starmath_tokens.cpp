@@ -241,7 +241,8 @@ bool name_letter(char32_t c) {
   if (c < 0x80) return ascii_letter(static_cast<char>(c));
   if (script_character(c).has_value()) return false;
   if (combining_mark(c)) return false;
-  if (std::u32string_view(U"ℂℊℋℌℍℎℏℐℑℒℓℕ℘ℙℚℛℜℝℤℨℬℭℯℰℱℳℴ").contains(c)) return true;
+  // The letters among the letterlike symbols; the Weierstrass p is a sign.
+  if (std::u32string_view(U"ℂℇℊℋℌℍℎℏℐℑℒℓℕℙℚℛℜℝℤ\u2126ℨ\u212A\u212Bℬℭℯℰℱℳℴℵℶℷℸℼℽℾℿⅅⅆⅇⅈⅉ").contains(c)) return true;
   return (c >= 0xC0 && c < 0x2000 && c != U'×' && c != U'÷') ||
          (c >= 0x3040 && c < 0xE000) || c >= 0x1D400;
 }

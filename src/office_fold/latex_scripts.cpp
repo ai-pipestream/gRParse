@@ -415,8 +415,10 @@ LatexPiece math_piece(std::string_view utf8) {
 LatexPiece text_piece(std::string_view utf8) {
   LatexPiece out;
   std::string text;
+  bool words = false;
   const auto end_text = [&] {
     if (text.empty()) return;
+    words = words || text != " ";
     LatexPiece piece;
     piece.text = "\\text{" + std::exchange(text, std::string()) + "}";
     piece.nesting = 1;
@@ -446,7 +448,10 @@ LatexPiece text_piece(std::string_view utf8) {
     }
   }
   end_text();
-  return as_item(std::move(out));
+  out = as_item(std::move(out));
+  // Also when a symbol ends them, as in "from 0 to ∞".
+  out.words = words;
+  return out;
 }
 
 LatexPiece quoted_piece(std::string_view utf8) {

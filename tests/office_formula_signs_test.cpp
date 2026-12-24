@@ -77,6 +77,8 @@ void verify_blanks_beside_signs() {
   starmath("bold \"if\" \" \" -1", "\\boldsymbol{\\text{if}}\\ -1");
   starmath("{x \" \" \"if\"} \" \" -1", "x\\ \\text{if}\\ -1");
   starmath("\"α is\" \" \" -1", "\\alpha \\text{ is}\\ -1");
+  starmath("\"from 0 to ∞\" \" \" -1", "\\text{from 0 to } \\infty\\ -1");
+  starmath("{\"if\" x} \" \" -1", "\\text{if}x-1");
   starmath("Größe \" \" -1", "\\text{Größe}\\ -1");
   starmath("underline \"if\" \" \" -1", "\\underline{\\text{if}}\\ -1");
   starmath("\"if\" \" \" ±1", "\\text{if}\\ \\pm 1");
@@ -128,6 +130,9 @@ void verify_combining_marks() {
   starmath("\"50%e\u0301lan\"", "\\text{50\\%élan}");
   // Letters with a form of their own are parts of a name, as all letters are.
   starmath("inℓ + reℏ", "in \\ell +re \\hbar");
+  starmath("inℵ", "in \\aleph");
+  starmath("g_2℘(z)", "g_{2} \\wp (z)");
+  starmath("1 over℘", "\\frac{1}{\\wp}");
   starmath("2 ℓ in ℝ", "2 \\ell \\in \\mathbb{R}");
   // A quotation mark in a comment opens no text.
   starmath("%% 5\" pipe\n%beta\u0302", "\\hat{\\beta}");
