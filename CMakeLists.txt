@@ -330,6 +330,7 @@ if(BUILD_TESTING)
     chunking-test
     chunk-hf-tokenizer-test
     chunk-hf-model-test
+    hybrid-options-test
     collector-coordinator-test
     confidence-test
     confluence-storage-test
@@ -568,7 +569,7 @@ if(BUILD_TESTING)
     SKIP_RETURN_CODE 77
     ENVIRONMENT
       "GRPARSE_TEST_MODELS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/models;GRPARSE_TEST_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-  set_tests_properties(chunk-hf-tokenizer-test PROPERTIES
+  set_tests_properties(chunk-hf-tokenizer-test hybrid-options-test streaming-service-test PROPERTIES
     ENVIRONMENT "GRPARSE_TEST_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
   # ZXing is compiled in, so the barcode tests never skip; they only need the
   # committed QR fixture.  The scheduler test loads the same fixture to prove
