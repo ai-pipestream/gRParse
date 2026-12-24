@@ -151,13 +151,12 @@ std::optional<int> from_end_to_end(const cv::Mat& bars, cv::ConnectedComponentsT
 // along a shaded paragraph: bars along the page's axes, each as long as the
 // stroke is, that go on outside the detection. The lines of a diagram often
 // leave the axes, an arrow has its head, and the bars of a step plot or a bent
-// connector end where the line turns. Two bars each way close a box, and two
-// that one more joins at an end are an open box when they stop at the other.
-bool made_of_rules(const cv::Mat& stroke, int run, const cv::Rect& place, const cv::Size& detection) {
-  const bool left = place.x == 0;
-  const bool top = place.y == 0;
-  const bool right = place.br().x == detection.width;
-  const bool bottom = place.br().y == detection.height;
+// connector end where the line turns. Two bars each way close a box, and bars
+// that meet are a drawing when one of them stops inside, at no other bar. A rule
+// that goes on behind a formula does not stop: `seen` has it, where `beside`
+// lacks what the formulas' boxes cover.
+bool made_of_rules(const cv::Mat& stroke, int run, const cv::Rect& place, const cv::Mat& seen,
+                   const cv::Mat& beside) {
   // Outside its image a stroke counts as going on, so a thin one would be a bar
   // both ways without the paper around it.
   cv::Mat framed;
@@ -170,17 +169,31 @@ bool made_of_rules(const cv::Mat& stroke, int run, const cv::Rect& place, const 
   const std::optional<int> rows = from_end_to_end(across, cv::CC_STAT_WIDTH, stroke.cols, run);
   const std::optional<int> columns = from_end_to_end(down, cv::CC_STAT_HEIGHT, stroke.rows, run);
   if (!rows || !columns || (*rows > 1 && *columns > 1)) return false;
-  if ((*rows > 0 && !left && !right) || (*columns > 0 && !top && !bottom)) return false;
+  if (*rows > 0 && place.x > 0 && place.br().x < seen.cols) return false;
+  if (*columns > 0 && place.y > 0 && place.br().y < seen.rows) return false;
   const auto drawn = [](const cv::Mat& part) { return cv::countNonZero(part) > 0; };
-  if (*rows == 1 && *columns == 2) {
-    if (!bottom && drawn(across.rowRange(0, 2 * run))) return false;
-    if (!top && drawn(across.rowRange(across.rows - 2 * run, across.rows))) return false;
-  }
-  if (*rows == 2 && *columns == 1) {
-    if (!right && drawn(down.colRange(0, 2 * run))) return false;
-    if (!left && drawn(down.colRange(down.cols - 2 * run, down.cols))) return false;
-  }
-  return true;
+  if (*rows == 0 || *columns == 0) return true;
+  // Whether the stroke leaves the detection at the side that starts at `from`,
+  // or the ink in front of one of its pixels there comes out of the formula's
+  // box or leaves the detection. The formula's own ink does neither.
+  const cv::Rect inside({}, seen.size());
+  const auto goes_on = [&](cv::Point from, const cv::Point& along, const cv::Point& out) {
+    if (!inside.contains(from + out)) return true;
+    for (; place.contains(from); from += along) {
+      if (stroke.at<uint8_t>(from - place.tl()) == 0) continue;
+      cv::Point next = from + out;
+      while (inside.contains(next) && seen.at<uint8_t>(next) != 0 && beside.at<uint8_t>(next) == 0) next += out;
+      if (!inside.contains(next) || seen.at<uint8_t>(next) != 0) return true;
+    }
+    return false;
+  };
+  const cv::Point last = place.br() - cv::Point(1, 1);
+  const int near = 2 * run;
+  return (goes_on(place.tl(), {1, 0}, {0, -1}) || drawn(across.rowRange(0, near)))
+         && (goes_on({place.x, last.y}, {1, 0}, {0, 1})
+             || drawn(across.rowRange(across.rows - near, across.rows)))
+         && (goes_on(place.tl(), {0, 1}, {-1, 0}) || drawn(down.colRange(0, near)))
+         && (goes_on({last.x, place.y}, {0, 1}, {1, 0}) || drawn(down.colRange(down.cols - near, down.cols)));
 }
 
 // Whether a detection is a formula, or a column of them, seen as a figure:
@@ -213,6 +226,7 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
   cv::absdiff(gray, cv::Scalar(paper_shade(gray)), ink);
   ink = ink > kInkContrast;
   const int all = cv::countNonZero(ink);
+  const cv::Mat seen = ink.clone();
   for (const cv::Rect& rect : covered) ink(rect).setTo(0);
   if (all == 0 || cv::countNonZero(ink) > kInkBesideFormulas * all) return false;
   // Little ink can still be a diagram, drawn in thin lines. A straight stroke
@@ -232,7 +246,7 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
     const int down = (stroke.y == 0) + (stroke.br().y == ink.rows);
     if (std::max(stroke.width, stroke.height) < character) continue;
     if (across + down == 3 && std::min(stroke.width, stroke.height) * twips_per_pixel <= kStripTwips) continue;
-    if (across + down < 3 && made_of_rules(labels(stroke) == i, run, stroke, ink.size())) continue;
+    if (across + down < 3 && made_of_rules(labels(stroke) == i, run, stroke, seen, ink)) continue;
     return false;
   }
   return true;
