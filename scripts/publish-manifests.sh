@@ -31,9 +31,8 @@
 # attestation manifest per platform. The docker binary comes from PATH, so a
 # test can stand in a fake one (scripts/test-publish-manifests.sh).
 #
-# latest<SUFFIX> only moves forward: when the image it names now was built from
-# a later commit than COMMIT (later-image.sh), it stays, and the run only gives
-# out its version.
+# latest<SUFFIX> never goes back to an earlier commit: when latest-stays.sh says
+# so, it stays, and the run only gives out its version.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -84,11 +83,11 @@ fi
 
 # Sets `tags` to what this run may name in a repository.
 choose_tags() {
-  local ref="$1:latest${suffix}" now
+  local ref="$1:latest${suffix}" reason
   tags=()
-  now=$("$here/later-image.sh" "$ref" "$revision")
-  if [[ -n "$now" ]]; then
-    echo "== publish: $ref stays at $now, which is later than $revision"
+  reason=$("$here/latest-stays.sh" "$ref" "$revision")
+  if [[ -n "$reason" ]]; then
+    echo "== publish: $ref stays: $reason"
   else
     tags+=("latest${suffix}")
   fi

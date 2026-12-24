@@ -172,8 +172,10 @@ another branch is refused. A `latest` name, the models image's too, never goes
 back to an earlier commit: when the image it holds was built from a commit that
 comes after the run's own, a release that took longer than the next push to
 main, or a rerun of an old run, leaves it and gives out its version tags only.
-A tag set by hand on a commit beside main does take `latest`;
-`scripts/release.sh` tags main.
+So does the run of a tag on a commit that is not on main.
+Runs name their images one at a time. When several wait, GitHub keeps the last
+and cancels the others: a tag's `Publish Image` or `Publish Models Image` run
+that ends as cancelled has to be run again.
 
 `latest` / `<version>` is the CUDA image (`Dockerfile`), a manifest list of
 linux/amd64 and linux/arm64 (Jetson with JetPack 7).

@@ -7,8 +7,8 @@ name: Publish Models Image
 # scripts, or the Dockerfile. A push of a v<version> tag (the fleet release,
 # docs/RELEASING.md) also tags <version>, the tag minus its v, whatever the
 # tag's commit touched (path filters do not apply to tag pushes); so does a
-# manual dispatch with a version input, on main only. `latest` stays when it
-# already holds the image of a later commit (scripts/later-image.sh).
+# manual dispatch with a version input, on main only. `latest` never goes
+# back to an earlier commit (scripts/latest-stays.sh).
 # Multi-arch (amd64 + arm64) without emulation: the fetch stage runs on the
 # build platform and the final stage only copies.
 #
@@ -37,10 +37,12 @@ on:
 permissions:
   contents: read
 
-# Two pushes to main queue instead of racing for the same tags, as in
-# publish.yml.
+# One run at a time, for main and the tags together: no other run may name an
+# image between "Choose the tags" and the push. Of several that wait GitHub
+# keeps the last and cancels the others; a tag's run that ends so can be run
+# again.
 concurrency:
-  group: publish-models-${{ github.ref }}
+  group: publish-models
   cancel-in-progress: false
 
 jobs:
@@ -122,7 +124,6 @@ jobs:
             | tee /dev/stderr | grep -q 'populate: 0 file(s) copied'
           docker volume rm grparse-models-check >/dev/null
       - name: Choose the tags
-        # Here and not earlier: another run may name its image in the meantime.
         id: tags
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -132,9 +133,9 @@ jobs:
           [ -z "$CICD_TOKEN" ] || repos+=(git.rokkon.com/ai-pipestream/grparse-models)
           tags=()
           for repo in "${repos[@]}"; do
-            later=$(./scripts/later-image.sh "$repo:latest" "$GITHUB_SHA")
-            if [ -n "$later" ]; then
-              echo "$repo:latest stays at $later, which is later than $GITHUB_SHA"
+            reason=$(./scripts/latest-stays.sh "$repo:latest" "$GITHUB_SHA")
+            if [ -n "$reason" ]; then
+              echo "$repo:latest stays: $reason"
             else
               tags+=("$repo:latest")
             fi

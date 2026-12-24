@@ -12,7 +12,7 @@
 #   deps seeds       one leg of a kind at a time, built from the branch as it
 #                    is when the leg starts
 #   image names      the jobs that give them out can tell an older commit from
-#                    a later one
+#                    a later one, and run one at a time
 set -eu
 
 python3 - <<'PY'
@@ -337,15 +337,21 @@ for path, jobs_with_cache, branch in (("ci.yml", 4, "main"), ("publish.yml", 1, 
     check(f"{path}: {stored} jobs store a compile cache, not {jobs_with_cache}", stored == jobs_with_cache)
 
 # ---- The names of the images: `latest` stays when it holds a later commit,
-# which a run can only tell in a clone with its history, and from the commit
-# each image says it was built from.
-ASKS = {"publish.yml": ('publish-manifests.sh --revision "$GITHUB_SHA" ', ["publish", "publish-demo-shell"]),
-        "publish-models.yml": ('/later-image.sh "$repo:latest" "$GITHUB_SHA")', ["publish-models"])}
+# which a run can only tell in a clone with its history, from the commit each
+# image says it was built from, and while no other run names an image: the jobs
+# that do share a group for all branches and tags, one for each image.
+ASKS = {"publish.yml": ('publish-manifests.sh --revision "$GITHUB_SHA" ',
+                        {"publish": "name-${{ matrix.variant }}", "publish-demo-shell": "name-demo-shell"}),
+        "publish-models.yml": ('/latest-stays.sh "$repo:latest" "$GITHUB_SHA")',
+                               {"publish-models": "publish-models"})}
 for name, (asks, jobs) in ASKS.items():
     path = ".github/workflows/" + name
     naming = [job for job, lines in jobs_of(path).items() if any(asks in line for line in lines)]
-    check(f"{path}: {naming} ask before they name an image, not {jobs}", naming == jobs)
-    for job in naming:
+    check(f"{path}: {naming} ask before they name an image, not {list(jobs)}", naming == list(jobs))
+    for job, group in jobs.items():
+        line = under(jobs_of(path)[job], "concurrency", 4) or under(lines_of(path), "concurrency", 0)
+        check(f"{path} {job}: another run can name an image between its question and its push",
+              [part.strip() for part in line] == ["group: " + group, "cancel-in-progress: false"])
         check(f"{path} {job}: cannot tell an older commit from a later one",
               "          fetch-depth: 0" in jobs_of(path)[job])
     check(f"{path}: an image does not say from which commit it is",
