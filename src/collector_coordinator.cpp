@@ -154,7 +154,7 @@ CoordinatorResult run_collectors(std::vector<PlannedCollector> collectors,
       if (collectors[index].id == pipestream::parse::v1::COLLECTOR_CALAMINE) {
         std::vector<Warning> warnings;
         adopt_calamine_cells(outcome.document, outcome.incomplete_sheets, &result.document,
-                             &warnings);
+                             &warnings, outcome.rounded_up_dates);
         warning_count += warnings.size();
         for (auto& warning : warnings) {
           result.warnings.emplace_back(collectors[index].id, std::move(warning));
