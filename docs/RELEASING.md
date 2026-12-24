@@ -168,19 +168,21 @@ A tag is never created or pushed by automation; a human cuts it.
 | `workflow_dispatch` without it | the same as a `main` push |
 
 Images are published from main and from `v*` tags; a run started by hand on
-another branch is refused. Tags up to `v0.3.0` and branches of that time still
-have the workflow of that time, which asks nothing: do not start or repeat a
-run there.
+another branch is refused. Tags up to `v0.3.0`, and the branches and main's
+runs of that time, still have the workflow of that time, which asks nothing: do
+not start or repeat a run there.
 
 A `latest` name, the models image's too, never goes back to an earlier commit.
 The run of main's newest commit takes it. A release that took longer than the
 next push to main, or a rerun of an old run, takes it only when the image it
 holds is known to come from an earlier commit, and otherwise gives out its
 version tags only. So does the run of a tag on a commit that is not on main.
-Runs name their images one at a time. When
-several wait, GitHub keeps the last and cancels the others: a `Publish Image` or
-`Publish Models Image` run that ends as cancelled has to be run again. One of
-main opens an issue that says so.
+
+Runs name their images one at a time. When several wait, GitHub keeps the last
+and cancels the others. A `Publish Image` or `Publish Models Image` run that
+ends as cancelled has to be run again, unless a later push to main has
+published. For a job of main's an issue is opened. A run of main that never
+got a job, because a newer one took its place in the line, opens none.
 
 `latest` / `<version>` is the CUDA image (`Dockerfile`), a manifest list of
 linux/amd64 and linux/arm64 (Jetson with JetPack 7).

@@ -191,8 +191,12 @@ case_old_run_of_main_leaves_latest() {
   done
   published "$beside"
   publish_commit "$older" '' >/dev/null && created || return 1
-  echo '{}' >"$FAKE_IMAGE_JSON"
-  publish_commit "$older" '' >/dev/null && created
+  # Nor is an answer without a commit an older one.
+  local answer
+  for answer in '{}' null "{\"linux/amd64\":$(image_of "$first"),\"linux/arm64\":{}}"; do
+    echo "$answer" >"$FAKE_IMAGE_JSON"
+    publish_commit "$older" '' >/dev/null && created || return 1
+  done
 }
 
 case_commit_beside_main_leaves_latest() {
@@ -258,6 +262,12 @@ case_unknown_own_revision_fails() {
   ! FAKE_INSPECT_ERROR='not found' publish_commit ffffffffffffffffffffffffffffffffffffffff '' >/dev/null 2>&1 && created
 }
 
+case_annotated_tag_is_its_commit() {
+  git -c user.name=test -c user.email=test@example.com tag -a -m release v0.2.0 "$newer"
+  published "$beside"
+  publish_commit v0.2.0 '' >/dev/null && created latest-cpu
+}
+
 case_shallow_clone_fails() {
   published "$newer"
   git clone -q --depth 1 "file://$work/repo" "$work/shallow" &&
@@ -296,6 +306,7 @@ check "the first publish of a name works" case_first_publish_names_latest
 check "each registry is asked for itself" case_each_registry_is_asked
 check "a registry that does not answer, or not in JSON, fails the run" case_unreadable_registry_fails
 check "a revision git does not know fails the run" case_unknown_own_revision_fails
+check "an annotated tag stands for its commit" case_annotated_tag_is_its_commit
 check "a clone without history fails the run" case_shallow_clone_fails
 check "an origin that does not answer fails the run" case_origin_that_does_not_answer_fails
 check "a clone that misses a commit fails the run" case_damaged_clone_fails

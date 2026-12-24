@@ -37,6 +37,12 @@ on:
 permissions:
   contents: read
 
+# A push to main waits for the run of the one before it, and takes the place of
+# one that waits.
+concurrency:
+  group: publish-models-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   publish-models:
     if: ${{ github.server_url == 'https://github.com' }}
@@ -47,7 +53,7 @@ jobs:
     # image between "Choose the tags" and the push. Of several that wait GitHub
     # keeps the last and cancels the others; they have to be run again.
     concurrency:
-      group: publish-models
+      group: name-models
       cancel-in-progress: false
     env:
       CICD_TOKEN: ${{ secrets.CICD_TOKEN }}

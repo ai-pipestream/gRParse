@@ -262,10 +262,13 @@ for github, result, want in ((other("schedule", "main"), "failure", True),
     got = "report-failure" in jobs_that_run(path, github, False, result)
     check(f"{path}: {github.event_name} on {github.server_url}, battery {result}: reported is {got}, not {want}",
           got == want)
-job = "\n".join(jobs_of(path).get("report-failure", []))
-check(f"{path}: the report cannot open an issue", all(line in job for line in (
-    "    needs: [asan-ubsan]\n", "      issues: write\n      contents: read\n",
-    "          GH_TOKEN: ${{ github.token }}\n", "        run: sh scripts/report-workflow-failure.sh")))
+REPORTS = {"sanitize.yml": "asan-ubsan", "publish.yml": "publish, publish-demo-shell",
+           "publish-models.yml": "publish-models", "publish-deps.yml": "seed"}
+for name, reported in REPORTS.items():
+    job = "\n".join(jobs_of(".github/workflows/" + name).get("report-failure", []))
+    check(f"{name}: the report cannot open an issue", "continue-on-error" not in job and all(line in job for line in (
+        f"    needs: [{reported}]\n", "      issues: write\n", "      - uses: actions/checkout@v7\n",
+        "          GH_TOKEN: ${{ github.token }}\n", "        run: sh scripts/report-workflow-failure.sh")))
 
 # The step that answers whether the device images are built, run as the
 # runner runs it, for a pull request that changes nothing.
@@ -344,7 +347,7 @@ for path, jobs_with_cache, branch in (("ci.yml", 4, "main"), ("publish.yml", 1, 
 ASKS = {"publish.yml": ('publish-manifests.sh --revision "$GITHUB_SHA" ',
                         {"publish": "name-${{ matrix.variant }}", "publish-demo-shell": "name-demo-shell"}),
         "publish-models.yml": ('/latest-stays.sh "$repo:latest" "$GITHUB_SHA")',
-                               {"publish-models": "publish-models"})}
+                               {"publish-models": "name-models"})}
 with open("CMakeLists.txt", encoding="utf-8") as text:
     VERSION = next(line for line in text if line.startswith("project(")).partition("VERSION ")[2].split()[0]
 for name, (asks, jobs) in ASKS.items():
@@ -367,14 +370,21 @@ for name, (asks, jobs) in ASKS.items():
     # Main opens an issue when an image did not get its name, also when the job
     # was cancelled while it waited.
     condition = condition_of(jobs_of(path).get("report-failure", [])).replace("needs.*.result", "results")
-    for ref, results, want in (("refs/heads/main", ["success"], False), ("refs/heads/main", ["cancelled"], True),
-                               ("refs/heads/main", ["failure", "success"], True),
-                               ("refs/tags/v" + VERSION, ["failure", "cancelled"], False)):
-        got = holds(condition, github=Context(ref=ref, server_url="https://github.com"), results=results,
+    check(f"{path}: a job that did not succeed keeps the report from starting", condition.startswith("always() && "))
+    for ref, server, results, want in (("refs/heads/main", "https://github.com", ["success"], False),
+                                       ("refs/heads/main", "https://github.com", ["cancelled"], True),
+                                       ("refs/heads/main", "https://github.com", ["failure", "success"], True),
+                                       ("refs/heads/main", FORGEJO, ["failure", "cancelled"], False),
+                                       ("refs/tags/v" + VERSION, "https://github.com", ["failure"], False)):
+        got = holds(condition, github=Context(ref=ref, server_url=server), results=results,
                     failure=lambda: "failure" in results)
-        check(f"{path}: {results} on {ref} opens an issue is {got}", got == want)
-    check(f"{path}: the report does not wait for {list(jobs)}",
-          f"    needs: [{', '.join(jobs)}]" in jobs_of(path).get("report-failure", []))
+        check(f"{path}: {results} on {ref} of {server} opens an issue is {got}", got == want)
+    # Runs of main wait for each other, and those of a tag on their own: the
+    # next push to main would take the place of one that waits.
+    check(f"{path}: main and the tags share a line", under(lines_of(path), "concurrency", 0) == [
+        "  group: " + name.removesuffix(".yml") + "-${{ github.ref }}", "  cancel-in-progress: false"])
+    check(f"{path}: a release tag starts no run", "    tags: ['v*']" in under(under(lines_of(path), "on", 0), "push", 2)
+          and not any("github.ref" in condition_of(jobs_of(path)[job]) for job in jobs))
     # The step that takes the version refuses a branch, whose image would
     # take `latest` from main's. Run as the runner runs it.
     step = next(s for job in jobs_of(path).values() for s in steps_of(job) if "GITHUB_REF" in s["text"])
