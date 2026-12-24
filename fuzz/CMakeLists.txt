@@ -31,7 +31,16 @@ endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(OpenCV 4.5 REQUIRED COMPONENTS core imgcodecs imgproc)
+# The three OpenCV modules the raster door links, found one by one. Ubuntu
+# ships OpenCV's CMake config only in libopencv-dev, which brings every
+# module and with them VTK and Qt: 232 packages nothing here uses.
+find_path(OPENCV_INCLUDE_DIR opencv2/core.hpp PATH_SUFFIXES opencv4 REQUIRED)
+add_library(fuzz_opencv INTERFACE)
+target_include_directories(fuzz_opencv SYSTEM INTERFACE "${OPENCV_INCLUDE_DIR}")
+foreach(module IN ITEMS imgcodecs imgproc core)
+  find_library(OPENCV_${module}_LIBRARY opencv_${module} REQUIRED)
+  target_link_libraries(fuzz_opencv INTERFACE "${OPENCV_${module}_LIBRARY}")
+endforeach()
 find_package(Protobuf REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -56,7 +65,7 @@ add_executable(raster-source-fuzzer
   raster_source_fuzzer.cpp
   "${GRPARSE_ROOT}/src/in_memory_document.cpp")
 target_link_libraries(raster-source-fuzzer PRIVATE
-  ${OpenCV_LIBS} Threads::Threads fuzz_protos fuzz_flags)
+  fuzz_opencv Threads::Threads fuzz_protos fuzz_flags)
 
 # ---- the messages the doors build ------------------------------------------
 # The flat protos staged under their import paths, as the top-level build

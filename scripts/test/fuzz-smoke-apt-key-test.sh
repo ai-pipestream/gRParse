@@ -95,9 +95,10 @@ if key_script is None or primary_expr is None or restore_keys is None:
           f"({primary_expr is not None}) or restore-keys ({restore_keys is not None}) from {ci_path}")
     sys.exit(1)
 
-# The key main saved and job 45759 restored (ImageOS=ubuntu20, ImageVersion unset).
-saved_key = "fuzz-smoke-apt-v1-linux-ubuntu20-"
-saved_prefix = "fuzz-smoke-apt-v1-linux-"
+# The key main saves with ImageOS=ubuntu20 and ImageVersion unset, as on the
+# runner of job 45759. The version is the package list's (ci.yml).
+saved_key = "fuzz-smoke-apt-v2-linux-ubuntu20-"
+saved_prefix = "fuzz-smoke-apt-v2-linux-"
 
 failures: list[str] = []
 

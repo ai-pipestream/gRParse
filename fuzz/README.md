@@ -55,7 +55,8 @@ fetch and builds in about a minute. libFuzzer requires Clang.
 
 ```bash
 sudo apt-get install -y clang libclang-rt-dev ninja-build cmake pkg-config git \
-  libopencv-dev libprotobuf-dev protobuf-compiler
+  libopencv-core-dev libopencv-imgproc-dev libopencv-imgcodecs-dev \
+  libprotobuf-dev protobuf-compiler
 cmake -S fuzz -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++
 cmake --build build-fuzz
 

@@ -546,17 +546,20 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      # libopencv-dev pulls ~470 packages (~450 MB, VTK and Qt included; the
-      # CMake config the fuzz build needs ships only in that meta-package).
-      # When the Azure Ubuntu mirror slows to a trickle that download alone
-      # overran the 5-minute step timeout (runs 47860667372, 47860882673,
-      # 48630023228), so no fuzzer ran. The .debs are cached, keyed on the
-      # runner image, so a warm run downloads only the package indexes; a new
-      # image restores the last set and fetches only what changed. Bump the
-      # -v1 suffix when the package list below changes.
+      # Only the three OpenCV modules the raster door links. libopencv-dev,
+      # the meta-package, brings every module with VTK and Qt: 475 packages
+      # on a bare Ubuntu 26.04 where these need 243. Unpacking them overran
+      # the 5-minute step timeout on the slower self-hosted runners even
+      # with every .deb cached, so no fuzzer ran (Forgejo run 19419).
+      # When the Azure Ubuntu mirror slows to a trickle the download alone
+      # overran it too (runs 47860667372, 47860882673, 48630023228). The
+      # .debs are cached, keyed on the runner image, so a warm run downloads
+      # only the package indexes; a new image restores the last set and
+      # fetches only what changed. Bump the -v2 suffix when the package list
+      # below changes.
       # ImageOS and ImageVersion are runner process variables, not part of the
       # env context, so the key is built in a shell step. The self-hosted
-      # runner sets neither; its key is then fuzz-smoke-apt-v1-<os>--.
+      # runner sets neither; its key is then fuzz-smoke-apt-v2-<os>--.
       - name: Key the fuzz-smoke apt packages on the runner image
         id: apt-key
         # RUNNER_OS is Linux on one runner version and linux on another, and
@@ -567,15 +570,14 @@ jobs:
         # the saved key. scripts/test/fuzz-smoke-apt-key-test.sh pins it.
         run: |
           os=$(printf '%s' "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
-          echo "key=fuzz-smoke-apt-v1-${os}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+          echo "key=fuzz-smoke-apt-v2-${os}-${ImageOS:-}-${ImageVersion:-}" >> "$GITHUB_OUTPUT"
       - name: Restore the fuzz-smoke apt packages
         uses: actions/cache@v6
         with:
           path: ~/fuzz-smoke-apt-archives
           key: ${{ steps.apt-key.outputs.key }}
           restore-keys: |
-            fuzz-smoke-apt-v1-linux-
-            fuzz-smoke-apt-v1-Linux-
+            fuzz-smoke-apt-v2-linux-
       - name: Install Clang and the in-process door dependencies
         # The self-hosted runner image runs jobs as root and ships no sudo;
         # GitHub-hosted runners need it. Use sudo only when it exists.
@@ -593,7 +595,8 @@ jobs:
           $SUDO apt-get $APT_OPTS update
           $SUDO apt-get $APT_OPTS install -y --no-install-recommends \
             clang libclang-rt-dev ninja-build cmake pkg-config git ca-certificates \
-            libopencv-dev libprotobuf-dev protobuf-compiler
+            libopencv-core-dev libopencv-imgproc-dev libopencv-imgcodecs-dev \
+            libprotobuf-dev protobuf-compiler
           $SUDO apt-get $APT_OPTS autoclean
           $SUDO chown -R "$(id -u):$(id -g)" "$ARCHIVES"
       - name: Build the fuzzers
