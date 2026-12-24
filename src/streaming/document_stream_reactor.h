@@ -319,9 +319,10 @@ class DocumentStreamReactor final
   PageScheduler::DeliveryResult on_page(int page_number, std::shared_ptr<const OcrPage> page);
   void drain_ready_cv_pages();
   void on_scheduler_finish(std::exception_ptr failure);
+  void settle_cv(grpc::Status status);
   void start_backend_catalog_fetch();
   void on_catalog_done(PdfCatalogAnswer answer);
-  bool hold_cv_pages_for_backend_catalog();
+  bool catalog_awaited_locked() const;
 
   // The steps on the recognized pages (document_stream_post.cpp).
   bool form_widgets_deliverable(bool collector_document) const;
@@ -353,6 +354,10 @@ class DocumentStreamReactor final
       bool* enrichment_left_out, bool* widgets_ran);
   void fold_locked(const pipestream::parse::v1::PageData& page);
   void count_folded_pages(size_t pages) const;
+
+  void at_step(StreamStep step) const {
+    if (lock_probe_ != nullptr && lock_probe_->on_step) lock_probe_->on_step(step);
+  }
 
   // DocumentChunk.repair_delta: unset or true keeps the repair events.
   bool repair_delta_wanted() const { return repair_delta_.value_or(true); }
@@ -453,7 +458,8 @@ class DocumentStreamReactor final
   std::shared_ptr<const std::string> catalog_bytes_;
   bool catalog_fetch_started_ = false;
   bool inspector_waiting_ = false;
-  std::optional<std::exception_ptr> deferred_cv_finish_;
+  // How recognition ended while its pages still waited for the catalog.
+  std::optional<grpc::Status> deferred_cv_finish_;
   bool form_widgets_ran_ = false;
   std::optional<PdfFormWidgetAnswer> form_widgets_;
   // The enrichment leg. A document of this stream went out without it (a

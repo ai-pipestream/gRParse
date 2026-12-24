@@ -402,7 +402,7 @@ void verify_a_full_queue_leaves_the_backend_unasked() {
 void verify_a_forced_stream_ends_with_the_reason_of_recognition() {
   std::function<bool()> inspector_failed;
   Bench bench(/*inspector_fails=*/true, [&inspector_failed] {
-    while (!inspector_failed()) std::this_thread::sleep_for(2ms);
+    wait_until(inspector_failed, "the inspector did not fail");
     std::this_thread::sleep_for(100ms);  // The stream hears of it.
     throw std::invalid_argument("the pages cannot be opened");
   });
@@ -475,7 +475,7 @@ void verify_pages_that_have_their_labels_lack_nothing() {
   for (auto patience = 50ms;; patience *= 2) {
     std::function<bool()> answered;
     Bench bench(/*inspector_fails=*/false, [&answered, patience] {
-      while (!answered()) std::this_thread::sleep_for(2ms);
+      wait_until(answered, "the inspector did not answer");
       std::this_thread::sleep_for(patience);
     });
     answered = [&bench] { return bench.inspector.answered(); };

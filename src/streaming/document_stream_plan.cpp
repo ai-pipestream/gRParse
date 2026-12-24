@@ -126,7 +126,11 @@ std::shared_ptr<const std::string> DocumentStreamReactor::take_bytes_locked() {
 // configured, exactly like the unary path.
 DocumentStreamReactor::StreamPlan DocumentStreamReactor::resolve_plan() {
   StreamPlan plan;
+  at_step(StreamStep::kPlanning);
   std::lock_guard<ReactorMutex> lock(mutex_);
+  // A call that is over has nothing to plan, and gRPC may have destroyed its
+  // context.
+  if (finish_requested_) return plan;
   if (const grpc::Status conflict = scalar_options_conflict_locked(); !conflict.ok()) {
     request_finish_locked(conflict);
     return plan;

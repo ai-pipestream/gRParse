@@ -22,6 +22,7 @@
 #ifndef GRPARSE_TESTS_SUPPORT_FAKE_PDF_BACKEND_H
 #define GRPARSE_TESTS_SUPPORT_FAKE_PDF_BACKEND_H
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -147,6 +148,11 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     refuse_catalog_ = true;
   }
 
+  // Keeps every Parse waiting for its answer until release_parses(), or until
+  // the caller cancels it or its deadline passes.
+  void hold_parses() { parses_held_ = true; }
+  void release_parses() { parses_held_ = false; }
+
   int render_calls() const {
     const std::lock_guard<std::mutex> lock(mutex_);
     return render_calls_;
@@ -242,8 +248,11 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
     return grpc::Status::OK;
   }
 
-  grpc::Status Parse(grpc::ServerContext*, const pdfv1::ParseRequest* request,
+  grpc::Status Parse(grpc::ServerContext* context, const pdfv1::ParseRequest* request,
                      grpc::ServerWriter<pdfv1::ParseResponse>* writer) override {
+    while (parses_held_ && !context->IsCancelled()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
     return parse_to(*request, [writer](const pdfv1::ParseResponse& m) { return writer->Write(m); });
   }
 
@@ -775,6 +784,7 @@ class FakePdfBackend final : public pdfv1::PdfBackendService::Service {
   std::map<std::string, FakePdfCatalog> catalogs_;
   std::map<std::string, FakePdfCatalog> catalogs_by_hash_;
   bool refuse_catalog_ = false;
+  std::atomic<bool> parses_held_ = false;
   std::set<uint32_t> failing_renders_;
   std::map<std::string, std::string> passwords_;
   std::map<std::string, std::string> passwords_by_hash_;
