@@ -12,10 +12,10 @@ for all of them ([AGENTS.md](../AGENTS.md), "Reviews and merges"). What runs whe
 | Push to main | `publish.yml` and the short jobs of `ci.yml` |
 
 A pull request to main that changes the release files also runs `release.yml`
-once it is no draft. Any pull request that changes the ONNX Runtime pins also
-runs `ort-mirror.yml`, a draft too: it puts the archives in place that the
-builds download. On Forgejo any pull request with the `ci:gpu` label runs the
-Intel GPU gate (`gpu-gate.yml`).
+once it is no draft. Any pull request that changes the ONNX Runtime pins or
+one of the three Dockerfiles, which pin OpenCV, also runs `ort-mirror.yml`, a
+draft too: it puts the archives in place that the builds download. On Forgejo
+any pull request with the `ci:gpu` label runs the Intel GPU gate (`gpu-gate.yml`).
 
 A pull request whose base branch is changed gets the checks of the new base on
 its next push, or when it is closed and opened again. On Forgejo, which has no
