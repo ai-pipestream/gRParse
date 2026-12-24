@@ -208,11 +208,6 @@ void DocumentStreamReactor::drain_ready_cv_pages() {
     {
       std::lock_guard<ReactorMutex> catalog_lock(mutex_);
       catalogs = catalogs_locked();
-      if (std::ranges::none_of(catalogs, [this](const PdfCatalog* catalog) {
-            return catalog->pages.contains(next_page_);
-          })) {
-        pages_before_catalog_.push_back(next_page_);
-      }
     }
     for (const PdfCatalog* catalog : catalogs) {
       apply_pdf_catalog_to_page(*catalog, event->message.mutable_page());
@@ -360,6 +355,7 @@ void DocumentStreamReactor::on_catalog_done(PdfCatalogAnswer answer) {
       std::lock_guard<ReactorMutex> lock(mutex_);
       if (client_cancelled_ || finish_requested_) return;
       drop_links_of_streamed_pages_locked(&answer.catalog);
+      note_pages_ahead_of_locked(answer.catalog);
       catalog_answer_ = std::move(answer);
     }
     at_step(StreamStep::kAnswered);

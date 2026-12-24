@@ -306,6 +306,7 @@ class DocumentStreamReactor final
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced);
   void drop_links_of_streamed_pages_locked(PdfCatalog* catalog) const;
   void take_early_catalog(PdfCatalog catalog);
+  void note_pages_ahead_of_locked(const PdfCatalog& catalog);
   void hold_for_inspector();
   void release_inspector_hold(const CollectorOutcome& outcome, bool ocr_requested);
   void note_pdf_fallback(const CollectorOutcome& outcome);
@@ -488,9 +489,9 @@ class DocumentStreamReactor final
   // What the file says of its pages when recognition runs beside the inspector:
   // what the inspector said of them before it went on to read.
   std::optional<PdfCatalog> early_catalog_;
-  // The CV pages that went out before any of the three said something of them,
-  // in order. What the catalog states of them is the repair event's to carry.
-  std::vector<int> pages_before_catalog_;
+  // Whether one of the three came with something new about a page that had
+  // gone out already. That is the repair event's to carry.
+  bool pages_miss_catalog_ = false;
   // The pages before this one the inspector streamed.
   int first_recognized_page_ = 1;
   // What the CV pages held for the table and figure passes, and the tuning

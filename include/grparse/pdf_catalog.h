@@ -84,7 +84,7 @@ void lend_pdf_catalog(const ai::pipestream::document::v1::Document& from,
 // smallest that counts, and of two in one place the later one in the file.
 // Words side by side with one target have one span, and a text that leads to
 // one address as a whole says so itself. A cell of a table has a link when it is
-// one line of print, when it is one word with the link on any of its lines, or
+// one line of print, when it is one word with a link on each of its lines, or
 // when the rectangle goes around all its lines: one that is lower than the cell
 // has to lie near its middle. The copies of a cell in the grid have its links.
 // What is linked already stays as it is, and code has no place for a link.
@@ -97,10 +97,12 @@ void apply_pdf_catalog(const PdfCatalog& catalog,
 void apply_pdf_catalog_to_page(const PdfCatalog& catalog,
                                ai::pipestream::parse::v1::PageData* page);
 
-// Whether the catalog states anything of one of these pages, given in
-// ascending order, that recognition cannot read off it: a link, its label,
-// its MediaBox size or its user unit.
-bool describes_any_of(const PdfCatalog& catalog, const std::vector<int>& page_nos);
+// Whether `catalog` states something of the pages `first` to `last` that
+// recognition cannot read off them and `known` does not state: a page's label,
+// its MediaBox size, its user unit, or a link. Links are told apart by their
+// page and by where they lead, for two readers of a file seldom give one the
+// same rectangle; so two that lead to one place are more than one that does.
+bool adds_to_pages(const PdfCatalog& catalog, const PdfCatalog& known, int first, int last);
 
 // One Parse call for HYPERLINKS, OUTLINE, DOC_METADATA, ATTACHMENTS and
 // ENCRYPTION_INFO, with the same content-addressed handshake the form-field

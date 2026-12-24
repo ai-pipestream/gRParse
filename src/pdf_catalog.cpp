@@ -5,8 +5,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
-#include <ranges>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include <grpcpp/grpcpp.h>
@@ -384,17 +384,28 @@ void apply_pdf_catalog_to_page(const PdfCatalog& catalog, parsev1::PageData* pag
   put_links(catalog, page);
 }
 
-bool describes_any_of(const PdfCatalog& catalog, const std::vector<int>& page_nos) {
-  const auto among_them = [&](int page_no) {
-    return std::ranges::binary_search(page_nos, page_no);
+bool adds_to_pages(const PdfCatalog& catalog, const PdfCatalog& known, int first, int last) {
+  const PdfPageCatalog nothing;
+  for (const auto& [page_no, page] : catalog.pages) {
+    if (page_no < first || page_no > last) continue;
+    const auto listed = known.pages.find(page_no);
+    const PdfPageCatalog& known_of_it = listed == known.pages.end() ? nothing : listed->second;
+    if ((page.page_label.has_value() && !known_of_it.page_label.has_value()) ||
+        (page.media_size.has_value() && !known_of_it.media_size.has_value()) ||
+        (page.user_unit.has_value() && !known_of_it.user_unit.has_value())) {
+      return true;
+    }
+  }
+  const auto leads = [first, last](const PdfCatalog& from) {
+    std::vector<std::tuple<int, std::string_view, int>> all;
+    for (const PdfHyperlinkRegion& link : from.hyperlinks) {
+      if (link.page_no < first || link.page_no > last) continue;
+      all.emplace_back(link.page_no, link.uri, link.dest_page_no);
+    }
+    std::ranges::sort(all);
+    return all;
   };
-  const auto says_something = [&](const PdfPageCatalog& page) {
-    return (page.page_label.has_value() || page.media_size.has_value() ||
-            page.user_unit.has_value()) &&
-           among_them(page.page_no);
-  };
-  return std::ranges::any_of(catalog.pages | std::views::values, says_something) ||
-         std::ranges::any_of(catalog.hyperlinks, among_them, &PdfHyperlinkRegion::page_no);
+  return !std::ranges::includes(leads(known), leads(catalog));
 }
 
 PdfCatalogFetch fetch_pdf_catalog(const std::string& bytes, const std::string& target,

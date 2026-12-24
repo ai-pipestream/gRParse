@@ -74,6 +74,10 @@ target_sources(document-repair-test PRIVATE
   tests/document_repair/furniture_cases.cpp
   tests/document_repair/hyphenation_cases.cpp)
 
+target_sources(pdf-links-test PRIVATE
+  tests/pdf_links/cell_cases.cpp
+  tests/pdf_links/line_cases.cpp)
+
 target_sources(remote-pdf-source-test PRIVATE
   tests/remote_pdf_source/page_cases.cpp
   tests/remote_pdf_source/password_cases.cpp

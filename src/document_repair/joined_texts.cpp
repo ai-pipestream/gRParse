@@ -62,9 +62,9 @@ Joined joined(std::string_view head, std::string_view tail, const TextJoin& join
   return both;
 }
 
-void shift(int32_t by, docv1::IntSpan* range) {
-  range->set_start(range->start() + by);
-  range->set_end(range->end() + by);
+void shift(int64_t by, docv1::IntSpan* range) {
+  range->set_start(static_cast<int32_t>(range->start() + by));
+  range->set_end(static_cast<int32_t>(range->end() + by));
 }
 
 }  // namespace

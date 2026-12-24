@@ -376,12 +376,20 @@ void page_data_takes_label_and_links() {
                 "stream InlineSpan.hyperlink");
 }
 
-// The size of a page places its links and says nothing the page lacks.
-void a_catalog_describes_the_pages_it_has_something_for() {
+// What pages lack that went out with one catalog, when another comes: each
+// thing it states of them that the first did not. The size of a page places its
+// links and is nothing the page lacks.
+void a_catalog_adds_what_another_leaves_open() {
   using State = void (*)(grparse::PdfCatalog*);
   const std::vector<std::pair<std::string, State>> states = {
       {"a link",
-       [](grparse::PdfCatalog* catalog) { catalog->hyperlinks.emplace_back().page_no = 2; }},
+       [](grparse::PdfCatalog* catalog) {
+         catalog->hyperlinks.push_back({.page_no = 2, .bbox = {}, .uri = "https://a.invalid/"});
+       }},
+      {"a link to a page",
+       [](grparse::PdfCatalog* catalog) {
+         catalog->hyperlinks.push_back({.page_no = 2, .bbox = {}, .uri = {}, .dest_page_no = 3});
+       }},
       {"a label", [](grparse::PdfCatalog* catalog) { catalog->pages[2].page_label = "ii"; }},
       {"a MediaBox size",
        [](grparse::PdfCatalog* catalog) { catalog->pages[2].media_size.emplace(); }},
@@ -393,14 +401,36 @@ void a_catalog_describes_the_pages_it_has_something_for() {
     plain.pages[page_no].page_no = page_no;
     plain.pages[page_no].size.emplace().set_width(kWidth);
   }
-  require(!grparse::describes_any_of(plain, {1, 2, 3}), "sizes and a title describe no page");
+  using grparse::adds_to_pages;
+  require(!adds_to_pages(plain, {}, 1, 3), "sizes and a title add nothing to a page");
   for (const auto& [what, state] : states) {
     grparse::PdfCatalog catalog = plain;
     state(&catalog);
-    require(grparse::describes_any_of(catalog, {1, 2}), what + " describes page 2");
-    require(!grparse::describes_any_of(catalog, {1, 3}), what + " describes no other page");
-    require(!grparse::describes_any_of(catalog, {}), what + " describes nothing where no page is");
+    grparse::PdfCatalog all_but_it = plain;
+    for (const auto& [other, other_state] : states) {
+      if (other != what) other_state(&all_but_it);
+    }
+    require(adds_to_pages(catalog, {}, 1, 2), what + " adds to page 2");
+    require(adds_to_pages(catalog, all_but_it, 2, 3), what + " adds to all that others state");
+    require(!adds_to_pages(catalog, catalog, 1, 3), what + " adds nothing when it is known");
+    require(!adds_to_pages(plain, catalog, 1, 3), what + " is missing, which adds nothing");
+    require(!adds_to_pages(catalog, {}, 1, 1), what + " adds nothing to the page before");
+    require(!adds_to_pages(catalog, {}, 3, 3), what + " adds nothing to the page after");
+    require(!adds_to_pages(catalog, {}, 1, 0), what + " adds nothing where no page is");
   }
+
+  grparse::PdfCatalog one = plain;
+  states.front().second(&one);
+  grparse::PdfCatalog elsewhere = one;
+  elsewhere.hyperlinks.front().bbox.set_r(30);
+  require(!adds_to_pages(elsewhere, one, 1, 3), "a rectangle that was read in another way");
+  grparse::PdfCatalog two = one;
+  two.hyperlinks.push_back(one.hyperlinks.front());
+  require(adds_to_pages(two, one, 1, 3), "a second link to the same place adds something");
+  require(!adds_to_pages(one, two, 1, 3), "one of two adds nothing");
+  grparse::PdfCatalog on_page_3 = one;
+  on_page_3.hyperlinks.front().page_no = 3;
+  require(adds_to_pages(on_page_3, one, 1, 3), "and so does the same link on another page");
 }
 
 }  // namespace
@@ -411,5 +441,5 @@ int main() {
       {inspector_lend_keeps_cv_page_geometry, a_sheet_turns_with_its_page,
        inspector_lend_does_not_clobber_cv_meta, inspector_links_are_lent_with_the_rest,
        backend_families_map_onto_typed_fields, fake_backend_round_trip,
-       page_data_takes_label_and_links, a_catalog_describes_the_pages_it_has_something_for});
+       page_data_takes_label_and_links, a_catalog_adds_what_another_leaves_open});
 }

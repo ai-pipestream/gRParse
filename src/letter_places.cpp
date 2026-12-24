@@ -13,11 +13,19 @@
 namespace grparse {
 namespace {
 
-// How far inside a word broken over two lines its two ends are looked for, in
+// A word this many times as high as a line goes over two of them.
+constexpr double kTwoLines = 1.5;
+// How far inside its box the ends of the lines of a unit are looked for, in
 // shares of the page's width.
 constexpr double kInside = 0.002;
+// A word in one line is no more than this many times as high as its small
+// letters are wide. A long line can be higher, because its box is when the page
+// was fed in a little askew.
+constexpr double kLineOfWord = 3.75;
+constexpr double kLineOfWords = 5;
 
-enum class Kind { kSpace, kSign, kDigit, kLetter, kWideLetter };
+// An own letter is one of a script that puts no spaces between its words.
+enum class Kind { kSpace, kSign, kDigit, kLetter, kOwnLetter };
 
 // One code point of a text and what is known about its place.
 struct Letter {
@@ -31,6 +39,7 @@ struct Letter {
   // The page it stands on; 0 when no piece has it.
   int page_no = 0;
   TopDownBox box;
+  UnitKind unit = UnitKind::kInLine;
 };
 
 double usual_width(char32_t code, int cells) {
@@ -53,6 +62,12 @@ bool is_written_leftwards(char32_t code) {
          (code >= 0x1E800 && code <= 0x1EFFF);
 }
 
+// Chinese, Japanese and Korean letters are wide. Thai, Lao, Tibetan, Burmese and
+// Khmer ones are not.
+bool is_own_letter(char32_t code, int cells) {
+  return cells == 2 || (code >= 0x0E00 && code <= 0x109F) || (code >= 0x1780 && code <= 0x17FF);
+}
+
 // `after_leftwards`: the letter before it is written from right to left.
 Letter letter_of(char32_t code, bool after_leftwards) {
   const int cells = render::code_point_width(code);
@@ -71,7 +86,7 @@ Letter letter_of(char32_t code, bool after_leftwards) {
   } else if (!form_keying::is_letter(code)) {
     letter.kind = Kind::kSign;
   } else {
-    letter.kind = cells == 2 ? Kind::kWideLetter : Kind::kLetter;
+    letter.kind = is_own_letter(code, cells) ? Kind::kOwnLetter : Kind::kLetter;
   }
   return letter;
 }
@@ -116,21 +131,28 @@ class LetterPlaces {
               piece.page_no,
               {before_->box.right, std::min(before_->box.top, piece.box.top),
                std::max(before_->box.right, piece.box.left),
-               std::max(before_->box.bottom, piece.box.bottom)}});
+               std::max(before_->box.bottom, piece.box.bottom)}},
+             UnitKind::kInLine);
     } else {
       letters_[piece.start].starts_line = true;
     }
-    const double height = piece.box.height();
-    const std::optional<TextUnit> word = only_word_of(piece);
-    if (word.has_value() && height > kTwoLines * line_height.value_or(height)) {
-      add_ends(*word, piece.box, *line_height, 0);
-    } else {
-      if (word.has_value() && !line_height.has_value()) {
-        add_ends(*word, piece.box, height / 2, height);
-      }
-      spread(piece);
-    }
     before_ = &piece;
+    const double height = piece.box.height();
+    const TextUnit all = without_ends(piece);
+    if (is_word(all)) {
+      if (height > kTwoLines * line_height.value_or(height)) {
+        return add_lines(all, UnitKind::kBrokenWord, piece.box, *line_height);
+      }
+      if (!line_height.has_value() && is_higher_than(kLineOfWord, piece)) {
+        return add_lines(all, UnitKind::kWordOverLines, piece.box, height / 2);
+      }
+      return spread(piece, UnitKind::kInLine);
+    }
+    if (piece.is_cell) return spread(piece, UnitKind::kInCell);
+    if (all.start < all.end && is_higher_than(kLineOfWords, piece)) {
+      return add_lines(all, UnitKind::kWordsOnLines, piece.box, height / 2);
+    }
+    spread(piece, UnitKind::kInLine);
   }
 
   std::vector<TextUnit> units() && {
@@ -149,10 +171,22 @@ class LetterPlaces {
   }
 
  private:
+  // How wide the letters of a piece are together.
+  double width_of(const TextPiece& piece) const {
+    double width = 0;
+    for (int at = piece.start; at < piece.end; ++at) width += letters_[at].width;
+    return width;
+  }
+
+  // Whether a piece is higher than so many of its small letters are wide.
+  bool is_higher_than(double small_letters, const TextPiece& piece) const {
+    return piece.box.height() * piece.page_shape * width_of(piece) >
+           small_letters * piece.box.width();
+  }
+
   // Gives each letter of a piece its part of the box.
-  void spread(const TextPiece& piece) {
-    double whole = 0;
-    for (int at = piece.start; at < piece.end; ++at) whole += letters_[at].width;
+  void spread(const TextPiece& piece, UnitKind kind) {
+    const double whole = width_of(piece);
     const double scale = whole > 0 ? piece.box.width() / whole : 0;
     double before = 0;
     for (int at = piece.start; at < piece.end; ++at) {
@@ -162,6 +196,7 @@ class LetterPlaces {
       before += letter.width;
       letter.box.right = piece.box.left + before * scale;
       letter.page_no = piece.page_no;
+      letter.unit = kind;
     }
     for (int start = piece.start; start < piece.end;) {
       int end = start;
@@ -183,37 +218,52 @@ class LetterPlaces {
     }
   }
 
-  // The word that a piece is without a marker and spaces around it, if it is
-  // only one.
-  std::optional<TextUnit> only_word_of(const TextPiece& piece) const {
+  // A piece without a marker and without the spaces around it.
+  TextUnit without_ends(const TextPiece& piece) const {
     const auto is_space = [this](int at) { return letters_[at].kind == Kind::kSpace; };
-    TextUnit word{std::max(piece.start, marker_), piece.end, piece.page_no};
-    while (word.start < word.end && is_space(word.start)) ++word.start;
-    while (word.start < word.end && is_space(word.end - 1)) --word.end;
-    for (int at = word.start; at < word.end; ++at) {
-      if (is_space(at)) return std::nullopt;
-    }
-    return word.start < word.end ? std::optional(word) : std::nullopt;
+    TextUnit all{std::max(piece.start, marker_), piece.end, piece.page_no};
+    while (all.start < all.end && is_space(all.start)) ++all.start;
+    while (all.start < all.end && is_space(all.end - 1)) --all.end;
+    return all;
   }
 
-  // Adds a word over lines of this height at the end of its first line and at
-  // the start of its last.
-  void add_ends(TextUnit word, const TopDownBox& box, double line_height, double maybe_lines) {
-    word.maybe_lines = maybe_lines;
-    word.x = box.right - kInside;
-    word.y = box.top + line_height / 2;
-    units_.push_back(word);
-    word.x = box.left + kInside;
-    word.y = box.bottom - line_height / 2;
-    units_.push_back(word);
+  // Whether it is a single word. Letters of a script without spaces may be more.
+  bool is_word(const TextUnit& all) const {
+    for (int at = all.start; at < all.end; ++at) {
+      const Kind kind = letters_[at].kind;
+      if (kind == Kind::kSpace || kind == Kind::kOwnLetter) return false;
+    }
+    return all.start < all.end;
+  }
+
+  // Adds a unit over lines of this height at the end of the first and at the
+  // start of the last.
+  void add_lines(TextUnit unit, UnitKind kind, const TopDownBox& box, double line_height) {
+    unit.kind = kind;
+    unit.x = box.right - kInside;
+    unit.y = box.top + line_height / 2;
+    units_.push_back(unit);
+    unit.x = box.left + kInside;
+    unit.y = box.bottom - line_height / 2;
+    units_.push_back(unit);
   }
 
   int end_of_unit(int start) const {
     const Letter& first = letters_[start];
+    const auto goes_with_it = [&first](const Letter& letter) {
+      switch (first.kind) {
+        case Kind::kLetter:
+        case Kind::kDigit:
+          return letter.kind == first.kind && letter.leftwards == first.leftwards;
+        case Kind::kOwnLetter:
+          return letter.kind == Kind::kLetter && letter.width == 0;
+        default:
+          return false;
+      }
+    };
     int end = start + 1;
-    if (first.kind != Kind::kLetter && first.kind != Kind::kDigit) return end;
-    while (end < static_cast<int>(letters_.size()) && letters_[end].kind == first.kind &&
-           letters_[end].leftwards == first.leftwards && !letters_[end].starts_line) {
+    while (end < static_cast<int>(letters_.size()) && goes_with_it(letters_[end]) &&
+           !letters_[end].starts_line) {
       ++end;
     }
     return end;
@@ -222,10 +272,12 @@ class LetterPlaces {
   void add_unit(int start, int end) {
     int page_no = 0;
     TopDownBox around;
+    UnitKind kind = UnitKind::kInLine;
     for (int at = start; at < end; ++at) {
       const Letter& letter = letters_[at];
       if (letter.page_no == 0) continue;
       if (page_no == 0) around = letter.box;
+      kind = letter.unit;
       page_no = letter.page_no;
       around.left = std::min(around.left, letter.box.left);
       around.right = std::max(around.right, letter.box.right);
@@ -234,7 +286,7 @@ class LetterPlaces {
     }
     if (page_no == 0) return;
     units_.push_back({start, end, page_no, (around.left + around.right) / 2,
-                      (around.top + around.bottom) / 2});
+                      (around.top + around.bottom) / 2, kind});
   }
 
   std::vector<Letter> letters_;

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -185,12 +186,14 @@ void verify_continuation_shifts_charspans_by_code_points() {
   tail->mutable_prov(0)->mutable_charspan()->set_start(2);  // "weiteren Schritte folgen."
   tail->mutable_prov(0)->mutable_charspan()->set_end(27);
   tail->add_prov()->set_page_no(2);  // A box that is not tied to any letters.
+  // And one that is tied to letters no text has.
+  tail->add_prov()->mutable_charspan()->set_end(std::numeric_limits<int32_t>::max());
 
   require(grparse::merge_continuations(&document, {}) == 1, "the continuation merges");
   const auto& merged = base_at(document, head);
   require(merged.text() == "Die Pr\xC3\xBC" "fung \xC3\xBC" "ber die weiteren Schritte folgen.",
           "texts join with one space");
-  require(merged.prov_size() == 3, "the tail's provenance appends to the head's");
+  require(merged.prov_size() == 4, "the tail's provenance appends to the head's");
   require(merged.prov(0).charspan().start() == 0 && merged.prov(0).charspan().end() == 20,
           "the head's line keeps its charspan");
   require(merged.prov(1).charspan().start() == 21 && merged.prov(1).charspan().end() == 46,

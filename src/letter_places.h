@@ -7,33 +7,48 @@
 
 namespace grparse {
 
-// A word this many times as high as a line goes over two of them.
-inline constexpr double kTwoLines = 1.5;
-
 // A piece of a text as it was read from a page: the code points `start` to
-// `end`, and the box they stand in.
+// `end`, and the box they stand in, in shares of the page's sides.
 struct TextPiece {
   int start = 0;
   int end = 0;
   int page_no = 0;
   TopDownBox box;
+  // How many times as high as wide the page is.
+  double page_shape = 1;
+  // The box is that of a table cell, which may be wider than its text.
+  bool is_cell = false;
 };
 
-// A word, a number, a wide letter or a sign of a text: the code points `start`
-// to `end`, and where on which page their middle is. Hebrew and Latin letters
-// side by side are two words.
+// What a unit is. The first two have one place, their middle. The others go over
+// lines and have two, the end of their first line and the start of their last.
+enum class UnitKind {
+  // A word, a number or a sign, or a letter of a script that has no spaces.
+  // Hebrew and Latin letters side by side are two words.
+  kInLine,
+  // The same in a table cell. Its place is right if the cell has one line.
+  kInCell,
+  // A word that is much higher than the other pieces of the text.
+  kBrokenWord,
+  // A word that does not fit in one line of its box. No other pieces are there
+  // to say how high a line is.
+  kWordOverLines,
+  // Some words that do not fit in one line of their box.
+  kWordsOnLines,
+};
+
+// The code points `start` to `end` of a text and a place they have on a page, in
+// shares of its sides. A unit with two places comes twice.
 struct TextUnit {
   int start = 0;
   int end = 0;
   int page_no = 0;
   double x = 0;
   double y = 0;
-  // How high a word is that may be broken over lines or not; 0 for all else.
-  double maybe_lines = 0;
+  UnitKind kind = UnitKind::kInLine;
 };
 
-// The units of a text in the order they stand. The boxes are as shares of
-// their page's sides, and so are the middles.
+// The units of a text in the order they stand.
 //
 // The first `marker` letters are those of a list item's bullet or number. They
 // take their room in the line, but are none of the text, which the units begin
@@ -45,12 +60,10 @@ struct TextUnit {
 // Hebrew or Arabic word go the other way. Letters that no piece has stand
 // between the pieces around them.
 //
-// A word much higher than the other pieces is broken over two lines. It is one
-// unit and comes twice, with the end of its first line and with the start of
-// its second. Where a page has only one or two pieces of a text, nothing says
-// how high a line is. There a word comes as one that may be broken, twice, and
-// then as the units of one line. Two pieces that have the same letters
-// contradict each other, and then the text has no units.
+// A piece with more letters than fit in one line of its box has several lines.
+// Nothing says which letters stand on which of them, so it is one unit. Two
+// pieces that have the same letters contradict each other, and then the text has
+// no units.
 std::vector<TextUnit> units_on_pages(std::span<const char32_t> text, int marker,
                                      std::vector<TextPiece> pieces);
 

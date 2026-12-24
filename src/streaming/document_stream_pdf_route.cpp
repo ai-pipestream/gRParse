@@ -292,9 +292,12 @@ void DocumentStreamReactor::note_preview_failures(std::vector<Warning> warnings)
 // both surfaces.
 void DocumentStreamReactor::note_cv_route(const PdfParseResult& parsed,
                                           const PdfRouteDecision& route, bool forced) {
+  std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
   std::lock_guard<ReactorMutex> lock(mutex_);
-  inspector_catalog_ = catalog_from_inspector_document(parsed.outcome.document, parsed.links);
-  drop_links_of_streamed_pages_locked(&*inspector_catalog_);
+  PdfCatalog catalog = catalog_from_inspector_document(parsed.outcome.document, parsed.links);
+  drop_links_of_streamed_pages_locked(&catalog);
+  note_pages_ahead_of_locked(catalog);
+  inspector_catalog_ = std::move(catalog);
   catalog_bytes_.reset();
   if (parsed.outcome.document.has_source_meta()) {
     inspector_source_meta_ = parsed.outcome.document.source_meta();
@@ -318,8 +321,21 @@ void DocumentStreamReactor::drop_links_of_streamed_pages_locked(PdfCatalog* cata
 // What the file says of its pages, for those recognized while the inspector
 // still reads.
 void DocumentStreamReactor::take_early_catalog(PdfCatalog catalog) {
+  std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
   std::lock_guard<ReactorMutex> lock(mutex_);
+  note_pages_ahead_of_locked(catalog);
   early_catalog_ = std::move(catalog);
+}
+
+// Called with each catalog as it comes, before it is kept, and with
+// assembly_mutex_ held. The pages recognized so far went out with what was
+// known until now, which is the early catalog or nothing.
+void DocumentStreamReactor::note_pages_ahead_of_locked(const PdfCatalog& catalog) {
+  const PdfCatalog nothing;
+  if (adds_to_pages(catalog, early_catalog_.has_value() ? *early_catalog_ : nothing,
+                    first_recognized_page_, next_page_ - 1)) {
+    pages_miss_catalog_ = true;
+  }
 }
 
 // The CV run started while the inspector still streams: the terminal event

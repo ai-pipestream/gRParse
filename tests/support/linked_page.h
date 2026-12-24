@@ -13,6 +13,7 @@
 #include "chunking/token_counter.h"
 #include "grparse/document_geometry.h"
 #include "grparse/pdf_catalog.h"
+#include "render/display_width.h"
 #include "support/check.h"
 #include "support/document_builder.h"
 
@@ -63,13 +64,10 @@ struct Piece {
 inline double width_of(const std::string& text) {
   int width = 0;
   for (const char32_t code : grparse::chunking::decode_utf8(text)) {
-    const bool chinese = code >= 0x4E00 && code <= 0x9FFF;
-    // An accent, and the joiner inside a word.
-    const bool nothing = (code >= 0x0300 && code <= 0x036F) || code == 0x200C;
+    // Two for a Chinese letter, none for an accent and for the joiner in a word.
+    constexpr std::array<int, 3> kOther = {0, 556, 1000};
     width += code >= U' ' && code <= U'~' ? kHelvetica[code - U' ']
-             : chinese                    ? 1000
-             : nothing                    ? 0
-                                          : 556;
+                                          : kOther.at(grparse::render::code_point_width(code));
   }
   return width * kLine / 1000;
 }
