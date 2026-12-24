@@ -263,12 +263,23 @@ for github, result, want in ((other("schedule", "main"), "failure", True),
     check(f"{path}: {github.event_name} on {github.server_url}, battery {result}: reported is {got}, not {want}",
           got == want)
 REPORTS = {"sanitize.yml": "asan-ubsan", "publish.yml": "publish, publish-demo-shell",
-           "publish-models.yml": "publish-models", "publish-deps.yml": "seed"}
+           "publish-models.yml": "publish-models", "publish-deps.yml": "seed", "ort-mirror.yml": "mirror"}
 for name, reported in REPORTS.items():
-    job = "\n".join(jobs_of(".github/workflows/" + name).get("report-failure", []))
-    check(f"{name}: the report cannot open an issue", "continue-on-error" not in job and all(line in job for line in (
-        f"    needs: [{reported}]\n", "      issues: write\n", "      - uses: actions/checkout@v7\n",
-        "          GH_TOKEN: ${{ github.token }}\n", "        run: sh scripts/report-workflow-failure.sh")))
+    job = jobs_of(".github/workflows/" + name).get("report-failure", [])
+    check(f"{name}: the report cannot open an issue",
+          f"    needs: [{reported}]" in job and "      issues: write" in under(job, "permissions", 4)
+          and not any(line.startswith("    continue-on-error") for line in job)
+          and under(job, "steps", 4) == ["      - uses: actions/checkout@v7", "      - env:",
+                                         "          GH_TOKEN: ${{ github.token }}",
+                                         "        run: sh scripts/report-workflow-failure.sh"])
+# A seed or a mirror that failed is reported on main. One that was cancelled
+# is not: the push that took its place does its work.
+for name in ("publish-deps.yml", "ort-mirror.yml"):
+    for branch, result, want in (("main", "failure", True), ("main", "cancelled", False), ("main", "success", False),
+                                 ("develop", "failure", False)):
+        got = holds(condition_of(jobs_of(".github/workflows/" + name)["report-failure"]),
+                    github=other("push", branch), failure=lambda: result == "failure")
+        check(f"{name}: {result} on {branch} opens an issue is {got}", got == want)
 
 # The step that answers whether the device images are built, run as the
 # runner runs it, for a pull request that changes nothing.

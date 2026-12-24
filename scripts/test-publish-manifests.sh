@@ -191,11 +191,15 @@ case_old_run_of_main_leaves_latest() {
   done
   published "$beside"
   publish_commit "$older" '' >/dev/null && created || return 1
-  # Nor is an answer without a commit an older one.
-  local answer
-  for answer in '{}' null "{\"linux/amd64\":$(image_of "$first"),\"linux/arm64\":{}}"; do
-    echo "$answer" >"$FAKE_IMAGE_JSON"
-    publish_commit "$older" '' >/dev/null && created || return 1
+  # Nor is an answer without a commit an older one, for one platform or all.
+  local nothing answer known
+  known=$(image_of "$first")
+  for nothing in '{}' null; do
+    for answer in "$nothing" "{\"linux/amd64\":$known,\"linux/arm64\":$nothing}" \
+                  "{\"linux/amd64\":$nothing,\"linux/arm64\":$known}"; do
+      echo "$answer" >"$FAKE_IMAGE_JSON"
+      publish_commit "$older" '' >/dev/null && created || return 1
+    done
   done
 }
 
