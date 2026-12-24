@@ -99,8 +99,8 @@ services:
   # unless told otherwise, and may use as much again outside the heap. Half
   # for the heap and a fixed share outside it leave room for the rest of the
   # process and for /tmp, which counts too. With so little memory Java picks a
-  # collector that never gives the heap back; G1 does, within a minute of
-  # the last call.
+  # collector that gives nothing back while the service waits for work. G1
+  # with a periodic collection does, about a minute after the last call.
   email:
     environment:
       GRPC_EMAIL_MAX_CONCURRENT_PARSES: "2"
@@ -126,6 +126,9 @@ services:
 
   asr:
     image: pipestreamai/grpc-asr:${STACK_TAG:-latest}-cpu
+    build:
+      context: ../grpc-asr
+      dockerfile: Dockerfile.cpu
     gpus: !reset null
     environment:
       GRPC_ASR_CONCURRENCY: "1"

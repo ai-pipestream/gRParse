@@ -61,13 +61,20 @@ other parsers together 0.2 GB.
 | EPUB | epub, and markup for its chapters | 0.05 GB |
 | XML, mainframe files, web archives | xml, ebcdic, fastwarc | 0.02 GB, 0.1 GB, and less than 0.01 GB |
 | Speech and video to text (whisper base) | asr on the CPU | 0.45 GB |
-| The web page and the page of each parser | proxy, shell, the `-ui` services | 0.02 to 0.06 GB each, and about six times the size of a file while it is uploaded |
+| The web page and the page of each parser | proxy, shell, the `-ui` services | 0.02 to 0.06 GB each. While a file is uploaded, the Document page takes about six times its size and the LibreOffice page three times |
 
-The Document page takes files up to about 100 MB, and a scan of that size left
-0.3 GB of memory. Send larger ones over gRPC.
-The pages of single parsers that count the bytes of an upload (PDF, EPUB,
-markup, email) stop at files of more than a few MB with a message that no bytes
-arrived. They do that on every machine, so use the Document page for those.
+The Document page takes one file of up to about 100 MB at a time, and less when
+the answer holds very large tables. A scan of that size left 0.3 GB of memory.
+Send larger files over gRPC.
+
+It converts every file twice, once to show the progress. A deck of 130 slides
+took 3 minutes there. An office file that takes much longer can run into the
+limit of 5 minutes, so send it over gRPC, where it is converted once.
+
+The page of a single parser stops at files of more than a few MB, with a message
+that no bytes arrived. Only the LibreOffice page takes large ones. This is so on
+every machine. Use the Document page for larger PDF, EPUB, markup, XML and email
+files, and gRPC for larger mainframe files and for picking parts of a page.
 
 ## Run it on a PC
 
@@ -117,8 +124,10 @@ A page converted by a vision model goes to another server. `VLM_ENDPOINT` and
 
 ## When memory runs out
 
-- Every service has a limit. One that wants more is stopped inside its own
-  container, every request it was working on fails, and Docker starts it again.
+- Every service has a limit. The two Java services answer a request that needs
+  more with an error. In the others the kernel stops the process that wants
+  more, every request it was working on fails, and Docker or the service itself
+  starts it again.
 - The limits add up to more than the board has. When the board itself runs
   short, the kernel is told to look at LibreOffice first and at gRParse next. It
   also counts how much each process holds, so a large program outside this file
