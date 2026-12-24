@@ -5,8 +5,9 @@
 // the Hugging Face Hub. A named model's tokenizer.json is read from the
 // tokenizer directory (hf_tokenizer_dir), in the folder
 // "<organization>--<model>", the way tools that keep several models in one
-// directory name them. Nothing is downloaded. hf/1 finds its tokenizer.json
-// as token_counter.h describes.
+// directory name them, or in "<model>" when the name has no organization.
+// Nothing is downloaded. hf/1 finds its tokenizer.json as token_counter.h
+// describes.
 //
 // max_tokens may be left out when a model's tokenizer counts. It is then the
 // longest input the model takes, less the special tokens the model puts

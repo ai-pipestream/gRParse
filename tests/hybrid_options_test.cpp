@@ -331,6 +331,13 @@ void verify_a_limit_that_cannot_be_used_is_refused() {
     directory.write(fs::path(kFolder) / kLimit, content);
     refuses(directory, std::format("the limit '{}'", content));
   }
+  {
+    const TokenizerDirectory directory;
+    directory.model(kFolder, kFallbackLimit, R"({"model_max_length": "512"})");
+    const std::string message = refusal(counting_with(kModel));
+    require(message.contains("tokenizer_config.json has a model_max_length that is no number"),
+            "the tokenizer's own limit is refused with: " + message);
+  }
   // What is beside the limit is read with it, and only so much of it.
   std::string many = "[0";
   for (int value = 0; value < 1'000'000; ++value) many += ",0";
@@ -432,7 +439,8 @@ void verify_other_names_are_refused_alike() {
   };
   const std::string reference = words("nobody/nothing");
   require(reference.contains("wordish/1") && reference.contains("hf/1") &&
-              reference.contains("<organization>--<model>/tokenizer.json"),
+              reference.contains("<organization>--<model>/tokenizer.json") &&
+              reference.contains("as <model>/tokenizer.json"),
           "the refusal says what a tokenizer can be: " + reference);
   for (const std::string name :
        {"", ".", "..", "/", "acme/", "/tiny-embedder", "acme//tiny-embedder", "acme/tiny/embedder",
