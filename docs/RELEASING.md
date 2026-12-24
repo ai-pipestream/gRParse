@@ -175,14 +175,15 @@ not start or repeat a run there.
 A `latest` name, the models image's too, never goes back to an earlier commit.
 The run of main's newest commit takes it. A release that took longer than the
 next push to main, or a rerun of an old run, takes it only when the image it
-holds is known to come from an earlier commit, and otherwise gives out its
-version tags only. So does the run of a tag on a commit that is not on main.
+holds is known to come from its own commit or an earlier one, and otherwise
+gives out its version tags only. So does the run of a tag on a commit that is not on main.
 
 Runs name their images one at a time. When several wait, GitHub keeps the last
 and cancels the others. A `Publish Image` or `Publish Models Image` run that
 ends as cancelled has to be run again, unless a later push to main has
 published. For a job of main's an issue is opened. A run of main that never
-got a job, because a newer one took its place in the line, opens none.
+got a job, because a newer one took its place in the line, opens none, and
+neither may a run that a person stopped.
 
 `latest` / `<version>` is the CUDA image (`Dockerfile`), a manifest list of
 linux/amd64 and linux/arm64 (Jetson with JetPack 7).
