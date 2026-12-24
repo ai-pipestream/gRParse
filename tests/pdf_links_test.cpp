@@ -284,6 +284,11 @@ void a_list_marker_does_not_shift_the_links() {
   add_place(base, print.place, std::numeric_limits<int32_t>::min(), start);
   lend({{under(print, "the")}}, &document);
   require_links(*base, {"the -> " + kFirst}, "a place from before the first letter on");
+
+  // A link on all of the line, too, begins where the text does.
+  base->clear_spans();
+  lend({{print.place}}, &document);
+  require_links(*base, {"See the paper -> " + kFirst}, "a link over the marker and the text");
 }
 
 // A line of a list that was read in one piece begins with the marker, which
