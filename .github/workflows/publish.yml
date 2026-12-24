@@ -351,8 +351,8 @@ jobs:
     # One at a time, for main and the tags together: between the question
     # which commit `latest` holds and the answer to it no other run may name
     # an image. A job takes a minute or two. Of several that wait GitHub keeps
-    # the last and cancels the others; the run of such a tag ends as cancelled,
-    # and its failed jobs can be run again.
+    # the last and cancels the others; their runs end as cancelled, and those
+    # jobs have to be run again.
     concurrency:
       group: name-${{ matrix.variant }}
       cancel-in-progress: false
@@ -568,11 +568,14 @@ jobs:
 
   # A red publish on main used to be invisible: ci.yml skips the image legs
   # on main pushes (#240) and nothing else looks at this workflow. 46e84fa
-  # showed a green CI run while every production image failed to build.
+  # showed a green CI run while every production image failed to build. A
+  # naming job that was cancelled while it waited (see `publish`) counts too.
   report-failure:
     name: Open an issue when main fails to publish
     needs: [publish, publish-demo-shell]
-    if: ${{ failure() && github.ref == 'refs/heads/main' && github.server_url == 'https://github.com' }}
+    if: >-
+      always() && (failure() || contains(needs.*.result, 'cancelled')) &&
+      github.ref == 'refs/heads/main' && github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

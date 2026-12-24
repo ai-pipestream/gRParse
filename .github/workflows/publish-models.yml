@@ -37,20 +37,18 @@ on:
 permissions:
   contents: read
 
-# One run at a time, for main and the tags together: no other run may name an
-# image between "Choose the tags" and the push. Of several that wait GitHub
-# keeps the last and cancels the others; a tag's run that ends so can be run
-# again.
-concurrency:
-  group: publish-models
-  cancel-in-progress: false
-
 jobs:
   publish-models:
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
     # Room for scripts/setup-buildkit.sh to sit out a registry outage.
     timeout-minutes: 90
+    # One at a time, for main and the tags together: no other run may name an
+    # image between "Choose the tags" and the push. Of several that wait GitHub
+    # keeps the last and cancels the others; they have to be run again.
+    concurrency:
+      group: publish-models
+      cancel-in-progress: false
     env:
       CICD_TOKEN: ${{ secrets.CICD_TOKEN }}
     steps:
@@ -154,3 +152,21 @@ jobs:
           sbom: false
           labels: org.opencontainers.image.revision=${{ github.sha }}
           tags: ${{ steps.tags.outputs.tags }}
+
+  # Nobody looks at this workflow either (see publish.yml). A run of main that
+  # was cancelled while it waited has left the older models under `latest`.
+  report-failure:
+    name: Open an issue when main fails to publish the models
+    needs: [publish-models]
+    if: >-
+      always() && (failure() || contains(needs.*.result, 'cancelled')) &&
+      github.ref == 'refs/heads/main' && github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/report-workflow-failure.sh

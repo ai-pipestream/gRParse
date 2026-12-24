@@ -12,7 +12,8 @@
 #   deps seeds       one leg of a kind at a time, built from the branch as it
 #                    is when the leg starts
 #   image names      the jobs that give them out can tell an older commit from
-#                    a later one, and run one at a time
+#                    a later one, run one at a time, and are missed when they
+#                    do not run
 set -eu
 
 python3 - <<'PY'
@@ -344,29 +345,72 @@ ASKS = {"publish.yml": ('publish-manifests.sh --revision "$GITHUB_SHA" ',
                         {"publish": "name-${{ matrix.variant }}", "publish-demo-shell": "name-demo-shell"}),
         "publish-models.yml": ('/latest-stays.sh "$repo:latest" "$GITHUB_SHA")',
                                {"publish-models": "publish-models"})}
+with open("CMakeLists.txt", encoding="utf-8") as text:
+    VERSION = next(line for line in text if line.startswith("project(")).partition("VERSION ")[2].split()[0]
 for name, (asks, jobs) in ASKS.items():
     path = ".github/workflows/" + name
     naming = [job for job, lines in jobs_of(path).items() if any(asks in line for line in lines)]
     check(f"{path}: {naming} ask before they name an image, not {list(jobs)}", naming == list(jobs))
     for job, group in jobs.items():
-        line = under(jobs_of(path)[job], "concurrency", 4) or under(lines_of(path), "concurrency", 0)
         check(f"{path} {job}: another run can name an image between its question and its push",
-              [part.strip() for part in line] == ["group: " + group, "cancel-in-progress: false"])
+              under(jobs_of(path)[job], "concurrency", 4) == [
+                  "      group: " + group, "      cancel-in-progress: false"])
         check(f"{path} {job}: cannot tell an older commit from a later one",
               "          fetch-depth: 0" in jobs_of(path)[job])
-    check(f"{path}: an image does not say from which commit it is",
-          "org.opencontainers.image.revision=${{ github.sha }}" in "\n".join(lines_of(path)))
+    pushes = [(job, step["text"]) for job, lines in jobs_of(path).items() for step in steps_of(lines)
+              if "docker/build-push-action" in step["text"]
+              and ("push=true" in step["text"] or "push: true" in step["text"])]
+    check(f"{path}: {len(pushes)} steps push an image, not {len(jobs)}", len(pushes) == len(jobs))
+    for job, text in pushes:
+        check(f"{path} {job}: the image does not say from which commit it is",
+              "org.opencontainers.image.revision=${{ github.sha }}\n" in text)
+    # Main opens an issue when an image did not get its name, also when the job
+    # was cancelled while it waited.
+    condition = condition_of(jobs_of(path).get("report-failure", [])).replace("needs.*.result", "results")
+    for ref, results, want in (("refs/heads/main", ["success"], False), ("refs/heads/main", ["cancelled"], True),
+                               ("refs/heads/main", ["failure", "success"], True),
+                               ("refs/tags/v" + VERSION, ["failure", "cancelled"], False)):
+        got = holds(condition, github=Context(ref=ref, server_url="https://github.com"), results=results,
+                    failure=lambda: "failure" in results)
+        check(f"{path}: {results} on {ref} opens an issue is {got}", got == want)
+    check(f"{path}: the report does not wait for {list(jobs)}",
+          f"    needs: [{', '.join(jobs)}]" in jobs_of(path).get("report-failure", []))
     # The step that takes the version refuses a branch, whose image would
     # take `latest` from main's. Run as the runner runs it.
     step = next(s for job in jobs_of(path).values() for s in steps_of(job) if "GITHUB_REF" in s["text"])
-    with open("CMakeLists.txt", encoding="utf-8") as text:
-        version = next(line for line in text if line.startswith("project(")).partition("VERSION ")[2].split()[0]
-    for ref, good in (("refs/heads/main", True), ("refs/tags/v" + version, True), ("refs/heads/develop", False),
+    for ref, good in (("refs/heads/main", True), ("refs/tags/v" + VERSION, True), ("refs/heads/develop", False),
                       ("refs/heads/main-2", False), ("refs/tags/nightly", False)):
         ran = subprocess.run(["bash", "-e", "-c", step["text"].partition("        run: |\n")[2]], capture_output=True,
                              text=True, env={**os.environ, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.split("/", 2)[2],
                                              "GITHUB_OUTPUT": os.devnull, "INPUT_VERSION": ""})
         check(f"{path}: publishes for {ref} is {ran.returncode == 0}: {ran.stderr}", (ran.returncode == 0) == good)
+
+# The step that chooses the names of the models image, run as the runner runs
+# it, with a stand-in for the script that asks.
+path = ".github/workflows/publish-models.yml"
+steps = steps_of(jobs_of(path)["publish-models"])
+step = next(s for s in steps if s.get("id") == "tags")
+check(f"{path}: the push does not take the names that were chosen", any(
+    s.get("if") == "${{ steps.tags.outputs.tags != '' }}" and value(s, "tags") == "${{ steps.tags.outputs.tags }}"
+    and value(s, "push") == "true" for s in steps))
+HUB, FORGE = "docker.io/pipestreamai/grparse-models:", "git.rokkon.com/ai-pipestream/grparse-models:"
+for stays, version, token, want in (
+        ("", "", "t", [HUB + "latest", FORGE + "latest"]), ("", "1.2.3", "", [HUB + "latest", HUB + "1.2.3"]),
+        (HUB + "latest", "1.2.3", "t", [HUB + "1.2.3", FORGE + "latest", FORGE + "1.2.3"]),
+        (HUB + "latest", "", "", []), ("an error", "1.2.3", "t", "a failure")):
+    with tempfile.TemporaryDirectory() as work:
+        os.mkdir(work + "/scripts")
+        with open(work + "/scripts/latest-stays.sh", "w", encoding="utf-8") as text:
+            text.write('#!/bin/sh\n[ "$2" = a-commit ] && [ "$STAYS" != "an error" ] || exit 1\n'
+                       '[ "$1" != "$STAYS" ] || echo a reason\n')
+        os.chmod(work + "/scripts/latest-stays.sh", 0o755)
+        ran = subprocess.run(["bash", "-e", "-c", step["text"].partition("        run: |\n")[2]], cwd=work,
+                             capture_output=True, text=True, env={
+                                 **os.environ, "STAYS": stays, "VERSION": version, "CICD_TOKEN": token,
+                                 "GITHUB_SHA": "a-commit", "GITHUB_OUTPUT": work + "/output"})
+        said = [name for line in lines_of(work + "/output") for name in line.removeprefix("tags=").split(",") if name] \
+            if ran.returncode == 0 else "a failure"
+    check(f"{path}: '{stays}' stays, version '{version}': {said}, not {want}: {ran.stderr}", said == want)
 
 # ---- The seeds: legs of a kind wait for each other, none is stopped half
 # way, and a push builds what its branch needs now, whichever run it belongs
