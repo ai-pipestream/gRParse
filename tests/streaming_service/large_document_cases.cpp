@@ -10,13 +10,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <fstream>
 #include <memory>
 #include <mutex>
 #include <print>
-#include <stdexcept>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -41,26 +38,15 @@ extern "C" std::size_t __sanitizer_get_current_allocated_bytes();
 namespace streaming_service_test {
 namespace {
 
-// One "<field>: <n> kB" line of /proc/self/status, in bytes.
-[[maybe_unused]] uint64_t proc_status_bytes(std::string_view field) {
-  std::ifstream status("/proc/self/status");
-  std::string line;
-  while (std::getline(status, line)) {
-    if (line.size() > field.size() && line.starts_with(field) && line[field.size()] == ':') {
-      return std::stoull(line.substr(field.size() + 1)) * 1024U;
-    }
-  }
-  throw std::runtime_error("no " + std::string(field) + " line in /proc/self/status");
-}
-
-// Resets VmHWM to the current resident set (clear_refs value 5, proc(5)),
-// so the peak read later belongs to what ran after this call and not to an
-// earlier case in the same process.
-[[maybe_unused]] void reset_peak_rss() {
-  std::ofstream clear_refs("/proc/self/clear_refs");
-  clear_refs << "5";
-  clear_refs.flush();
-  require(clear_refs.good(), "could not reset the peak RSS through /proc/self/clear_refs");
+// The heap bytes in use now, in the whole process: glibc's arenas plus the
+// blocks it maps on their own, or the sanitizer's own count.
+[[maybe_unused]] uint64_t live_heap_bytes() {
+#if defined(__SANITIZE_ADDRESS__)
+  return __sanitizer_get_current_allocated_bytes();
+#else
+  const auto heap = mallinfo2();
+  return heap.uordblks + heap.hblkhd;
+#endif
 }
 
 constexpr std::size_t kLargePictureImageBytes = 4U << 20U;
@@ -115,7 +101,7 @@ class LargeDocumentInspector final : public pdfv1::PdfParseService::Service {
       stream->Write(event);
     }
     {
-      // Scoped, so this side's copy is gone before the test resets the peak.
+      // Scoped, so this side's copy is gone before the test measures.
       pdfv1::ParsePdfResponse event;
       *event.mutable_document() = large_picture_document();
       stream->Write(event);
@@ -219,15 +205,11 @@ void verify_stream_holds_a_collectors_data_uri_image_as_bytes() {
 }
 
 // A collector Document moves into its collector-document event; it is not
-// copied. The peak resident set is reset once the coordinator holds the
-// collector's Document and read again after the emission (the event built
-// and its write serialized), while the client reads nothing: with BDP
-// probing off its stream window stays at the 64 KiB default, so the event
-// waits on the server side rather than in the client's transport. The
-// write's serialized bytes are one Document's worth of growth; a deep copy
-// into the event adds a second Document. Measured (CPU image, 8 runs each):
-// 1.04-1.05x the serialized size with the move, 2.30-2.32x with the copy;
-// the 1.5x line sits about 2 MB clear of either.
+// copied. The heap in use is read right before and right after the assignment,
+// while the source still exists, so a copy shows as a second Document: the
+// move adds nothing, the copy 6.0 MB, 1.4 times the serialized size. The peak
+// resident set, which this case measured before, does not tell the two apart
+// every time: on arm64 one move grew it by 2.4 Documents and one copy by 1.1.
 void verify_collector_document_moves_into_its_event() {
   const uint64_t serialized = large_picture_document().ByteSizeLong();
   LargeDocumentInspector inspector;
@@ -242,16 +224,14 @@ void verify_collector_document_moves_into_its_event() {
   targets.pdf = inspector_server.target();
   auto transfer_observer = std::make_shared<grparse::CollectorDocumentTransferObserver>();
   std::atomic<int> transfer_observations{0};
-#if defined(__SANITIZE_ADDRESS__)
+#if !defined(__SANITIZE_THREAD__)
   uint64_t transfer_baseline = 0;
   std::atomic<uint64_t> transfer_growth{0};
-  transfer_observer->before_transfer = [&] {
-    transfer_baseline = __sanitizer_get_current_allocated_bytes();
-  };
+  transfer_observer->before_transfer = [&] { transfer_baseline = live_heap_bytes(); };
 #endif
   transfer_observer->after_transfer = [&] {
-#if defined(__SANITIZE_ADDRESS__)
-    const uint64_t live = __sanitizer_get_current_allocated_bytes();
+#if !defined(__SANITIZE_THREAD__)
+    const uint64_t live = live_heap_bytes();
     transfer_growth.store(live > transfer_baseline ? live - transfer_baseline : 0);
 #endif
     ++transfer_observations;
@@ -266,7 +246,6 @@ void verify_collector_document_moves_into_its_event() {
   auto server = builder.BuildAndStart();
   require(server && port != 0, "large document stream server failed to start");
   grpc::ChannelArguments arguments;
-  arguments.SetInt(GRPC_ARG_HTTP2_BDP_PROBE, 0);
   arguments.SetMaxReceiveMessageSize(64 << 20);
   auto client = pipestream::parse::v1::ParseStreamingService::NewStub(grpc::CreateCustomChannel(
       "127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials(), arguments));
@@ -282,21 +261,7 @@ void verify_collector_document_moves_into_its_event() {
   require(stream->Write(chunk), "large document client could not write the source chunk");
   stream->WritesDone();
   require(inspector.wait_until_written(10s), "the inspector never wrote the large document");
-#if !defined(__SANITIZE_ADDRESS__)
-  // RSS includes serialization, so measure while the unread client's small
-  // HTTP/2 window retains the event. The synchronous ASan transfer probe
-  // needs neither these timing assumptions nor malloc_trim.
-  std::this_thread::sleep_for(300ms);
-  malloc_trim(0);
-  reset_peak_rss();
-  const uint64_t baseline = proc_status_bytes("VmHWM");
-#endif
   inspector.release();
-#if !defined(__SANITIZE_ADDRESS__)
-  std::this_thread::sleep_for(500ms);
-  const uint64_t peak = proc_status_bytes("VmHWM");
-  const uint64_t growth = peak > baseline ? peak - baseline : 0;
-#endif
   int collector_documents = 0;
   int pages = 0;
   int texts = 0;
@@ -322,31 +287,16 @@ void verify_collector_document_moves_into_its_event() {
   require(texts == kLargePictureTexts && image_bytes == kLargePictureImageBytes,
           "the collector-document event carries the whole Document");
   require(transfer_observations.load() == 1, "the collector transfer was observed exactly once");
-#if defined(__SANITIZE_ADDRESS__)
-  // Sample synchronously at the assignment, before outcome.document can be
-  // destroyed. A copy must coexist with its source here; HTTP/2 backpressure
-  // and thread scheduling cannot hide it. Serialization has not started yet,
-  // so allow only half a Document of incidental allocations, not the 1.5x
-  // RSS allowance (which includes serialized transport bytes).
+#if !defined(__SANITIZE_THREAD__)
+  // Under TSan the event still has to carry the whole Document; the other
+  // builds prove the move. Half a Document is left for what other threads
+  // allocate at that moment.
   const uint64_t growth = transfer_growth.load();
   std::println("collector-document transfer: live heap growth {} bytes, Document serialized {} bytes",
                growth, serialized);
   require(growth < serialized / 2,
           std::format("collector transfer allocated {} live bytes, at least half the Document's "
                       "{} serialized bytes: expected a move, not a copy", growth, serialized));
-#elif defined(__SANITIZE_THREAD__)
-  // TSan's shadow memory inflates RSS, so peak growth is not a move check.
-  // The event still has to carry the whole Document; ASan and the
-  // unsanitized run keep the allocation and RSS proofs.
-  std::println("collector-document emission: peak RSS growth {} bytes, Document serialized {} bytes",
-               growth, serialized);
-#else
-  std::println("collector-document emission: peak RSS growth {} bytes, Document serialized {} bytes",
-               growth, serialized);
-  require(growth < serialized * 3 / 2,
-          std::format("emitting the collector document grew the peak RSS by {} bytes, at least "
-                      "1.5x the Document's {} serialized bytes: the Document was copied into its "
-                      "event instead of moved", growth, serialized));
 #endif
 }
 
