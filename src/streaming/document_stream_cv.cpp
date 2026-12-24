@@ -207,7 +207,7 @@ void DocumentStreamReactor::drain_ready_cv_pages() {
       } else if (catalog_answer_.has_value() && catalog_answer_->answered) {
         page_catalog = catalog_answer_->catalog;
       } else {
-        page_left_before_catalog_ = true;
+        pages_before_catalog_.push_back(next_page_);
       }
     }
     if (page_catalog.has_value()) {
@@ -298,25 +298,24 @@ void DocumentStreamReactor::on_scheduler_finish(std::exception_ptr failure) {
 // this stream, the inspector already failed, or an early CV start whose
 // inspector then failed. The inspector still in flight holds the bytes
 // until release_inspector_hold decides.
+//
+// The read is queued under the lock, so pages wait for an answer, and the
+// stream counts one more part, only when one is on its way. A read that
+// the full queue refuses is a warning on the complete event.
 void DocumentStreamReactor::start_backend_catalog_fetch() {
   std::shared_ptr<const std::string> bytes;
-  {
-    std::lock_guard<ReactorMutex> lock(mutex_);
-    if (client_cancelled_ || finish_requested_) return;
-    if (catalog_fetch_started_ || inspector_waiting_ || inspector_catalog_.has_value() ||
-        catalog_bytes_ == nullptr) {
-      return;
-    }
-    catalog_fetch_started_ = true;
-    bytes = std::move(catalog_bytes_);
-    catalog_bytes_.reset();
-    ++pending_parts_;
+  std::lock_guard<ReactorMutex> lock(mutex_);
+  if (client_cancelled_ || finish_requested_) return;
+  if (catalog_fetch_started_ || inspector_waiting_ || inspector_catalog_.has_value() ||
+      catalog_bytes_ == nullptr) {
+    return;
   }
+  bytes = std::exchange(catalog_bytes_, nullptr);
   const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
   const std::chrono::system_clock::time_point deadline = context_->deadline();
   std::string refused;
   try {
-    const bool queued = executor_.submit([weak_gate, bytes, deadline] {
+    catalog_fetch_started_ = executor_.submit([weak_gate, bytes, deadline] {
       PdfCatalogAnswer answer;
       try {
         answer = fetch_pdf_catalog_from_backend(*bytes, deadline, {}, leg_cancelled(weak_gate));
@@ -328,15 +327,16 @@ void DocumentStreamReactor::start_backend_catalog_fetch() {
         reactor.on_catalog_done(std::move(answer));
       });
     });
-    if (queued) return;
+    if (catalog_fetch_started_) {
+      ++pending_parts_;
+      return;
+    }
     refused = "the stream worker queue is full (GRPARSE_STREAM_QUEUE)";
   } catch (const std::exception& error) {
     refused = error.what();
   }
-  PdfCatalogAnswer answer;
-  answer.warnings.emplace_back(pipestream::document::v1::WARNING_CODE_UNSPECIFIED,
-                               "PDF catalog not read: " + refused);
-  on_catalog_done(std::move(answer));
+  catalog_answer_.emplace().warnings.emplace_back(
+      pipestream::document::v1::WARNING_CODE_UNSPECIFIED, "PDF catalog not read: " + refused);
 }
 
 // The backend's catalog is here, or the reason why not: the pages that

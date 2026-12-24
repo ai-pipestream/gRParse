@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -53,7 +54,10 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
   // Keeps every call waiting for an answer until release().
   void hold() { held_ = true; }
   void release() { held_ = false; }
-  // Whether a call has failed.
+  // Has nothing to say of a page but its size and its text.
+  void leave_labels_out() { labels_ = false; }
+  // Whether a call has come in, and whether one has failed.
+  bool asked() const { return asked_; }
   bool failed() const { return failed_; }
 
   grpc::Status ParsePdf(
@@ -64,6 +68,7 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
     for (inspectorv1::ParsePdfRequest request; stream->Read(&request);) {
       if (request.has_options()) page_documents = request.options().emit_page_documents();
     }
+    asked_ = true;
     while (held_ && !context->IsCancelled()) std::this_thread::sleep_for(2ms);
     if (fails_) {
       failed_ = true;
@@ -82,7 +87,9 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
       stream->Write(event);
       const auto add_to = [&](docv1::Document* document) {
         add_page(document, page_no, 612, 792);
-        document->mutable_pages()->at(page_no).set_page_label("p." + std::to_string(page_no));
+        if (labels_) {
+          document->mutable_pages()->at(page_no).set_page_label("p." + std::to_string(page_no));
+        }
         add_paragraph(document, "#/body", text);
         auto* base = grparse::mutable_text_base_of(
             document->mutable_texts(document->texts_size() - 1));
@@ -105,6 +112,8 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
  private:
   const bool fails_;
   std::atomic<bool> held_ = false;
+  std::atomic<bool> labels_ = true;
+  std::atomic<bool> asked_ = false;
   std::atomic<bool> failed_ = false;
 };
 
@@ -153,7 +162,8 @@ struct Stream {
 // gRParse with that inspector, those pages and that recognizer. `before_open`
 // runs when the pages are about to be opened for recognition.
 struct Bench {
-  explicit Bench(bool inspector_fails = false, std::function<void()> before_open = {})
+  explicit Bench(bool inspector_fails = false, std::function<void()> before_open = {},
+                 const grparse::StreamingLimits& limits = {})
       : inspector(inspector_fails),
         inspector_server(&inspector),
         scheduler(recognizer, {},
@@ -164,7 +174,7 @@ struct Bench {
                   }),
         endpoints(with_inspector(inspector_server)),
         parser(scheduler, endpoints),
-        streaming(scheduler, endpoints),
+        streaming(scheduler, endpoints, grparse::RepairOptions{}, {}, {}, limits),
         parser_server(&parser),
         streaming_server(&streaming) {}
 
@@ -223,6 +233,15 @@ struct Bench {
   Served parser_server;
   Served streaming_server;
 };
+
+// Gives the condition five seconds to come about.
+void wait_until(const std::function<bool()>& condition, const std::string& otherwise) {
+  const auto end = std::chrono::steady_clock::now() + 5s;
+  while (!condition()) {
+    require(std::chrono::steady_clock::now() < end, otherwise);
+    std::this_thread::sleep_for(2ms);
+  }
+}
 
 // The texts of a Document or of a page event, one after the other.
 template <typename Items>
@@ -330,6 +349,34 @@ void verify_a_backend_stands_in_for_the_inspector() {
   }
 }
 
+// One worker, and room for one task to wait: the worker is with the inspector
+// and the passes over the finished pages wait for it, so there is no place
+// left to ask the backend. The stream ends all the same and says so.
+void verify_a_full_queue_leaves_the_backend_unasked() {
+  ScopedPdfBackend pdfs;
+  pdfs.backend().add_document(kPdf, {text_page({"one"}), text_page({"two"})});
+  FakePdfCatalog catalog;
+  catalog.meta.emplace().set_title("what the backend reads");
+  pdfs.backend().add_catalog(kPdf, catalog);
+  Bench bench(/*inspector_fails=*/true, {},
+              {.executor = {.workers = 1, .queue_capacity = 1}});
+  bench.inspector.hold();
+  const Stream stream = bench.stream(forced_chunk(), [&bench](size_t pages) {
+    if (pages != kPages) return;
+    wait_until([&bench] { return bench.inspector.asked(); }, "the inspector was not asked");
+    wait_until([&bench] { return bench.streaming.queued_stream_tasks() == 1; },
+               "nothing waits for the worker");
+    bench.inspector.release();
+  });
+  require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+  require_equal(stream.pages.size(), size_t{kPages}, "each page goes out once");
+  require(!stream.complete.source_meta().has_title(), "nobody could say what the file is called");
+  require(std::ranges::contains(stream.complete.warnings(),
+                                "PDF catalog not read: the stream worker queue is full "
+                                "(GRPARSE_STREAM_QUEUE)"),
+          "and the end says why");
+}
+
 // Recognition owns what a forced stream delivers. When it fails too, the
 // stream ends with its reason, also when the inspector failed first.
 void verify_a_forced_stream_ends_with_the_reason_of_recognition() {
@@ -387,6 +434,16 @@ void verify_what_the_inspector_says_too_late_is_repaired_or_named() {
   require_equal(on_pages(unrepaired), std::string("[][]"), "no page waits for its label");
   require(left_out(unrepaired), "and the end says that nothing carries them");
 
+  Bench unlabelled;
+  unlabelled.inspector.leave_labels_out();
+  const Stream nothing_said = ask(unlabelled, no_repair);
+  require_equal(nothing_said.complete.source_meta().title(),
+                std::string("what the file calls itself"), "the late answer was read");
+  require(!left_out(nothing_said), "a file that says nothing of its pages leaves nothing out");
+
+  Bench unread(/*inspector_fails=*/true);
+  require(!left_out(ask(unread, no_repair)), "nor does one whose inspector fails");
+
   parsev1::DocumentChunk plain;
   plain.set_repair_delta(false);
   const Stream text_layer = bench.stream(plain);
@@ -432,6 +489,21 @@ void verify_the_model_free_pipeline_refuses_it() {
   require_refused(bench.stream(chunk).status, "a stream that has them in two places");
 }
 
+// The options of a stream are judged with what its chunk sets beside them, as
+// one request: the collector asked for here reads no range of pages, and used
+// to read them all.
+void verify_a_stream_is_judged_as_one_request() {
+  Bench bench;
+  parsev1::DocumentChunk chunk;
+  chunk.add_collectors(parsev1::COLLECTOR_UNLIMITED_OCR);
+  chunk.mutable_options()->mutable_page_range()->set_start(1);
+  chunk.mutable_options()->mutable_page_range()->set_end(2);
+  const grpc::Status status = bench.stream(chunk).status;
+  require(status.error_code() == grpc::StatusCode::UNIMPLEMENTED &&
+              status.error_message().contains("page_range"),
+          "the stream names the option it cannot follow: " + status.error_message());
+}
+
 }  // namespace
 
 int main() {
@@ -441,9 +513,11 @@ int main() {
                            verify_a_forced_stream_reads_the_pixels_at_once,
                            verify_a_forced_stream_outlives_the_inspector,
                            verify_a_backend_stands_in_for_the_inspector,
+                           verify_a_full_queue_leaves_the_backend_unasked,
                            verify_a_forced_stream_ends_with_the_reason_of_recognition,
                            verify_what_the_inspector_says_too_late_is_repaired_or_named,
                            verify_a_plain_request_takes_the_text_layer,
                            verify_the_model_free_pipeline_refuses_it,
+                           verify_a_stream_is_judged_as_one_request,
                        });
 }

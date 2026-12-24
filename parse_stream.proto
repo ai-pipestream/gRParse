@@ -417,11 +417,12 @@ message DocumentComplete {
 }
 
 // A step ConvertSource runs on the finished Document that this stream did
-// not run: each needs the whole document and a call to another service.
-// DocumentComplete.omitted_steps names each one this deployment is
-// configured for and this stream left out, so a reader of the stream knows
-// a difference from the unary result is the surface's and not the
-// document's.
+// not run: each needs the whole document and a call to another service. One
+// that this stream did run, and whose result came too late for every event
+// that could carry it, is named as well. DocumentComplete.omitted_steps
+// names each one this deployment is configured for and this stream left
+// out, so a reader of the stream knows a difference from the unary result
+// is the surface's and not the document's.
 enum StreamOmittedStep {
   STREAM_OMITTED_STEP_UNSPECIFIED = 0;
   // The AcroForm widgets of a PDF. ConvertSource asks the PDF backend
@@ -453,8 +454,9 @@ enum StreamOmittedStep {
   // recognition did not wait for the PDF inspector (DocumentChunk.force_ocr,
   // or an inspector that recommended OCR for the whole document) can go out
   // before that, and then the repair event carries them. The step is named
-  // here only when a page went out ahead of them and the client turned the
-  // repair event off (DocumentChunk.repair_delta false).
+  // here only when the PDF states one of them for a page that went out ahead
+  // of it and the client turned the repair event off
+  // (DocumentChunk.repair_delta false).
   STREAM_OMITTED_STEP_PDF_CATALOG = 3;
 }
 
