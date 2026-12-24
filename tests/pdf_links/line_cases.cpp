@@ -326,6 +326,13 @@ void the_lines_of_an_address_are_not_equally_long() {
     const std::vector<std::string> whole = {read.text + " -> " + kFirst};
     const std::string what = " on an address over " + std::to_string(lines.size()) + " lines";
     require_lent(std::vector{read}, links, whole, "a link on each line" + what);
+    // Some are drawn around the small letters alone.
+    std::vector<Link> low = links;
+    for (Link& link : low) {
+      link.place.top += 0.3 * kLine;
+      link.place.bottom -= 0.2 * kLine;
+    }
+    require_lent(std::vector{read}, low, whole, "a low link on each line" + what);
     for (const Link& alone : links) {
       require_lent(std::vector{read}, {alone}, {}, "a link on one line" + what);
     }
