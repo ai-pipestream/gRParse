@@ -5,6 +5,11 @@ if(NOT BUILD_TESTING)
   return()
 endif()
 
+target_sources(canonical-json-test PRIVATE
+  tests/canonical_json/document_cases.cpp
+  tests/canonical_json/item_cases.cpp
+  tests/canonical_json/value_cases.cpp)
+
 target_sources(chart-derender-test PRIVATE
   tests/chart_derender/candidate_cases.cpp
   tests/chart_derender/failure_cases.cpp

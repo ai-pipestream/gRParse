@@ -79,6 +79,8 @@ struct CollectorOutcome {
   // here is a part: the coordinator never lets it replace another reader's
   // whole sheet (workbook_cells.h).
   std::vector<IncompleteSheet> incomplete_sheets;
+  // The dates of a workbook that this leg rounded up (the calamine leg).
+  RoundedUpDates rounded_up_dates;
 };
 
 // One collector planned into a parse: its wire identity and the callable

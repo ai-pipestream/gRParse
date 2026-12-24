@@ -1,24 +1,59 @@
 #include "grparse/office_fold/object_fold.h"
 
 #include <cstdlib>
+#include <utility>
 
+#include "grparse/document_assembly.h"
+#include "grparse/office_fold/latex_scripts.h"
+#include "grparse/office_fold/latex_symbols.h"
 #include "grparse/office_fold/shape_fold.h"
+#include "grparse/office_fold/starmath_latex.h"
 #include "grparse/office_fold/value_convert.h"
 
 namespace grparse::office_fold {
+
+namespace {
+
+// The command as LaTeX. One that says nothing, such as a comment, is set as
+// the characters it is written with. Empty only when it is an empty group.
+std::string formula_text(const std::string& command) {
+  if (starmath_is_unfilled(command)) return {};
+  std::string latex = starmath_to_latex(command);
+  if (!latex.empty()) return latex;
+  const std::string clean = clean_utf8(command);
+  // Braces alone hold nothing to show, and neither does a quoted blank.
+  bool shows = false;
+  for (size_t at = 0; at < clean.size() && !shows;) {
+    const char32_t c = next_code_point(clean, &at);
+    shows = !is_space(c) && !draws_nothing(c) && c != U'\r' && c != U'{' && c != U'}' && c != U'"';
+  }
+  if (!shows) return {};
+  return closed_text(quoted_piece(clean));
+}
+
+}  // namespace
 
 std::string ObjectFold::add_formula(const officev1::EmbeddedObject& object,
                                     const ObjectBox& box,
                                     const std::string& parent,
                                     docv1::ContentLayer layer) {
+  // A formula item's text is LaTeX; the command it came from stays in orig.
+  std::string latex = formula_text(object.formula());
+  if (latex.empty() && !object.has_gap()) {
+    // An equation nobody filled in draws nothing. An item without text is
+    // exported as a formula that could not be read, which it is with a gap.
+    attachments_.register_object(object, std::string());
+    return std::string();
+  }
   TextHandle handle = arena_.add_text(
       TextKind::kFormula, docv1::DOC_ITEM_LABEL_FORMULA, layer, parent);
-  handle.base->set_text(object.formula());
+  const auto length = static_cast<long long>(utf8_codepoint_count(latex));
+  handle.base->set_text(std::move(latex));
   handle.base->set_orig(object.formula());
   attachments_.register_object(object, handle.ref);
   arena_.add_prov(handle.base->mutable_prov(), object.page_index(),
                   box.page_local, box.l, box.t, box.r, box.b, 0,
-                  static_cast<long long>(object.formula().size()));
+                  length);
   return handle.ref;
 }
 

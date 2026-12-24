@@ -6,6 +6,7 @@
 // live in render_determinism_test.cpp and document_render_test.cpp.
 
 #include <string>
+#include <string_view>
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "grparse/document_render.h"
@@ -323,6 +324,71 @@ void verify_formulas_wrap_in_math_delimiters() {
                 "an inline formula wraps in single dollars");
 }
 
+docv1::Document formula_document(const std::string& latex) {
+  docv1::Document document = base_document("math.tex");
+  add_text(&document, "#/body", docv1::BaseTextItem::kFormula, docv1::DOC_ITEM_LABEL_FORMULA,
+           latex);
+  return document;
+}
+
+// The preamble lines an export adds for this formula after the fixed list.
+std::string packages_for(const std::string& latex) {
+  const std::string rendered = grparse::render_latex(formula_document(latex));
+  require(rendered.starts_with(kPreamble), "the fixed package list opens the preamble");
+  const std::string tail = "\n\\begin{document}\n\n$$" + latex + "$$\n\n\\end{document}";
+  require(rendered.ends_with(tail), "the formula is the body: " + rendered);
+  return rendered.substr(kPreamble.size(), rendered.size() - kPreamble.size() - tail.size());
+}
+
+void verify_formulas_bring_the_packages_they_need() {
+  const std::string amsmath =
+      "\\usepackage{amsmath}        % math environments and text\n";
+  const std::string amssymb = "\\usepackage{amssymb}        % math symbols\n";
+  for (const std::string_view latex :
+       {"\\text{if }x", "\\begin{aligned}a\\\\b\\end{aligned}",
+        "\\begin{matrix}a&b\\end{matrix}", "\\overset{a}{b}",
+        "\\genfrac{}{}{0pt}{}{n}{k}", "\\operatorname{f}(x)", "\\boldsymbol{x}",
+        "\\iint x"}) {
+    require_equal(packages_for(std::string(latex)), amsmath, latex);
+  }
+  require_equal(packages_for("a \\leqslant b"), amssymb, "a symbol of amssymb");
+  require_equal(packages_for("a \\square b"), amssymb, "the square of amssymb");
+  for (const std::string_view latex : {"a \\lesssim b", "a \\gtrsim b", "a \\nleq b", "a \\ngeq b"}) {
+    require_equal(packages_for(std::string(latex)), amssymb, latex);
+  }
+  // amsfonts, which every document loads, has these.
+  require_equal(packages_for("a \\sqsubset b \\sqsupset 10 \\mho \\not\\ni c"), "",
+                "symbols of amsfonts");
+  // A character no command stands for is defined, once for the document.
+  require_equal(packages_for("Β+Α+Β"),
+                "\\usepackage{newunicodechar} % characters without a command\n"
+                "\\newunicodechar{Α}{\\ensuremath{\\mathrm{A}}}\n"
+                "\\newunicodechar{Β}{\\ensuremath{\\mathrm{B}}}\n",
+                "characters without a command");
+  require_equal(packages_for("\\text{a} \\nmid b"), amsmath + amssymb,
+                "each package once, amsmath first");
+  require_equal(packages_for("\\cancel{x}"),
+                "\\usepackage{cancel}         % struck out math\n", "struck out math");
+  require_equal(packages_for("\\oiint_{S}x"),
+                "\\usepackage{esint}          % surface integrals\n", "a surface integral");
+  require_equal(packages_for("\\oiiint_{V}x"),
+                amsmath + "\\providecommand{\\oiiint}"
+                          "{\\mathop{\\bigcirc\\mkern-27mu\\iiint}\\nolimits}\n",
+                "a volume integral has no package and is defined");
+  // What the fixed list covers adds nothing, nor does a name after an escaped
+  // backslash or in an environment of the kernel.
+  for (const std::string_view latex :
+       {"\\frac{a}{b}", "\\mathbb{R}", "\\left(\\sum_{i}\\right)", "a\\\\text",
+        "\\begin{array}{c}a\\end{array}", "\\textbf{a}", "a\\"}) {
+    require_equal(packages_for(std::string(latex)), "", latex);
+  }
+  // Only formulas count: the text of a paragraph is escaped.
+  docv1::Document prose = base_document("prose.tex");
+  add_paragraph(&prose, "#/body", "\\text{x}");
+  require_equal(grparse::render_latex(prose),
+                wrapped("\\textbackslash{}text\\{x\\}"), "prose brings no package");
+}
+
 void verify_code_uses_verbatim_blocks_and_inline_texttt() {
   docv1::Document document = base_document("code.tex");
   add_code(&document, "#/body", "if (a & b) { return \"x\"; } // a#b",
@@ -476,6 +542,7 @@ int main() {
       verify_a_rich_cell_with_a_nested_table_renders_a_bare_tabular,
       verify_a_rich_cell_with_a_heading_renders_plain_text,
       verify_formulas_wrap_in_math_delimiters,
+      verify_formulas_bring_the_packages_they_need,
       verify_code_uses_verbatim_blocks_and_inline_texttt,
       verify_a_float_keeps_its_footnote,
       verify_a_picture_is_a_figure_with_the_placeholder,
