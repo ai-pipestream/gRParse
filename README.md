@@ -1061,7 +1061,11 @@ date) and shows numbers in their display format. Only a sheet calamine read
 to its end is adopted: when a sheet's read fails or the calamine stream ends
 early, that sheet and every sheet not yet read keep libreoffice's cells, and
 each one raises a `WARNING_CODE_SHEET_CELLS_NOT_ADOPTED` warning whose
-`item_ref` is the sheet's table. An explicit
+`item_ref` is the sheet's table. A `#VALUE!` cell in an XLSX file that
+lists pictures inside cells costs a second `ParseWorkbook` call for the
+pictures part: Excel writes that error in
+place of a picture inside a cell, and such a cell then holds the picture
+(`TableCell.ref`) and no text. An explicit
 collector selection stays verbatim, readings and all, and a fan-out leg
 whose primary failed keeps its full reading, which is what keeps a workbook
 parsing when libreoffice fails on it (a partial success with the
