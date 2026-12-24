@@ -1,9 +1,7 @@
 #pragma once
 
 #include <chrono>
-#include <cstddef>
 #include <map>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,29 +14,14 @@
 
 namespace grparse {
 
-// A text of a page as the pdf inspector reads it. Its box is in the page space
-// whose size PdfPageCatalog::size states, whichever origin the box names.
-struct PdfPageText {
-  std::string text;
-  ai::pipestream::document::v1::BoundingBox bbox;
-};
-
-// The words a link is on: the code points `start` to `end` of a text of
-// PdfPageCatalog::texts.
-struct PdfLinkWords {
-  size_t text = 0;
-  size_t start = 0;
-  size_t end = 0;
-};
-
-// One link of a page, on words or, when those are not known, over a box.
-// Exactly one of `uri` and `dest_page_no` is set: an external URI, or a
-// one-based destination page.
+// One link annotation of a page: its rectangle and where it leads. Exactly one
+// of `uri` and `dest_page_no` is set: an external URI, or a one-based
+// destination page.
 struct PdfHyperlinkRegion {
   int page_no = 0;
-  // In the page space of PdfPageText's boxes. Unset when the words are known.
+  // In the page space whose size PdfPageCatalog::size states, whichever origin
+  // the box names.
   ai::pipestream::document::v1::BoundingBox bbox;
-  std::optional<PdfLinkWords> words;
   std::string uri;
   int dest_page_no = 0;
 };
@@ -52,9 +35,6 @@ struct PdfPageCatalog {
   // Display size the catalog measured in, used to scale boxes onto a CV
   // page whose size is in another unit (raster pixels).
   std::optional<ai::pipestream::document::v1::Size> size;
-  // The page's texts in reading order, when some of their words are links.
-  // Every page of a stream gets a copy of the catalog, so they are shared.
-  std::shared_ptr<const std::vector<PdfPageText>> texts;
 };
 
 // Outline, attachments, anchors, DocumentMeta, page labels and hyperlink
@@ -68,9 +48,12 @@ struct PdfCatalog {
   std::vector<PdfHyperlinkRegion> hyperlinks;
 };
 
-// The catalog a pdf-inspector Document already folded.
+// The catalog a pdf-inspector Document already folded, with the links of the
+// file as the inspector lists them (PdfParseResult::links). The Document has
+// them only on its own words.
 PdfCatalog catalog_from_inspector_document(
-    const ai::pipestream::document::v1::Document& inspector);
+    const ai::pipestream::document::v1::Document& inspector,
+    std::vector<PdfHyperlinkRegion> links);
 
 // Maps backend catalog families onto PdfCatalog. Hyperlink boxes are in
 // the contract's page space and are placed into the rendered top-left
@@ -89,21 +72,20 @@ PdfCatalog catalog_from_backend_families(
 // page size, image, page_no or quality. DocumentMeta fills unset fields
 // only. Outline, attachments and anchors copy when `to` has none.
 void lend_pdf_catalog(const ai::pipestream::document::v1::Document& from,
+                      std::vector<PdfHyperlinkRegion> links,
                       ai::pipestream::document::v1::Document* to);
 
 // Applies `catalog` onto a CV Document: fill-if-empty for outline,
 // attachments, anchors and DocumentMeta fields; page_label / media_size /
 // user_unit when unset; hyperlinks onto InlineSpan and pictures.
 //
-// A link whose words are known goes on the same words of the page, in a text
-// or a table cell. They are the same when their letters and digits are, when
-// they stand in the same place, and when at least twelve letters agree, those
-// around the words included, or as many as their texts have. Where the page
-// has such words more than once, the link goes where most agrees around them.
-// It stays off the page when its words were misread or are in code, when two
-// places agree equally well, and when the words found are more like others
-// that the inspector read. Any other link goes on each line and picture whose
-// middle its box covers.
+// A link goes on what its rectangle is over: the words, numbers and signs of a
+// text and the pictures whose middle it covers. Under several links it is the
+// smallest that counts. Words side by side with one target have one span, and a
+// text that leads to one address as a whole says so itself. A cell of a table
+// has a link when it is one line of print, or when the rectangle goes around
+// all its lines, and so have its copies in the grid. What is linked already
+// stays as it is, and code has no place for a link.
 void apply_pdf_catalog(const PdfCatalog& catalog,
                        ai::pipestream::document::v1::Document* document);
 

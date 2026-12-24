@@ -12,6 +12,7 @@
 
 #include "ai/pipestream/ebcdic/v1/ebcdic.pb.h"
 #include "grparse/collector_coordinator.h"
+#include "grparse/pdf_catalog.h"
 #include "lolhtml/v1/lolhtml_service.pb.h"
 
 namespace grparse {
@@ -364,6 +365,10 @@ using PdfInfoSink = std::function<void(const PdfClassification& info)>;
 struct PdfParseResult {
   CollectorOutcome outcome;
   PdfClassification classification;
+  // The link annotations of the file, page by page, that lead to an address or
+  // to a page. An inspector that could not read the file's dictionaries lists
+  // none, and says so in a warning.
+  std::vector<PdfHyperlinkRegion> links;
   // With a page sink: the pages handed to it, a run from the first page
   // the collector extracted, in order.
   int streamed_pages = 0;

@@ -1,6 +1,6 @@
-// PDF catalog on the CV path: inspector Document fields lent onto a CV
-// Document, backend families mapped when the inspector is absent, and
-// Hyperlink.bbox joined onto InlineSpan. The fetch runs against an
+// PDF catalog on the CV path: inspector Document fields and links lent onto a
+// CV Document, and backend families mapped when the inspector is absent. Which
+// words get a link is tested in pdf_links_test.cpp. The fetch runs against an
 // in-process fake backend.
 
 #include <chrono>
@@ -105,24 +105,13 @@ docv1::Document inspector_document() {
   page.mutable_media_size()->set_height(810);
   page.set_user_unit(2.0);
 
-  auto* text = document.add_texts()->mutable_text()->mutable_base();
-  text->set_self_ref("#/texts/0");
-  text->set_text("Click here for details");
-  auto* span = text->add_spans();
-  span->mutable_range()->set_start(0);
-  span->mutable_range()->set_end(10);
-  span->set_hyperlink("https://example.invalid/doc");
-  auto* prov = text->add_prov();
-  prov->set_page_no(1);
-  *prov->mutable_bbox() = box(72, 80, 160, 96);
   return document;
 }
 
 void inspector_lend_keeps_cv_page_geometry() {
   docv1::Document cv = cv_document();
   cv.mutable_pages()->at(1).mutable_image()->set_mimetype("image/png");
-  const docv1::Document inspector = inspector_document();
-  grparse::lend_pdf_catalog(inspector, &cv);
+  grparse::lend_pdf_catalog(inspector_document(), {}, &cv);
 
   require_equal(cv.outline_size(), 1, "outline lent");
   require_equal(cv.outline(0).title(), std::string("Chapter 1"), "outline title");
@@ -155,24 +144,24 @@ void inspector_lend_keeps_cv_page_geometry() {
 void inspector_lend_does_not_clobber_cv_meta() {
   docv1::Document cv = cv_document();
   cv.mutable_source_meta()->set_title("CV title");
-  const docv1::Document inspector = inspector_document();
-  grparse::lend_pdf_catalog(inspector, &cv);
+  grparse::lend_pdf_catalog(inspector_document(), {}, &cv);
   require_equal(cv.source_meta().title(), std::string("CV title"), "CV title kept");
   require_equal(cv.source_meta().format_version(), std::string("1.7"),
                 "unset format_version filled");
 }
 
-void inspector_hyperlink_join_sets_span() {
+void inspector_links_are_lent_with_the_rest() {
   docv1::Document cv = cv_document();
-  grparse::lend_pdf_catalog(inspector_document(), &cv);
+  grparse::PdfHyperlinkRegion link;
+  link.page_no = 1;
+  link.bbox = box(70, 78, 140, 100);
+  link.uri = "https://example.invalid/doc";
+  grparse::lend_pdf_catalog(inspector_document(), {link}, &cv);
   const auto* base = grparse::text_base_of(cv.texts(0));
-  require(base != nullptr, "text base");
-  require(base->spans_size() >= 1, "hyperlink span joined");
-  bool found = false;
-  for (const auto& span : base->spans()) {
-    if (span.hyperlink() == "https://example.invalid/doc") found = true;
-  }
-  require(found, "InlineSpan.hyperlink from inspector bbox join");
+  require(base != nullptr && base->spans_size() == 1, "one hyperlink span");
+  require_equal(base->spans(0).hyperlink(), link.uri, "InlineSpan.hyperlink");
+  require_equal(base->spans(0).range().start(), 0, "the span starts at \"Click here\"");
+  require_equal(base->spans(0).range().end(), 10, "and ends with it");
 }
 
 void backend_families_map_onto_typed_fields() {
@@ -370,6 +359,6 @@ int main() {
   return grparse_test::run_test_main(
       "pdf-catalog-test", "passed",
       {inspector_lend_keeps_cv_page_geometry, inspector_lend_does_not_clobber_cv_meta,
-       inspector_hyperlink_join_sets_span, backend_families_map_onto_typed_fields,
+       inspector_links_are_lent_with_the_rest, backend_families_map_onto_typed_fields,
        fake_backend_round_trip, page_data_takes_label_and_links});
 }

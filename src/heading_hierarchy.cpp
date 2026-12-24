@@ -159,21 +159,34 @@ int64_t codepoint_count(std::string_view text) {
   return count;
 }
 
-// The tail's text and provenance folded into the head, spans shifted past
-// the head's text and the joining space, less the leading whitespace
-// trimmed from the tail. Span ranges count code points.
+// The tail's text and provenance folded into the head, spans and charspans
+// shifted past the head's text and the joining space, less the leading
+// whitespace trimmed from the tail. Their ranges count code points, a span's
+// in the text and a charspan's in the text as it was read.
 void fold_title_line(docv1::TextItemBase* head, docv1::TextItemBase* tail) {
+  keep_links_on_their_words(head, tail);
   const std::string head_text(trim_right(head->text()));
   const std::string tail_text(trim_left(tail->text()));
   const int64_t shift = codepoint_count(head_text) + 1 -
                         (codepoint_count(tail->text()) - codepoint_count(tail_text));
+  int64_t shift_as_read = shift;
   head->set_text(head_text + " " + tail_text);
   if (!head->orig().empty() || !tail->orig().empty()) {
     const std::string head_orig(trim_right(head->orig().empty() ? head_text : head->orig()));
-    const std::string tail_orig(trim_left(tail->orig().empty() ? tail_text : tail->orig()));
+    const std::string& read = tail->orig().empty() ? tail->text() : tail->orig();
+    const std::string tail_orig(trim_left(read));
+    shift_as_read = codepoint_count(head_orig) + 1 -
+                    (codepoint_count(read) - codepoint_count(tail_orig));
     head->set_orig(head_orig + " " + tail_orig);
   }
-  for (auto& entry : *tail->mutable_prov()) *head->add_prov() = std::move(entry);
+  for (auto& entry : *tail->mutable_prov()) {
+    if (entry.has_charspan()) {
+      auto* charspan = entry.mutable_charspan();
+      charspan->set_start(static_cast<int32_t>(charspan->start() + shift_as_read));
+      charspan->set_end(static_cast<int32_t>(charspan->end() + shift_as_read));
+    }
+    *head->add_prov() = std::move(entry);
+  }
   for (auto& span : *tail->mutable_spans()) {
     auto* range = span.mutable_range();
     range->set_start(static_cast<int32_t>(range->start() + shift));

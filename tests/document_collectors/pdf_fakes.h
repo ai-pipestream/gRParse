@@ -37,6 +37,10 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
     ocr_recommendation_reasons_ = std::move(reasons);
   }
 
+  // The link annotations of the metadata event, which goes out when a call
+  // asks for it.
+  void set_links(std::vector<pdfv1::LinkTarget> links) { links_ = std::move(links); }
+
   // Pages the last dial asked for (PdfOptions.pages). Empty means the
   // client left the field unset and the collector extracts every page.
   std::vector<uint32_t> last_pages() const { return last_pages_; }
@@ -51,6 +55,7 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
       override {
     pdfv1::ParsePdfRequest request;
     bool emit_document = false;
+    bool emit_metadata = false;
     std::string bytes;
     last_pages_.clear();
     first_page_.reset();
@@ -58,6 +63,7 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
     while (stream->Read(&request)) {
       if (request.has_options()) {
         emit_document = request.options().emit_document();
+        emit_metadata = request.options().emit_metadata();
         last_pages_.assign(request.options().pages().begin(),
                            request.options().pages().end());
         if (request.options().has_first_page()) first_page_ = request.options().first_page();
@@ -80,6 +86,11 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
     for (const uint32_t page : pages_needing_ocr_) info->add_pages_needing_ocr(page);
     stream->Write(event);
     event.Clear();
+    if (emit_metadata && !links_.empty()) {
+      event.mutable_metadata()->mutable_links()->Assign(links_.begin(), links_.end());
+      stream->Write(event);
+      event.Clear();
+    }
     if (type_ == pdfv1::PDF_TYPE_TEXT_BASED || type_ == pdfv1::PDF_TYPE_MIXED) {
       auto* page = event.mutable_page();
       page->set_page_no(1);
@@ -106,6 +117,7 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
   bool encoding_issues_;
   bool ocr_recommended_ = false;
   std::vector<pdfv1::OcrRecommendationReason> ocr_recommendation_reasons_;
+  std::vector<pdfv1::LinkTarget> links_;
   std::vector<uint32_t> last_pages_;
   std::optional<uint32_t> first_page_;
   std::optional<uint32_t> last_page_;

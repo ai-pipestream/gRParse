@@ -277,7 +277,7 @@ void DocumentStreamReactor::note_preview_failures(std::vector<Warning> warnings)
 void DocumentStreamReactor::note_cv_route(const PdfParseResult& parsed,
                                           const PdfRouteDecision& route, bool forced) {
   std::lock_guard<ReactorMutex> lock(mutex_);
-  inspector_catalog_ = catalog_from_inspector_document(parsed.outcome.document);
+  inspector_catalog_ = catalog_from_inspector_document(parsed.outcome.document, parsed.links);
   catalog_bytes_.reset();
   if (parsed.outcome.document.has_source_meta()) {
     inspector_source_meta_ = parsed.outcome.document.source_meta();

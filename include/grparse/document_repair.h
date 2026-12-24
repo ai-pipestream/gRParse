@@ -255,6 +255,12 @@ int merge_continuations(ai::pipestream::document::v1::Document* document,
 void retire_text_items(ai::pipestream::document::v1::Document* document,
                        const std::map<std::string, std::string>& absorbed_by);
 
+// Before two text items become one: the link of an item is about all of its
+// text, so unless both have the same one, each goes on the words of its own
+// item as a span. Shared like retire_text_items.
+void keep_links_on_their_words(ai::pipestream::document::v1::TextItemBase* head,
+                               ai::pipestream::document::v1::TextItemBase* tail);
+
 // The structural repairs, each usable alone. Every one is idempotent: a
 // second call on its own result returns 0 and changes nothing.
 //

@@ -90,6 +90,44 @@ void verify_pdf_plain_leg_returns_the_document() {
           "the plain leg returns the collector's document whatever the class");
 }
 
+// The links of the file come with their rectangles, as many as lead somewhere.
+void verify_pdf_lists_the_links_of_the_file() {
+  const auto link = [](uint32_t page_no, const std::string& uri, uint32_t dest_page_no) {
+    pdfv1::LinkTarget target;
+    target.set_page_no(page_no);
+    target.mutable_rect()->set_x(72);
+    target.mutable_rect()->set_y(700);
+    target.mutable_rect()->set_width(50);
+    target.mutable_rect()->set_height(12);
+    target.set_uri(uri);
+    target.set_dest_page_no(dest_page_no);
+    return target;
+  };
+  pdfv1::LinkTarget without_place = link(1, "https://example.invalid/nowhere", 0);
+  without_place.clear_rect();
+  pdfv1::LinkTarget unresolved = link(1, "", 0);
+  unresolved.set_dest_name("lost");
+  FakePdfService service(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  ServerFixture server(&service);
+  require(grparse::collect_pdf(server.channel(), "%PDF-fake").links.empty(),
+          "an inspector that lists no links");
+
+  service.set_links({link(1, "https://example.invalid/data", 4), without_place, unresolved,
+                     link(2, "", 3)});
+  const auto result = grparse::collect_pdf(server.channel(), "%PDF-fake");
+  require(result.outcome.success, "the parse succeeds: " + result.outcome.error);
+  require_equal(result.links.size(), size_t{2}, "the links that have a place and a target");
+  require_equal(result.links[0].page_no, 1, "the page of the first");
+  require_equal(result.links[0].uri, std::string("https://example.invalid/data"), "its address");
+  require_equal(result.links[0].dest_page_no, 0, "and only that");
+  require_equal(result.links[1].page_no, 2, "the page of the second");
+  require_equal(result.links[1].dest_page_no, 3, "the page it leads to");
+  const docv1::BoundingBox& box = result.links[0].bbox;
+  require(box.coord_origin() == docv1::COORD_ORIGIN_BOTTOMLEFT && box.l() == 72 &&
+              box.r() == 122 && box.b() == 700 && box.t() == 712,
+          "the rectangle is measured up from the bottom of the page");
+}
+
 // Docling page_range → PdfOptions.first_page/last_page: an inclusive
 // 1-indexed span costs two numbers however long it is, and never a page
 // list; unset leaves the selection empty (all pages).

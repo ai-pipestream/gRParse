@@ -13,8 +13,6 @@
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_service.grpc.pb.h"
 #include "collectors/collector_support.h"
 #include "grparse/consensus_page_source.h"
-#include "grparse/document_assembly.h"
-#include "grparse/document_geometry.h"
 #include "grparse/pdf_page_frame.h"
 #include "grparse/remote_page_source.h"
 #include "pdf_links.h"
@@ -222,7 +220,8 @@ PdfCatalogFetch fetch_pdf_catalog_with_sha256(
 
 }  // namespace
 
-PdfCatalog catalog_from_inspector_document(const docv1::Document& inspector) {
+PdfCatalog catalog_from_inspector_document(const docv1::Document& inspector,
+                                           std::vector<PdfHyperlinkRegion> links) {
   PdfCatalog catalog;
   if (inspector.has_source_meta()) catalog.source_meta = inspector.source_meta();
   catalog.outline.assign(inspector.outline().begin(), inspector.outline().end());
@@ -237,7 +236,7 @@ PdfCatalog catalog_from_inspector_document(const docv1::Document& inspector) {
     if (page.has_size()) item.size = page.size();
     catalog.pages[page_no] = std::move(item);
   }
-  read_links(inspector, &catalog);
+  catalog.hyperlinks = std::move(links);
   return catalog;
 }
 
@@ -377,8 +376,9 @@ void apply_pdf_catalog(const PdfCatalog& catalog, docv1::Document* document) {
   put_links(catalog, document);
 }
 
-void lend_pdf_catalog(const docv1::Document& from, docv1::Document* to) {
-  apply_pdf_catalog(catalog_from_inspector_document(from), to);
+void lend_pdf_catalog(const docv1::Document& from, std::vector<PdfHyperlinkRegion> links,
+                      docv1::Document* to) {
+  apply_pdf_catalog(catalog_from_inspector_document(from, std::move(links)), to);
 }
 
 void apply_pdf_catalog_to_page(const PdfCatalog& catalog, parsev1::PageData* page) {

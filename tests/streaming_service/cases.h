@@ -137,6 +137,7 @@ void verify_streamed_backend_catalog_lands_on_pages();
 void verify_stream_without_repair_keeps_catalog_warnings();
 void verify_submitted_early_still_carries_inspector_page_labels();
 void verify_streamed_inspector_page_labels_land_on_page_events();
+void verify_links_of_the_file_are_on_the_words_read();
 void verify_streamed_pdf_fallback_is_a_typed_warning();
 void verify_inspector_failure_after_an_early_cv_start_is_a_typed_warning();
 void verify_stream_carries_what_the_unary_claims_hold();

@@ -91,6 +91,7 @@ void verify_pdf_collects_document_classification_and_warnings();
 void verify_pdf_collector_failure_is_an_outcome();
 void verify_pdf_endpoint_configuration();
 void verify_pdf_plain_leg_returns_the_document();
+void verify_pdf_lists_the_links_of_the_file();
 void verify_pdf_page_range_forwards_as_a_span();
 void verify_pdf_out_of_range_warning_prints_by_name();
 

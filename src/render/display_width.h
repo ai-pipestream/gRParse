@@ -20,6 +20,9 @@ namespace grparse::render {
 // column padding of a cell that carries such a cluster.
 int display_width(std::string_view text);
 
+// The same for one code point; a control character measures -1.
+int code_point_width(char32_t code_point);
+
 }  // namespace grparse::render
 
 #endif

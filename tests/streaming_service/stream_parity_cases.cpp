@@ -13,6 +13,7 @@
 
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
+#include "grparse/document_geometry.h"
 #include "grparse/stream_delta.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
@@ -338,6 +339,40 @@ void verify_streamed_inspector_page_labels_land_on_page_events() {
     ++labelled;
   }
   require(labelled == 3, "every CV page event carried a page label");
+}
+
+// The words of a page that recognition read are not the inspector's, but the
+// links the file has over them are, on both surfaces.
+void verify_links_of_the_file_are_on_the_words_read() {
+  const std::string address = "https://example.invalid/two";
+  grparse_test::ScopedPdfBackend pdf_backend;
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
+       grparse_test::text_page({"Three"})});
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  inspector.link_page(2, address);
+  PdfInspectorServer inspector_server(&inspector);
+  const auto require_link_on_page_two = [&address](const auto& texts, const std::string& surface) {
+    require(!texts.empty(), surface + ": the pages have texts");
+    for (const docv1::BaseTextItem& item : texts) {
+      const docv1::TextItemBase* base = grparse::text_base_of(item);
+      require(base != nullptr && !base->prov().empty(), surface + ": the text has a place");
+      const bool linked = std::ranges::any_of(base->spans(), [&address](const auto& span) {
+        return span.hyperlink() == address && span.range().start() == 0;
+      });
+      require(linked == (base->prov(0).page_no() == 2),
+              surface + ": \"" + base->text() + "\" on page " +
+                  std::to_string(base->prov(0).page_no()) + (linked ? " has" : " lacks") +
+                  " the link");
+    }
+  };
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "unary parse failed: " + unary.status.error_message());
+  require_link_on_page_two(unary.response.response().document().doc().texts(), "unary");
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "stream failed: " + stream.status.error_message());
+  require_link_on_page_two(rebuild_streamed_pdf(stream, "links of the file").texts(), "stream");
 }
 
 // A PDF whose inspector is down is read by the CV path on both surfaces.

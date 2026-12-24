@@ -34,6 +34,25 @@ void add_ocr_page(uint32_t page, std::set<int>* pages) {
   }
 }
 
+// The links in the file's metadata that lead somewhere.
+std::vector<PdfHyperlinkRegion> links_of(const pdfv1::PdfMetadata& metadata) {
+  std::vector<PdfHyperlinkRegion> links;
+  for (const pdfv1::LinkTarget& link : metadata.links()) {
+    if (!link.has_rect() || (link.uri().empty() && link.dest_page_no() == 0)) continue;
+    PdfHyperlinkRegion region;
+    region.page_no = static_cast<int>(link.page_no());
+    region.bbox.set_l(link.rect().x());
+    region.bbox.set_b(link.rect().y());
+    region.bbox.set_r(link.rect().x() + link.rect().width());
+    region.bbox.set_t(link.rect().y() + link.rect().height());
+    region.bbox.set_coord_origin(docv1::COORD_ORIGIN_BOTTOMLEFT);
+    region.uri = link.uri();
+    if (link.uri().empty()) region.dest_page_no = static_cast<int>(link.dest_page_no());
+    links.push_back(std::move(region));
+  }
+  return links;
+}
+
 // How far a page's letters may sit from natural language before its words
 // are taken to be wrong. Over the corpus eval, pages with some bad glyphs in
 // good text score at most 0.06 and broken fonts from 0.17 up.
@@ -260,6 +279,9 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   // needs only the info event, but a text-based document's fast path needs
   // the fold, and the fold is built from the page stream.
   request.mutable_options()->set_emit_document(true);
+  // The Document has the links only on its own words. A route that reads the
+  // words anew needs the rectangles.
+  request.mutable_options()->set_emit_metadata(true);
   // With a sink, the fold also comes page by page, so the fast path can
   // stream instead of waiting for the whole Document.
   const bool streaming = static_cast<bool>(page_sink);
@@ -342,6 +364,8 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
         info_only.pages_needing_ocr.assign(ocr_pages.begin(), ocr_pages.end());
         info_sink(info_only);
       }
+    } else if (event.has_metadata()) {
+      result.links = links_of(event.metadata());
     } else if (event.has_page()) {
       // The pass that decoded the page can convict it where the sampling
       // detection on info did not look.

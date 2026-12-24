@@ -119,6 +119,12 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   // Page labels the fold writes onto Document.pages, the catalog field the
   // CV path cannot read from pixels.
   void set_page_labels(bool labels) { page_labels_ = labels; }
+  // Lists a link to `uri` over all of page `page_no` in the metadata event,
+  // which goes out when a call asks for it.
+  void link_page(int page_no, std::string uri) {
+    linked_page_ = page_no;
+    linked_to_ = std::move(uri);
+  }
   // Adds one picture the fold labels a chart and holds the pixels of: what
   // the enrichment leg sends for its data table.
   void set_chart_picture(std::string png) { chart_png_ = std::move(png); }
@@ -138,10 +144,12 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
     dials_.fetch_add(1);
     pdfv1::ParsePdfRequest request;
     bool emit_document = false;
+    bool emit_metadata = false;
     std::string bytes;
     while (stream->Read(&request)) {
       if (request.has_options()) {
         emit_document = request.options().emit_document();
+        emit_metadata = request.options().emit_metadata();
       } else {
         bytes += request.chunk();
       }
@@ -159,6 +167,15 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
     for (const uint32_t page : pages_needing_ocr_) info->add_pages_needing_ocr(page);
     stream->Write(event);
     event.Clear();
+    if (emit_metadata && linked_page_ > 0) {
+      pdfv1::LinkTarget* link = event.mutable_metadata()->add_links();
+      link->set_page_no(static_cast<uint32_t>(linked_page_));
+      link->mutable_rect()->set_width(10'000);
+      link->mutable_rect()->set_height(10'000);
+      link->set_uri(linked_to_);
+      stream->Write(event);
+      event.Clear();
+    }
     if (searchable_scan_) {
       for (const uint32_t page_no : {1U, 2U, 3U}) {
         event.mutable_page()->set_page_no(page_no);
@@ -268,6 +285,8 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   std::string chart_png_;
   bool fail_after_info_ = false;
   bool page_labels_ = false;
+  int linked_page_ = 0;
+  std::string linked_to_;
   mutable std::mutex trailer_mutex_;
   std::chrono::steady_clock::time_point trailer_sent_at_{};
 };

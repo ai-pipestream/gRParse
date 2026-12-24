@@ -316,6 +316,7 @@ void carry_meta(docv1::BaseMeta* from, int64_t shift, docv1::BaseMeta* onto) {
 }
 
 void absorb(docv1::TextItemBase* head, docv1::TextItemBase* tail) {
+  keep_links_on_their_words(head, tail);
   const std::string head_text = head->text();
   const std::string joined = joined_text(head_text, tail->text());
   // Spans measure code points from the item's own start; the tail's move

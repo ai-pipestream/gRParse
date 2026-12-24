@@ -1,22 +1,17 @@
 #include "pdf_links.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
-#include <memory>
 #include <optional>
-#include <set>
 #include <string>
-#include <string_view>
-#include <tuple>
-#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "chunking/token_counter.h"
-#include "grparse/arena_ref.h"
-#include "grparse/document_assembly.h"
 #include "grparse/document_geometry.h"
-#include "page_words.h"
+#include "letter_places.h"
 
 namespace grparse {
 
@@ -25,38 +20,18 @@ namespace parsev1 = ai::pipestream::parse::v1;
 
 namespace {
 
-using Provenance = google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>;
+using Places = google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>;
 using Spans = google::protobuf::RepeatedPtrField<docv1::InlineSpan>;
+using Letters = std::vector<char32_t>;
 
-constexpr std::string_view kPagePrefix = "#/pages/";
+// The rectangle of a link often misses the middle of its words by a hair, so
+// it is taken for this much higher at its top and at its bottom, in shares of
+// the page's height.
+constexpr double kMargin = 0.001;
+// A table cell this many times as high as a link has more lines than the link.
+constexpr double kMoreLines = 1.8;
 
-std::string page_ref(int page_no) { return std::string(kPagePrefix) + std::to_string(page_no); }
-
-// The page an internal reference leads to; zero for any other reference.
-int page_of(const docv1::FineRef& target) {
-  return arena_index(target.ref(), kPagePrefix).value_or(0);
-}
-
-// Code has its text and its places in fields of its own.
-const std::string& text_of(const docv1::BaseTextItem& item) {
-  const docv1::TextItemBase* base = text_base_of(item);
-  return base != nullptr ? base->text() : item.code().text();
-}
-
-const Provenance& provenance_of(const docv1::BaseTextItem& item) {
-  const docv1::TextItemBase* base = text_base_of(item);
-  return base != nullptr ? base->prov() : item.code().prov();
-}
-
-// What one page of a Document holds, and the size its boxes are measured
-// against.
-struct Page {
-  int page_no = 0;
-  docv1::Size size;
-  std::vector<docv1::BaseTextItem*> texts;
-  std::vector<docv1::TableItem*> tables;
-  std::vector<docv1::PictureItem*> pictures;
-};
+std::string page_ref(int page_no) { return "#/pages/" + std::to_string(page_no); }
 
 // The size `size` of a page, with a side it does not know taken from the
 // other reading of the page.
@@ -76,301 +51,406 @@ TopDownBox share_of_page(const docv1::BoundingBox& box, const docv1::Size& page)
           down.bottom / page.height()};
 }
 
-std::vector<TopDownBox> shares_of_page(const Provenance& prov, const Page& page) {
-  std::vector<TopDownBox> boxes;
-  for (const docv1::ProvenanceItem& place : prov) {
-    if (place.page_no() == page.page_no && place.has_bbox()) {
-      boxes.push_back(share_of_page(place.bbox(), page.size));
-    }
-  }
-  return boxes;
+struct PlacedLink {
+  TopDownBox box;
+  const PdfHyperlinkRegion* leads_to = nullptr;
+};
+
+bool same_target(const PlacedLink& one, const PlacedLink& other) {
+  return one.leads_to->uri == other.leads_to->uri &&
+         one.leads_to->dest_page_no == other.leads_to->dest_page_no;
 }
 
-// Adds links to texts and table cells, each link once.
-class LinkSpans {
+// A unit of a text and the link it is under. A picture is a unit as well, one
+// without letters.
+struct LinkedUnit : TextUnit {
+  const PlacedLink* link = nullptr;
+};
+
+// The middles of the units on a page. A link takes those inside its rectangle,
+// and what one link has taken the next does not get. Besides the units it
+// takes, a link looks at about the square root of all there are.
+class UnitsOnPage {
  public:
-  void add(Spans* spans, int start, int end, const PdfHyperlinkRegion& link) {
-    if (start >= end) return;
-    const bool on_page = link.uri.empty();
-    std::string leads_to = on_page ? page_ref(link.dest_page_no) : link.uri;
-    const auto [known, first] = known_.try_emplace(spans);
-    if (first) {
-      for (const docv1::InlineSpan& span : *spans) {
-        const int from = span.range().start();
-        const int to = span.range().end();
-        if (span.has_hyperlink()) known->second.emplace(from, to, false, span.hyperlink());
-        if (span.has_target()) known->second.emplace(from, to, true, span.target().ref());
-      }
-    }
-    if (!known->second.emplace(start, end, on_page, leads_to).second) return;
-    docv1::InlineSpan* span = spans->Add();
-    span->mutable_range()->set_start(start);
-    span->mutable_range()->set_end(end);
-    if (on_page) {
-      span->mutable_target()->set_ref(std::move(leads_to));
-    } else {
-      span->set_hyperlink(std::move(leads_to));
+  void add(LinkedUnit* unit) {
+    if (std::isfinite(unit->x) && std::isfinite(unit->y)) units_.push_back(unit);
+  }
+
+  void take(const std::vector<PlacedLink>& links) {
+    if (units_.empty()) return;
+    nodes_.clear();
+    split(0, units_.size());
+    for (const PlacedLink& link : links) {
+      TopDownBox box = link.box;
+      box.top -= kMargin;
+      box.bottom += kMargin;
+      take(0, box, link);
     }
   }
 
  private:
-  // For each text what is linked in it: from where to where, whether to a
-  // page of the document, and which page or address.
-  std::unordered_map<const Spans*, std::set<std::tuple<int, int, bool, std::string>>> known_;
+  // So few units are looked at one by one.
+  static constexpr size_t kFew = 8;
+
+  // The units from `first` to `last`: the box around their middles, how many
+  // of them no link has taken yet, and where the two halves of them are, if
+  // they are not few.
+  struct Node {
+    TopDownBox around;
+    size_t first = 0;
+    size_t last = 0;
+    size_t left_over = 0;
+    size_t half = 0;
+    size_t other_half = 0;
+  };
+
+  size_t split(size_t first, size_t last) {
+    const auto at = [this](size_t index) {
+      return units_.begin() + static_cast<std::ptrdiff_t>(index);
+    };
+    TopDownBox around{(*at(first))->x, (*at(first))->y, (*at(first))->x, (*at(first))->y};
+    std::for_each(at(first), at(last), [&around](const LinkedUnit* unit) {
+      around.left = std::min(around.left, unit->x);
+      around.top = std::min(around.top, unit->y);
+      around.right = std::max(around.right, unit->x);
+      around.bottom = std::max(around.bottom, unit->y);
+    });
+    const size_t node = nodes_.size();
+    nodes_.push_back({.around = around, .first = first, .last = last, .left_over = last - first});
+    if (last - first <= kFew) return node;
+    const size_t middle = first + (last - first) / 2;
+    const bool across = around.width() > around.height();
+    std::nth_element(at(first), at(middle), at(last),
+                     [across](const LinkedUnit* one, const LinkedUnit* other) {
+                       return across ? one->x < other->x : one->y < other->y;
+                     });
+    const size_t half = split(first, middle);
+    const size_t other_half = split(middle, last);
+    nodes_[node].half = half;
+    nodes_[node].other_half = other_half;
+    return node;
+  }
+
+  // Gives the link the units of a node inside `box`, and says how many.
+  size_t take(size_t index, const TopDownBox& box, const PlacedLink& link) {
+    Node& node = nodes_[index];
+    if (node.left_over == 0 || node.around.left > box.right || node.around.right < box.left ||
+        node.around.top > box.bottom || node.around.bottom < box.top) {
+      return 0;
+    }
+    size_t taken = 0;
+    if (node.half != 0) {
+      taken = take(node.half, box, link) + take(node.other_half, box, link);
+    } else {
+      for (size_t at = node.first; at < node.last; ++at) {
+        LinkedUnit& unit = *units_[at];
+        if (unit.link != nullptr || unit.x < box.left || unit.x > box.right ||
+            unit.y < box.top || unit.y > box.bottom) {
+          continue;
+        }
+        unit.link = &link;
+        ++taken;
+      }
+    }
+    node.left_over -= taken;
+    return taken;
+  }
+
+  std::vector<LinkedUnit*> units_;
+  std::vector<Node> nodes_;
 };
 
-// What the inspector read on a page, its boxes as shares of `size`.
-PageWords inspector_words(const std::vector<PdfPageText>& texts, const docv1::Size& size) {
-  PageWords words;
-  for (const PdfPageText& text : texts) words.add(text.text, {share_of_page(text.bbox, size)});
-  return words;
+// A page with links on it: the size that what was read there is measured
+// against, the size of the page in the file, and the links, the smallest first.
+struct Page {
+  docv1::Size size;
+  docv1::Size size_in_file;
+  std::vector<PlacedLink> links;
+  UnitsOnPage units;
+};
+
+// What links can lie on.
+struct LinkedText {
+  docv1::TextItemBase* item = nullptr;
+  Letters letters;
+  std::vector<LinkedUnit> units;
+};
+struct LinkedCell {
+  docv1::TableData* table = nullptr;
+  int number = 0;
+  double height = 0;
+  Letters letters;
+  std::vector<LinkedUnit> units;
+};
+struct LinkedPicture {
+  docv1::PictureItem* item = nullptr;
+  std::vector<LinkedUnit> units;
+};
+
+std::vector<LinkedUnit> not_linked_yet(const std::vector<TextUnit>& found) {
+  std::vector<LinkedUnit> units;
+  units.reserve(found.size());
+  for (const TextUnit& unit : found) units.push_back({unit});
+  return units;
 }
 
-// The texts of a page that the words of a link can be in: its text items, the
-// cells of its tables, and its code, which has no place for a link.
-class PageTexts {
+// Marks the letters of a text that a span is on.
+void mark(const docv1::InlineSpan& span, std::vector<bool>* letters) {
+  const int size = static_cast<int>(letters->size());
+  const int start = std::clamp(span.range().start(), 0, size);
+  const int end = std::clamp(span.range().end(), start, size);
+  std::fill(letters->begin() + start, letters->begin() + end, true);
+}
+
+// Whether a text has only spaces from `start` to `end`.
+bool only_spaces(const Letters& letters, int start, int end) {
+  for (int at = start; at < end; ++at) {
+    if (!chunking::is_wordish_whitespace(letters[at])) return false;
+  }
+  return true;
+}
+
+// Adds the links of a text. Units with one target and only spaces between them
+// have one span. What is linked already stays as it is.
+void add_spans(const Letters& letters, const std::vector<LinkedUnit>& units, Spans* spans) {
+  std::vector<bool> linked(letters.size(), false);
+  for (const docv1::InlineSpan& span : *spans) {
+    if (span.has_hyperlink() || span.has_target()) mark(span, &linked);
+  }
+  docv1::InlineSpan* open = nullptr;
+  const PlacedLink* open_link = nullptr;
+  for (const LinkedUnit& unit : units) {
+    const auto start = linked.begin() + unit.start;
+    const auto end = linked.begin() + unit.end;
+    if (unit.link == nullptr || std::find(start, end, true) != end) continue;
+    std::fill(start, end, true);
+    if (open != nullptr && same_target(*open_link, *unit.link) &&
+        only_spaces(letters, open->range().end(), unit.start)) {
+      open->mutable_range()->set_end(unit.end);
+      continue;
+    }
+    open = spans->Add();
+    open_link = unit.link;
+    open->mutable_range()->set_start(unit.start);
+    open->mutable_range()->set_end(unit.end);
+    if (unit.link->leads_to->uri.empty()) {
+      open->mutable_target()->set_ref(page_ref(unit.link->leads_to->dest_page_no));
+    } else {
+      open->set_hyperlink(unit.link->leads_to->uri);
+    }
+  }
+}
+
+// The address that all letters, numbers and signs of a text lead to; null when
+// they do not have one in common.
+const std::string* address_of_all(const Letters& letters, const Spans& spans) {
+  const std::string* address = nullptr;
+  std::vector<bool> linked(letters.size(), false);
+  for (const docv1::InlineSpan& span : spans) {
+    if (!span.has_hyperlink()) continue;
+    if (address != nullptr && *address != span.hyperlink()) return nullptr;
+    address = &span.hyperlink();
+    mark(span, &linked);
+  }
+  if (address == nullptr) return nullptr;
+  for (int at = 0; at < static_cast<int>(letters.size()); ++at) {
+    if (!linked[at] && !only_spaces(letters, at, at + 1)) return nullptr;
+  }
+  return address;
+}
+
+void put(const LinkedText& text) {
+  add_spans(text.letters, text.units, text.item->mutable_spans());
+  if (text.item->has_hyperlink()) return;
+  const std::string* address = address_of_all(text.letters, text.item->spans());
+  if (address != nullptr) text.item->set_hyperlink(*address);
+}
+
+// Links the cell and the copies of it that the grid has at every place the
+// cell covers.
+void put(LinkedCell* cell) {
+  for (LinkedUnit& unit : cell->units) {
+    // One line of several: which of the words it is, the cell does not say.
+    if (unit.link != nullptr && cell->height >= kMoreLines * unit.link->box.height()) {
+      unit.link = nullptr;
+    }
+  }
+  docv1::TableData* table = cell->table;
+  add_spans(cell->letters, cell->units,
+            table->mutable_table_cells(cell->number)->mutable_spans());
+  const docv1::TableCell& linked = table->table_cells(cell->number);
+  const int rows = std::min(linked.end_row_offset_idx(), table->grid_size());
+  for (int row = std::max(linked.start_row_offset_idx(), 0); row < rows; ++row) {
+    docv1::TableRow* cells = table->mutable_grid(row);
+    const int columns = std::min(linked.end_col_offset_idx(), cells->cells_size());
+    for (int column = std::max(linked.start_col_offset_idx(), 0); column < columns; ++column) {
+      docv1::TableCell* copy = cells->mutable_cells(column);
+      if (copy->text() == linked.text()) {
+        add_spans(cell->letters, cell->units, copy->mutable_spans());
+      }
+    }
+  }
+}
+
+void put(const LinkedPicture& picture) {
+  for (const LinkedUnit& unit : picture.units) {
+    if (unit.link == nullptr) continue;
+    if (unit.link->leads_to->uri.empty()) {
+      picture.item->mutable_target()->set_ref(page_ref(unit.link->leads_to->dest_page_no));
+    } else {
+      picture.item->set_hyperlink(unit.link->leads_to->uri);
+    }
+    return;
+  }
+}
+
+// The links of a catalog and what lies under them.
+class Links {
  public:
-  explicit PageTexts(const Page& page) {
-    for (docv1::BaseTextItem* item : page.texts) {
-      words_.add(text_of(*item), shares_of_page(provenance_of(*item), page));
-      homes_.push_back({.item = mutable_text_base_of(item)});
-    }
-    for (docv1::TableItem* table : page.tables) {
-      const std::vector<TopDownBox> whole = shares_of_page(table->prov(), page);
-      for (int cell = 0; cell < table->data().table_cells_size(); ++cell) {
-        const docv1::TableCell& read = table->data().table_cells(cell);
-        words_.add(read.text(), read.has_bbox()
-                                    ? std::vector{share_of_page(read.bbox(), page.size)}
-                                    : whole);
-        homes_.push_back({.table = table->mutable_data(), .cell = cell});
+  // `size_read` says how large a page is that was read, and nothing for a page
+  // whose links are not wanted.
+  template <typename SizeRead>
+  Links(const PdfCatalog& catalog, const SizeRead& size_read) {
+    for (const PdfHyperlinkRegion& link : catalog.hyperlinks) {
+      if (link.uri.empty() && link.dest_page_no <= 0) continue;
+      auto page = pages_.find(link.page_no);
+      if (page == pages_.end()) {
+        const std::optional<docv1::Size> read = size_read(link.page_no);
+        if (!read.has_value()) continue;
+        page = pages_.try_emplace(link.page_no).first;
+        const auto listed = catalog.pages.find(link.page_no);
+        docv1::Size in_file;
+        if (listed != catalog.pages.end()) in_file = listed->second.size.value_or(in_file);
+        page->second.size_in_file = known_size(in_file, *read);
+        page->second.size = known_size(*read, in_file);
       }
+      const TopDownBox box = share_of_page(link.bbox, page->second.size_in_file);
+      if (box.width() > 0 && box.height() > 0) page->second.links.push_back({box, &link});
+    }
+    for (auto& [page_no, page] : pages_) {
+      std::ranges::stable_sort(page.links, {}, [](const PlacedLink& link) {
+        return link.box.width() * link.box.height();
+      });
     }
   }
 
-  // Puts a link on its words, which stand in what the inspector read.
-  void link(PageWords* inspector, const PdfHyperlinkRegion& link, LinkSpans* spans) {
-    const TextPart words{link.words->text, link.words->start, link.words->end};
-    for (const TextPart& part : inspector->find_in(words_, words)) {
-      const auto start = static_cast<int>(part.start);
-      const auto end = static_cast<int>(part.end);
-      const Home& home = homes_[part.text];
-      if (home.item != nullptr) {
-        spans->add(home.item->mutable_spans(), start, end, link);
-        if (!link.uri.empty() && !home.item->has_hyperlink() && words_.is_whole(part)) {
-          home.item->set_hyperlink(link.uri);
-        }
-      } else if (home.table != nullptr) {
-        spans->add(home.table->mutable_table_cells(home.cell)->mutable_spans(), start, end, link);
-        linked_cells_.emplace(home.table, home.cell);
-      }
+  // Puts the links on a document or on a page of one.
+  template <typename Read>
+  void put_on(Read* read) {
+    if (pages_.empty()) return;
+    for (docv1::BaseTextItem& item : *read->mutable_texts()) {
+      // Code has no place for a link.
+      if (docv1::TextItemBase* base = mutable_text_base_of(&item)) add(base);
     }
-  }
-
-  // The grid of a table has a copy of a cell at every place it covers. Gives
-  // the copies the links of their cells.
-  void repeat_in_grids() const {
-    for (const auto& [table, cell] : linked_cells_) {
-      repeat_in_grid(table->table_cells(cell), table);
-    }
+    for (docv1::TableItem& table : *read->mutable_tables()) add(&table);
+    for (docv1::PictureItem& picture : *read->mutable_pictures()) add(&picture);
+    for (LinkedText& text : texts_) add_units(&text.units);
+    for (LinkedCell& cell : cells_) add_units(&cell.units);
+    for (LinkedPicture& picture : pictures_) add_units(&picture.units);
+    for (auto& [page_no, page] : pages_) page.units.take(page.links);
+    for (const LinkedText& text : texts_) put(text);
+    for (LinkedCell& cell : cells_) put(&cell);
+    for (const LinkedPicture& picture : pictures_) put(picture);
   }
 
  private:
-  // Where the links of a text go: into a text item or a cell of a table.
-  struct Home {
-    docv1::TextItemBase* item = nullptr;
-    docv1::TableData* table = nullptr;
-    int cell = 0;
-  };
+  // The page an item has a place on, if there are links on it.
+  const Page* page_of(const docv1::ProvenanceItem& place) const {
+    const auto page = pages_.find(place.page_no());
+    return page != pages_.end() && place.has_bbox() ? &page->second : nullptr;
+  }
 
-  static void repeat_in_grid(const docv1::TableCell& cell, docv1::TableData* table) {
-    const int rows = std::min(cell.end_row_offset_idx(), table->grid_size());
-    for (int row = std::max(cell.start_row_offset_idx(), 0); row < rows; ++row) {
-      docv1::TableRow* cells = table->mutable_grid(row);
-      const int columns = std::min(cell.end_col_offset_idx(), cells->cells_size());
-      for (int column = std::max(cell.start_col_offset_idx(), 0); column < columns; ++column) {
-        docv1::TableCell* copy = cells->mutable_cells(column);
-        if (copy->start_row_offset_idx() == cell.start_row_offset_idx() &&
-            copy->start_col_offset_idx() == cell.start_col_offset_idx()) {
-          *copy->mutable_spans() = cell.spans();
-        }
+  void add(docv1::TextItemBase* item) {
+    const auto is_on_linked_page = [this](const docv1::ProvenanceItem& place) {
+      return page_of(place) != nullptr;
+    };
+    if (std::ranges::none_of(item->prov(), is_on_linked_page)) return;
+    Letters letters = chunking::decode_utf8(item->text());
+    // Charspans count in `orig`, which has the marker of a list item in front
+    // of the text.
+    const int size = static_cast<int>(letters.size());
+    int marker = 0;
+    if (item->orig().size() > item->text().size() && item->orig().ends_with(item->text())) {
+      marker = static_cast<int>(chunking::codepoint_length(item->orig())) - size;
+    }
+    std::vector<TextPiece> pieces;
+    for (const docv1::ProvenanceItem& place : item->prov()) {
+      const Page* page = page_of(place);
+      if (page == nullptr) continue;
+      TextPiece piece{0, size, place.page_no(), share_of_page(place.bbox(), page->size)};
+      if (place.has_charspan()) {
+        piece.start = place.charspan().start() - marker;
+        piece.end = place.charspan().end() - marker;
       }
+      pieces.push_back(piece);
+    }
+    std::vector<LinkedUnit> units = not_linked_yet(units_on_pages(letters, std::move(pieces)));
+    texts_.push_back({item, std::move(letters), std::move(units)});
+  }
+
+  // The cells of a table do not say on which page they are, so it has to
+  // stand on one.
+  void add(docv1::TableItem* item) {
+    const Places& places = item->prov();
+    if (places.empty()) return;
+    const int page_no = places[0].page_no();
+    const auto page = pages_.find(page_no);
+    if (page == pages_.end() ||
+        std::ranges::any_of(places, [page_no](const docv1::ProvenanceItem& place) {
+          return place.page_no() != page_no;
+        })) {
+      return;
+    }
+    docv1::TableData* table = item->mutable_data();
+    for (int number = 0; number < table->table_cells_size(); ++number) {
+      const docv1::TableCell& cell = table->table_cells(number);
+      if (!cell.has_bbox()) continue;
+      const TopDownBox box = share_of_page(cell.bbox(), page->second.size);
+      Letters letters = chunking::decode_utf8(cell.text());
+      std::vector<LinkedUnit> units = not_linked_yet(
+          units_on_pages(letters, {{0, static_cast<int>(letters.size()), page_no, box}}));
+      cells_.push_back({table, number, box.height(), std::move(letters), std::move(units)});
     }
   }
 
-  PageWords words_;
-  std::vector<Home> homes_;
-  std::set<std::pair<docv1::TableData*, int>> linked_cells_;
+  void add(docv1::PictureItem* item) {
+    if (item->has_hyperlink() || item->has_target()) return;
+    LinkedPicture picture{item, {}};
+    for (const docv1::ProvenanceItem& place : item->prov()) {
+      const Page* page = page_of(place);
+      if (page == nullptr) continue;
+      const TopDownBox box = share_of_page(place.bbox(), page->size);
+      picture.units.push_back(
+          {{0, 0, place.page_no(), (box.left + box.right) / 2, (box.top + box.bottom) / 2}});
+    }
+    pictures_.push_back(std::move(picture));
+  }
+
+  void add_units(std::vector<LinkedUnit>* units) {
+    for (LinkedUnit& unit : *units) pages_.at(unit.page_no).units.add(&unit);
+  }
+
+  std::map<int, Page> pages_;
+  std::vector<LinkedText> texts_;
+  std::vector<LinkedCell> cells_;
+  std::vector<LinkedPicture> pictures_;
 };
-
-// Puts a link that has only a place on each line and picture whose middle it
-// covers.
-void put_by_place(const PdfHyperlinkRegion& link, const TopDownBox& place, const Page& page,
-                  LinkSpans* spans) {
-  const auto covers = [&](const docv1::ProvenanceItem& prov) {
-    if (prov.page_no() != page.page_no || !prov.has_bbox()) return false;
-    const TopDownBox box = share_of_page(prov.bbox(), page.size);
-    const double x = (box.left + box.right) / 2;
-    const double y = (box.top + box.bottom) / 2;
-    return x >= place.left && x <= place.right && y >= place.top && y <= place.bottom;
-  };
-  for (docv1::BaseTextItem* item : page.texts) {
-    docv1::TextItemBase* base = mutable_text_base_of(item);
-    if (base == nullptr) continue;
-    for (const docv1::ProvenanceItem& prov : base->prov()) {
-      if (!covers(prov)) continue;
-      if (prov.has_charspan()) {
-        spans->add(base->mutable_spans(), prov.charspan().start(), prov.charspan().end(), link);
-      } else {
-        spans->add(base->mutable_spans(), 0, static_cast<int>(utf8_codepoint_count(base->text())),
-                   link);
-      }
-    }
-  }
-  for (docv1::PictureItem* picture : page.pictures) {
-    if (picture->has_hyperlink() || picture->has_target() ||
-        std::ranges::none_of(picture->prov(), covers)) {
-      continue;
-    }
-    if (link.uri.empty()) {
-      picture->mutable_target()->set_ref(page_ref(link.dest_page_no));
-    } else {
-      picture->set_hyperlink(link.uri);
-    }
-  }
-}
-
-void put_links_on_page(const PdfCatalog& catalog, Page page) {
-  const auto found = catalog.pages.find(page.page_no);
-  const PdfPageCatalog inspected =
-      found != catalog.pages.end() ? found->second : PdfPageCatalog{};
-  const docv1::Size measured =
-      known_size(inspected.size.value_or(docv1::Size::default_instance()), page.size);
-  page.size = known_size(page.size, measured);
-  LinkSpans spans;
-  std::optional<PageWords> read;
-  std::optional<PageTexts> texts;
-  for (const PdfHyperlinkRegion& link : catalog.hyperlinks) {
-    if (link.page_no != page.page_no || (link.uri.empty() && link.dest_page_no <= 0)) continue;
-    if (!link.words.has_value()) {
-      put_by_place(link, share_of_page(link.bbox, measured), page, &spans);
-      continue;
-    }
-    if (inspected.texts == nullptr || link.words->text >= inspected.texts->size()) continue;
-    if (!texts.has_value()) {
-      read = inspector_words(*inspected.texts, measured);
-      texts.emplace(page);
-    }
-    texts->link(&*read, link, &spans);
-  }
-  if (texts.has_value()) texts->repeat_in_grids();
-}
-
-// Appends the links of one of the inspector's texts, which is number `text`
-// of page `page_no`.
-void append_text_links(const docv1::TextItemBase& base, int page_no, size_t text,
-                       std::vector<PdfHyperlinkRegion>* links) {
-  const auto add = [&](const std::string& uri, int dest_page_no, size_t start, size_t end) {
-    if (start >= end) return;
-    PdfHyperlinkRegion link;
-    link.page_no = page_no;
-    link.words = PdfLinkWords{text, start, end};
-    link.uri = uri;
-    link.dest_page_no = dest_page_no;
-    links->push_back(std::move(link));
-  };
-  bool in_spans = false;
-  for (const docv1::InlineSpan& span : base.spans()) {
-    const int page = span.has_target() ? page_of(span.target()) : 0;
-    if (!span.has_range() || (!span.has_hyperlink() && page == 0)) continue;
-    in_spans = true;
-    add(span.hyperlink(), page, static_cast<size_t>(std::max(span.range().start(), 0)),
-        static_cast<size_t>(std::max(span.range().end(), 0)));
-  }
-  if (!in_spans && base.has_hyperlink()) add(base.hyperlink(), 0, 0, base.text().size());
-}
 
 }  // namespace
 
-void read_links(const docv1::Document& inspector, PdfCatalog* catalog) {
-  std::vector<PdfHyperlinkRegion>& links = catalog->hyperlinks;
-  // The texts of each page. One without a box is not on its page, and neither
-  // is a link in it.
-  std::map<int, std::vector<const docv1::BaseTextItem*>> pages;
-  for (const docv1::BaseTextItem& item : inspector.texts()) {
-    const Provenance& prov = provenance_of(item);
-    if (!prov.empty() && prov[0].has_bbox()) pages[prov[0].page_no()].push_back(&item);
-  }
-  for (const auto& [page_no, items] : pages) {
-    const size_t links_before = links.size();
-    for (size_t number = 0; number < items.size(); ++number) {
-      const docv1::TextItemBase* base = text_base_of(*items[number]);
-      if (base != nullptr) append_text_links(*base, page_no, number, &links);
-    }
-    if (links.size() == links_before) continue;
-    std::vector<PdfPageText> texts;
-    texts.reserve(items.size());
-    for (const docv1::BaseTextItem* item : items) {
-      texts.push_back({text_of(*item), provenance_of(*item)[0].bbox()});
-    }
-    PdfPageCatalog& page = catalog->pages[page_no];
-    page.page_no = page_no;
-    page.texts = std::make_shared<const std::vector<PdfPageText>>(std::move(texts));
-  }
-  for (const docv1::PictureItem& picture : inspector.pictures()) {
-    const int page = picture.has_target() ? page_of(picture.target()) : 0;
-    if (!picture.has_hyperlink() && page == 0) continue;
-    for (const docv1::ProvenanceItem& prov : picture.prov()) {
-      if (!prov.has_bbox()) continue;
-      PdfHyperlinkRegion link;
-      link.page_no = prov.page_no();
-      link.bbox = prov.bbox();
-      link.uri = picture.hyperlink();
-      link.dest_page_no = page;
-      links.push_back(std::move(link));
-    }
-  }
-}
-
 void put_links(const PdfCatalog& catalog, docv1::Document* document) {
-  if (catalog.hyperlinks.empty()) return;
-  std::map<int, Page> linked;
-  for (const PdfHyperlinkRegion& link : catalog.hyperlinks) {
-    linked[link.page_no].page_no = link.page_no;
-  }
-  // An item stands once on each page it has a place on.
-  const auto sort_in = [&linked](auto* item, const Provenance& prov, auto Page::* kind) {
-    for (const docv1::ProvenanceItem& place : prov) {
-      const auto page = linked.find(place.page_no());
-      if (page == linked.end()) continue;
-      auto& items = page->second.*kind;
-      if (items.empty() || items.back() != item) items.push_back(item);
-    }
-  };
-  for (docv1::BaseTextItem& item : *document->mutable_texts()) {
-    sort_in(&item, provenance_of(item), &Page::texts);
-  }
-  for (docv1::TableItem& table : *document->mutable_tables()) {
-    sort_in(&table, table.prov(), &Page::tables);
-  }
-  for (docv1::PictureItem& picture : *document->mutable_pictures()) {
-    sort_in(&picture, picture.prov(), &Page::pictures);
-  }
-  for (auto& [page_no, page] : linked) {
-    if (const auto found = document->pages().find(page_no); found != document->pages().end()) {
-      page.size = found->second.size();
-    }
-    put_links_on_page(catalog, std::move(page));
-  }
+  Links links(catalog, [document](int page_no) {
+    const auto page = document->pages().find(page_no);
+    return std::optional(page != document->pages().end() ? page->second.size() : docv1::Size());
+  });
+  links.put_on(document);
 }
 
-void put_links(const PdfCatalog& catalog, parsev1::PageData* data) {
-  Page page;
-  page.page_no = data->page_number();
-  page.size = data->page_meta().size();
-  for (docv1::BaseTextItem& item : *data->mutable_texts()) page.texts.push_back(&item);
-  for (docv1::TableItem& table : *data->mutable_tables()) page.tables.push_back(&table);
-  for (docv1::PictureItem& picture : *data->mutable_pictures()) page.pictures.push_back(&picture);
-  put_links_on_page(catalog, std::move(page));
+void put_links(const PdfCatalog& catalog, parsev1::PageData* page) {
+  Links links(catalog, [page](int page_no) {
+    return page_no == page->page_number() ? std::optional(page->page_meta().size()) : std::nullopt;
+  });
+  links.put_on(page);
 }
 
 }  // namespace grparse

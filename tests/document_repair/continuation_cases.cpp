@@ -13,6 +13,8 @@
 
 namespace document_repair_test {
 
+using grparse_test::require_equal;
+
 namespace {
 
 // A body-level TextItem whose box is given edge by edge in the stated
@@ -191,6 +193,51 @@ void verify_continuation_shifts_charspans_by_code_points() {
           "the head's line keeps its charspan");
   require(merged.prov(1).charspan().start() == 21 && merged.prov(1).charspan().end() == 46,
           "the tail's line lands on its text in code points");
+}
+
+// The item's own link is about all of its text. When only one half of a
+// paragraph is a link, the joined one is not, and its words keep it.
+void verify_continuation_keeps_a_link_on_its_own_words() {
+  const std::string first = "https://example.invalid/first";
+  const std::string second = "https://example.invalid/second";
+  // The links of the joined text as "from-to address", then its own link.
+  const auto joined = [](const std::string& head_link, const std::string& tail_link,
+                         bool head_has_span) {
+    docv1::Document document = base_document();
+    add_pages(&document, 2);
+    add_prose(&document, "Die Pr\xC3\xBC" "fung \xC3\xBC" "ber die ", 1, 900.0, 920.0);
+    add_prose(&document, "  weiteren Schritte folgen.", 2, 100.0, 120.0);
+    auto* head = document.mutable_texts(0)->mutable_text()->mutable_base();
+    auto* tail = document.mutable_texts(1)->mutable_text()->mutable_base();
+    if (!head_link.empty()) head->set_hyperlink(head_link);
+    if (!tail_link.empty()) tail->set_hyperlink(tail_link);
+    if (head_has_span) {
+      auto* span = head->add_spans();
+      span->mutable_range()->set_end(19);
+      span->set_hyperlink(head_link);
+    }
+    require(grparse::merge_continuations(&document, {}) == 1, "the continuation merges");
+    std::string links;
+    for (const auto& span : head->spans()) {
+      links += std::to_string(span.range().start()) + "-" + std::to_string(span.range().end()) +
+               " " + span.hyperlink() + ", ";
+    }
+    return links + (head->has_hyperlink() ? "all " + head->hyperlink() : "none");
+  };
+  require_equal(joined(first, "", false), "0-20 " + first + ", none", "a link of the head");
+  require_equal(joined("", first, false), "21-46 " + first + ", none", "a link of the tail");
+  require_equal(joined(first, second, false),
+                "0-20 " + first + ", 21-46 " + second + ", none", "two links");
+  require_equal(joined(first, first, false), "all " + first, "one link of both");
+  require_equal(joined(first, "", true), "0-19 " + first + ", none",
+                "a link its words have already");
+
+  docv1::TextItemBase blank;
+  blank.set_text("  ");
+  blank.set_hyperlink(first);
+  docv1::TextItemBase words;
+  grparse::keep_links_on_their_words(&blank, &words);
+  require(blank.spans().empty() && !blank.has_hyperlink(), "a text without words links none");
 }
 
 namespace {
