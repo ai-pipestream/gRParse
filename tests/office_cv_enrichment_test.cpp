@@ -774,10 +774,16 @@ void verify_detections_over_formulas_are_dropped() {
     cv::polylines(boxed, line, false, cv::Scalar::all(0));
     require_equal(beside(boxed, formula), 1, "the open box around a formula was added");
   }
-  // The axes of a plot.
+  // The axes of a plot, also when one ends right below a formula or beside it.
   boxed.setTo(cv::Scalar::all(255));
   cv::polylines(boxed, std::vector<cv::Point>{{0, 0}, {0, 33}, {90, 33}}, false, cv::Scalar::all(0));
   require_equal(beside(boxed, formula), 1, "the axes around a formula were added");
+  boxed.setTo(cv::Scalar::all(255));
+  cv::polylines(boxed, std::vector<cv::Point>{{0, 0}, {0, 34}, {60, 34}}, false, cv::Scalar::all(0));
+  require_equal(beside(boxed, {80, 324, 90, 20}), 1, "the axes with a formula above the end were added");
+  boxed.setTo(cv::Scalar::all(255));
+  cv::polylines(boxed, std::vector<cv::Point>{{0, 0}, {0, 20}, {60, 20}}, false, cv::Scalar::all(0));
+  require_equal(beside(boxed, {113, 320, 60, 20}), 1, "the axes with a formula at the end were added");
 
   // So are boxes and lines that are smaller than a tall formula, and lines that
   // go out from it to the corners. The corner of a table is not.
