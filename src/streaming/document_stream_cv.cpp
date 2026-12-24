@@ -66,7 +66,7 @@ void DocumentStreamReactor::submit_cv(std::shared_ptr<const std::string> bytes, 
     // No page goes out before ticket_ is set: a page needs this lock too, and
     // once it is written its credit goes back through the ticket.
     std::lock_guard<ReactorMutex> lock(mutex_);
-    ticket_ = scheduler_.submit(
+    PageScheduler::Ticket ticket = scheduler_.submit(
         std::move(bytes), pdf, tuning,
         PageScheduler::Callbacks{
             [weak_gate](int total_pages) {
@@ -88,6 +88,7 @@ void DocumentStreamReactor::submit_cv(std::shared_ptr<const std::string> bytes, 
               });
             }});
     at_step(StreamStep::kSubmitted);
+    ticket_ = std::move(ticket);
     if (finish_requested_) cancel_ticket_locked();
     start_cv_deadline_watch_locked();
   } catch (...) {
