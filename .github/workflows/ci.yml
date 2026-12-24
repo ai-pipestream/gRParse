@@ -11,8 +11,10 @@ permissions:
   contents: read
 
 # A newer push to a pull request cancels the run it replaces, so superseded
-# runs stop burning runner minutes; pushes to main queue instead, so every
-# main commit keeps a complete run (#242).
+# runs stop burning runner minutes; pushes to main queue instead, so a run
+# in progress is never cut short and every main commit keeps its light jobs
+# (#242). On Forgejo a main run that is no longer the newest when it starts
+# leaves the image legs to the newest one (scripts/ci-superseded.sh).
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -35,6 +37,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       ep: ${{ steps.diff.outputs.ep }}
+      superseded: ${{ steps.tip.outputs.superseded }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,11 +53,16 @@ jobs:
           fi
           git diff --name-only "$BASE_SHA"...HEAD | tee changed-paths.txt
           sh scripts/ci-changes.sh < changed-paths.txt | tee -a "$GITHUB_OUTPUT"
+      - name: See whether main has a newer commit by now
+        id: tip
+        if: ${{ github.event_name == 'push' }}
+        run: sh scripts/ci-superseded.sh "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   cuda-image:
     needs: changes
     if: >-
-      needs.changes.result == 'success' && (
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.superseded != 'true' && (
       needs.changes.outputs.ep == 'true' ||
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'ci:full'))
@@ -197,7 +205,8 @@ jobs:
   openvino-image:
     needs: changes
     if: >-
-      needs.changes.result == 'success' && (
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.superseded != 'true' && (
       needs.changes.outputs.ep == 'true' ||
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'ci:full'))
@@ -303,7 +312,9 @@ jobs:
   cpu-image:
     # Skipped with the other image legs on a GitHub main push (see changes).
     needs: changes
-    if: ${{ needs.changes.result == 'success' }}
+    if: >-
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.superseded != 'true'
     # Heavy image build: the Forgejo `heavy` label exists only on krick-host
     # (64g/20cpu). nas-1/nas-2 cap jobs at 16g/5cpu and openvino-image failed
     # there (run 453). GitHub has no `heavy` runner, so it keeps ubuntu-latest.
@@ -801,6 +812,8 @@ jobs:
         run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh
+      - name: A replaced main run leaves the image legs to the newest one
+        run: sh scripts/test/ci-superseded-test.sh
       - name: The fuzz-smoke apt cache key ignores RUNNER_OS casing
         run: sh scripts/test/fuzz-smoke-apt-key-test.sh
       - name: The hard cap around every fuzz-smoke target
