@@ -13,7 +13,8 @@ script="$here/publish-manifests.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/bin"
+mkdir -p "$work/bin" "$work/tmp"
+export TMPDIR="$work/tmp"
 cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE_DOCKER_LOG"
@@ -295,6 +296,11 @@ case_damaged_clone_fails() {
   ! (cd "$work/damaged" && publish_commit "$older" '') >/dev/null 2>&1 && created
 }
 
+case_nothing_is_left_behind() {
+  # The cases before this one succeeded and failed in every way there is.
+  [[ -z "$(ls -A "$TMPDIR")" ]]
+}
+
 check "two platforms, two repos, version and latest tags" case_two_platforms_two_repos
 check "no version publishes only latest" case_no_version_only_latest
 check "a missing leg refuses before touching docker" case_missing_leg_refuses_before_docker
@@ -315,6 +321,7 @@ check "an annotated tag stands for its commit" case_annotated_tag_is_its_commit
 check "a clone without history fails the run" case_shallow_clone_fails
 check "an origin that does not answer fails the run" case_origin_that_does_not_answer_fails
 check "a clone that misses a commit fails the run" case_damaged_clone_fails
+check "no temporary file is left behind" case_nothing_is_left_behind
 
 [[ $failures -eq 0 ]] || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "test-publish-manifests: OK"

@@ -273,7 +273,7 @@ for name, reported in REPORTS.items():
                                          "          GH_TOKEN: ${{ github.token }}",
                                          "        run: sh scripts/report-workflow-failure.sh"])
 # A seed or a mirror that failed is reported on main. One that was cancelled
-# is not: the push that took its place does its work.
+# is not, whether another push took its place or it ran into its time limit.
 for name in ("publish-deps.yml", "ort-mirror.yml"):
     for branch, result, want in (("main", "failure", True), ("main", "cancelled", False), ("main", "success", False),
                                  ("develop", "failure", False)):

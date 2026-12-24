@@ -22,7 +22,9 @@ class StageMeeting {
     std::unique_lock<std::mutex> lock(mutex_);
     ++arrived_;
     changed_.notify_all();
-    if (!changed_.wait_for(lock, std::chrono::seconds(5), [this] { return arrived_ == 2; })) missed_ = true;
+    if (!changed_.wait_for(lock, std::chrono::seconds(5), [this] { return arrived_ == 2; })) {
+      missed_ = true;
+    }
   }
   bool met() {
     const std::lock_guard<std::mutex> lock(mutex_);

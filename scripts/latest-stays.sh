@@ -39,10 +39,10 @@ known() { [[ -n "$1" && "$(git rev-parse --quiet --verify "$1^{commit}")" == "$1
 
 # in_history_of B A: A is B or comes before it.
 in_history_of() {
-  local answer=0
-  git merge-base --is-ancestor "$2" "$1" || answer=$?
-  [[ $answer -le 1 ]] || { echo "git cannot compare $2 with $1" >&2; exit 1; }
-  return "$answer"
+  local status=0
+  git merge-base --is-ancestor "$2" "$1" || status=$?
+  [[ $status -le 1 ]] || { echo "git cannot compare $2 with $1" >&2; exit 1; }
+  return "$status"
 }
 
 commit=$(git rev-parse --quiet --verify "$2^{commit}") || { echo "this clone does not have $2" >&2; exit 1; }

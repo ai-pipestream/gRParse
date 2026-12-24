@@ -182,11 +182,12 @@ not on main.
 Runs name their images one at a time. When several wait, GitHub keeps the last
 and cancels the others. A `Publish Image` or `Publish Models Image` run that
 ends as cancelled has to be run again, unless a later push to main has
-published. One that was started by hand with a version has to be run again in
-any case, or the version is missing. For a job of main's an issue is opened. A
-run of main that never got a job, because another one took its place in the
-line, opens none, and neither may a run that a person stopped. So do not repeat
-an old run of main while a newer one waits: it takes the newer one's place.
+published. One of a release tag, or one started by hand with a version, has to
+be run again in any case, or the version is missing. For a job of main's an
+issue is opened. A run of main that never got a job, because another one took
+its place in the line, opens none, and neither may a run that a person stopped.
+So do not repeat an old run of main while a newer one waits: it takes the newer
+one's place.
 
 `latest` / `<version>` is the CUDA image (`Dockerfile`), a manifest list of
 linux/amd64 and linux/arm64 (Jetson with JetPack 7).
