@@ -1,5 +1,7 @@
 #include "latex_text.h"
 
+#include <string_view>
+
 #include "renderer_base.h"
 
 namespace docv1 = ai::pipestream::document::v1;
@@ -23,16 +25,6 @@ std::string escape_latex(const std::string& text) {
       case '^': out.append("\\textasciicircum{}"); break;
       default: out.push_back(c);
     }
-  }
-  return out;
-}
-
-std::string join(const std::vector<std::string>& parts, std::string_view sep) {
-  std::string out;
-  for (const auto& part : parts) {
-    if (part.empty()) continue;
-    if (!out.empty()) out.append(sep);
-    out.append(part);
   }
   return out;
 }

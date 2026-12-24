@@ -5,8 +5,6 @@
 #define GRPARSE_RENDER_LATEX_TEXT_H
 
 #include <string>
-#include <string_view>
-#include <vector>
 
 #include "ai/pipestream/document/v1/document.pb.h"
 
@@ -15,9 +13,6 @@ namespace grparse::render {
 // docling's _escape_latex verbatim: a per-character map. Never applied inside
 // math or verbatim contexts, exactly like the reference.
 std::string escape_latex(const std::string& text);
-
-// The reference joins drop empty parts, so this one does too.
-std::string join(const std::vector<std::string>& parts, std::string_view sep);
 
 // The reference's post_process: escape first, then the formatting wrappers
 // (bold innermost, the scripts outermost), then the hyperlink.

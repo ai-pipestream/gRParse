@@ -31,6 +31,7 @@
 #include "latex_packages.h"
 #include "latex_text.h"
 #include "load_normalization.h"
+#include "markdown_text.h"
 #include "renderer_base.h"
 #include "text_class.h"
 
