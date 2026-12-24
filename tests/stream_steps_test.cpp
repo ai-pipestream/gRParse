@@ -229,6 +229,35 @@ void verify_recognition_may_end_after_the_call() {
   require_equal(counted(CollectorCallStatus::kError), 1, "a recognition cut short is counted");
 }
 
+// The client leaves while a thread works on the end of the recognition. The
+// call lets go of the stream then, that thread deletes it, and the end of the
+// call must not touch it after that. That it does not shows in the Sanitizer
+// battery only.
+void verify_a_call_lets_go_of_a_stream_in_use() {
+  std::atomic<bool> recognized = false;
+  std::atomic<bool> let_go = false;
+  {
+    Bench bench([&](StreamStep step) {
+      if (step == StreamStep::kRecognized) {
+        recognized = true;
+        comes_about([&let_go] { return let_go.load(); }, 10s);
+      }
+      if (step == StreamStep::kLetGo) {
+        let_go = true;
+        std::this_thread::sleep_for(200ms);  // The other thread deletes the stream.
+      }
+    });
+    grpc::ClientContext context;
+    const auto call = bench.send(&context, first_page());
+    require(comes_about([&recognized] { return recognized.load(); }, 5s), "nothing was read");
+    context.TryCancel();
+    require_equal(static_cast<int>(call->Finish().error_code()),
+                  static_cast<int>(grpc::StatusCode::CANCELLED), "the call is cancelled");
+    require(comes_about([&let_go] { return let_go.load(); }, 5s),
+            "the call did not end before the recognition");
+  }
+}
+
 // A page can be recognized, sent and read before the thread that submitted the
 // document goes on. Its place is free for the next page all the same.
 void verify_a_page_quicker_than_its_submission_frees_its_place() {
@@ -376,6 +405,7 @@ int main() {
                        {
                            verify_a_call_that_is_over_is_not_read,
                            verify_recognition_may_end_after_the_call,
+                           verify_a_call_lets_go_of_a_stream_in_use,
                            verify_a_page_quicker_than_its_submission_frees_its_place,
                            verify_the_catalog_may_come_as_recognition_ends,
                            verify_a_failed_recognition_is_counted_at_once,

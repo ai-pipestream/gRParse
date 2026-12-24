@@ -510,6 +510,7 @@ enum class StreamStep {
   kRecognized,  // The scheduler is done with the document.
   kWaiting,     // It is, and the PDF backend has not said what is in the file.
   kAnswered,    // The backend has. The pages that waited for it go out next.
+  kLetGo,       // The call is over, and a thread that still works on the stream deletes it.
 };
 
 // Test-only probe of StreamProcessDocument's reactor lock. Production leaves
