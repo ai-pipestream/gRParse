@@ -2036,13 +2036,11 @@ and PDF page source tests are the concurrency-carrying ones and are expected to
 be ThreadSanitizer-clean. The whole `grparse` suite is AddressSanitizer- and
 UndefinedBehaviorSanitizer-clean, with every leak reported. An
 AddressSanitizer build links `tests/support/known_leaks.cpp` into its tests,
-which makes two one-time process-global allocations of third-party code
-before `main`, where LeakSanitizer does not look: the 14 bytes ONNX Runtime
-keeps from its first `Ort::Env`, and the OpenSSL state `curl_global_init`
-leaves; none is per page or per request. A leak elsewhere in ONNX Runtime (a
-session, a run) still fails the sanitizer run. Under `undefined`, the tests
-that include protobuf's MessageDifferencer header build without the null and
-nonnull checks, which GCC otherwise rejects in abseil's constexpr code.
+which runs `curl_global_init` before `main`, where LeakSanitizer does not
+look: OpenSSL keeps the state that leaves for the life of the process, once,
+not per page or per request. Under `undefined`, the tests that include
+protobuf's MessageDifferencer header build without the null and nonnull
+checks, which GCC otherwise rejects in abseil's constexpr code.
 Generated protobuf and
 gRPC sources stay inside the build directory and are not committed; the
 document messages live in a single canonical `document.proto`.
