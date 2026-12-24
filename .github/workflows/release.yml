@@ -86,7 +86,7 @@ jobs:
           shellcheck scripts/release.sh scripts/release-notes.sh scripts/test/release-test.sh
       - name: Check optional LightOn compose wiring
         run: scripts/test/lighton-compose-test.sh
-      # The one-file stacks the release attaches: render both and let compose
+      # The one-file stacks the release attaches: render all three and let compose
       # read them back. PyYAML ships with GitHub's runner image.
       - name: Render the single-file stacks
         run: |
