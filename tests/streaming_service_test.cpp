@@ -141,6 +141,8 @@ int main() {
         verify_stream_threads_stay_bounded_under_load();
         verify_hierarchical_chunk_rpc_carries_digest_and_offsets(&server);
         verify_hybrid_chunk_rpc_merges_and_validates(&server);
+        verify_hybrid_chunk_rpc_states_the_budget_of_a_model(&server);
+        verify_a_refusal_after_the_parse_names_the_call(&server);
         verify_stream_chunks_matches_the_unary_chunkers(&server);
         verify_the_retired_chunk_maps_are_off_the_wire();
         verify_vlm_pipeline_document_carries_the_parse_identity();

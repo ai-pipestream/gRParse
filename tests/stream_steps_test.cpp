@@ -60,9 +60,14 @@ class Reader final : public grparse::PageRecognizer {
   std::function<void()> on_page;  // Runs while a page is being read.
 };
 
-// Its Document breaks a rule: a group with nothing in it.
-class EmptyGroupInspector final : public inspectorv1::PdfParseService::Service {
+// What the inspector finds in every file: a line of text, or a group with
+// nothing in it, which breaks a rule.
+enum class Finds { kText, kEmptyGroup };
+
+class Inspector final : public inspectorv1::PdfParseService::Service {
  public:
+  explicit Inspector(Finds finds) : finds_(finds) {}
+
   grpc::Status ParsePdf(
       grpc::ServerContext*,
       grpc::ServerReaderWriter<inspectorv1::ParsePdfResponse, inspectorv1::ParsePdfRequest>*
@@ -74,12 +79,20 @@ class EmptyGroupInspector final : public inspectorv1::PdfParseService::Service {
     event.mutable_info()->set_page_count(kPages);
     stream->Write(event);
     *event.mutable_document() = base_document("pictures.pdf");
-    add_group(event.mutable_document(), "#/body", docv1::GROUP_LABEL_SECTION);
+    if (finds_ == Finds::kText) {
+      add_text(event.mutable_document(), "#/body", docv1::BaseTextItem::kText,
+               docv1::DOC_ITEM_LABEL_TEXT, "a line");
+    } else {
+      add_group(event.mutable_document(), "#/body", docv1::GROUP_LABEL_SECTION);
+    }
     stream->Write(event);
     event.mutable_status()->set_pages_extracted(kPages);
     stream->Write(event);
     return grpc::Status::OK;
   }
+
+ private:
+  const Finds finds_;
 };
 
 // Whether it came about within `patience`.
@@ -193,7 +206,7 @@ void verify_a_call_that_is_over_is_not_read() {
 // inspector's Document breaks a rule the request enforces. gRPC destroys the
 // call's context then too, and the end of the recognition must not read it.
 void verify_recognition_may_end_after_the_call() {
-  EmptyGroupInspector inspector;
+  Inspector inspector(Finds::kEmptyGroup);
   const Served served(&inspector);
   grparse::CollectorTargets targets;
   targets.pdf = served.address();
@@ -320,6 +333,24 @@ void verify_a_recognition_nobody_waits_for_is_counted() {
   }
 }
 
+// A stream whose pages the inspector read has no recognition to count.
+void verify_a_stream_without_recognition_counts_none() {
+  Inspector inspector(Finds::kText);
+  const Served served(&inspector);
+  grparse::CollectorTargets targets;
+  targets.pdf = served.address();
+  grparse::reset_pipeline_telemetry();
+  {
+    Bench bench({}, targets);
+    parsev1::DocumentChunk inspected;
+    inspected.add_collectors(parsev1::COLLECTOR_PDF);
+    const Stream stream = bench.stream(inspected);
+    require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+  }
+  require_equal(counted(CollectorCallStatus::kOk), 0, "nothing was recognized");
+  require_equal(counted(CollectorCallStatus::kError), 0, "and nothing failed to be");
+}
+
 // A backend that never answers takes the time the request gives the document
 // and no more. The page was recognized in that time, so the stream succeeds.
 void verify_the_documents_time_ends_the_wait_for_the_catalog() {
@@ -349,6 +380,7 @@ int main() {
                            verify_the_catalog_may_come_as_recognition_ends,
                            verify_a_failed_recognition_is_counted_at_once,
                            verify_a_recognition_nobody_waits_for_is_counted,
+                           verify_a_stream_without_recognition_counts_none,
                            verify_the_documents_time_ends_the_wait_for_the_catalog,
                        });
 }

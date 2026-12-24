@@ -4,6 +4,7 @@
 target_sources(grparse_core PRIVATE
   src/chunking/chunker.cpp
   src/chunking/heading_content.cpp
+  src/chunking/hybrid_options.cpp
   src/chunking/pack_spans.cpp
   src/chunking/sentence_rules.cpp
   src/chunking/token_counter.cpp)

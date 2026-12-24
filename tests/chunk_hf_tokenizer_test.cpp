@@ -13,7 +13,9 @@
 #include <print>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <google/protobuf/io/coded_stream.h>
@@ -128,6 +130,22 @@ void verify_padding_and_truncation_are_stripped() {
       "hello hello hello hello hello hello hello hello hello hello";
   require_eq(counter.count(ten_hellos), 10,
              "the fixture truncates at 8 tokens; the stripped file counts all ten");
+
+  // The library reads a name whose letters are written as escapes like any
+  // other.
+  std::ifstream fixture(fixture_path());
+  std::string escaped{std::istreambuf_iterator<char>(fixture), std::istreambuf_iterator<char>()};
+  for (const auto& [name, written] :
+       {std::pair("\"padding\"", "\"p\\u0061dding\""),
+        std::pair("\"truncation\"", "\"truncat\\u0069on\"")}) {
+    escaped.replace(escaped.find(name), std::string_view(name).size(), written);
+  }
+  const std::string path = write_temp("grparse-hf-escaped.json", escaped);
+  TokenCounter same;
+  require(TokenCounter::huggingface(path, &same).ok(), "names written with escapes load");
+  require_eq(same.count("hello"), 1, "an escaped padding member is stripped as well");
+  require_eq(same.count(ten_hellos), 10, "an escaped truncation member is stripped as well");
+  std::filesystem::remove(path);
 }
 
 void verify_hf_counts_match_the_fixture_vocab() {
@@ -171,9 +189,33 @@ void verify_load_failures_are_invalid_argument_not_crashes() {
   require(schema.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
           "a JSON file that is not a tokenizer.json is INVALID_ARGUMENT");
 
+  // As deep as the library does read: normalizers in lists of normalizers.
+  std::string normalizer = R"({"type": "Lowercase"})";
+  for (int level = 0; level < 62; ++level) {
+    normalizer = R"({"type": "Sequence", "normalizers": [)" + normalizer + "]}";
+  }
+  std::ifstream fixture(fixture_path());
+  std::string deep{std::istreambuf_iterator<char>(fixture), std::istreambuf_iterator<char>()};
+  constexpr std::string_view kNoNormalizer = R"("normalizer": null)";
+  deep.replace(deep.find(kNoNormalizer), kNoNormalizer.size(), R"("normalizer": )" + normalizer);
+  const std::string deepest = write_temp("grparse-hf-deepest.json", deep);
+  const grpc::Status loads = TokenCounter::huggingface(deepest, &counter);
+  require(loads.ok(), "a file the library can read loads: " + loads.error_message());
+  require_eq(counter.count("HELLO"), 1, "and its normalizers work");
+
+  // Lists in lists, far deeper than the library reads. Following them all
+  // the way down took more stack than a thread has.
+  const std::string nested =
+      write_temp("grparse-hf-nested.json", "{\"model\": " + std::string(4'000'000, '['));
+  require(TokenCounter::huggingface(nested, &counter).error_code() ==
+              grpc::StatusCode::INVALID_ARGUMENT,
+          "a file that nests without end is INVALID_ARGUMENT");
+
   std::filesystem::remove(garbage);
   std::filesystem::remove(trailing);
   std::filesystem::remove(not_a_tokenizer);
+  std::filesystem::remove(deepest);
+  std::filesystem::remove(nested);
 }
 
 // -- option validation ----------------------------------------------------------

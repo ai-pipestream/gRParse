@@ -10,6 +10,7 @@
 // Internal to src: the served surfaces stay in
 // include/grparse/document_parser_service.h.
 
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -42,11 +43,12 @@ void render_exports(const ai::pipestream::parse::v1::ConvertDocumentOptions& opt
 // The chunks OUTPUT_FORMAT_CHUNKS in to_formats asks for, appended to
 // `chunks`: the hybrid chunker's when the options carry hybrid_chunking,
 // the hierarchical one's otherwise. Nothing when the format is not asked
-// for. A hybrid chunker that cannot run is the returned status. What the
-// chunker left out of the document (chunking/chunker.h) lands on
-// `omissions`, which stays untouched when the chunks hold everything it
-// serializes.
+// for. A hybrid chunker that cannot run is the returned status, which names
+// `surface`, the call, as the refusals before the parse do. What the chunker
+// left out of the document (chunking/chunker.h) lands on `omissions`, which
+// stays untouched when the chunks hold everything it serializes.
 grpc::Status render_chunks(
+    const std::string& surface,
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
     const ai::pipestream::document::v1::Document& document,
     const chunking::OffsetTable& offsets, std::string_view filename,
@@ -61,10 +63,11 @@ grpc::Status render_chunks(
 // `Outputs` is ConvertDocumentResponse or StreamSourceOutputs, which name
 // these fields alike; the exports are passed apart because the unary
 // response nests them under its document. A chunker's failure is the
-// returned status and a renderer's is thrown, with `outputs` left partly
-// written either way.
+// returned status, naming `surface`, and a renderer's is thrown, with
+// `outputs` left partly written either way.
 template <typename Outputs>
 grpc::Status fill_conversion_outputs(
+    const std::string& surface,
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
     const ai::pipestream::document::v1::Document& document, SourceParse* parsed,
     ai::pipestream::parse::v1::DocumentExports* exports, Outputs* outputs) {
@@ -77,7 +80,7 @@ grpc::Status fill_conversion_outputs(
   render_exports(options, document, exports);
   ai::pipestream::parse::v1::RenderOmissions chunk_omissions;
   const grpc::Status chunked =
-      render_chunks(options, document, parsed->offsets, parsed->filename.string(),
+      render_chunks(surface, options, document, parsed->offsets, parsed->filename.string(),
                     outputs->mutable_chunks(), &chunk_omissions);
   if (left_something_out(chunk_omissions)) {
     *outputs->mutable_chunk_omissions() = std::move(chunk_omissions);

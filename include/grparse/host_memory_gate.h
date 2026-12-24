@@ -25,8 +25,10 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace grparse {
@@ -146,5 +148,44 @@ class HostMemoryGate final {
 // then throws HostMemoryExhausted. Called before the models load.
 void await_startup_memory(const HostMemoryOptions& options,
                           const HostMemoryGate::Probe& probe = [] { return available_host_memory(); });
+
+// Hands heap memory this process no longer uses back to the host while the
+// host is short of it, for the other processes there. glibc keeps what a
+// program frees for its next allocation: over a gigabyte after the engines are
+// built or a large workbook is converted. A page of this process that finds
+// too little takes that back itself (HostMemoryGate); a converter in another
+// process cannot, and is killed or gets this process killed.
+//
+// Short means less than options.page_bytes free, too little for one page. The
+// check runs every options.poll, whatever is in progress, so it also helps
+// against a converter that grows while this process waits for it.
+class HostMemoryRelief final {
+ public:
+  using Trim = std::function<void()>;
+
+  // Without `available` it reads available_host_memory; `trim` returns unused
+  // heap memory, malloc_trim unless a test says otherwise. While the host
+  // stays short there is one trim every `rest`, so that the heap's locks are
+  // not kept busy for nothing, and one more as soon as an eighth less is free
+  // than after the last.
+  explicit HostMemoryRelief(HostMemoryOptions options, HostMemoryGate::Probe available = {}, Trim trim = {},
+                            std::chrono::milliseconds rest = std::chrono::seconds(5));
+  HostMemoryRelief(const HostMemoryRelief&) = delete;
+  HostMemoryRelief& operator=(const HostMemoryRelief&) = delete;
+
+ private:
+  void run(const std::stop_token& stop);
+  void relieve();
+
+  const HostMemoryOptions options_;
+  const HostMemoryGate::Probe available_;
+  const Trim trim_;
+  const std::chrono::milliseconds rest_;
+  std::optional<std::chrono::steady_clock::time_point> trimmed_at_;
+  uint64_t free_after_trim_ = 0;
+  std::mutex mutex_;
+  std::condition_variable_any stopped_;
+  std::jthread thread_;  // last: it uses all of the above; none when the check is off
+};
 
 }  // namespace grparse

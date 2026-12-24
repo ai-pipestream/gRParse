@@ -1,0 +1,93 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2a7b993..cf71a73 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -170,6 +170,11 @@ add_custom_command(
+   RUSTFLAGS="${TOKENIZERS_CPP_RUST_FLAGS}"
+   ${CARGO_EXECUTABLE} build --locked ${TOKENIZERS_CPP_CARGO_FLAGS}
+   WORKING_DIRECTORY ${TOKENIZERS_CPP_CARGO_SOURCE_PATH}
++  # gRParse patch: a patched source in an existing build directory is built.
++  DEPENDS
++  ${TOKENIZERS_CPP_CARGO_SOURCE_PATH}/src/lib.rs
++  ${TOKENIZERS_CPP_CARGO_SOURCE_PATH}/Cargo.toml
++  ${TOKENIZERS_CPP_CARGO_SOURCE_PATH}/Cargo.lock
+   POST_BUILD COMMAND
+   ${CMAKE_COMMAND} -E copy
+   ${TOKENIZERS_RUST_LIB} "${CMAKE_CURRENT_BINARY_DIR}"
+diff --git a/rust/src/lib.rs b/rust/src/lib.rs
+index 3c34082..e2aebcb 100644
+--- a/rust/src/lib.rs
++++ b/rust/src/lib.rs
+@@ -163,12 +163,32 @@ extern "C" fn tokenizers_encode(
+     out_result: *mut TokenizerEncodeResult,
+ ) {
+     unsafe {
+-        let input_data = std::str::from_utf8(std::slice::from_raw_parts(input_cstr, len)).unwrap();
+-        let encoded = (*handle).encode(input_data, add_special_tokens != 0);
+-        let len = encoded.len();
+-        *out_result = TokenizerEncodeResult {
+-            token_ids: Box::into_raw(encoded.into_boxed_slice()) as *mut u32,
+-            len: len,
++        // gRParse patch: report a text that cannot be encoded as a null
++        // token_ids. A tokenizer.json that loads can still be unable to: the
++        // library returns an error for a missing unknown token and panics on
++        // a template that names a special token the file does not define, and
++        // a panic escaping an extern "C" fn aborts the host process.
++        let encoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            let input_data = std::str::from_utf8(std::slice::from_raw_parts(input_cstr, len))?;
++            let encoded = (*handle).tokenizer.encode(input_data, add_special_tokens != 0)?;
++            Ok::<_, tokenizers::Error>(encoded.get_ids().to_vec())
++        }));
++        *out_result = match encoded {
++            Ok(Ok(ids)) => TokenizerEncodeResult {
++                len: ids.len(),
++                token_ids: Box::into_raw(ids.into_boxed_slice()) as *mut u32,
++            },
++            failed => {
++                // The panic hook has written down what a panic said.
++                if let Ok(Err(error)) = failed {
++                    use std::io::Write;
++                    let _ = writeln!(std::io::stderr(), "tokenizers: {}", error);
++                }
++                TokenizerEncodeResult {
++                    len: 0,
++                    token_ids: std::ptr::null_mut(),
++                }
++            }
+         };
+     }
+ }
+@@ -205,6 +225,10 @@ extern "C" fn tokenizers_free_encode_results(results: *mut TokenizerEncodeResult
+     unsafe {
+         let slice = std::slice::from_raw_parts_mut(results, num_seqs);
+         for result in &mut *slice {
++            // gRParse patch: a text that could not be encoded has none.
++            if result.token_ids.is_null() {
++                continue;
++            }
+             drop(Box::from_raw(std::slice::from_raw_parts_mut(result.token_ids, result.len)));
+         }
+     }
+diff --git a/src/huggingface_tokenizer.cc b/src/huggingface_tokenizer.cc
+index e789ff6..142185b 100644
+--- a/src/huggingface_tokenizer.cc
++++ b/src/huggingface_tokenizer.cc
+@@ -8,6 +8,7 @@
+ #include <tokenizers_cpp.h>
+ 
+ #include <cassert>
++#include <stdexcept>
+ 
+ namespace tokenizers {
+ /*!
+@@ -35,6 +36,10 @@ class HFTokenizer : public Tokenizer {
+     TokenizerEncodeResult result;
+     tokenizers_encode(handle_, text.data(), text.length(), static_cast<int>(add_special_tokens),
+                       &result);
++    // gRParse patch: null is the patched signal for a text that has no tokens.
++    if (result.token_ids == nullptr) {
++      throw std::runtime_error("the tokenizer cannot encode this text");
++    }
+     std::vector<int32_t> ret(result.token_ids, result.token_ids + result.len);
+     tokenizers_free_encode_results(&result, 1);
+     return ret;
