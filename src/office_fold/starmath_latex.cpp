@@ -581,12 +581,13 @@ class StarMathConverter {
       case Group::kUnary: return unary(depth);
       case Group::kLargeOperator: return large_operator(depth);
       case Group::kAttribute: {
-        const std::string open = std::string(token().latex) + "{";
+        const std::string_view mark = token().latex;
         advance();
         const LatexPiece inside = power(depth + 1);
-        LatexPiece out = wrapped(open, inside, "}");
-        // The name of a function is still one with a mark on it.
+        LatexPiece out = wrapped(std::string(mark) + "{", inside, "}");
+        // The name of a function is still one with a mark on it, and so are words.
         out.function = inside.function;
+        out.words = inside.words;
         return out;
       }
       case Group::kFont:
@@ -787,9 +788,7 @@ class StarMathConverter {
   }
 
   static bool brackets_match(std::string_view open, std::string_view close) {
-    if (open == "(") return close == ")";
-    if (open == "[") return close == "]";
-    return open == close ||
+    return open == close || (open == "(" && close == ")") || (open == "[" && close == "]") ||
            (open.starts_with('l') && close.starts_with('r') &&
             open.substr(1) == close.substr(1));
   }
