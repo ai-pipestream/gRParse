@@ -210,10 +210,10 @@ jobs:
     # (64g/20cpu). nas-1/nas-2 cap jobs at 16g/5cpu and openvino-image failed
     # there (run 453). GitHub has no `heavy` runner, so it keeps ubuntu-latest.
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'heavy' }}
-    # Longest observed leg is 23 min with a cold seed and 58 min when a seed
-    # input changed; 75 min keeps that case green and still ends a hung
-    # build hours before GitHub's 6 h default (#242).
-    timeout-minutes: 75
+    # Longest finished leg without a seed (a seed input changed) is 65 min,
+    # so 75 left ten minutes for a slow runner. 120 min, as for cuda-image,
+    # still ends a hung build hours before GitHub's 6 h default (#242).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Free runner disk for the seeded build
@@ -307,16 +307,18 @@ jobs:
   # missing model fail the in-build ctest instead of skipping.
   cpu-image:
     # Skipped with the other image legs on a GitHub main push (see changes).
-    needs: changes
-    if: ${{ needs.changes.result == 'success' }}
+    # It does not wait for `changes`, whose answer it has no use for: on a day
+    # with every runner taken, `changes` waited 61 min for one and this job,
+    # queued only after it, another 72 (medians of 2026-12-24).
+    if: ${{ github.event_name != 'push' || github.server_url != 'https://github.com' }}
     # Heavy image build: the Forgejo `heavy` label exists only on krick-host
     # (64g/20cpu). nas-1/nas-2 cap jobs at 16g/5cpu and openvino-image failed
     # there (run 453). GitHub has no `heavy` runner, so it keeps ubuntu-latest.
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'heavy' }}
-    # Longest observed leg is 23 min with a cold seed and 58 min when a seed
-    # input changed; 75 min keeps that case green and still ends a hung
-    # build hours before GitHub's 6 h default (#242).
-    timeout-minutes: 75
+    # Longest finished leg without a seed (a seed input changed) is 57 min.
+    # 120 min, as for cuda-image, leaves room for a slow runner and still
+    # ends a hung build hours before GitHub's 6 h default (#242).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Log in to dhi.io
