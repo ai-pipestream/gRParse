@@ -1061,7 +1061,11 @@ date) and shows numbers in their display format. Only a sheet calamine read
 to its end is adopted: when a sheet's read fails or the calamine stream ends
 early, that sheet and every sheet not yet read keep libreoffice's cells, and
 each one raises a `WARNING_CODE_SHEET_CELLS_NOT_ADOPTED` warning whose
-`item_ref` is the sheet's table. An explicit
+`item_ref` is the sheet's table. A `#VALUE!` cell in an XLSX file that
+lists pictures inside cells costs a second `ParseWorkbook` call for the
+pictures part: Excel writes that error in
+place of a picture inside a cell, and such a cell then holds the picture
+(`TableCell.ref`) and no text. An explicit
 collector selection stays verbatim, readings and all, and a fan-out leg
 whose primary failed keeps its full reading, which is what keeps a workbook
 parsing when libreoffice fails on it (a partial success with the
@@ -1234,8 +1238,10 @@ headers. The lines of one outline placeholder are one `LIST` group. Comments on
 cells are in the `NOTES` layer like speaker notes; a threaded comment under
 Excel's English notice for older programs is one item for each comment of the
 thread. The list items of a text document stand in `LIST` groups, one for each
-run of them. The origin mimetype is resolved from the declared type, then magic
-bytes and zip entries, then the extension, with the evidence on the origin.
+run of them. The text of a formula object is LaTeX, converted from the StarMath
+command the office core keeps for it, and `orig` holds that command. The origin
+mimetype is resolved from the declared type, then magic bytes and zip entries,
+then the extension, with the evidence on the origin.
 `GRPARSE_DATA_LOG=on` prints one line per data change and
 `grparse_data_changes_total` counts them; the figures the office CV
 enrichment added and anchored count under

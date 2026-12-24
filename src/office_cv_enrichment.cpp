@@ -125,35 +125,62 @@ constexpr double kInkBesideFormulas = 0.2;
 // longer.
 constexpr double kCharacterTwips = 300;
 
+// How far out of a formula's box its glyphs reach at most. The arrow of a box
+// beside a tall formula starts right behind it.
+constexpr double kGlyphReachTwips = 80;
+
 // How much of the paper beside a shaded paragraph a detection may take in: a
 // strip as thin as this along one of its sides.
 constexpr double kStripTwips = 25;
 
-// Whether every piece of the bars in a stroke goes from one of its ends to the
-// other, give or take the slack.
-bool from_end_to_end(const cv::Mat& bars, cv::ConnectedComponentsTypes side, int length, int slack) {
+// How many pieces the bars in a stroke are, when every one goes from one of its
+// ends to the other, give or take the slack.
+std::optional<int> from_end_to_end(const cv::Mat& bars, cv::ConnectedComponentsTypes side, int length,
+                                   int slack) {
   cv::Mat labels;
   cv::Mat pieces;
   cv::Mat centers;
   const int count = cv::connectedComponentsWithStats(bars, labels, pieces, centers);
   for (int i = 1; i < count; ++i) {
-    if (pieces.at<int>(i, side) + slack <= length) return false;
+    if (pieces.at<int>(i, side) + slack <= length) return std::nullopt;
   }
-  return true;
+  return count - 1;
 }
 
 // Whether a stroke is a rule, or some that meet, as around a table's cells or
 // along a shaded paragraph: bars along the page's axes, each as long as the
-// stroke is. The lines of a diagram often leave the axes, an arrow has its head,
-// and the bars of a step plot or a bent connector end where the line turns.
-bool made_of_rules(const cv::Mat& stroke, int run) {
+// stroke is, that go on outside the detection. The lines of a diagram often
+// leave the axes, an arrow has its head, and the bars of a step plot or a bent
+// connector end where the line turns. Two bars each way close a box, and two
+// that one more joins at an end are an open box when they stop at the other.
+bool made_of_rules(const cv::Mat& stroke, int run, const cv::Rect& place, const cv::Size& detection) {
+  const bool left = place.x == 0;
+  const bool top = place.y == 0;
+  const bool right = place.br().x == detection.width;
+  const bool bottom = place.br().y == detection.height;
+  // Outside its image a stroke counts as going on, so a thin one would be a bar
+  // both ways without the paper around it.
+  cv::Mat framed;
+  cv::copyMakeBorder(stroke, framed, run, run, run, run, cv::BORDER_CONSTANT, cv::Scalar::all(0));
   cv::Mat across;
   cv::Mat down;
-  cv::morphologyEx(stroke, across, cv::MORPH_OPEN, cv::Mat::ones(1, run, CV_8U));
-  cv::morphologyEx(stroke, down, cv::MORPH_OPEN, cv::Mat::ones(run, 1, CV_8U));
-  return cv::countNonZero(stroke) - cv::countNonZero(across | down) < run
-         && from_end_to_end(across, cv::CC_STAT_WIDTH, stroke.cols, run)
-         && from_end_to_end(down, cv::CC_STAT_HEIGHT, stroke.rows, run);
+  cv::morphologyEx(framed, across, cv::MORPH_OPEN, cv::Mat::ones(1, run, CV_8U));
+  cv::morphologyEx(framed, down, cv::MORPH_OPEN, cv::Mat::ones(run, 1, CV_8U));
+  if (cv::countNonZero(stroke) - cv::countNonZero(across | down) >= run) return false;
+  const std::optional<int> rows = from_end_to_end(across, cv::CC_STAT_WIDTH, stroke.cols, run);
+  const std::optional<int> columns = from_end_to_end(down, cv::CC_STAT_HEIGHT, stroke.rows, run);
+  if (!rows || !columns || (*rows > 1 && *columns > 1)) return false;
+  if ((*rows > 0 && !left && !right) || (*columns > 0 && !top && !bottom)) return false;
+  const auto drawn = [](const cv::Mat& part) { return cv::countNonZero(part) > 0; };
+  if (*rows == 1 && *columns == 2) {
+    if (!bottom && drawn(across.rowRange(0, 2 * run))) return false;
+    if (!top && drawn(across.rowRange(across.rows - 2 * run, across.rows))) return false;
+  }
+  if (*rows == 2 && *columns == 1) {
+    if (!right && drawn(down.colRange(0, 2 * run))) return false;
+    if (!left && drawn(down.colRange(down.cols - 2 * run, down.cols))) return false;
+  }
+  return true;
 }
 
 // Whether a detection is a formula, or a column of them, seen as a figure:
@@ -168,7 +195,7 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
     const double y = (formula.top + formula.bottom) / 2;
     if (x < detected.left || x > detected.right || y < detected.top || y > detected.bottom) continue;
     // A glyph can reach a little out of the formula's box.
-    const double margin = 0.1 * formula.height();
+    const double margin = std::min(0.1 * formula.height(), kGlyphReachTwips);
     const auto pixel = [twips_per_pixel](double value) {
       return static_cast<int>(std::lround(value / twips_per_pixel));
     };
@@ -201,10 +228,11 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
   for (int i = 1; i < count; ++i) {
     const cv::Rect stroke(strokes.at<int>(i, cv::CC_STAT_LEFT), strokes.at<int>(i, cv::CC_STAT_TOP),
                           strokes.at<int>(i, cv::CC_STAT_WIDTH), strokes.at<int>(i, cv::CC_STAT_HEIGHT));
-    const int edges = (stroke.x == 0) + (stroke.y == 0) + (stroke.br().x == ink.cols) + (stroke.br().y == ink.rows);
+    const int across = (stroke.x == 0) + (stroke.br().x == ink.cols);
+    const int down = (stroke.y == 0) + (stroke.br().y == ink.rows);
     if (std::max(stroke.width, stroke.height) < character) continue;
-    if (edges == 3 && std::min(stroke.width, stroke.height) * twips_per_pixel <= kStripTwips) continue;
-    if ((edges == 1 || edges == 2) && made_of_rules(labels(stroke) == i, run)) continue;
+    if (across + down == 3 && std::min(stroke.width, stroke.height) * twips_per_pixel <= kStripTwips) continue;
+    if (across + down < 3 && made_of_rules(labels(stroke) == i, run, stroke, ink.size())) continue;
     return false;
   }
   return true;

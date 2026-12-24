@@ -485,7 +485,7 @@ class HtmlRenderer : RendererBase {
         if (row_span > 1) attributes += " rowspan=\"" + std::to_string(row_span) + "\"";
         if (col_span > 1) attributes += " colspan=\"" + std::to_string(col_span) + "\"";
         out.append("<" + tag + attributes + ">" + paragraph_text(trimmed(cell->text())) +
-                   "</" + tag + ">");
+                   cell_picture(*cell) + "</" + tag + ">");
       }
       out.append("</tr>");
     }
@@ -495,9 +495,28 @@ class HtmlRenderer : RendererBase {
     add_element(std::move(out));
   }
 
+  // The picture a table cell holds, as a figure inside the cell; empty for a
+  // cell that holds none.
+  std::string cell_picture(const docv1::TableCell& cell) {
+    if (!cell.has_ref()) return std::string();
+    const ArenaRef ref = parse_ref(cell.ref().ref());
+    if (ref.kind != ArenaRef::kPicture || ref.index >= document_.pictures_size()) {
+      return std::string();
+    }
+    const auto& picture = document_.pictures(ref.index);
+    if (excluded_layer(picture.content_layer()) || !consume(cell.ref().ref())) {
+      return std::string();
+    }
+    return figure(picture);
+  }
+
   void render_picture(const docv1::PictureItem& picture) {
     if (excluded_layer(picture.content_layer())) return;
     note_page(picture.prov());
+    add_element(figure(picture));
+  }
+
+  std::string figure(const docv1::PictureItem& picture) {
     const std::vector<std::string> captions = caption_texts(picture.captions());
     const std::string uri = picture.has_image() ? image_uri(picture.image()) : std::string();
     std::string out = "<figure>";
@@ -524,7 +543,7 @@ class HtmlRenderer : RendererBase {
     // Footnotes close the figure (docling-core #675).
     out.append(footnote_divs(picture.footnotes()));
     out.append("</figure>");
-    add_element(std::move(out));
+    return out;
   }
 
   void render_track(const docv1::TrackItem& track) {

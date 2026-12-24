@@ -92,6 +92,9 @@ add_library(grparse_core STATIC
   src/office_fold/form_fold.cpp
   src/office_fold/grid_cells.cpp
   src/office_fold/integrity_check.cpp
+  src/office_fold/latex_accents.cpp
+  src/office_fold/latex_scripts.cpp
+  src/office_fold/latex_symbols.cpp
   src/office_fold/list_nesting.cpp
   src/office_fold/object_fold.cpp
   src/office_fold/page_fold.cpp
@@ -100,6 +103,9 @@ add_library(grparse_core STATIC
   src/office_fold/shape_meta.cpp
   src/office_fold/sheet_fold.cpp
   src/office_fold/sheet_header_band.cpp
+  src/office_fold/starmath_latex.cpp
+  src/office_fold/starmath_tokens.cpp
+  src/office_fold/starmath_words.cpp
   src/office_fold/value_convert.cpp
   src/office_fold/writer_fold.cpp
   src/document_merge.cpp
@@ -138,12 +144,14 @@ add_library(grparse_core STATIC
   src/render/dclx_renderer.cpp
   src/render/picture_image.cpp
   src/render/vtt_renderer.cpp
+  src/render/latex_packages.cpp
   src/render/latex_renderer.cpp
   src/collectors/asr_audio_fold.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
   src/collectors/collector_support.cpp
   src/collectors/ebcdic_collector.cpp
+  src/collectors/excel_serial.cpp
   src/collectors/unlimited_ocr_collector.cpp
   src/collectors/email_collector.cpp
   src/collectors/epub_collector.cpp
@@ -664,10 +672,15 @@ if(BUILD_TESTING)
     docling-map-sheet-shape-test
     sheet-header-band-test
     workbook-cells-test
+    cell-pictures-test
     docling-map-trailing-pictures-test
     office-text-lists-test
     office-text-runs-test
     docling-map-office-layout-test
+    office-formula-item-test
+    office-formula-latex-test
+    office-formula-signs-test
+    office-formula-structure-test
     collector-route-by-bytes-test
     content-sniff-precedence-test
     document-collectors-status-test

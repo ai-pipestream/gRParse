@@ -758,6 +758,23 @@ void verify_detections_over_formulas_are_dropped() {
     require_equal(beside(pulse, formula), 1, "the formula with a step plot of two steps was added");
   }
 
+  // A box that the detection ends at on two sides is one, a table's column is not.
+  cv::Mat boxed(36, 140, CV_8UC3, cv::Scalar::all(255));
+  cv::rectangle(boxed, {0, 0, 60, 35}, cv::Scalar::all(0));
+  require_equal(beside(boxed, formula), 1, "the box around a formula was added");
+  boxed.setTo(cv::Scalar::all(255));
+  for (const int x : {0, 60}) cv::line(boxed, {x, 2}, {x, 35}, cv::Scalar::all(0));
+  cv::line(boxed, {0, 2}, {60, 2}, cv::Scalar::all(0));
+  require_equal(beside(boxed, formula), 0, "the formula in a table's column is dropped");
+  // A frame whose sides stop at a gap, below or on the right.
+  for (const std::vector<cv::Point>& line :
+       {std::vector<cv::Point>{{5, 34}, {0, 34}, {0, 0}, {60, 0}, {60, 28}},
+        std::vector<cv::Point>{{60, 5}, {60, 0}, {0, 0}, {0, 35}, {54, 35}}}) {
+    boxed.setTo(cv::Scalar::all(255));
+    cv::polylines(boxed, line, false, cv::Scalar::all(0));
+    require_equal(beside(boxed, formula), 1, "the open box around a formula was added");
+  }
+
   // So are boxes and lines that are smaller than a tall formula, and lines that
   // go out from it to the corners. The corner of a table is not.
   const cv::Rect wide(50, 100, 400, 200);
@@ -770,8 +787,13 @@ void verify_detections_over_formulas_are_dropped() {
     return enrich_with({wide}, &drawn).pictures_added;
   };
   require_equal(around({{{20, 100}, {90, 100}}, {{310, 100}, {380, 100}}}), 1, "arrows beside a matrix");
+  // A box at the detection's edge with a short arrow to the matrix, and a frame
+  // that is open at the bottom.
+  require_equal(around({{{282, 100}, {310, 100}}, {{310, 80}, {399, 80}}, {{310, 120}, {399, 120}}, {{310, 80}, {310, 120}}, {{399, 80}, {399, 120}}}), 1,
+                "a box beside a matrix");
+  require_equal(around({{{20, 3}, {380, 3}}, {{20, 3}, {20, 190}}, {{380, 3}, {380, 190}}}), 1, "an open frame");
   require_equal(around({{{0, 60}, {200, 100}}, {{200, 100}, {399, 60}}}), 1, "lines out of a matrix");
-  require_equal(around({{{40, 40}, {40, 199}}, {{40, 40}, {399, 40}}}), 0, "the corner of a table");
+  require_equal(around({{{40, 1}, {40, 199}}, {{40, 1}, {399, 1}}}), 0, "the corner of a table");
 }
 
 // A PNG whose header states `width` x `height` pixels and nothing after it:
