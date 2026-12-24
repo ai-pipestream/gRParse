@@ -1487,8 +1487,10 @@ system has 768 MiB free for it and for each page under way
 (`GRPARSE_STARTUP_MEMORY_MIB`). Either waits up to
 `GRPARSE_MEMORY_WAIT_SECONDS` (default 300); then the request fails with
 `RESOURCE_EXHAUSTED`, or the start with a message, each naming what was free
-and needed. A container memory limit counts too. Other images leave both
-settings at 0, off. The page renders of an office document, where gRParse looks
+and needed. A container memory limit counts too. While less than
+`GRPARSE_PAGE_MEMORY_MIB` is free, the server also hands memory it no longer
+uses back to the board, for LibreOffice and the other converters. Other images
+leave both settings at 0, off. The page renders of an office document, where gRParse looks
 for pictures, wait the same way, `GRPARSE_OFFICE_PAGE_WINDOW` pages (default 8)
 at a time. A large page asks for more, by its size in pixels
 (`GRPARSE_PDF_PAGE_BYTES_PER_PIXEL`, default 44, and
