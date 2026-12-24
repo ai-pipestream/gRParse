@@ -172,11 +172,12 @@ another branch is refused. Tags up to `v0.3.0` and branches of that time still
 have the workflow of that time, which asks nothing: do not start or repeat a
 run there.
 
-A `latest` name, the models image's too, never goes back to an earlier commit:
-when the image it holds was built from a commit that comes after the run's own,
-a release that took longer than the next push to main, or a rerun of an old
-run, leaves it and gives out its version tags only. So does the run of a tag on
-a commit that is not on main. Runs name their images one at a time. When
+A `latest` name, the models image's too, never goes back to an earlier commit.
+The run of main's newest commit takes it. A release that took longer than the
+next push to main, or a rerun of an old run, takes it only when the image it
+holds is known to come from an earlier commit, and otherwise gives out its
+version tags only. So does the run of a tag on a commit that is not on main.
+Runs name their images one at a time. When
 several wait, GitHub keeps the last and cancels the others: a `Publish Image` or
 `Publish Models Image` run that ends as cancelled has to be run again. One of
 main opens an issue that says so.

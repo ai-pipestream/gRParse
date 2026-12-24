@@ -6,17 +6,19 @@
 #   IMAGE     a name in a registry, such as docker.io/pipestreamai/grparse:latest
 #   COMMIT    the commit a run is about to publish under that name
 #
-# Prints why the name stays, and nothing when COMMIT may take it. It stays when
+# Prints why the name stays, and nothing when COMMIT may take it:
 #
-#   COMMIT is not on main, such as a tag somebody set on a branch, or
-#   the image it names was built from a commit that comes after COMMIT. The
-#     image says from which one in its revision label; an image with several
-#     platforms is asked for each.
+#   main's head                 may take the name, whatever has it
+#   an older commit of main     may take it from an image of its own commit or
+#                               of one before it, and when nobody has it
+#   any other commit            never may, such as a tag somebody set on a
+#                               branch
 #
-# So a commit on main takes a name nobody has yet, and one that holds anything
-# else: an earlier commit, one beside main, one this clone does not know, or an
-# image that names no commit. A registry that does not answer, or a git that cannot
-# compare, is an error and no answer.
+# An image says in its revision label from which commit it was built, one with
+# several platforms for each. When one says nothing, or names a commit this
+# clone does not know, nobody can tell whether it is the older one, and it
+# stays until main's head comes. A registry that does not answer, or a git that
+# cannot compare, is an error and no answer.
 #
 # The publish workflows ask before they move a `latest`. A release tag
 # publishes beside main and takes an hour, and somebody can start an old run
@@ -52,6 +54,7 @@ commit=$(git rev-parse "$commit^{commit}")
 }
 
 git fetch --quiet --no-tags origin "+refs/heads/main:$main"
+[[ "$commit" != "$(git rev-parse "$main")" ]] || exit 0
 if ! in_history_of "$main" "$commit"; then
   echo "$commit is not on main"
   exit 0
@@ -65,11 +68,12 @@ if ! image=$(docker buildx imagetools inspect "$name" --format '{{json .Image}}'
   exit 1
 fi
 # One image, or one per platform by name.
-revisions=$(jq -r '., .[]? | objects | .config?.Labels["org.opencontainers.image.revision"]? // empty' <<<"$image")
-
+unnamed="a commit it does not name"
+revisions=$(jq -r --arg unnamed "$unnamed" '., .[]? | objects | select(has("config"))
+  | .config.Labels["org.opencontainers.image.revision"] // $unnamed' <<<"$image")
 while IFS= read -r now; do
-  if [[ -n "$now" && "$now" != "$commit" ]] && known "$now" && in_history_of "$now" "$commit"; then
-    echo "its image is from $now, which comes after $commit"
+  if ! known "$now" || ! in_history_of "$commit" "$now"; then
+    echo "its image is from $now, which is not known to come before $commit"
     exit 0
   fi
-done <<<"$revisions"
+done <<<"${revisions:-$unnamed}"

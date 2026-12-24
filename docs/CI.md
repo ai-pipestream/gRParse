@@ -52,11 +52,11 @@ CPU provider and streams a fixture through the bundled client.
 
 ## Fuzzing and sanitizers
 
-Every push to main and every pull request to main also runs a short libFuzzer
-window over each in-process door that reads request bytes (OpenCV raster
-decode, the compound-file walker, the content sniff, the wiki storage parser,
-the base64 codec; PDFs parse in the backend service), and the nightly tier
-runs them for longer.
+Every push to main and every pull request to main that is no draft also runs a
+short libFuzzer window over each in-process door that reads request bytes
+(OpenCV raster decode, the compound-file walker, the content sniff, the wiki
+storage parser, the base64 codec; PDFs parse in the backend service), and the
+nightly tier runs them for longer.
 See [fuzz/README.md](../fuzz/README.md) for the standalone fuzz project. The
 `sanitize.yml` workflow runs every night on main, on the pull request from
 `develop` to main and on demand, not on the pull requests that go into

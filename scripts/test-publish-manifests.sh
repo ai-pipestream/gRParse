@@ -33,7 +33,7 @@ export FAKE_DOCKER_LOG="$work/docker.log"
 export FAKE_INDEX_JSON="$work/index.json"
 export FAKE_IMAGE_JSON="$work/image.json"
 
-# Two commits on main, and one on a branch that starts at the first.
+# Three commits on main, and one on a branch that starts at the second.
 git init -q --bare "$work/origin.git"
 git init -q -b main "$work/repo"
 cd "$work/repo"
@@ -41,6 +41,7 @@ commit() {
   git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m "$1"
   git rev-parse HEAD
 }
+first=$(commit first)
 older=$(commit older)
 newer=$(commit newer)
 git remote add origin "$work/origin.git"
@@ -164,15 +165,34 @@ case_older_commit_leaves_latest() {
   done
 }
 
+case_older_commit_takes_latest_from_one_before() {
+  # Main has moved on while the run built its image.
+  local now
+  for now in "$first" "$older" "$first $older"; do
+    # shellcheck disable=SC2086
+    published $now
+    publish_commit "$older" '' >/dev/null && created latest-cpu || return 1
+  done
+}
+
 case_old_run_of_main_leaves_latest() {
   # Checkout has set origin's main to the run's own commit. One is on main
-  # still, and a forced push took the other off it.
-  local own
-  published "$newer"
+  # still, and a forced push took the other off it. Neither may take the name,
+  # also not when nobody can tell from which commit its image is.
+  local own now
   for own in "$older" "$beside"; do
-    git update-ref refs/remotes/origin/main "$own"
-    publish_commit "$own" '' >/dev/null && created || return 1
+    for now in "$newer" 0000000000000000000000000000000000000000 ''; do
+      published "$now"
+      git update-ref refs/remotes/origin/main "$own"
+      publish_commit "$own" '' >/dev/null && created || return 1
+      published "$own" "$now"
+      publish_commit "$own" '' >/dev/null && created || return 1
+    done
   done
+  published "$beside"
+  publish_commit "$older" '' >/dev/null && created || return 1
+  echo '{}' >"$FAKE_IMAGE_JSON"
+  publish_commit "$older" '' >/dev/null && created
 }
 
 case_commit_beside_main_leaves_latest() {
@@ -192,17 +212,23 @@ case_older_commit_still_gets_its_version() {
 }
 
 case_main_names_latest() {
-  # Main's commit takes the name from an earlier one, itself, a branch, a
+  # Main's head takes the name from an earlier commit, itself, a branch, a
   # commit this clone does not have, and an image that names none.
   local now
   for now in "$older" "$newer" "$beside" 0000000000000000000000000000000000000000 ''; do
     published "$now"
     publish_commit "$newer" '' >/dev/null && created latest-cpu || return 1
   done
+  # A branch that is ahead of main too.
+  published "$(git commit-tree -p "$newer" -m ahead "$newer^{tree}")"
+  publish_commit "$newer" '' >/dev/null && created latest-cpu
 }
 
 case_first_publish_names_latest() {
-  FAKE_INSPECT_ERROR='not found' publish_commit "$newer" '' >/dev/null && created latest-cpu
+  local own
+  for own in "$older" "$newer"; do
+    FAKE_INSPECT_ERROR='not found' publish_commit "$own" '' >/dev/null && created latest-cpu || return 1
+  done
 }
 
 case_each_registry_is_asked() {
@@ -223,9 +249,9 @@ case_each_registry_is_asked() {
 }
 
 case_unreadable_registry_fails() {
-  ! FAKE_INSPECT_ERROR='429 Too Many Requests' publish_commit "$newer" '' >/dev/null 2>&1 && created || return 1
+  ! FAKE_INSPECT_ERROR='429 Too Many Requests' publish_commit "$older" '' >/dev/null 2>&1 && created || return 1
   echo 'no json' >"$FAKE_IMAGE_JSON"
-  ! publish_commit "$newer" '' >/dev/null 2>&1 && created
+  ! publish_commit "$older" '' >/dev/null 2>&1 && created
 }
 
 case_unknown_own_revision_fails() {
@@ -262,7 +288,8 @@ check "an index without attestations fails the gate" case_missing_attestation_fa
 check "a malformed digest is refused" case_bad_digest_refused
 check "an older commit leaves latest alone" case_older_commit_leaves_latest
 check "an older commit still gets its version tag" case_older_commit_still_gets_its_version
-check "main's commit names latest" case_main_names_latest
+check "an older commit takes latest from one before it" case_older_commit_takes_latest_from_one_before
+check "main's head names latest" case_main_names_latest
 check "an old run of main leaves latest alone" case_old_run_of_main_leaves_latest
 check "a commit beside main leaves latest alone" case_commit_beside_main_leaves_latest
 check "the first publish of a name works" case_first_publish_names_latest
