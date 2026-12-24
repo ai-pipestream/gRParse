@@ -2973,30 +2973,20 @@ message HierarchicalChunkerOptions {
 message HybridChunkerOptions {
   bool use_markdown_tables = 1;
   bool include_raw_text = 2;
-  // The most tokens a chunk may have, its headings included. A chunk whose
-  // headings alone reach it is not split and has more, as Chunk.num_tokens
-  // says. Required with "wordish/1". Unset with a model's tokenizer it is the
-  // longest input the model takes, less the special tokens the model puts
-  // around every input; the server reads that limit beside the
-  // tokenizer.json, and rejects the request with INVALID_ARGUMENT when the
-  // model states none it can use. ChunkerSettings returns the number that was
-  // used.
+  // The most tokens a chunk may have, headings included; only one whose
+  // headings alone reach it has more. "wordish/1" needs it. Unset with a
+  // model's tokenizer it is the longest input the model states beside it, less
+  // the special tokens around every input; ChunkerSettings returns the number.
   optional int32 max_tokens = 3;
-  // The token counter max_tokens and Chunk.num_tokens are measured with. One
-  // of:
+  // What counts max_tokens and Chunk.num_tokens. INVALID_ARGUMENT unless it is
   //   "wordish/1"  the built-in deterministic rule set; the default
   //   "hf/1"       a HuggingFace tokenizer.json loaded by the server
-  //   the name of a Hugging Face model, such as
-  //   "sentence-transformers/all-MiniLM-L6-v2", whose tokenizer.json is in
-  //   the server's tokenizer directory as
-  //   <organization>--<model>/tokenizer.json; the server downloads nothing
-  // Any other value is rejected with INVALID_ARGUMENT.
+  //   a model      such as "sentence-transformers/all-MiniLM-L6-v2", from its
+  //                <organization>--<model> folder in the tokenizer directory
   optional string tokenizer = 4;
   optional bool merge_peers = 5;
-  // Explicit path of the tokenizer.json "hf/1" counts with. When unset the
-  // server tries $GRPARSE_CHUNK_TOKENIZER, then
-  // $GRPARSE_MODELS_DIR/chunk/tokenizer.json. Meaningful only together with
-  // tokenizer="hf/1".
+  // The tokenizer.json of "hf/1", for no other tokenizer. When unset it is
+  // $GRPARSE_CHUNK_TOKENIZER, then $GRPARSE_MODELS_DIR/chunk/tokenizer.json.
   optional string tokenizer_path = 6;
   // Parity with docling-serve HybridChunkerOptions.
   optional bool use_markdown_images = 7;
@@ -3054,17 +3044,13 @@ message Chunk {
   optional int64 start_offset = 11;
   optional int64 end_offset = 12;
   // The exact boundary-rule version this chunk was produced under. Identical
-  // input bytes and an identical digest guarantee identical chunk bytes (for
-  // "hf/1" and for a model's name that guarantee is per tokenizer.json: the
-  // digest repeats the tokenizer option, not the file the deployment resolved
-  // it to).
-  //
+  // input bytes and an identical digest guarantee identical chunk bytes, with
+  // "hf/1" or a model only while its tokenizer.json is the same.
   //   hierarchical: "grparse-hier/2"
   //   hybrid:       "grparse-hybrid/2;tok=T;sent=sentence/1;
   //                  max_tokens=N;merge_peers=B"
-  //                 (one line on the wire, T the tokenizer option:
-  //                  "wordish/1", "hf/1" or a model's name, N the budget
-  //                  the chunks were cut to, decimal, B "true" or "false")
+  //                 (one line on the wire, T the tokenizer option, N the
+  //                  tokens the chunks were cut to, B "true" or "false")
   string rules_digest = 13;
   // The chunk's metadata, typed:
   //   "min_confidence"  double, the weakest OCR confidence among the chunk's

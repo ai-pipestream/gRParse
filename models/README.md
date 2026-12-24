@@ -281,5 +281,7 @@ picture says so in a typed
   for requests that name the model: `tokenizer` may be
   `sentence-transformers/all-MiniLM-L6-v2`. Any other model gets a folder of its
   own the same way, `<organization>--<model>/` with its `tokenizer.json` and one
-  of the two files that state its limit. `$GRPARSE_TOKENIZER_DIR` puts these
-  folders somewhere else than the models directory.
+  of the two files that state its limit. With a `tokenizer_config.json` put the
+  model's `config.json` there too: some tokenizers read more than their model
+  has positions for, and the smaller number counts. `$GRPARSE_TOKENIZER_DIR`
+  puts these folders somewhere else than the models directory.
