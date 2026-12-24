@@ -735,10 +735,10 @@ message TextRun {
   string language = 15;
   // The office field type this run's text was resolved from, as the last
   // segment of the field's programmatic service name, for example
-  // "PageNumber", "DateTime", "GetReference", or "Database". Empty for
-  // authored text. A run carrying this holds the field's rendered result,
-  // not its command, and it is part of the annotation text space like any
-  // other run.
+  // "PageNumber", "DateTime", "GetReference", or "Database"; "Footnote" on
+  // the mark of a note in a table cell. Empty for authored text. The run
+  // holds the field's rendered result, not its command, and is part of the
+  // annotation text space like any other run.
   string field_code = 16;
   // The name a cross-reference or reference-mark field points at (the
   // bookmark, reference mark, or sequence name); empty for every other
@@ -754,7 +754,7 @@ message TextRun {
   string char_style = 21;
   // Highlight (character background) color as 0xRRGGBB; -1 for none.
   int32 highlight_rgb = 22;
-  // Set on the mark of a checkbox control ("☒"): whether it is checked.
+  // Whether a checkbox control ("☒") is checked; unset when a part is redacted.
   optional bool checked = 23;
 }
 
@@ -1146,8 +1146,8 @@ message TableCellData {
   // Column span of the cell, derived from the distance to the next cell
   // name in the same row: 1 when the cell is not merged horizontally.
   int32 column_span = 7;
-  // The cell's paragraphs with their runs, as in the body, without positions;
-  // index counts in the cell. A table in the cell is not among them.
+  // The cell's paragraphs with their runs, as in the body but without
+  // positions, section and field targets, and without a table in the cell.
   repeated Paragraph paragraphs = 8;
 }
 
