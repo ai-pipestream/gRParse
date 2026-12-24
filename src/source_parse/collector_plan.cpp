@@ -110,7 +110,9 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
                   *inputs.bytes, inputs.inbound_deadline, inputs.tuning.page_range,
                   [call = inputs.call] { return call.cancelled(); });
   const PdfRouteDecision route = route_pdf_for_request(
-      parsed.classification, enrichment_needs_layout(inputs, parsed.outcome.document));
+      parsed.classification,
+      {.needs_layout_items = enrichment_needs_layout(inputs, parsed.outcome.document),
+       .forces_ocr = inputs.tuning.mode == PageScheduler::OcrTuning::Mode::kForce});
   if (parsed.outcome.success && (route.fast_path || inputs.native_pipeline)) {
     CollectorOutcome extracted = take_inspector_extraction(inputs, parsed, route);
     if (extracted.success && inputs.inspector_supplied_catalog) {

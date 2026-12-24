@@ -406,9 +406,11 @@ message DocumentComplete {
   // collector_document instead.
   optional ai.pipestream.document.v1.DocumentMeta source_meta = 9;
   // The steps ConvertSource runs on this document under its default options
-  // that this stream did not run, in enum order. What they add is absent
-  // from the stream's events for that reason alone; the document itself may
-  // or may not have had any of it. Empty when the stream left no step out.
+  // that the events of this stream lack, in enum order: the stream did not run
+  // them, or, as STREAM_OMITTED_STEP_PDF_CATALOG says of itself, ran one too
+  // late. What a step adds that did not run is absent for that reason alone;
+  // the document itself may or may not have had any of it. Empty when the
+  // stream left no step out.
   // A step the stream ran and that failed is not named here: its warning
   // on this event says so (WARNING_CODE_FORM_FIELDS_UNREADABLE for the
   // widgets; the enrichment leg's own statements, per item where it knows
@@ -417,11 +419,12 @@ message DocumentComplete {
 }
 
 // A step ConvertSource runs on the finished Document that this stream did
-// not run: each needs the whole document and a call to another service.
-// DocumentComplete.omitted_steps names each one this deployment is
-// configured for and this stream left out, so a reader of the stream knows
-// a difference from the unary result is the surface's and not the
-// document's.
+// not run: each needs the whole document and a call to another service. One
+// that this stream did run, and whose result came too late for every event
+// that could carry it, is named as well. DocumentComplete.omitted_steps
+// names each one this deployment is configured for and this stream left
+// out, so a reader of the stream knows a difference from the unary result
+// is the surface's and not the document's.
 enum StreamOmittedStep {
   STREAM_OMITTED_STEP_UNSPECIFIED = 0;
   // The AcroForm widgets of a PDF. ConvertSource asks the PDF backend
@@ -447,6 +450,16 @@ enum StreamOmittedStep {
   // annotations are request options of ConvertSource; a stream has no such
   // options and runs none of them.
   STREAM_OMITTED_STEP_ENRICHMENT = 2;
+  // What a PDF states of its pages and recognition cannot read off them: the
+  // links, the page labels, the MediaBox sizes and the user units. A page
+  // carries them when they are known by the time it goes out. Pages whose
+  // recognition did not wait for the PDF inspector (DocumentChunk.force_ocr,
+  // or an inspector that recommended OCR for the whole document) can go out
+  // before that, and then the repair event carries them. The step is named
+  // here only when the PDF states one of them for a page that went out ahead
+  // of it and the client turned the repair event off
+  // (DocumentChunk.repair_delta false).
+  STREAM_OMITTED_STEP_PDF_CATALOG = 3;
 }
 
 message StreamDocumentRequest {

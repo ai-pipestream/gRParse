@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <ranges>
 #include <string_view>
 #include <utility>
 
@@ -381,6 +382,19 @@ void apply_pdf_catalog_to_page(const PdfCatalog& catalog, parsev1::PageData* pag
     apply_page_fields(it->second, page->mutable_page_meta());
   }
   put_links(catalog, page);
+}
+
+bool describes_any_of(const PdfCatalog& catalog, const std::vector<int>& page_nos) {
+  const auto among_them = [&](int page_no) {
+    return std::ranges::binary_search(page_nos, page_no);
+  };
+  const auto says_something = [&](const PdfPageCatalog& page) {
+    return (page.page_label.has_value() || page.media_size.has_value() ||
+            page.user_unit.has_value()) &&
+           among_them(page.page_no);
+  };
+  return std::ranges::any_of(catalog.pages | std::views::values, says_something) ||
+         std::ranges::any_of(catalog.hyperlinks, among_them, &PdfHyperlinkRegion::page_no);
 }
 
 PdfCatalogFetch fetch_pdf_catalog(const std::string& bytes, const std::string& target,

@@ -163,8 +163,14 @@ grpc::Status validate_pipeline(const pipestream::parse::v1::ConvertDocumentOptio
   switch (options.pipeline()) {
     case pipestream::parse::v1::PROCESSING_PIPELINE_UNSPECIFIED:
     case pipestream::parse::v1::PROCESSING_PIPELINE_STANDARD:
-    case pipestream::parse::v1::PROCESSING_PIPELINE_NATIVE:
     case pipestream::parse::v1::PROCESSING_PIPELINE_VLM:
+      return grpc::Status::OK;
+    case pipestream::parse::v1::PROCESSING_PIPELINE_NATIVE:
+      if (options.force_ocr()) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                            surface + ": option 'force_ocr' true contradicts pipeline NATIVE, "
+                                      "which recognizes no page");
+      }
       return grpc::Status::OK;
     default: {
       std::string name = pipestream::parse::v1::ProcessingPipeline_Name(options.pipeline());

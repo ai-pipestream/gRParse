@@ -6,6 +6,7 @@
 #include <chrono>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ai/pipestream/document/v1/document.pb.h"
@@ -367,6 +368,33 @@ void page_data_takes_label_and_links() {
                 "stream InlineSpan.hyperlink");
 }
 
+// The size of a page places its links and says nothing the page lacks.
+void a_catalog_describes_the_pages_it_has_something_for() {
+  using State = void (*)(grparse::PdfCatalog*);
+  const std::vector<std::pair<std::string, State>> states = {
+      {"a link",
+       [](grparse::PdfCatalog* catalog) { catalog->hyperlinks.emplace_back().page_no = 2; }},
+      {"a label", [](grparse::PdfCatalog* catalog) { catalog->pages[2].page_label = "ii"; }},
+      {"a MediaBox size",
+       [](grparse::PdfCatalog* catalog) { catalog->pages[2].media_size.emplace(); }},
+      {"a user unit", [](grparse::PdfCatalog* catalog) { catalog->pages[2].user_unit = 2; }},
+  };
+  grparse::PdfCatalog plain;
+  plain.source_meta.emplace().set_title("a title");
+  for (const int page_no : {1, 2, 3}) {
+    plain.pages[page_no].page_no = page_no;
+    plain.pages[page_no].size.emplace().set_width(kWidth);
+  }
+  require(!grparse::describes_any_of(plain, {1, 2, 3}), "sizes and a title describe no page");
+  for (const auto& [what, state] : states) {
+    grparse::PdfCatalog catalog = plain;
+    state(&catalog);
+    require(grparse::describes_any_of(catalog, {1, 2}), what + " describes page 2");
+    require(!grparse::describes_any_of(catalog, {1, 3}), what + " describes no other page");
+    require(!grparse::describes_any_of(catalog, {}), what + " describes nothing where no page is");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -375,5 +403,5 @@ int main() {
       {inspector_lend_keeps_cv_page_geometry, a_sheet_turns_with_its_page,
        inspector_lend_does_not_clobber_cv_meta, inspector_links_are_lent_with_the_rest,
        backend_families_map_onto_typed_fields, fake_backend_round_trip,
-       page_data_takes_label_and_links});
+       page_data_takes_label_and_links, a_catalog_describes_the_pages_it_has_something_for});
 }

@@ -97,6 +97,11 @@ void apply_pdf_catalog(const PdfCatalog& catalog,
 void apply_pdf_catalog_to_page(const PdfCatalog& catalog,
                                ai::pipestream::parse::v1::PageData* page);
 
+// Whether the catalog states anything of one of these pages, given in
+// ascending order, that recognition cannot read off it: a link, its label,
+// its MediaBox size or its user unit.
+bool describes_any_of(const PdfCatalog& catalog, const std::vector<int>& page_nos);
+
 // One Parse call for HYPERLINKS, OUTLINE, DOC_METADATA, ATTACHMENTS and
 // ENCRYPTION_INFO, with the same content-addressed handshake the form-field
 // read uses. Never throws.

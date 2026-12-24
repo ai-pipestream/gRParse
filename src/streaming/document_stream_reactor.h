@@ -305,8 +305,9 @@ class DocumentStreamReactor final
   void note_preview_failures(std::vector<Warning> warnings);
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced);
   void drop_links_of_streamed_pages_locked(PdfCatalog* catalog) const;
-  void hold_for_inspector(PdfCatalog catalog);
-  void release_inspector_hold(const CollectorOutcome& outcome);
+  void take_early_catalog(PdfCatalog catalog);
+  void hold_for_inspector();
+  void release_inspector_hold(const CollectorOutcome& outcome, bool ocr_requested);
   void note_pdf_fallback(const CollectorOutcome& outcome);
 
   // The CV leg and the PDF catalog its pages wait for
@@ -473,9 +474,12 @@ class DocumentStreamReactor final
   std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
   std::optional<PdfCatalog> inspector_catalog_;
   std::optional<PdfCatalogAnswer> catalog_answer_;
-  // What the file says of its pages when recognition started on the info
-  // event, for those that are done before either of the two above is there.
-  std::optional<PdfCatalog> early_catalog_;
+  // What the file says of its pages when recognition runs beside the inspector,
+  // for those that are done before either of the two above is there.
+  PdfCatalog early_catalog_;
+  // The CV pages that went out before any of the three said something of them,
+  // in order. What the catalog states of them is the repair event's to carry.
+  std::vector<int> pages_before_catalog_;
   // The pages before this one the inspector streamed.
   int first_recognized_page_ = 1;
   // What the CV pages held for the table and figure passes, and the tuning
