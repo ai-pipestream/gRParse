@@ -774,6 +774,10 @@ void verify_detections_over_formulas_are_dropped() {
     cv::polylines(boxed, line, false, cv::Scalar::all(0));
     require_equal(beside(boxed, formula), 1, "the open box around a formula was added");
   }
+  // The axes of a plot.
+  boxed.setTo(cv::Scalar::all(255));
+  cv::polylines(boxed, std::vector<cv::Point>{{0, 0}, {0, 33}, {90, 33}}, false, cv::Scalar::all(0));
+  require_equal(beside(boxed, formula), 1, "the axes around a formula were added");
 
   // So are boxes and lines that are smaller than a tall formula, and lines that
   // go out from it to the corners. The corner of a table is not.
@@ -794,6 +798,10 @@ void verify_detections_over_formulas_are_dropped() {
   require_equal(around({{{20, 3}, {380, 3}}, {{20, 3}, {20, 190}}, {{380, 3}, {380, 190}}}), 1, "an open frame");
   require_equal(around({{{0, 60}, {200, 100}}, {{200, 100}, {399, 60}}}), 1, "lines out of a matrix");
   require_equal(around({{{40, 1}, {40, 199}}, {{40, 1}, {399, 1}}}), 0, "the corner of a table");
+  // Two lines with one between them stop inside; a table's rule that is close to
+  // the matrix goes on behind it.
+  require_equal(around({{{0, 0}, {0, 190}}, {{90, 0}, {90, 190}}, {{0, 100}, {90, 100}}}), 1, "lines joined halfway");
+  require_equal(around({{{0, 7}, {0, 199}}, {{0, 7}, {399, 7}}}), 0, "a rule of a table close to the matrix");
 }
 
 // A PNG whose header states `width` x `height` pixels and nothing after it:
