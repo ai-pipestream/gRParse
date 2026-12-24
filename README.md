@@ -1246,8 +1246,10 @@ first title placeholder is the title while later slide titles are section
 headers. The lines of one outline placeholder are one `LIST` group. Comments on
 cells are in the `NOTES` layer like speaker notes; a threaded comment under
 Excel's English notice for older programs is one item for each comment of the
-thread. The origin mimetype is resolved from the declared type, then magic
-bytes and zip entries, then the extension, with the evidence on the origin.
+thread. The text of a formula object is LaTeX, converted from the StarMath
+command the office core keeps for it, and `orig` holds that command. The origin
+mimetype is resolved from the declared type, then magic bytes and zip entries,
+then the extension, with the evidence on the origin.
 `GRPARSE_DATA_LOG=on` prints one line per data change and
 `grparse_data_changes_total` counts them; the figures the office CV
 enrichment added and anchored count under
