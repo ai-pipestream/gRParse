@@ -505,9 +505,11 @@ struct CollectorDocumentTransferObserver {
 // Where a thread of StreamProcessDocument stands: between two steps that
 // another thread must not come between.
 enum class StreamStep {
-  kPlanning,    // A worker has the stream and is about to read its call.
+  kPlanning,    // A worker has the stream and is about to plan it.
   kSubmitted,   // The scheduler has the document and may deliver its pages.
   kRecognized,  // The scheduler is done with the document.
+  kWaiting,     // It is, and the PDF backend has not said what is in the file.
+  kAnswered,    // The backend has. The pages that waited for it go out next.
 };
 
 // Test-only probe of StreamProcessDocument's reactor lock. Production leaves

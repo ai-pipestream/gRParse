@@ -16,16 +16,21 @@
 #include <opencv2/core.hpp>
 
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
+#include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
 #include "grparse/document_parser_service.h"
 #include "grparse/page_scheduler.h"
+#include "grparse/prometheus_metrics.h"
 #include "support/check.h"
+#include "support/document_builder.h"
 #include "support/fake_pdf_backend.h"
 #include "support/slow_services.h"
 
+namespace inspectorv1 = ai::pipestream::pdf::v1;
 namespace parsev1 = ai::pipestream::parse::v1;
 
 using namespace std::chrono_literals;
 using namespace grparse_test;
+using grparse::CollectorCallStatus;
 using grparse::StreamStep;
 using grparse_test::slow::in;
 using grparse_test::slow::Served;
@@ -52,6 +57,28 @@ class Reader final : public grparse::PageRecognizer {
   }
 };
 
+// Its Document breaks a rule: a group with nothing in it.
+class EmptyGroupInspector final : public inspectorv1::PdfParseService::Service {
+ public:
+  grpc::Status ParsePdf(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<inspectorv1::ParsePdfResponse, inspectorv1::ParsePdfRequest>*
+          stream) override {
+    for (inspectorv1::ParsePdfRequest request; stream->Read(&request);) {
+    }
+    inspectorv1::ParsePdfResponse event;
+    event.mutable_info()->set_pdf_type(inspectorv1::PDF_TYPE_TEXT_BASED);
+    event.mutable_info()->set_page_count(kPages);
+    stream->Write(event);
+    *event.mutable_document() = base_document("pictures.pdf");
+    add_group(event.mutable_document(), "#/body", docv1::GROUP_LABEL_SECTION);
+    stream->Write(event);
+    event.mutable_status()->set_pages_extracted(kPages);
+    stream->Write(event);
+    return grpc::Status::OK;
+  }
+};
+
 // Whether it came about within `patience`.
 bool comes_about(const std::function<bool()>& condition, std::chrono::milliseconds patience) {
   const auto end = std::chrono::steady_clock::now() + patience;
@@ -62,23 +89,37 @@ bool comes_about(const std::function<bool()>& condition, std::chrono::millisecon
   return true;
 }
 
+// How many recognitions ended this way since the counters were last reset.
+int counted(CollectorCallStatus status) {
+  return static_cast<int>(
+      grparse::pipeline_telemetry().collector("grparse-cv").status(status));
+}
+
+// Asks for the first page only.
+parsev1::DocumentChunk first_page() {
+  parsev1::DocumentChunk chunk;
+  chunk.mutable_options()->mutable_page_range()->set_start(1);
+  chunk.mutable_options()->mutable_page_range()->set_end(1);
+  return chunk;
+}
+
 struct Stream {
   grpc::Status status;
   int pages = 0;
   parsev1::DocumentComplete complete;
 };
 
-// gRParse alone, without a collector. A document holds one page at a time, so
-// the next page needs the place of the one before.
+// gRParse, without a collector unless `targets` names one. A document holds one
+// page at a time, so the next page needs the place of the one before.
 struct Bench {
   // `on_step` runs on the thread that reaches the step.
-  explicit Bench(std::function<void(StreamStep)> on_step)
+  explicit Bench(std::function<void(StreamStep)> on_step, grparse::CollectorTargets targets = {})
       : scheduler(reader, {.page_window = 1},
-                  [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
+                  [](std::shared_ptr<const std::string> file, bool, double, const std::string&) {
+                    if (*file != kPdf) throw std::runtime_error("there are no pictures in it");
                     return std::make_shared<Pictures>();
                   }),
-        streaming(scheduler, std::make_shared<grparse::CollectorEndpoints>(
-                                 grparse::CollectorTargets{})),
+        streaming(scheduler, std::make_shared<grparse::CollectorEndpoints>(std::move(targets))),
         server(&streaming) {
     auto probe = std::make_shared<grparse::StreamLockProbe>();
     probe->on_step = std::move(on_step);
@@ -87,7 +128,8 @@ struct Bench {
 
   using Call = grpc::ClientReaderWriter<parsev1::DocumentChunk, parsev1::DocumentStreamEvent>;
 
-  // Sends the whole file with the options `chunk` holds.
+  // Sends the whole file with the options `chunk` holds: the pictures, or the
+  // file in `chunk`.
   std::unique_ptr<Call> send(grpc::ClientContext* context, parsev1::DocumentChunk chunk) {
     context->set_deadline(in(20s));
     auto call = parsev1::ParseStreamingService::NewStub(server.channel())
@@ -95,7 +137,7 @@ struct Bench {
     chunk.set_document_id("pictures");
     chunk.set_filename("pictures.pdf");
     chunk.set_content_type("application/pdf");
-    chunk.set_data(kPdf);
+    if (chunk.data().empty()) chunk.set_data(kPdf);
     chunk.set_complete(true);
     require(call->Write(chunk), "the source could not be written");
     call->WritesDone();
@@ -144,6 +186,33 @@ void verify_a_call_that_is_over_is_not_read() {
   over = true;  // The end of the bench waits for the worker.
 }
 
+// The server may end a call itself while pages are being recognized: the
+// inspector's Document breaks a rule the request enforces. gRPC destroys the
+// call's context then too, and the end of the recognition must not read it.
+void verify_recognition_may_end_after_the_call() {
+  EmptyGroupInspector inspector;
+  const Served served(&inspector);
+  grparse::CollectorTargets targets;
+  targets.pdf = served.address();
+  std::atomic<bool> over = false;
+  {
+    Bench bench([&over](StreamStep step) {
+      if (step == StreamStep::kRecognized) comes_about([&over] { return over.load(); }, 10s);
+    }, targets);
+    grparse::reset_pipeline_telemetry();
+    parsev1::DocumentChunk both;
+    both.add_collectors(parsev1::COLLECTOR_GRPARSE_CV);
+    both.add_collectors(parsev1::COLLECTOR_PDF);
+    both.set_structure_validation(parsev1::STRUCTURE_VALIDATION_ENFORCE);
+    require_equal(static_cast<int>(bench.stream(both).status.error_code()),
+                  static_cast<int>(grpc::StatusCode::FAILED_PRECONDITION),
+                  "the rule ends the stream");
+    std::this_thread::sleep_for(100ms);  // gRPC is done with the call.
+    over = true;
+  }
+  require_equal(counted(CollectorCallStatus::kError), 1, "a recognition cut short is counted");
+}
+
 // A page can be recognized, sent and read before the thread that submitted the
 // document goes on. Its place is free for the next page all the same.
 void verify_a_page_quicker_than_its_submission_frees_its_place() {
@@ -158,29 +227,89 @@ void verify_a_page_quicker_than_its_submission_frees_its_place() {
 }
 
 // The first page waits for what the PDF backend says of the file. The answer
-// comes at the moment recognition ends.
+// comes at the moment recognition ends, and the end of the recognition is
+// looked at when the page is out, or as it is about to go.
 void verify_the_catalog_may_come_as_recognition_ends() {
+  for (const bool page_is_out : {true, false}) {
+    ScopedPdfBackend pdfs;
+    pdfs.backend().add_document(kPdf, std::vector<FakePdfPage>(kPages));
+    FakePdfCatalog catalog;
+    catalog.meta.emplace().set_title("what the file calls itself");
+    pdfs.backend().add_catalog(kPdf, catalog);
+    pdfs.backend().hold_parses();
+    std::atomic<bool> answered = false;
+    std::function<bool()> page_read;
+    Bench bench([&](StreamStep step) {
+      if (step == StreamStep::kAnswered) {
+        answered = true;
+        if (!page_is_out) std::this_thread::sleep_for(200ms);
+      }
+      if (step != StreamStep::kRecognized) return;
+      pdfs.backend().release_parses();
+      comes_about([&] { return page_is_out ? page_read() : answered.load(); }, 5s);
+    });
+    page_read = [&bench] { return bench.pages_read > 0; };
+    const Stream stream = bench.stream(first_page());
+    require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+    require_equal(stream.pages, 1, "the page goes out");
+    require_equal(stream.complete.source_meta().title(),
+                  std::string("what the file calls itself"), "and the end carries the answer");
+  }
+}
+
+// A document that cannot be opened is counted as a failed recognition at once.
+// The backend may never answer, and the client may not wait for it.
+void verify_a_failed_recognition_is_counted_at_once() {
   ScopedPdfBackend pdfs;
-  pdfs.backend().add_document(kPdf, std::vector<FakePdfPage>(kPages));
-  FakePdfCatalog catalog;
-  catalog.meta.emplace().set_title("what the file calls itself");
-  pdfs.backend().add_catalog(kPdf, catalog);
   pdfs.backend().hold_parses();
-  std::function<bool()> page_read;
-  Bench bench([&page_read, &pdfs](StreamStep step) {
-    if (step != StreamStep::kRecognized) return;
-    pdfs.backend().release_parses();
-    comes_about(page_read, 5s);
-  });
-  page_read = [&bench] { return bench.pages_read > 0; };
-  parsev1::DocumentChunk first_page;
-  first_page.mutable_options()->mutable_page_range()->set_start(1);
-  first_page.mutable_options()->mutable_page_range()->set_end(1);
-  const Stream stream = bench.stream(first_page);
-  require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
-  require_equal(stream.pages, 1, "the page goes out");
-  require_equal(stream.complete.source_meta().title(), std::string("what the file calls itself"),
-                "and the end carries the answer");
+  grparse::reset_pipeline_telemetry();
+  {
+    Bench bench({});
+    parsev1::DocumentChunk empty;
+    empty.set_data("%PDF-of-nothing");
+    grpc::ClientContext context;
+    const auto call = bench.send(&context, empty);
+    require(comes_about([] { return counted(CollectorCallStatus::kError) == 1; }, 5s),
+            "the failure is not counted");
+    context.TryCancel();
+    require_equal(static_cast<int>(call->Finish().error_code()),
+                  static_cast<int>(grpc::StatusCode::CANCELLED), "the call is cancelled");
+  }
+  require_equal(counted(CollectorCallStatus::kError), 1, "the failure is counted once");
+}
+
+// So is a recognition the client no longer waits for: as it ended, or as cut
+// short when the client had left before.
+void verify_a_recognition_nobody_waits_for_is_counted() {
+  for (const bool left_before : {false, true}) {
+    ScopedPdfBackend pdfs;
+    pdfs.backend().hold_parses();
+    grparse::reset_pipeline_telemetry();
+    std::atomic<bool> recognized = false;
+    std::atomic<bool> waiting = false;
+    std::atomic<bool> left = false;
+    {
+      Bench bench([&](StreamStep step) {
+        if (step == StreamStep::kWaiting) waiting = true;
+        if (step != StreamStep::kRecognized) return;
+        recognized = true;
+        if (left_before) comes_about([&left] { return left.load(); }, 10s);
+      });
+      grpc::ClientContext context;
+      const auto call = bench.send(&context, first_page());
+      const std::atomic<bool>& moment = left_before ? recognized : waiting;
+      require(comes_about([&moment] { return moment.load(); }, 5s), "recognition did not end");
+      context.TryCancel();
+      require_equal(static_cast<int>(call->Finish().error_code()),
+                    static_cast<int>(grpc::StatusCode::CANCELLED), "the call is cancelled");
+      require(comes_about([&bench] { return bench.streaming.active_streams() == 0; }, 5s),
+              "the server did not hear of it");
+      left = true;
+    }
+    require_equal(counted(CollectorCallStatus::kOk), left_before ? 0 : 1, "a page was read");
+    require_equal(counted(CollectorCallStatus::kError), left_before ? 1 : 0,
+                  "and nobody was there for it");
+  }
 }
 
 // A backend that never answers takes the time the request gives the document
@@ -189,10 +318,8 @@ void verify_the_documents_time_ends_the_wait_for_the_catalog() {
   ScopedPdfBackend pdfs;
   pdfs.backend().hold_parses();
   Bench bench({});
-  parsev1::DocumentChunk three_seconds;
+  parsev1::DocumentChunk three_seconds = first_page();
   three_seconds.mutable_options()->set_document_timeout(3.0);
-  three_seconds.mutable_options()->mutable_page_range()->set_start(1);
-  three_seconds.mutable_options()->mutable_page_range()->set_end(1);
   const Stream stream = bench.stream(three_seconds);
   require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
   require_equal(stream.pages, 1, "the page goes out");
@@ -209,8 +336,11 @@ int main() {
   return run_test_main("stream-steps-test",
                        {
                            verify_a_call_that_is_over_is_not_read,
+                           verify_recognition_may_end_after_the_call,
                            verify_a_page_quicker_than_its_submission_frees_its_place,
                            verify_the_catalog_may_come_as_recognition_ends,
+                           verify_a_failed_recognition_is_counted_at_once,
+                           verify_a_recognition_nobody_waits_for_is_counted,
                            verify_the_documents_time_ends_the_wait_for_the_catalog,
                        });
 }

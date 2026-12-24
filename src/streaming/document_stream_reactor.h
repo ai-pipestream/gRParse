@@ -237,7 +237,7 @@ class DocumentStreamReactor final
   // Admission and the stream's slot (document_stream_reactor.cpp).
   bool admit(std::shared_ptr<std::atomic<size_t>> active_streams, size_t max_active_streams);
   void return_slot();
-  bool client_gone();
+  bool is_over();
 
   // The parts still pending, the event queue and the finish
   // (document_stream_reactor.cpp).
@@ -362,7 +362,10 @@ class DocumentStreamReactor final
   // DocumentChunk.repair_delta: unset or true keeps the repair events.
   bool repair_delta_wanted() const { return repair_delta_.value_or(true); }
 
-  grpc::CallbackServerContext* context_;
+  // When the call has to be over. This and the passwords are all its context
+  // has to say, and they are read as the stream starts: gRPC destroys the
+  // context with the end of the call, and a worker may still run then.
+  const std::chrono::system_clock::time_point call_deadline_;
   PageScheduler& scheduler_;
   // The service's stream pool: the plan and every leg run there.
   CallExecutor& executor_;
@@ -382,8 +385,9 @@ class DocumentStreamReactor final
   // the recognition fields.
   std::optional<pipestream::parse::v1::StructureValidation> structure_validation_;
   StructureRequest structure_;
-  // The call's candidate passwords, read once when the plan resolves.
+  // The call's candidate passwords, and whether they could be read.
   DocumentPasswords passwords_;
+  grpc::Status passwords_read_;
   const size_t maximum_buffered_pages_;
   std::shared_ptr<CallbackGate> callback_gate_;
   std::shared_ptr<InflightBytes> inflight_;
@@ -458,8 +462,8 @@ class DocumentStreamReactor final
   std::shared_ptr<const std::string> catalog_bytes_;
   bool catalog_fetch_started_ = false;
   bool inspector_waiting_ = false;
-  // How recognition ended while its pages still waited for the catalog.
-  std::optional<grpc::Status> deferred_cv_finish_;
+  // Every page was read, and the end of the CV part waits for the catalog.
+  bool cv_end_waits_ = false;
   bool form_widgets_ran_ = false;
   std::optional<PdfFormWidgetAnswer> form_widgets_;
   // The enrichment leg. A document of this stream went out without it (a
