@@ -3,9 +3,9 @@ name: C++ build and contract tests
 on:
   push:
     branches: [main]
-  # Pull requests go into develop, where they get a compile check only
-  # (compile.yml). This workflow runs for the one that takes develop to main,
-  # once it is no draft, and for an urgent fix that goes straight to main. One
+  # A pull request into develop gets a compile check only (compile.yml). This
+  # workflow runs for the one that takes develop to main, and for one that goes
+  # straight to main, once it is no draft. One
   # that is made a draft again starts a run without a job, which cancels the
   # run it replaces (`concurrency` below).
   pull_request:
