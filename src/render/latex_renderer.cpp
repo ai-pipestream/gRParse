@@ -29,6 +29,7 @@
 
 #include "grparse/document_render.h"
 #include "latex_packages.h"
+#include "latex_text.h"
 #include "load_normalization.h"
 #include "renderer_base.h"
 #include "text_class.h"
@@ -51,66 +52,6 @@ constexpr std::string_view kMissingForm = "% missing-form-item";
 constexpr int kListIndent = 2;
 // How deep the lists of the article class nest.
 constexpr int kDeepestList = 4;
-
-// docling's _escape_latex verbatim: a per-character map. Never applied inside
-// math or verbatim contexts, exactly like the reference.
-std::string escape_latex(const std::string& text) {
-  std::string out;
-  out.reserve(text.size());
-  for (const char c : text) {
-    switch (c) {
-      case '\\': out.append("\\textbackslash{}"); break;
-      case '{': out.append("\\{"); break;
-      case '}': out.append("\\}"); break;
-      case '#': out.append("\\#"); break;
-      case '$': out.append("\\$"); break;
-      case '%': out.append("\\%"); break;
-      case '&': out.append("\\&"); break;
-      case '_': out.append("\\_"); break;
-      case '~': out.append("\\textasciitilde{}"); break;
-      case '^': out.append("\\textasciicircum{}"); break;
-      default: out.push_back(c);
-    }
-  }
-  return out;
-}
-
-// The reference joins drop empty parts, so this one does too.
-std::string join(const std::vector<std::string>& parts, std::string_view sep) {
-  std::string out;
-  for (const auto& part : parts) {
-    if (part.empty()) continue;
-    if (!out.empty()) out.append(sep);
-    out.append(part);
-  }
-  return out;
-}
-
-// The reference's post_process: escape first, then the formatting wrappers
-// (bold innermost, the scripts outermost), then the hyperlink.
-std::string post_process(const std::string& text, const docv1::Formatting* formatting,
-                         const std::string* hyperlink) {
-  std::string out = escape_latex(text);
-  if (formatting != nullptr) {
-    if (formatting->bold()) out = "\\textbf{" + out + "}";
-    if (formatting->italic()) out = "\\textit{" + out + "}";
-    if (formatting->underline()) out = "\\underline{" + out + "}";
-    if (formatting->strikethrough()) out = "\\sout{" + out + "}";
-    if (formatting->script() == docv1::SCRIPT_SUB) {
-      out = "$_{" + out + "}$";
-    } else if (formatting->script() == docv1::SCRIPT_SUPER) {
-      out = "$^{" + out + "}$";
-    }
-  }
-  if (hyperlink != nullptr) {
-    // The model layer parses the hyperlink into a URL type whose serializer
-    // normalizes it; the escape is the reference's own for the URL argument.
-    // An unsafe scheme keeps only the text (docling-core #920).
-    const std::string uri = normalized_uri(*hyperlink);
-    if (is_safe_hyperlink(uri)) out = "\\href{" + escape_latex(uri) + "}{" + out + "}";
-  }
-  return out;
-}
 
 class LatexRenderer : RendererBase {
  public:
@@ -472,19 +413,6 @@ class LatexRenderer : RendererBase {
                              ' ');
     return indent + "\\begin{" + env + "}\n" + join(parts, "\n") + "\n" + indent +
            "\\end{" + env + "}";
-  }
-
-  // Writes an item's own label where counting on would print another one, as
-  // it always does in a list under another: "(a)" for the first item.
-  static void label_item(const docv1::BaseTextItem& item, bool always, int* next, std::string* part) {
-    constexpr std::string_view kItem = "\\item ";
-    if (item.item_case() != docv1::BaseTextItem::kListItem || !part->starts_with(kItem)) return;
-    const std::string& marker = item.list_item().marker();
-    if (marker.empty() || (!always && printed_number(item) == *next)) {
-      ++*next;
-      return;
-    }
-    part->replace(0, kItem.size(), "\\item[{" + escape_latex(marker) + "}] ");
   }
 
   // docling's first_item_is_enumerated: the first child that is a list item
