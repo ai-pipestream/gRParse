@@ -9,7 +9,6 @@
 #include "collectors/collector_support.h"
 #include "grparse/content_sniff.h"
 #include "grparse/docling_map.h"
-#include "grparse/document_assembly.h"
 
 namespace officev1 = ai::pipestream::office::v1;
 
@@ -135,7 +134,7 @@ CollectorOutcome collect_office_document(
   // items are grouped once the figures are in their places, so that a figure
   // drawn between two of them stays there. A slide's items are in the slide's
   // group and stay in it.
-  group_list_items(&outcome.document);
+  office_fold::group_office_lists(mapper.list_places(), &outcome.document);
   outcome.success = true;
   return outcome;
 }

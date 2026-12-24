@@ -5,6 +5,8 @@
 // of, and the pictures that met none.
 #pragma once
 
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -12,6 +14,7 @@
 
 #include "grparse/office_fold/fold_base.h"
 #include "grparse/office_fold/fold_common.h"
+#include "grparse/office_fold/list_nesting.h"
 #include "grparse/office_fold/shape_fold.h"
 
 namespace grparse::office_fold {
@@ -48,6 +51,9 @@ class WriterFold : public FoldBase {
   // trailing pictures.
   void defer_floating(const std::string& ref) { deferred_floating_.push_back(ref); }
 
+  // The body's list items by reference, for group_office_lists.
+  const std::map<std::string, ListPlace>& list_places() const { return list_places_; }
+
   // A page header or footer belongs to the page style that declares it and
   // so sits on every page laid out in that style. Once the pages are in,
   // each header and footer line becomes a furniture item with one
@@ -74,7 +80,7 @@ class WriterFold : public FoldBase {
                               const std::string& text);
   // The body item a paragraph becomes, by its style, outline level and list
   // level.
-  TextHandle add_paragraph_item(const officev1::Paragraph& paragraph);
+  TextHandle add_paragraph_item(const officev1::Paragraph& paragraph, std::optional<bool> checkbox);
   // Folds one picture event; returns the picture it became or filled in,
   // empty when the event repeats a picture that is already placed.
   std::string place_embedded_image(const officev1::EmbeddedImage& image);
@@ -105,6 +111,7 @@ class WriterFold : public FoldBase {
                          const std::vector<int>& pages);
 
   ShapeFold& shapes_;
+  std::map<std::string, ListPlace> list_places_;
   // Placed frames, shapes and pictures by their event's identity, to
   // recognise the per-page copies of a header's object.
   std::map<std::string, std::string> placed_objects_;

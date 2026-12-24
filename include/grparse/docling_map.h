@@ -124,6 +124,9 @@ class DoclingMapper {
     return arena_.document();
   }
 
+  // Where the list items of a text document stand, for group_office_lists.
+  const std::map<std::string, office_fold::ListPlace>& list_places() const { return writer_.list_places(); }
+
   // Moves the accumulated document out; the mapper is spent afterwards.
   ai::pipestream::document::v1::Document take() { return arena_.take(); }
 

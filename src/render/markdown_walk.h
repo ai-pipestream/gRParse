@@ -148,6 +148,8 @@ class MarkdownWalk : protected RendererBase {
   // The body-tree items the label vocabulary drops.
   std::set<std::string> excluded_refs_;
   std::optional<std::string> page_break_placeholder_;
+  // The pages that have their break: a list and the lists in it all see one.
+  std::set<int> broken_pages_;
 };
 
 }  // namespace grparse::render

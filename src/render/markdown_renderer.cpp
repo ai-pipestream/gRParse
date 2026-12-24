@@ -323,8 +323,34 @@ class MarkdownRenderer : public MarkdownWalk {
     return heading_line_breaks(std::move(text));
   }
 
-  // The item's own text, or the rendering of its leading inline group, with a
-  // checkbox label spelled out in front. `pending` reports whether
+  // The box a checkbox label is written with; empty for any other label.
+  static std::string_view task_box(const docv1::TextItemBase& base) {
+    if (base.label() == docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED) return "- [x] ";
+    if (base.label() == docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED) return "- [ ] ";
+    return {};
+  }
+
+  // The text without the mark at its start that says the same as the box.
+  static std::string without_mark(const std::string& text, std::string_view box) {
+    for (const std::string_view mark : {"☐", "☑", "☒"}) {
+      if (!text.starts_with(mark) || (mark == "☐") != (box == "- [ ] ")) continue;
+      std::string_view rest = std::string_view(text).substr(mark.size());
+      // The no-break and the wide space are blanks here as well.
+      for (bool blank = true; blank;) {
+        blank = false;
+        for (const std::string_view space : {" ", "\t", "\u00a0", "\u3000"}) {
+          if (!rest.starts_with(space)) continue;
+          rest.remove_prefix(space.size());
+          blank = true;
+        }
+      }
+      return std::string(rest);
+    }
+    return text;
+  }
+
+  // The item's own text, or the rendering of its leading inline group; the
+  // text of a checkbox comes without its mark. `pending` reports whether
   // post-processing still has to run over the result.
   std::string text_content(const std::string& ref, const docv1::TextItemBase& base,
                            TextClass kind, bool* pending, bool* used_inline_group) {
@@ -340,12 +366,8 @@ class MarkdownRenderer : public MarkdownWalk {
       *pending = false;
       *used_inline_group = true;
     }
-    if (base.label() == docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED) {
-      text = "- [x] " + text;
-    } else if (base.label() == docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED) {
-      text = "- [ ] " + text;
-    }
-    return text;
+    const std::string_view box = task_box(base);
+    return box.empty() ? text : without_mark(text, box);
   }
 
   // The title, section-header and list-item shapes: the line-break rule and
@@ -401,8 +423,9 @@ class MarkdownRenderer : public MarkdownWalk {
 
     bool processing_pending = true;
     bool used_inline_group = false;
-    const std::string text =
+    std::string text =
         text_content(ref, *base, kind, &processing_pending, &used_inline_group);
+    std::string_view box = task_box(*base);
 
     std::string text_part;
     std::string content_indent;
@@ -410,6 +433,7 @@ class MarkdownRenderer : public MarkdownWalk {
     bool escape_underscore_chars = true;
     if (kind == TextClass::kListItem || kind == TextClass::kTitle ||
         kind == TextClass::kSectionHeader) {
+      text.insert(0, std::exchange(box, {}));
       text_part = headed_part(ref, item, kind, text, &processing_pending, formatting,
                               hyperlink, &content_indent);
     } else if (kind == TextClass::kFormula) {
@@ -442,9 +466,14 @@ class MarkdownRenderer : public MarkdownWalk {
     } else {
       out = join(res_parts, sep);
     }
-    if (processing_pending) {
+    if (processing_pending && (box.empty() || !out.empty())) {
       out = post_process(out, escape_html_chars, escape_underscore_chars, formatting,
                          hyperlink);
+    }
+    // The box stands before the marks of a bold or linked text, or it is none.
+    if (!box.empty()) {
+      out.insert(0, box);
+      *first_span = ref;
     }
     return out;
   }

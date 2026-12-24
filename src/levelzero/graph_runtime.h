@@ -124,8 +124,21 @@ class GraphModel {
 
   Plan& plan_for(const std::vector<int64_t>& shape, const std::optional<ImageScale>& image = std::nullopt);
   void record(const std::vector<int64_t>& shape, Plan* plan);
-  // The operations of graph_runtime_more.cpp, recorded into `recording`.
+  // The operation of node `index`, recorded into `recording`: at once where
+  // it is about shapes and host integers, or is one of graph_runtime_more.cpp;
+  // for the others, the launches to run later with the arena's address.
+  void record_host(Recording& recording, size_t index);
   void record_more(Recording& recording, size_t index);
+  std::function<void(char*)> record_operation(Recording& recording, size_t index);
+  std::function<void(char*)> record_convolution(Recording& recording, size_t index);
+  std::function<void(char*)> record_matmul(Recording& recording, size_t index);
+  std::function<void(char*)> record_rows(Recording& recording, size_t index);
+  std::function<void(char*)> record_binary(Recording& recording, size_t index);
+  std::function<void(char*)> record_unary(Recording& recording, size_t index);
+  std::function<void(char*)> record_global_average_pool(Recording& recording, size_t index);
+  std::function<void(char*)> record_resize(Recording& recording, size_t index);
+  std::function<void(char*)> record_scale_merge(Recording& recording, size_t index);
+  std::function<void(char*)> record_transpose(Recording& recording, size_t index);
   void append_launch(ze_kernel_handle_t kernel, ze_group_count_t groups);
   // A value's device address: constants read as activations come from the
   // `real` copy of the weight block.

@@ -567,7 +567,9 @@ class DoclangRenderer : RendererBase {
   void render_list(const docv1::GroupItem& group, int depth) {
     const bool ordered = ordered_list(group);
     line(depth, std::string("<list ordered=\"") + (ordered ? "true" : "false") + "\">");
+    const bool printed = printed_labels(group);
     int ordinal = 0;
+    bool first = true;
     for (const auto& child : group.children()) {
       const ArenaRef ref = parse_ref(child.ref());
       if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
@@ -587,7 +589,8 @@ class DoclangRenderer : RendererBase {
       const auto& item = document_.texts(ref.index);
       const auto* base = text_base(item);
       if (base == nullptr || excluded_layer(base->content_layer())) continue;
-      ++ordinal;
+      const auto number = std::exchange(first, false) || printed ? printed_number(item) : std::nullopt;
+      ordinal = number.value_or(ordinal + 1);
       const std::string attributes =
           ordered ? " ordinal=\"" + std::to_string(ordinal) + "\"" : std::string();
       render_host(item, base->text(), "list-item", attributes, depth + 1, Nest::kNever, false);

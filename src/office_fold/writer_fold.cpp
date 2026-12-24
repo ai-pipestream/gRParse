@@ -81,7 +81,7 @@ bool WriterFold::record_empty_paragraph(const officev1::Paragraph& paragraph,
 }
 
 TextHandle WriterFold::add_paragraph_item(
-    const officev1::Paragraph& paragraph) {
+    const officev1::Paragraph& paragraph, std::optional<bool> checkbox) {
   if (paragraph.style() == "Title") {
     return arena_.add_text(TextKind::kTitle, docv1::DOC_ITEM_LABEL_TITLE,
                            docv1::CONTENT_LAYER_BODY, "#/body");
@@ -94,14 +94,49 @@ TextHandle WriterFold::add_paragraph_item(
     return handle;
   }
   if (paragraph.list_level() >= 0) {
-    return arena_.add_text(TextKind::kList, docv1::DOC_ITEM_LABEL_LIST_ITEM,
-                           docv1::CONTENT_LAYER_BODY, "#/body");
+    TextHandle handle = arena_.add_text(TextKind::kList, docv1::DOC_ITEM_LABEL_LIST_ITEM,
+                                        docv1::CONTENT_LAYER_BODY, "#/body");
+    docv1::ListItem* item = handle.item->mutable_list_item();
+    item->set_enumerated(paragraph.list_numbered());
+    // Word's round bullet is the letter o, which would read as a word.
+    const bool round = !paragraph.list_numbered() && paragraph.list_label() == "o";
+    if (!paragraph.list_label().empty()) item->set_marker(round ? "◦" : paragraph.list_label());
+    list_places_[handle.ref] = {paragraph.list_level(), paragraph.list_number()};
+    return handle;
   }
-  return arena_.add_text(TextKind::kText, docv1::DOC_ITEM_LABEL_TEXT,
-                         docv1::CONTENT_LAYER_BODY, "#/body");
+  auto label = docv1::DOC_ITEM_LABEL_TEXT;
+  if (checkbox) label = *checkbox ? docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED : docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED;
+  return arena_.add_text(TextKind::kText, label, docv1::CONTENT_LAYER_BODY, "#/body");
 }
 
-void WriterFold::on_paragraph(const officev1::Paragraph& paragraph) {
+namespace {
+
+// The lines of a paragraph whose item has more characters at its start, which
+// are on the first line.
+google::protobuf::RepeatedPtrField<officev1::LineBox> moved_lines(const officev1::Paragraph& paragraph,
+                                                                  long long added) {
+  google::protobuf::RepeatedPtrField<officev1::LineBox> lines = paragraph.line_rects();
+  for (officev1::LineBox& line : lines) {
+    if (line.char_end() <= line.char_start() || line.char_start() < 0) continue;
+    const long long start = line.char_start() == 0 ? 0 : line.char_start() + added;
+    line.set_char_start(clamp32(start));
+    line.set_char_end(clamp32(line.char_end() + added));
+  }
+  return lines;
+}
+
+}  // namespace
+
+void WriterFold::on_paragraph(const officev1::Paragraph& event) {
+  const bool heading = event.style() != "Title" && event.outline_level() >= 1;
+  officev1::Paragraph numbered;
+  // How many characters the item has before the paragraph's own.
+  long long added = 0;
+  if (heading && event.list_numbered() && !event.list_label().empty() && !blank_text(concat_runs(event.runs()))) {
+    numbered = event;
+    added = add_number(&numbered);
+  }
+  const officev1::Paragraph& paragraph = added > 0 ? numbered : event;
   const std::string text = concat_runs(paragraph.runs());
   if (record_empty_paragraph(paragraph, text)) {
     // No item comes of a blank paragraph; what it lost is still a loss.
@@ -112,7 +147,7 @@ void WriterFold::on_paragraph(const officev1::Paragraph& paragraph) {
   const long long length = runs_length(paragraph.runs());
   // Provenance charspans are 0-indexed within the item's own text; the
   // document-absolute paragraph offset stays on the office wire only.
-  TextHandle handle = add_paragraph_item(paragraph);
+  TextHandle handle = add_paragraph_item(paragraph, starting_checkbox(paragraph.runs()));
   arena_.report_gap_of(paragraph, "paragraph", paragraph.page_index(),
                        handle.ref);
   paragraph_starts_[{paragraph.page_index(), paragraph.start().x(),
@@ -124,12 +159,10 @@ void WriterFold::on_paragraph(const officev1::Paragraph& paragraph) {
   // The paragraph's extent in the document-absolute character space, which
   // is where comments, tracked changes, and bookmarks anchor.
   if (paragraph.char_offset() >= 0) {
-    anchors_.add_body_span(paragraph.char_offset(),
-                           paragraph.char_offset() + length, handle.ref);
+    anchors_.add_body_span(paragraph.char_offset(), paragraph.char_offset() + length - added, handle.ref, added);
   }
   if (!paragraph.line_rects().empty()) {
-    arena_.add_line_prov(handle.base->mutable_prov(), paragraph.line_rects(), 0,
-                         length);
+    arena_.add_line_prov(handle.base->mutable_prov(), moved_lines(paragraph, added), 0, length);
   } else {
     arena_.add_caret_prov(handle.base->mutable_prov(), paragraph.page_index(),
                           paragraph.start(), paragraph.end(), 0, length);

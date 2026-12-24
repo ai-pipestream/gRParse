@@ -53,6 +53,10 @@ ArenaRef parse_ref(const std::string& ref);
 const ai::pipestream::document::v1::TextItemBase* text_base(
     const ai::pipestream::document::v1::BaseTextItem& item);
 
+// The number an item is printed with when its marker is one of up to nine
+// digits and a dot, as "3.".
+std::optional<int> printed_number(const ai::pipestream::document::v1::BaseTextItem& item);
+
 // Heading depth for a section header: docling maps level L to "##"×(L+1) in
 // Markdown and <h(L+1)> in HTML, clamped to h6. An unset proto level (0)
 // counts as level 1.
@@ -297,6 +301,15 @@ class RendererBase {
     return layer != ai::pipestream::document::v1::CONTENT_LAYER_BODY &&
            layer != ai::pipestream::document::v1::CONTENT_LAYER_UNSPECIFIED;
   }
+
+  // The list group the reference names; nullptr for anything else and for a
+  // list in a layer the exports leave out.
+  const ai::pipestream::document::v1::GroupItem* list_at(const std::string& ref) const;
+
+  // Whether the markers of a numbered list are the labels its items show. The
+  // markup collectors send them as typed, where "1." again and again, or a sign
+  // that stands for a number, counts on from the first.
+  bool printed_labels(const ai::pipestream::document::v1::GroupItem& list) const;
 
   // The caption items a table or figure references, in reference order;
   // entries whose reference does not resolve to a text base are skipped.

@@ -119,6 +119,14 @@ struct Bullet {
   int nesting_level = 0;
 };
 
+// How a level of a list labels its items, and the number of its first one.
+struct ListLevel {
+  bool enumerated = false;
+  int start = 1;
+
+  bool operator==(const ListLevel&) const = default;
+};
+
 // One paragraph structural element, before it is written out. The four
 // flavours the walk emits are named rather than built field by field, so a
 // call site never has to spell the fields it does not set.
@@ -206,8 +214,8 @@ class GdocsRenderer : RendererBase {
 
   JsonWriter writer_;
   // One entry per list the walk opened, in encounter order; each entry
-  // records, per nesting level it reached, whether that level enumerates.
-  std::vector<std::vector<bool>> lists_;
+  // records what each nesting level it reached was opened with.
+  std::vector<std::vector<ListLevel>> lists_;
   std::vector<Placeholder> placeholders_;
   // How many structural elements body.content already holds, which is the
   // index the next one lands on.
@@ -394,8 +402,11 @@ class GdocsRenderer : RendererBase {
       case docv1::BaseTextItem::kListItem:
         // A list item outside a list group still reads as a one-item list,
         // exactly as it does in the HTML export.
-        add_paragraph(Paragraph::bulleted(
-            base->text(), Bullet{open_list(item.list_item().enumerated()), 0}));
+        {
+          const std::size_t list = open_list({item.list_item().enumerated(), printed_number(item).value_or(1)});
+          add_paragraph(Paragraph::bulleted(base->text(), Bullet{list, 0}));
+          render_sublists(*base, list, 0);
+        }
         return;
       default:
         break;
@@ -406,7 +417,7 @@ class GdocsRenderer : RendererBase {
   void render_group(const docv1::GroupItem& group) {
     if (excluded_layer(group.content_layer())) return;
     if (list_group(group)) {
-      render_list(group, open_list(ordered_list(group)), 0);
+      render_list(group, open_list(level_of(group)), 0);
       return;
     }
     if (group.label() == docv1::GROUP_LABEL_INLINE) {
@@ -456,23 +467,34 @@ class GdocsRenderer : RendererBase {
   // Opens a list and returns its index. Only a top-level list group (or a
   // stray list item) opens one; a sublist shares its parent's identifier,
   // which is how the API models nesting.
-  std::size_t open_list(bool enumerated) {
-    lists_.push_back(std::vector<bool>{enumerated});
+  std::size_t open_list(ListLevel level) {
+    lists_.push_back({level});
     return lists_.size() - 1;
   }
 
-  // Grows a list's level table far enough to declare `level`, filling every
-  // level it passes with the glyph the reaching group asked for. An existing
-  // level keeps the glyph it was opened with.
-  void record_level(std::size_t list, int level, bool enumerated) {
-    auto& levels = lists_[list];
-    while (static_cast<int>(levels.size()) <= level) levels.push_back(enumerated);
+  // The list whose `level` labels its items as `opened` says: this one, grown
+  // to the level where need be, or a new one when a list before it at the same
+  // depth is of another kind or starts at another number, or when it is fresh:
+  // right after a list that would else go on in it.
+  std::size_t list_for(std::size_t list, int level, ListLevel opened, bool fresh) {
+    const auto depth = static_cast<std::size_t>(level);
+    std::vector<ListLevel> levels = lists_[list];
+    if (!fresh && levels.size() > depth && levels[depth] == opened) return list;
+    const bool own = levels.size() <= depth;
+    levels.resize(depth, opened);
+    levels.push_back(opened);
+    if (!own) {
+      lists_.push_back(std::move(levels));
+      return lists_.size() - 1;
+    }
+    lists_[list] = std::move(levels);
+    return list;
   }
 
   // Emits one bulleted paragraph per item of a list group. A nested list
   // group keeps the identifier and steps the nesting level.
-  void render_list(const docv1::GroupItem& group, std::size_t list, int level) {
-    record_level(list, level, ordered_list(group));
+  void render_list(const docv1::GroupItem& group, std::size_t list, int level, bool fresh = false) {
+    list = list_for(list, level, level_of(group), fresh);
     for (const auto& child : group.children()) {
       const ArenaRef ref = parse_ref(child.ref());
       if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
@@ -488,7 +510,31 @@ class GdocsRenderer : RendererBase {
       const auto* base = text_base(document_.texts(ref.index));
       if (base == nullptr || excluded_layer(base->content_layer())) continue;
       add_paragraph(Paragraph::bulleted(base->text(), Bullet{list, level}));
+      render_sublists(*base, list, level);
     }
+  }
+
+  // The lists under one list item, a level deeper.
+  void render_sublists(const docv1::TextItemBase& base, std::size_t list, int level) {
+    bool fresh = false;
+    for (const auto& child : base.children()) {
+      const docv1::GroupItem* nested = list_at(child.ref());
+      if (nested != nullptr && consume(child.ref())) {
+        render_list(*nested, list, std::min(level + 1, kMaxNestingLevel), std::exchange(fresh, true));
+      }
+    }
+  }
+
+  // What a list group opens its level with.
+  ListLevel level_of(const docv1::GroupItem& group) const {
+    ListLevel level{.enumerated = ordered_list(group)};
+    for (const auto& child : group.children()) {
+      const ArenaRef ref = parse_ref(child.ref());
+      if (ref.kind != ArenaRef::kText || ref.index >= document_.texts_size()) continue;
+      level.start = printed_number(document_.texts(ref.index)).value_or(1);
+      break;
+    }
+    return level;
   }
 
   // -- floats -----------------------------------------------------------
@@ -595,10 +641,11 @@ class GdocsRenderer : RendererBase {
       writer_.begin_object();
       writer_.key("nestingLevels");
       writer_.begin_array();
-      for (const bool enumerated : lists_[index]) {
+      for (const ListLevel& level : lists_[index]) {
         writer_.begin_object();
-        if (enumerated) {
+        if (level.enumerated) {
           writer_.member_string("glyphType", kDecimalGlyph);
+          if (level.start != 1) writer_.member_int("startNumber", level.start);
         } else {
           writer_.member_string("glyphSymbol", kBulletGlyph);
         }

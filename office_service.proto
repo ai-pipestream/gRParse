@@ -649,8 +649,12 @@ message DocumentMetadata {
   string language = 13;
   // Name of the template the document was created from; empty when none.
   string template_name = 14;
-  // The producing application's document statistics, numeric by name, for
-  // example WordCount, CharacterCount, ParagraphCount, PageCount.
+  // The document statistics, numeric by name, for example WordCount,
+  // CharacterCount, ParagraphCount, PageCount. The producing application's
+  // values, except a text document's CharacterCount and
+  // NonWhitespaceCharacterCount: those count the Unicode code points of the
+  // extracted text, with and without white space (see
+  // docs/document-mapping.md), and are left out when counting fails.
   map<string, int64> statistics = 15;
   // Custom properties stored in the document, with their original types.
   repeated UserProperty user_properties = 16;
@@ -718,44 +722,40 @@ message TextRun {
   // run is not inside a hyperlink. Runs split at hyperlink boundaries, so
   // char_offset and char_length give the link's exact span.
   string hyperlink_url = 11;
-  // The hyperlink's target frame, for example "_blank"; empty when unset or
-  // when the run is not inside a hyperlink.
+  // The hyperlink's target frame, for example "_blank"; empty when unset.
   string hyperlink_target = 12;
-  // The hyperlink's name as authored; empty when unset or when the run is
-  // not inside a hyperlink.
+  // The hyperlink's name as authored; empty when unset.
   string hyperlink_name = 13;
   // Character escapement on the office core's percentage scale: positive
   // raises the run (superscript), negative lowers it (subscript), 0 sits on
   // the baseline.
   int32 escapement = 14;
-  // The run's own language as a BCP-47 tag built from the office core's
-  // character locale, for example "de-DE"; empty when the run declares no
-  // locale of its own.
+  // The run's own language as a BCP-47 tag, for example "de-DE"; empty when
+  // the run declares none.
   string language = 15;
   // The office field type this run's text was resolved from, as the last
   // segment of the field's programmatic service name, for example
-  // "PageNumber", "DateTime", "GetReference", or "Database". Empty for
-  // authored text. A run carrying this holds the field's rendered result,
-  // not its command, and it is part of the annotation text space like any
-  // other run.
+  // "PageNumber", "DateTime", "GetReference", or "Database"; "Footnote" on
+  // the mark of a note in a table cell. Empty for authored text. The run
+  // holds the field's rendered result, not its command, and is part of the
+  // annotation text space like any other run.
   string field_code = 16;
   // The name a cross-reference or reference-mark field points at (the
   // bookmark, reference mark, or sequence name); empty for every other
   // field and for authored text.
   string field_target = 17;
-  // True when the run's font declares a fixed pitch, which is what makes
-  // monospaced text monospaced.
+  // True when the run's font declares a fixed pitch.
   bool monospace = 18;
   // True when the run's case mapping renders it in small capitals.
   bool small_caps = 19;
   // True when the run is overlined.
   bool overline = 20;
-  // The run's named character style, for example "Emphasis"; empty when the
-  // run uses the paragraph's own character formatting.
+  // The run's named character style, for example "Emphasis"; empty for none.
   string char_style = 21;
-  // Highlight (character background) color as 0xRRGGBB; -1 when the run has
-  // no highlight, which is the office core's own transparent value.
+  // Highlight (character background) color as 0xRRGGBB; -1 for none.
   int32 highlight_rgb = 22;
+  // Whether a checkbox control ("☒") is checked; unset when a part is redacted.
+  optional bool checked = 23;
 }
 
 // ExtractionGap marks a typed event whose extraction the office core cut
@@ -771,11 +771,9 @@ message ExtractionGap {
 }
 
 // Paragraph is one body paragraph of a text document, in reading order, with
-// its styled runs and its exact layout anchors. The anchors are caret
-// positions from the live layout the page images were painted from: start is
-// the caret at the paragraph's first character, end at its last. A
-// paragraph's bottom edge is the next paragraph's start.y when both are on
-// the same page.
+// its styled runs and its layout anchors: caret positions from the live layout
+// the page images were painted from. A paragraph's bottom edge is the next
+// paragraph's start.y when both are on the same page.
 message Paragraph {
   // Zero-based paragraph index in reading order, counting body paragraphs.
   int32 index = 1;
@@ -791,29 +789,31 @@ message Paragraph {
   repeated TextRun runs = 6;
   // Outline depth: 0 for body text, 1 through 10 for heading levels.
   int32 outline_level = 7;
-  // Zero-based list nesting level when the paragraph is a list item; -1
-  // otherwise.
+  // Zero-based list nesting level of a list item; -1 for other paragraphs.
   int32 list_level = 8;
-  // Name of the text section containing the paragraph; empty when the
-  // paragraph is not inside a section.
+  // Name of the text section containing the paragraph; empty outside one.
   string section = 9;
-  // The page number this paragraph restarts numbering at, when it does; -1
-  // when the paragraph does not restart page numbering. Together with
-  // page_index this recovers printed page numbers.
+  // The page number this paragraph restarts page numbering at; -1 when it does
+  // not. Together with page_index this recovers printed page numbers.
   int32 page_number_offset = 10;
   // Offset of the paragraph's first character in the document's annotation
   // text space (see TextRun.char_offset); -1 outside the body flow.
   int64 char_offset = 11;
   // Per-line bounding rectangles of the paragraph from the live layout, in
-  // reading order; empty when line rectangles were not requested or could
-  // not be measured. start and end give text-flow anchors; line_rects give
-  // the true bounding boxes.
+  // reading order; empty when not requested or not measurable. start and end
+  // give text-flow anchors; line_rects give the true bounding boxes.
   repeated LineBox line_rects = 12;
-  // Present when the office core failed part way through reading this
-  // paragraph: the event holds what was read before the failure and
-  // nothing after it; a text portion that could not be read is missing
-  // from runs. Absent when it was read in full.
+  // Present when the office core failed part way through this paragraph; what
+  // it could not read, such as a text portion, is missing.
   ExtractionGap gap = 13;
+  // The label a list item shows before its text ("1.", a bullet); empty for none
+  // or a picture. Its number counts items with a tracked deletion too.
+  string list_label = 14;
+  // True when the label counts, false for a bullet.
+  bool list_numbered = 15;
+  // Which list an item is in: lists count from 1 as they appear, those of
+  // headers and footers apart; 0 outside lists.
+  int32 list_number = 16;
 }
 
 // Footnote is one footnote or endnote, with its citation label, its content
@@ -1136,19 +1136,19 @@ message TableCellData {
   // The cell's plain text.
   string text = 4;
   // Per-line bounding rectangles of this cell's text from the live layout,
-  // in reading order. Emitted only when DOCUMENT_PART_CELL_LINE_RECTS is
-  // listed explicitly, since per-cell measurement costs one selection
-  // round-trip per cell; empty otherwise or when the layout could not be
-  // measured.
+  // in reading order. Only when DOCUMENT_PART_CELL_LINE_RECTS is listed, and
+  // empty when the layout could not be measured.
   repeated LineBox line_rects = 5;
-  // Row span of a vertical merge anchored at this cell: 1 when the cell is
-  // not merged, greater when the cell anchors a merged block. A text table
-  // leaves the cells a merge covers out of its cell list entirely, so a
-  // covered cell rarely gets an event of its own; 0 marks one that does.
+  // Row span of a vertical merge anchored at this cell: 1 when it is not
+  // merged. A text table leaves the cells a merge covers out of its cell
+  // list; 0 marks one that is in it nevertheless.
   int32 row_span = 6;
   // Column span of the cell, derived from the distance to the next cell
   // name in the same row: 1 when the cell is not merged horizontally.
   int32 column_span = 7;
+  // The cell's paragraphs with their runs, as in the body but without
+  // positions, section and field targets, and without a table in the cell.
+  repeated Paragraph paragraphs = 8;
 }
 
 // TableData is one table of a text document, in reading order, with its cell
