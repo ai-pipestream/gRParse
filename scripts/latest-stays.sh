@@ -51,7 +51,8 @@ in_history_of() {
 
 commit=$(git rev-parse --quiet --verify "$2^{commit}") || { echo "this clone does not have $2" >&2; exit 1; }
 # Without its history a clone cannot tell which of two commits is the later.
-[[ $(git rev-parse --is-shallow-repository) == false ]] || {
+shallow=$(git rev-parse --is-shallow-repository)
+[[ "$shallow" == false ]] || {
   echo "this clone is a shallow one; check out with fetch-depth: 0" >&2
   exit 1
 }

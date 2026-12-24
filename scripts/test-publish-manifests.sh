@@ -300,14 +300,16 @@ case_damaged_clone_fails() {
 }
 
 case_git_that_fails_fails_the_run() {
-  # Neither a question git cannot answer about main nor one about the image is
-  # taken for an answer.
+  # Whatever git is asked, a failure is no answer, also when it says something
+  # before it fails.
   local real asked
   real=$(command -v git)
   mkdir -p "$work/broken"
   published "$first"
-  for asked in 'rev-parse refs/remotes/origin/main' 'cat-file --batch-check'; do
-    printf '#!/bin/sh\n[ "$*" != "%s" ] || exit 128\nexec "%s" "$@"\n' "$asked" "$real" >"$work/broken/git"
+  for asked in 'rev-parse --quiet --verify' 'rev-parse --is-shallow-repository' fetch \
+               'rev-parse refs/remotes/origin/main' merge-base cat-file; do
+    printf '#!/bin/sh\ncase "$*" in "%s"*) echo false; exit 128 ;; esac\nexec "%s" "$@"\n' \
+      "$asked" "$real" >"$work/broken/git"
     chmod +x "$work/broken/git"
     ! PATH="$work/broken:$PATH" publish_commit "$older" '' >/dev/null 2>&1 && created || return 1
   done
