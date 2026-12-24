@@ -16,6 +16,8 @@ name: Publish Image
 #                         :<version>-openvino, <version> = the tag minus its v
 #   workflow_dispatch     the same as main, plus the version tags when the
 #                         optional version input is given
+# A :latest name never goes back: when it already holds the image of a later
+# commit, a rerun of an old run or a release that took longer leaves it.
 # A version has to equal the project() version in CMakeLists.txt (which is
 # what the served GetServiceInfo string reports); the `version` job refuses
 # anything else, so a tag and its image never disagree.
@@ -357,6 +359,9 @@ jobs:
       CICD_TOKEN: ${{ secrets.CICD_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Which of two images is the later one is a question to the history.
+          fetch-depth: 0
       - name: Download the digests that passed their smoke gate
         uses: actions/download-artifact@v8
         with:
@@ -394,7 +399,7 @@ jobs:
           for file in "$RUNNER_TEMP"/digests/*; do
             [ -e "$file" ] && digests+=("$(basename "$file")")
           done
-          ./scripts/publish-manifests.sh --suffix "$SUFFIX" --version "$VERSION" \
+          ./scripts/publish-manifests.sh --revision "$GITHUB_SHA" --suffix "$SUFFIX" --version "$VERSION" \
             --platforms "$PLATFORMS" "${repos[@]}" "${digests[@]}"
 
   # The demo shell (examples/web-demo), the browser front end the compose
@@ -502,6 +507,9 @@ jobs:
       CICD_TOKEN: ${{ secrets.CICD_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Which of two images is the later one is a question to the history.
+          fetch-depth: 0
       - name: Download the digests that passed their gate
         uses: actions/download-artifact@v8
         with:
@@ -537,7 +545,7 @@ jobs:
           for file in "$RUNNER_TEMP"/digests/*; do
             [ -e "$file" ] && digests+=("$(basename "$file")")
           done
-          ./scripts/publish-manifests.sh --suffix '' --version "$VERSION" \
+          ./scripts/publish-manifests.sh --revision "$GITHUB_SHA" --suffix '' --version "$VERSION" \
             --platforms linux/amd64,linux/arm64 "${repos[@]}" "${digests[@]}"
 
   # A red publish on main used to be invisible: ci.yml skips the image legs

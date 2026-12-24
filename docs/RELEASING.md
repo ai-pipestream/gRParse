@@ -167,6 +167,10 @@ A tag is never created or pushed by automation; a human cuts it.
 | `workflow_dispatch` with the `version` input | the same as a tag push (the input must equal the CMake version) |
 | `workflow_dispatch` without it | the same as a `main` push |
 
+A `latest` name only moves forward: when the image it holds was built from a
+later commit, a release that took longer than the next push to main, or a rerun
+of an old run, leaves it and gives out its version tags only.
+
 `latest` / `<version>` is the CUDA image (`Dockerfile`), a manifest list of
 linux/amd64 and linux/arm64 (Jetson with JetPack 7).
 `latest-cpu` / `<version>-cpu` is a manifest list of linux/amd64 and

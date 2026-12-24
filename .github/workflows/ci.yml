@@ -831,6 +831,8 @@ jobs:
         run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh
+      - name: Which images get a public name, and latest never goes back
+        run: bash scripts/test-publish-manifests.sh
       - name: A compile cache without a compiled object is not kept
         run: sh scripts/test/ccache-mount-test.sh
       - name: Which runs store caches and seeds, and what runs for develop
