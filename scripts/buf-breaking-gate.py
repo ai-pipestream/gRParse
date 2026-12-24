@@ -4,7 +4,7 @@
     python3 scripts/buf-breaking-gate.py <buf> <head-dir> <base-dir>
     python3 scripts/buf-breaking-gate.py --self-test
 
-The proto-contract CI job (#246) gates every pull request on buf breaking
+The proto-contract CI job (#246) gates pull requests to main on buf breaking
 (FILE category, see scripts/stage-protos.py). buf has no per-field ignore
 for breaking rules; ignore_only in buf.yaml would exempt a rule for a whole
 file. This wrapper keeps the FILE gate for everything and lets through only

@@ -57,8 +57,8 @@ What each piece does:
 | `scripts/release-notes.sh` | the gRParse commits since the previous tag, grouped |
 
 Adding a parser to the stack means adding its line to `fleet.tsv` in the
-same change; the `Release machinery` check fails a pull request that adds
-a `${STACK_TAG}` image no fleet repository publishes.
+same change; the `Release machinery` check fails a pull request to main that
+adds a `${STACK_TAG}` image no fleet repository publishes.
 
 ## Cutting a release
 
