@@ -153,9 +153,10 @@ std::optional<int> from_end_to_end(const cv::Mat& bars, cv::ConnectedComponentsT
 // leave the axes, an arrow has its head, and the bars of a step plot or a bent
 // connector end where the line turns. Two bars each way close a box, and bars
 // that meet are a drawing when one of them stops inside, at no other bar. A rule
-// that goes on behind a formula does not stop: `seen` has it, where `stroke`
-// lacks what the formula's box covers.
-bool made_of_rules(const cv::Mat& stroke, int run, const cv::Rect& place, const cv::Mat& seen) {
+// that goes on behind a formula does not stop: `seen` has it, where `beside`
+// lacks what the formulas' boxes cover.
+bool made_of_rules(const cv::Mat& stroke, int run, const cv::Rect& place, const cv::Mat& seen,
+                   const cv::Mat& beside) {
   // Outside its image a stroke counts as going on, so a thin one would be a bar
   // both ways without the paper around it.
   cv::Mat framed;
@@ -173,16 +174,16 @@ bool made_of_rules(const cv::Mat& stroke, int run, const cv::Rect& place, const 
   const auto drawn = [](const cv::Mat& part) { return cv::countNonZero(part) > 0; };
   if (*rows == 0 || *columns == 0) return true;
   // Whether the stroke leaves the detection at the side that starts at `from`,
-  // or one of its pixels there has a run of ink in front of it.
+  // or the ink in front of one of its pixels there comes out of the formula's
+  // box or leaves the detection. The formula's own ink does neither.
   const cv::Rect inside({}, seen.size());
   const auto goes_on = [&](cv::Point from, const cv::Point& along, const cv::Point& out) {
     if (!inside.contains(from + out)) return true;
     for (; place.contains(from); from += along) {
       if (stroke.at<uint8_t>(from - place.tl()) == 0) continue;
       cv::Point next = from + out;
-      int length = 0;
-      for (; length < run && inside.contains(next) && seen.at<uint8_t>(next) != 0; next += out) ++length;
-      if (length == run || !inside.contains(next)) return true;
+      while (inside.contains(next) && seen.at<uint8_t>(next) != 0 && beside.at<uint8_t>(next) == 0) next += out;
+      if (!inside.contains(next) || seen.at<uint8_t>(next) != 0) return true;
     }
     return false;
   };
@@ -245,7 +246,7 @@ bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& de
     const int down = (stroke.y == 0) + (stroke.br().y == ink.rows);
     if (std::max(stroke.width, stroke.height) < character) continue;
     if (across + down == 3 && std::min(stroke.width, stroke.height) * twips_per_pixel <= kStripTwips) continue;
-    if (across + down < 3 && made_of_rules(labels(stroke) == i, run, stroke, seen)) continue;
+    if (across + down < 3 && made_of_rules(labels(stroke) == i, run, stroke, seen, ink)) continue;
     return false;
   }
   return true;

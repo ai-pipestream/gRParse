@@ -784,6 +784,7 @@ void verify_detections_over_formulas_are_dropped() {
   boxed.setTo(cv::Scalar::all(255));
   cv::polylines(boxed, std::vector<cv::Point>{{0, 0}, {0, 20}, {60, 20}}, false, cv::Scalar::all(0));
   require_equal(beside(boxed, {113, 320, 60, 20}), 1, "the axes with a formula at the end were added");
+  require_equal(beside(boxed, {110, 320, 60, 20}), 1, "the axes that touch a formula were added");
 
   // So are boxes and lines that are smaller than a tall formula, and lines that
   // go out from it to the corners. The corner of a table is not.
