@@ -270,9 +270,10 @@ std::string render_yaml(const ai::pipestream::document::v1::Document& document);
 
 // Renders docling-core's LaTeXDocSerializer output with its defaults: the
 // article document class and the reference's package list as the preamble,
-// the first "\title{...}" hoisted into the preamble (brace depth, so a
-// nested group stays inside the title; a later title is removed) with
-// "\maketitle" opening the body, section headers as
+// followed by the packages the document's formulas need (amsmath and the
+// like, none when they need none), the first "\title{...}" hoisted into the
+// preamble (brace depth, so a nested group stays inside the title; a later
+// title is removed) with "\maketitle" opening the body, section headers as
 // \section/\subsection/\subsubsection
 // (levels outside [1, 3] clamp, where the reference raises), list groups as
 // itemize/enumerate with a two-space indent per nesting level, code blocks as
