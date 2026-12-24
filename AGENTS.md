@@ -398,8 +398,8 @@ directory mounted, then `run.py --target localhost:<port>`.
 - **Pull requests go into `develop`, not into main.** `develop` starts from
   main, and one pull request takes it to main for everything in it. A draft
   gets a compile check at most. Make it ready when the work is done; a ready
-  one with a green compile check is merged into `develop`. `README.md`,
-  "Development", lists what runs when, with two exceptions for drafts.
+  one with a green compile check is merged into `develop`. `docs/CI.md`
+  lists what runs when, with two exceptions for drafts.
 - **The long checks and the reviews are for the merged version.** Every image
   with its tests (the arm64 CPU one only after the merge) and the sanitizer
   battery run for the pull request from `develop` to main, and its reviews are
@@ -407,7 +407,7 @@ directory mounted, then `run.py --target localhost:<port>`.
   request stays a draft while others still come in, so all of it runs once.
 - **The gate to main:** each review has a `PASS` at the head it is merged at,
   from at least two reviewers who did not write it, no `BLOCK` is unresolved,
-  and the checks are green: every one that `README.md` lists for this kind of
+  and the checks are green: every one that `docs/CI.md` lists for this kind of
   pull request has run and passed. No script checks this gate in this
   repository yet.
 - A `BLOCK` means a problem in the code, and the reviewer names it: the file

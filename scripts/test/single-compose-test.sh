@@ -68,13 +68,24 @@ jetson_config() {
 jetson_config > "$work/plain.json"
 jetson_config ENRICH_VLM_URL=http://pc.example:8081 ENRICH_VLM_API_KEY=k \
   VLM_ENDPOINT=http://pages.example:8082 VLM_API_KEY=v > "$work/server.json"
-python3 - "$work/plain.json" "$work/server.json" <<'PY' || fail "jetson: see above"
-import json, sys
-plain, server = (json.load(open(path))["services"] for path in sys.argv[1:])
+python3 - "$root" "$work/plain.json" "$work/server.json" <<'PY' || fail "jetson: see above"
+import json, pathlib, sys
+plain, server = (json.load(open(path))["services"] for path in sys.argv[2:])
 bad = [n + " has no memory limit" for n, s in plain.items()
        if s.get("restart") != "no" and int(s.get("mem_limit", 0)) < 32 << 20]
 bad += [n + " asks for the GPU" for n, s in plain.items()
         if n != "grparse" and (s.get("gpus") or s.get("runtime") or s.get("deploy", {}).get("resources", {}).get("reservations", {}).get("devices"))]
+# One page and one engine at a time is what keeps gRParse within the board's
+# 7.3 GB, and building the engines takes 3.2 GB (compose.stack.jetson.yaml). A
+# setting counts only under the name gRParse reads.
+sources = [path.read_text() for path in pathlib.Path(sys.argv[1], "src").rglob("*.cpp")]
+for name in "GRPARSE_PAGE_WORKERS", "GRPARSE_TENSORRT_RUNS":
+    if plain["grparse"]["environment"].get(name) != "1":
+        bad.append("grparse does not get " + name + "=1")
+    if not any('"' + name + '"' in source for source in sources):
+        bad.append("grparse does not read " + name)
+if not 3.2e9 <= int(plain["grparse"]["mem_limit"]) <= 7.3e9:
+    bad.append("grparse may take " + str(plain["grparse"]["mem_limit"]) + " bytes")
 if not plain["grparse"].get("gpus"):
     bad.append("grparse does not ask for the GPU")
 if plain["asr"]["image"] != "pipestreamai/grpc-asr:9.9.9-cpu":

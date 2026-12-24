@@ -31,12 +31,11 @@
 # attestation manifest per platform. The docker binary comes from PATH, so a
 # test can stand in a fake one (scripts/test-publish-manifests.sh).
 #
-# latest<SUFFIX> only moves forward. Pushes to main publish one after another,
-# but a release tag has a line of its own and takes an hour, and somebody can
-# rerun an old run: either could put an older image back under the name. So
-# when the image it names now was built from a later commit than COMMIT, it
-# stays, and the run only gives out its version.
+# latest<SUFFIX> never goes back to an earlier commit: when latest-stays.sh says
+# so, it stays, and the run only gives out its version.
 set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 usage() {
   sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' | head -n -1 >&2
@@ -82,44 +81,13 @@ if [[ ${#digests[@]} -ne ${#expected_platforms[@]} ]]; then
   exit 1
 fi
 
-git rev-parse --quiet --verify "${revision}^{commit}" >/dev/null || {
-  echo "this clone does not have the commit $revision the images were built from" >&2
-  exit 1
-}
-# Without its history a clone cannot tell which of two commits is the later.
-[[ $(git rev-parse --is-shallow-repository) == false ]] || {
-  echo "this clone is a shallow one; check out with fetch-depth: 0" >&2
-  exit 1
-}
-
-# The commit the image under a tag was built from, from its revision label;
-# empty when nothing has the tag yet or the image has no such label.
-published_revision() {
-  local ref=$1 image errors
-  errors=$(mktemp)
-  if ! image=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}' 2>"$errors"); then
-    if [[ "$(<"$errors")" != *": not found"* ]]; then
-      cat "$errors" >&2
-      rm -f "$errors"
-      return 1
-    fi
-    image='{}'
-  fi
-  rm -f "$errors"
-  # One image, or one per platform by name, all built from the same commit.
-  jq -r '[., .[]?] | map(objects | .config.Labels["org.opencontainers.image.revision"]? // empty) | first // empty' \
-    <<<"$image"
-}
-
 # Sets `tags` to what this run may name in a repository.
 choose_tags() {
-  local ref="$1:latest${suffix}" now
+  local ref="$1:latest${suffix}" reason
   tags=()
-  now=$(published_revision "$ref")
-  if [[ -n "$now" && "$now" != "$revision" ]] &&
-    git rev-parse --quiet --verify "${now}^{commit}" >/dev/null &&
-    git merge-base --is-ancestor "$revision" "$now"; then
-    echo "== publish: $ref stays at $now, which is later than $revision"
+  reason=$("$here/latest-stays.sh" "$ref" "$revision")
+  if [[ -n "$reason" ]]; then
+    echo "== publish: $ref stays: $reason"
   else
     tags+=("latest${suffix}")
   fi
