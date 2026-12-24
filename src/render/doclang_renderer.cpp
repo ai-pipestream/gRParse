@@ -587,7 +587,7 @@ class DoclangRenderer : RendererBase {
       const auto& item = document_.texts(ref.index);
       const auto* base = text_base(item);
       if (base == nullptr || excluded_layer(base->content_layer())) continue;
-      ++ordinal;
+      ordinal = printed_number(item).value_or(ordinal + 1);
       const std::string attributes =
           ordered ? " ordinal=\"" + std::to_string(ordinal) + "\"" : std::string();
       render_host(item, base->text(), "list-item", attributes, depth + 1, Nest::kNever, false);

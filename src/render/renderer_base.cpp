@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -59,6 +60,16 @@ const docv1::TextItemBase* text_base(const docv1::BaseTextItem& item) {
     case docv1::BaseTextItem::ITEM_NOT_SET: return nullptr;
   }
   return nullptr;
+}
+
+std::optional<int> printed_number(const docv1::BaseTextItem& item) {
+  if (item.item_case() != docv1::BaseTextItem::kListItem || !item.list_item().enumerated()) return std::nullopt;
+  const std::string& marker = item.list_item().marker();
+  int number = 0;
+  const char* end = marker.data() + marker.size();
+  const auto [after, error] = std::from_chars(marker.data(), end, number);
+  if (error != std::errc() || number < 0 || after + 1 != end || *after != '.') return std::nullopt;
+  return number;
 }
 
 int heading_rank(int level) {
@@ -705,6 +716,14 @@ std::string picture_classification_class(const docv1::PictureItem& picture) {
     }
   }
   return std::string();
+}
+
+const docv1::GroupItem* RendererBase::list_at(const std::string& ref) const {
+  const ArenaRef parsed = parse_ref(ref);
+  if (parsed.kind != ArenaRef::kGroup || parsed.index >= document_.groups_size()) return nullptr;
+  const docv1::GroupItem& group = document_.groups(parsed.index);
+  const bool list = group.label() == docv1::GROUP_LABEL_LIST || group.label() == docv1::GROUP_LABEL_ORDERED_LIST;
+  return list && !excluded_layer(group.content_layer()) ? &group : nullptr;
 }
 
 std::vector<const docv1::TextItemBase*> RendererBase::caption_bases(

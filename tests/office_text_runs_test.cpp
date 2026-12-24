@@ -1,6 +1,7 @@
 // What the runs of a text document say beyond its text: the state of a checkbox
 // line, and the looks and links inside a table's cell.
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,8 @@ void verify_checkbox_lines() {
   add_line({{"☒ I", 3, 1}, {" agree", 6, 1}}, &offset, &mapper);  // Words in the control itself.
   add_line({{"☒", 1, 1}, {"☐", 1, 0}, {" both", 5}}, &offset, &mapper);
   add_line({{"☑", 1, 1}, {" bold", 5}}, &offset, &mapper, -1, 150);
+  add_line({{"☒", 1, 1}, {"\u00a0wide", 5}}, &offset, &mapper, -1, 150);
+  add_line({{"☐", 1, 1}, {" odd", 4}}, &offset, &mapper);
   // Comments on "done" of the first line and on the mark of the second.
   for (const auto& [start, end] : {std::pair(3, 7), std::pair(8, 9)}) {
     officev1::StreamPagesResponse event;
@@ -101,7 +104,7 @@ void verify_checkbox_lines() {
   require(open.size() == 1 && open[0].range().start() == 0 && open[0].range().end() == 1,
           "the comment is on the mark");
   const std::string markdown = grparse::render_markdown(document);
-  for (const char* line : {"- [x] done\n", "- [ ] open\n", "- [x] I agree\n", "- [x] **bold**"}) {
+  for (const char* line : {"- [x] done\n", "- [ ] open\n", "- [x] I agree\n", "- [x] **bold**\n", "- [x] **wide**\n", "- [x] ☐ odd"}) {
     require(markdown.contains(line), std::string("the Markdown has ") + line + " in " + markdown);
   }
   require(grparse::render_html(document).contains("<p>☒  done</p>"), "the HTML shows the state");
@@ -170,6 +173,18 @@ void verify_numbers_of_headings() {
   heading("•", false, {{"Bullet", 6}});
   heading("", false, {{"Plain", 5}});
   heading("1.2", true, {{" ", 1}});
+  officev1::StreamPagesResponse linked_event;
+  officev1::Paragraph* starts_with_link = linked_event.mutable_paragraph();
+  starts_with_link->set_outline_level(2);
+  starts_with_link->set_list_level(1);
+  starts_with_link->set_list_label("1.3");
+  starts_with_link->set_list_numbered(true);
+  starts_with_link->set_char_offset(-1);
+  officev1::TextRun* link = add_run("Link", 4, starts_with_link);
+  link->set_hyperlink_url("https://example.com/b");
+  link->set_weight(150);
+  add_run("Plain", 5, starts_with_link)->set_weight(100);
+  mapper.consume(linked_event);
   officev1::StreamPagesResponse event;
   officev1::Comment* comment = event.mutable_comment();
   comment->set_text("note");
@@ -186,6 +201,15 @@ void verify_numbers_of_headings() {
   require(scope.prov_size() == 2 && scope.prov(0).charspan().start() == 0 && scope.prov(0).charspan().end() == 11 &&
               scope.prov(1).charspan().start() == 11 && scope.prov(1).charspan().end() == 13,
           "the first line has the number");
+  const auto found = std::ranges::find_if(document.texts(), [](const docv1::BaseTextItem& text) {
+    return text.section_header().base().text().ends_with("LinkPlain");
+  });
+  require(found != document.texts().end(), "the heading is there");
+  const docv1::BaseTextItem& linked = *found;
+  require_equal(linked.section_header().base().text(), std::string("1.3 LinkPlain"), "the heading that starts with a link");
+  require(linked.section_header().base().spans_size() == 1 && linked.section_header().base().spans(0).range().start() == 4 &&
+              linked.section_header().base().spans(0).range().end() == 8 && linked.section_header().base().spans(0).formatting().bold(),
+          "its number looks like the text and not like the link");
   require_equal(document.texts(1).section_header().base().text(), std::string("Bullet"), "a bullet is no number");
   require_equal(document.texts(2).section_header().base().text(), std::string("Plain"), "no number, no change");
   for (const docv1::BaseTextItem& text : document.texts()) {

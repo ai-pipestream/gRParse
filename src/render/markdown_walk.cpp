@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -20,6 +22,15 @@ namespace {
 
 // The four-space indent one nesting level of a list adds.
 constexpr std::size_t kListIndent = 4;
+
+// Whether a list that starts with this line can stand under a line of text
+// without a blank one between them: any but one in numbers that starts after 1.
+bool can_follow_text(std::string_view list) {
+  list.remove_prefix(std::min(list.find_first_not_of(' '), list.size()));
+  int number = 0;
+  const auto [after, error] = std::from_chars(list.data(), list.data() + list.size(), number);
+  return error != std::errc() || after == list.data() + list.size() || *after != '.' || number == 1;
+}
 
 }  // namespace
 
@@ -278,7 +289,7 @@ std::vector<MarkdownWalk::Part> MarkdownWalk::get_parts(const std::string& root,
         if (groups_checked.insert(ref).second) {
           const std::optional<int> page = first_prov_page_within(ref);
           if (page.has_value() && (!previous_page.has_value() || *page > *previous_page)) {
-            if (previous_page.has_value()) {
+            if (previous_page.has_value() && broken_pages_.insert(*page).second) {
               parts.push_back(Part{*page_break_placeholder_, std::string()});
             }
             // The reference yields the same break node again for the group's
@@ -289,7 +300,7 @@ std::vector<MarkdownWalk::Part> MarkdownWalk::get_parts(const std::string& root,
         }
       } else if (const std::optional<int> page = first_prov_page(ref)) {
         if (!previous_page.has_value() || *page > *previous_page) {
-          if (previous_page.has_value()) {
+          if (previous_page.has_value() && broken_pages_.insert(*page).second) {
             parts.push_back(Part{*page_break_placeholder_, std::string()});
           }
           previous_page = page;
@@ -493,7 +504,24 @@ std::string MarkdownWalk::serialize_list(const std::string& ref, int list_level,
   std::vector<std::string> texts;
   texts.reserve(parts.size());
   bool item_seen = false;
-  for (const auto& part : parts) {
+  // The item of this list before the part, and whether nothing stands between.
+  std::string item;
+  bool after_item = false;
+  std::vector<bool> apart(parts.size(), false);
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    const Part& part = parts[i];
+    const bool own = !part.first_span.empty() && parent_of(part.first_span) == ref;
+    if (!own && !item.empty() && part.text.starts_with(' ')) {
+      // A list under the item: right of the item's label, and with a blank line
+      // before a number that cannot follow a line of text directly.
+      apart[i] = std::exchange(after_item, false) && !can_follow_text(part.text);
+      const std::string prefix = list_item_prefix(item, *text_at(item));
+      const std::size_t column = std::min(prefix.find(' '), prefix.size()) + 1;
+      texts.push_back(indent_lines(part.text, std::string(column - std::min(column, kListIndent), ' ')));
+      continue;
+    }
+    if (own && text_at(part.first_span) != nullptr) item = part.first_span;
+    if (!part.first_span.empty()) after_item = own;
     const std::string sublist = sublist_child_of_part(part.first_span, ref);
     if (!sublist.empty() && !item_seen) {
       texts.push_back(
@@ -511,7 +539,7 @@ std::string MarkdownWalk::serialize_list(const std::string& ref, int list_level,
       const bool page_break_adjacent =
           page_break_placeholder_.has_value() &&
           (parts[i].first_span.empty() || parts[i - 1].first_span.empty());
-      out.append(page_break_adjacent && (out.empty() || out.back() != '\n') ? "\n\n" : "\n");
+      out.append((page_break_adjacent || apart[i]) && (out.empty() || out.back() != '\n') ? "\n\n" : "\n");
     }
     out.append(texts[i]);
   }

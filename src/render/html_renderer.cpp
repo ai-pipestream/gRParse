@@ -2,6 +2,7 @@
 // documented on the declarations in include/grparse/document_render.h.
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -373,7 +374,7 @@ class HtmlRenderer : RendererBase {
         break;
       case docv1::BaseTextItem::kListItem:
         // A list item outside a list group still reads as a one-item list.
-        add_element("<ul><li>" + content + "</li></ul>");
+        add_element("<ul><li>" + content + render_sublists(*base) + "</li></ul>");
         return;
       default:
         if (!content.empty()) add_element("<p>" + content + "</p>");
@@ -414,13 +415,18 @@ class HtmlRenderer : RendererBase {
   std::string render_list(const docv1::GroupItem& group) {
     const std::string tag = ordered_list(group) ? "ol" : "ul";
     std::string out = "<" + tag + ">";
+    // The number the browser shows for the next item.
+    int next = 1;
     for (const auto& child : group.children()) {
       const ArenaRef ref = parse_ref(child.ref());
       if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
         const auto& nested = document_.groups(ref.index);
         if (nested.label() == docv1::GROUP_LABEL_LIST ||
             nested.label() == docv1::GROUP_LABEL_ORDERED_LIST) {
-          if (consume(child.ref())) out.append("<li>" + render_list(nested) + "</li>");
+          if (consume(child.ref())) {
+            out.append("<li>" + render_list(nested) + "</li>");
+            ++next;
+          }
           continue;
         }
       }
@@ -429,10 +435,42 @@ class HtmlRenderer : RendererBase {
       const auto& item = document_.texts(ref.index);
       const auto* base = text_base(item);
       if (base == nullptr || excluded_layer(base->content_layer())) continue;
-      out.append("<li>" + item_inline_or_escaped_text(item, *base) + "</li>");
+      out.append("<li" + (tag == "ol" ? shown_label(item, &next) : std::string()) + ">" +
+                 item_inline_or_escaped_text(item, *base) + render_sublists(*base) + "</li>");
     }
     out.append("</" + tag + ">");
     return out;
+  }
+
+  // The lists under one list item, which go inside its element.
+  std::string render_sublists(const docv1::TextItemBase& base) {
+    std::string out;
+    for (const auto& child : base.children()) {
+      const docv1::GroupItem* list = list_at(child.ref());
+      if (list != nullptr && consume(child.ref())) out.append(render_list(*list));
+    }
+    return out;
+  }
+
+  // The attribute that makes an item of a numbered list show its own label
+  // where counting on would show another one. Moves the count on.
+  static std::string shown_label(const docv1::BaseTextItem& item, int* next) {
+    const std::string marker =
+        item.item_case() == docv1::BaseTextItem::kListItem ? item.list_item().marker() : std::string();
+    const int counted = *next;
+    const auto number = printed_number(item);
+    // Only so far as the count cannot overflow.
+    if (number && *number < std::numeric_limits<int>::max()) *next = *number;
+    ++*next;
+    if (number) return *number == counted ? std::string() : " value=\"" + std::to_string(*number) + "\"";
+    if (marker.empty()) return std::string();
+    std::string quoted;
+    for (const char c : marker) {
+      if (static_cast<unsigned char>(c) < 0x20) continue;
+      if (c == '\'' || c == '\\') quoted.push_back('\\');
+      quoted.push_back(c);
+    }
+    return " style=\"list-style-type: '" + escape_html_attribute(quoted) + " '\"";
   }
 
   void render_table(const docv1::TableItem& table) {

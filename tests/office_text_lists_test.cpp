@@ -155,10 +155,12 @@ void verify_each_run_of_list_items_is_one_list() {
   require(refs(document.body().children()) ==
               std::vector<std::string>{"#/groups/0", "#/texts/3", "#/groups/2"},
           "each list stands where its items stood");
-  require(refs(document.groups(0).children()) == std::vector<std::string>{"#/texts/0", "#/groups/1", "#/texts/2"},
+  require(refs(document.groups(0).children()) == std::vector<std::string>{"#/texts/0", "#/texts/2"},
           "a run of items is one list");
   require(refs(document.groups(1).children()) == std::vector<std::string>{"#/texts/1"}, "the nested item has a list");
-  require(document.groups(1).parent().ref() == "#/groups/0", "the nested list is in the list around it");
+  require(document.groups(1).parent().ref() == "#/texts/0" &&
+              refs(document.texts(0).list_item().base().children()) == std::vector<std::string>{"#/groups/1"},
+          "the nested list is under the item before it");
   require(refs(document.groups(2).children()) == std::vector<std::string>{"#/texts/4"},
           "one item is a list");
   for (const docv1::GroupItem& group : document.groups()) {
@@ -217,6 +219,62 @@ void verify_every_export_has_all_items_in_order() {
   }
 }
 
+// Every export shows an item with the number of the page, after a sublist and
+// where the list goes on after a paragraph.
+void verify_the_printed_numbers_reach_the_exports() {
+  const docv1::Document document = fold({{"fruit", 0, "1.", true, 1},
+                                         {"apple", 1, "a)", true, 1},
+                                         {"roots", 0, "2.", true, 1},
+                                         {"on", 1, "3.", true, 2},
+                                         {"more", 1, "4.", true, 2},
+                                         {"between"},
+                                         {"nuts", 0, "100.", true, 1},
+                                         {"wal", 1, "o", false, 5},
+                                         {"nut", 2, "ii.", true, 6}});
+  require_equal(grparse::render_markdown(document), std::string(R"(1. fruit
+    - a) apple
+2. roots
+
+    3. on
+    4. more
+
+between
+
+100. nuts
+     - wal
+         - ii. nut)"),
+                "the Markdown");
+  const std::string html = grparse::render_html(document);
+  for (const char* part :
+       {"<ol><li>fruit<ol><li style=\"list-style-type: 'a) '\">apple</li></ol></li>"
+        "<li>roots<ol><li value=\"3\">on</li><li>more</li></ol></li></ol>",
+        "<ol><li value=\"100\">nuts<ul><li>wal<ol><li style=\"list-style-type: 'ii. '\">nut</li></ol></li></ul></li></ol>"}) {
+    require(html.contains(part), std::string("the HTML has no ") + part + ": " + html);
+  }
+  const std::string latex = grparse::render_latex(document);
+  for (const char* part : {"\\item fruit", "\\item[{a)}] apple", "\\item roots", "\\item[{3.}] on", "\\item[{4.}] more", "\\item[{100.}] nuts"}) {
+    require(latex.contains(part), std::string("the LaTeX has no ") + part + ": " + latex);
+  }
+  require(grparse::render_doclang(document).contains("ordinal=\"100\""), "the DocLang has the number");
+  require(grparse::render_gdocs_json(document).contains("\"startNumber\": 100"), "Google Docs starts at the number: " + grparse::render_gdocs_json(document));
+}
+
+// LaTeX nests four lists and refuses a fifth.
+void verify_a_deep_list_stays_in_what_latex_nests() {
+  const docv1::Document document = fold({{"a", 0, "1.", true, 1}, {"b", 1, "1.", true, 1}, {"c", 2, "1.", true, 1},
+                                         {"d", 3, "1.", true, 1}, {"e", 4, "1.", true, 1}, {"f", 5, "•", false, 2},
+                                         {"g", 0, "2.", true, 1}});
+  const std::string latex = grparse::render_latex(document);
+  int deepest = 0;
+  int depth = 0;
+  for (std::size_t at = 0; (at = latex.find('\\', at)) != std::string::npos; ++at) {
+    if (latex.compare(at, 12, "\\begin{enume") == 0 || latex.compare(at, 12, "\\begin{itemi") == 0) deepest = std::max(deepest, ++depth);
+    if (latex.compare(at, 10, "\\end{enume") == 0 || latex.compare(at, 10, "\\end{itemi") == 0) --depth;
+  }
+  require_equal(deepest, 4, "four levels: " + latex);
+  require(latex.contains("\\item[{1.}] e") && latex.contains("] f") && latex.contains("\\item g"), "all items: " + latex);
+}
+
 // A list can start deep, and go up from there.
 void verify_a_list_that_starts_deep() {
   const docv1::Document document = fold({{"deep", 2, "a", true, 1}, {"up", 0, "1.", true, 1}});
@@ -257,6 +315,8 @@ int main() {
       verify_each_run_of_list_items_is_one_list,
       verify_labels_and_depth_reach_the_markdown,
       verify_every_export_has_all_items_in_order,
+      verify_the_printed_numbers_reach_the_exports,
+      verify_a_deep_list_stays_in_what_latex_nests,
       verify_a_list_that_starts_deep,
       verify_a_figure_between_list_items_stays_there,
       verify_a_document_without_list_items_has_no_list,

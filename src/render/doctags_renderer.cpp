@@ -311,6 +311,10 @@ class DocTagsRenderer : RendererBase {
           const auto* base = text_base(item);
           if (base == nullptr || excluded_layer(base->content_layer())) continue;
           body = location_tokens(base->prov()) + trimmed(base->text());
+          for (const auto& nested : base->children()) {
+            const docv1::GroupItem* list = list_at(nested.ref());
+            if (list != nullptr && consume(nested.ref())) body.append(render_list(*list));
+          }
         } else {
           body = render_text(item);
         }

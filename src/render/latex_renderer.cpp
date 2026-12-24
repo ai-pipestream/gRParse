@@ -49,6 +49,8 @@ constexpr std::string_view kFormulaPlaceholder = "% formula-not-decoded";
 constexpr std::string_view kMissingKeyValue = "% missing-key-value-item";
 constexpr std::string_view kMissingForm = "% missing-form-item";
 constexpr int kListIndent = 2;
+// How deep the lists of the article class nest.
+constexpr int kDeepestList = 4;
 
 // docling's _escape_latex verbatim: a per-character map. Never applied inside
 // math or verbatim contexts, exactly like the reference.
@@ -438,23 +440,51 @@ class LatexRenderer : RendererBase {
   // A list group is one itemize or enumerate environment; the environment is
   // chosen by the first list item's enumerated flag, the begin/end lines
   // indent by two spaces per nesting level, and the items themselves are not
-  // indented.
+  // indented. LaTeX has kDeepestList levels; the items of a deeper list go on
+  // in the last one, with their labels.
   std::string serialize_list(const docv1::GroupItem& group, int list_level,
                              bool inline_scope) {
     std::vector<std::string> parts;
+    const bool enumerated = first_item_is_enumerated(group);
+    const bool too_deep = list_level >= kDeepestList;
+    int next = 1;
     for (const auto& child : group.children()) {
       if (!consume(child.ref())) continue;
       if (excluded_layer(layer_of(child.ref()))) continue;
       std::string part = serialize(child.ref(), list_level + 1, inline_scope);
+      const auto* item = text_at(child.ref());
+      if (item != nullptr && (enumerated || too_deep)) label_item(*item, list_level > 0, &next, &part);
       if (!part.empty()) parts.push_back(std::move(part));
+      const auto* base = item != nullptr ? text_base(*item) : nullptr;
+      if (base == nullptr) continue;
+      for (const auto& nested : base->children()) {
+        const docv1::GroupItem* list = list_at(nested.ref());
+        if (list == nullptr || !consume(nested.ref())) continue;
+        std::string sublist = serialize_list(*list, list_level + 1, inline_scope);
+        if (!sublist.empty()) parts.push_back(std::move(sublist));
+      }
     }
     if (parts.empty()) return std::string();
-    const std::string env = first_item_is_enumerated(group) ? "enumerate" : "itemize";
+    if (too_deep) return join(parts, "\n");
+    const std::string env = enumerated ? "enumerate" : "itemize";
     const std::string indent(static_cast<std::size_t>(std::max(list_level, 0)) *
                                  static_cast<std::size_t>(kListIndent),
                              ' ');
     return indent + "\\begin{" + env + "}\n" + join(parts, "\n") + "\n" + indent +
            "\\end{" + env + "}";
+  }
+
+  // Writes an item's own label where counting on would print another one, as
+  // it always does in a list under another: "(a)" for the first item.
+  static void label_item(const docv1::BaseTextItem& item, bool always, int* next, std::string* part) {
+    constexpr std::string_view kItem = "\\item ";
+    if (item.item_case() != docv1::BaseTextItem::kListItem || !part->starts_with(kItem)) return;
+    const std::string& marker = item.list_item().marker();
+    if (marker.empty() || (!always && printed_number(item) == *next)) {
+      ++*next;
+      return;
+    }
+    part->replace(0, kItem.size(), "\\item[{" + escape_latex(marker) + "}] ");
   }
 
   // docling's first_item_is_enumerated: the first child that is a list item

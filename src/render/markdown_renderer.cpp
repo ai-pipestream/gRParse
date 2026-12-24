@@ -334,8 +334,17 @@ class MarkdownRenderer : public MarkdownWalk {
   static std::string without_mark(const std::string& text, std::string_view box) {
     for (const std::string_view mark : {"☐", "☑", "☒"}) {
       if (!text.starts_with(mark) || (mark == "☐") != (box == "- [ ] ")) continue;
-      const std::size_t rest = text.find_first_not_of(" \t", mark.size());
-      return rest == std::string::npos ? std::string() : text.substr(rest);
+      std::string_view rest = std::string_view(text).substr(mark.size());
+      // The no-break and the wide space are blanks here as well.
+      for (bool blank = true; blank;) {
+        blank = false;
+        for (const std::string_view space : {" ", "\t", "\u00a0", "\u3000"}) {
+          if (!rest.starts_with(space)) continue;
+          rest.remove_prefix(space.size());
+          blank = true;
+        }
+      }
+      return std::string(rest);
     }
     return text;
   }
