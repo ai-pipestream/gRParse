@@ -817,6 +817,8 @@ jobs:
         run: sh scripts/test/ci-changes-test.sh
       - name: A compile cache without a compiled object is not kept
         run: sh scripts/test/ccache-mount-test.sh
+      - name: Which runs store caches and seeds, and what a batch runs
+        run: sh scripts/test/ci-wiring-test.sh
       - name: The fuzz-smoke apt cache key ignores RUNNER_OS casing
         run: sh scripts/test/fuzz-smoke-apt-key-test.sh
       - name: The hard cap around every fuzz-smoke target
