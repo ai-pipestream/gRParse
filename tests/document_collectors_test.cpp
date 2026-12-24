@@ -88,6 +88,7 @@ int main() {
       verify_pdf_endpoint_configuration,
       verify_pdf_plain_leg_returns_the_document,
       verify_pdf_lists_the_links_of_the_file,
+      verify_pdf_lists_the_links_ahead_of_the_pages,
       verify_pdf_page_range_forwards_as_a_span,
       verify_pdf_out_of_range_warning_prints_by_name,
   });

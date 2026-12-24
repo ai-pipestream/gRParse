@@ -195,14 +195,62 @@ void verify_continuation_shifts_charspans_by_code_points() {
           "the tail's line lands on its text in code points");
 }
 
+// The hyphen that ends the head is no letter of the joined text when the join
+// drops it, and then no place and no span of the head has it either.
+void verify_continuation_takes_a_dropped_hyphen_from_places_and_spans() {
+  // The charspans and the spans of the joined text, "from-to" each.
+  const auto joined = [](const std::string& head_text, const std::string& tail_text) {
+    docv1::Document document = base_document();
+    add_pages(&document, 2);
+    const int end = static_cast<int>(head_text.size());
+    const std::string head = add_prose(&document, head_text, 1, 900.0, 920.0);
+    add_prose(&document, tail_text, 2, 100.0, 120.0);
+    auto* base = document.mutable_texts(0)->mutable_text()->mutable_base();
+    base->mutable_prov(0)->mutable_charspan()->set_end(end);
+    for (const auto& [start, bold] : {std::pair{0, false}, {end - 1, true}, {end - 6, false}}) {
+      auto* span = base->add_spans();
+      span->mutable_range()->set_start(start);
+      span->mutable_range()->set_end(end);
+      span->mutable_formatting()->set_bold(bold);
+    }
+    auto* tail = document.mutable_texts(1)->mutable_text()->mutable_base();
+    tail->mutable_prov(0)->mutable_charspan()->set_start(2);
+    tail->mutable_prov(0)->mutable_charspan()->set_end(static_cast<int>(tail_text.size()));
+    tail->add_spans()->mutable_range()->set_start(2);
+    tail->mutable_spans(0)->mutable_range()->set_end(8);
+    require(grparse::merge_continuations(&document, {}) == 1, "the continuation merges");
+    const auto& merged = base_at(document, head);
+    std::string ranges = merged.text() + ":";
+    const auto add = [&ranges](const docv1::IntSpan& range) {
+      ranges += " " + std::to_string(range.start()) + "-" + std::to_string(range.end());
+    };
+    for (const auto& entry : merged.prov()) add(entry.charspan());
+    ranges += ";";
+    for (const auto& span : merged.spans()) add(span.range());
+    return ranges;
+  };
+  require_equal(joined("The report has more infor-", "  mation on the web site"),
+                "The report has more information on the web site: 0-25 25-47; 0-25 20-25 25-31",
+                "a word cut in two");
+  require_equal(joined("The plan covers the short-", "  and long-term costs"),
+                "The plan covers the short- and long-term costs: 0-26 27-46; 0-26 25-26 20-26 27-33",
+                "a hyphen that stays");
+}
+
 // The item's own link is about all of its text. When only one half of a
 // paragraph is a link, the joined one is not, and its words keep it.
 void verify_continuation_keeps_a_link_on_its_own_words() {
   const std::string first = "https://example.invalid/first";
   const std::string second = "https://example.invalid/second";
-  // The links of the joined text as "from-to address", then its own link.
+  // The links of the joined text as "from-to address", then its own link. The
+  // head may have links on some of its words already.
+  struct Span {
+    int start = 0;
+    int end = 0;
+    std::string to;
+  };
   const auto joined = [](const std::string& head_link, const std::string& tail_link,
-                         bool head_has_span) {
+                         const std::vector<Span>& head_spans = {}) {
     docv1::Document document = base_document();
     add_pages(&document, 2);
     add_prose(&document, "Die Pr\xC3\xBC" "fung \xC3\xBC" "ber die ", 1, 900.0, 920.0);
@@ -211,26 +259,40 @@ void verify_continuation_keeps_a_link_on_its_own_words() {
     auto* tail = document.mutable_texts(1)->mutable_text()->mutable_base();
     if (!head_link.empty()) head->set_hyperlink(head_link);
     if (!tail_link.empty()) tail->set_hyperlink(tail_link);
-    if (head_has_span) {
+    for (const Span& given : head_spans) {
       auto* span = head->add_spans();
-      span->mutable_range()->set_end(19);
-      span->set_hyperlink(head_link);
+      span->mutable_range()->set_start(given.start);
+      span->mutable_range()->set_end(given.end);
+      if (given.to.starts_with('#')) {
+        span->mutable_target()->set_ref(given.to);
+      } else if (!given.to.empty()) {
+        span->set_hyperlink(given.to);
+      }
     }
     require(grparse::merge_continuations(&document, {}) == 1, "the continuation merges");
     std::string links;
     for (const auto& span : head->spans()) {
       links += std::to_string(span.range().start()) + "-" + std::to_string(span.range().end()) +
-               " " + span.hyperlink() + ", ";
+               " " + (span.has_target() ? span.target().ref() : span.hyperlink()) + ", ";
     }
     return links + (head->has_hyperlink() ? "all " + head->hyperlink() : "none");
   };
-  require_equal(joined(first, "", false), "0-20 " + first + ", none", "a link of the head");
-  require_equal(joined("", first, false), "21-46 " + first + ", none", "a link of the tail");
-  require_equal(joined(first, second, false),
-                "0-20 " + first + ", 21-46 " + second + ", none", "two links");
-  require_equal(joined(first, first, false), "all " + first, "one link of both");
-  require_equal(joined(first, "", true), "0-19 " + first + ", none",
+  require_equal(joined(first, ""), "0-20 " + first + ", none", "a link of the head");
+  require_equal(joined("", first), "21-46 " + first + ", none", "a link of the tail");
+  require_equal(joined(first, second), "0-20 " + first + ", 21-46 " + second + ", none",
+                "two links");
+  require_equal(joined(first, first), "all " + first, "one link of both");
+  require_equal(joined(first, "", {{0, 20, first}}), "0-20 " + first + ", none",
                 "a link its words have already");
+  require_equal(joined(first, "", {{0, 19, first}}),
+                "0-19 " + first + ", 19-20 " + first + ", none", "all but one letter have it");
+  require_equal(joined(first, "", {{4, 11, second}}),
+                "4-11 " + second + ", 0-3 " + first + ", 12-20 " + first + ", none",
+                "a word that leads elsewhere");
+  require_equal(joined(first, "", {{0, 3, "#/pages/2"}}),
+                "0-3 #/pages/2, 4-20 " + first + ", none", "a word that leads to a page");
+  require_equal(joined(first, "", {{0, 3, ""}}), "0-3 , 0-20 " + first + ", none",
+                "a word that is only printed in another way");
 
   docv1::TextItemBase blank;
   blank.set_text("  ");

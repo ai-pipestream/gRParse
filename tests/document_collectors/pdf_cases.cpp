@@ -3,9 +3,13 @@
 #include "cases.h"
 #include "pdf_fakes.h"
 
+#include <cmath>
+#include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <grpcpp/grpcpp.h>
 
@@ -126,6 +130,88 @@ void verify_pdf_lists_the_links_of_the_file() {
   require(box.coord_origin() == docv1::COORD_ORIGIN_BOTTOMLEFT && box.l() == 72 &&
               box.r() == 122 && box.b() == 700 && box.t() == 712,
           "the rectangle is measured up from the bottom of the page");
+}
+
+// The links come before the inspector reads a page, with the sizes that the pages
+// are shown in, and a caller that does not wait for the trailer has them then.
+void verify_pdf_lists_the_links_ahead_of_the_pages() {
+  struct Box {
+    double x, y, width, height;
+  };
+  struct Page {
+    std::optional<Box> media;
+    std::optional<Box> crop;
+    uint32_t rotation = 0;
+    std::string shown;
+  };
+  constexpr Box kLetter{0, 0, 612, 792};
+  constexpr Box kPart{36, 40, 400, 300};
+  const std::vector<Page> pages = {
+      {kLetter, kLetter, 0, "612x792"},
+      {kLetter, std::nullopt, 0, "612x792"},
+      {kLetter, kPart, 0, "400x300"},
+      {kLetter, kPart, 90, "300x400"},
+      {kLetter, kPart, 180, "400x300"},
+      {kLetter, kPart, 270, "300x400"},
+      {kLetter, Box{-50, -50, 500, 1000}, 0, "450x792"},
+      {kLetter, Box{700, 0, 100, 100}, 0, "612x792"},
+      {std::nullopt, kPart, 0, "400x300"},
+      {std::nullopt, std::nullopt, 0, "unknown"},
+  };
+  std::vector<pdfv1::PageGeometry> sheets;
+  for (const Page& page : pages) {
+    pdfv1::PageGeometry& sheet = sheets.emplace_back();
+    sheet.set_page_no(static_cast<uint32_t>(sheets.size()));
+    sheet.set_rotation(page.rotation);
+    const auto set_box = [](const Box& box, pdfv1::Rect* rect) {
+      rect->set_x(box.x);
+      rect->set_y(box.y);
+      rect->set_width(box.width);
+      rect->set_height(box.height);
+    };
+    if (page.media.has_value()) set_box(*page.media, sheet.mutable_media_box());
+    if (page.crop.has_value()) set_box(*page.crop, sheet.mutable_crop_box());
+  }
+  pdfv1::LinkTarget link;
+  link.set_page_no(2);
+  link.set_uri("https://example.invalid/data");
+  link.mutable_rect()->set_width(50);
+
+  // What the caller hears, and how often.
+  const auto ahead = [](FakePdfService* service) {
+    ServerFixture server(service);
+    std::vector<grparse::PdfCatalog> heard;
+    const auto result = grparse::collect_pdf(
+        server.channel(), "%PDF-fake", grparse::kNoCollectorDeadline, std::nullopt, {}, {},
+        [&heard](const grparse::PdfClassification& info, grparse::PdfCatalog catalog) {
+          require(info.pdf_class == grparse::PdfClass::kTextBased, "with the classification");
+          heard.push_back(std::move(catalog));
+        });
+    require(result.outcome.success, "the parse succeeds: " + result.outcome.error);
+    require_equal(heard.size(), size_t{1}, "the caller hears it once");
+    return heard.front();
+  };
+  FakePdfService service(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  service.set_links({link});
+  service.set_pages(sheets);
+  const grparse::PdfCatalog catalog = ahead(&service);
+  require(catalog.hyperlinks.size() == 1 && catalog.hyperlinks[0].page_no == 2 &&
+              catalog.hyperlinks[0].uri == link.uri(),
+          "the link of the file");
+  require_equal(catalog.pages.size(), pages.size(), "all pages");
+  for (size_t index = 0; index < pages.size(); ++index) {
+    const int page_no = static_cast<int>(index) + 1;
+    const auto& size = catalog.pages.at(page_no).size;
+    require_equal(size.has_value() ? std::to_string(std::lround(size->width())) + "x" +
+                                         std::to_string(std::lround(size->height()))
+                                   : std::string("unknown"),
+                  pages[index].shown, "the size of page " + std::to_string(page_no));
+  }
+
+  FakePdfService without(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  const grparse::PdfCatalog nothing = ahead(&without);
+  require(nothing.hyperlinks.empty() && nothing.pages.empty(),
+          "an inspector without metadata has the caller told all the same");
 }
 
 // Docling page_range → PdfOptions.first_page/last_page: an inclusive

@@ -34,6 +34,7 @@ int main() {
       verify_continuation_shifts_spans_by_code_points,
       verify_continuation_shifts_charspans_by_code_points,
       verify_continuation_keeps_a_link_on_its_own_words,
+      verify_continuation_takes_a_dropped_hyphen_from_places_and_spans,
       verify_continuation_carries_the_typed_meta_of_the_tail,
       verify_continuation_whose_meta_cannot_be_carried_stays_apart,
       verify_continuation_merges_within_a_page,

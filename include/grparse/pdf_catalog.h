@@ -81,11 +81,13 @@ void lend_pdf_catalog(const ai::pipestream::document::v1::Document& from,
 //
 // A link goes on what its rectangle is over: the words, numbers and signs of a
 // text and the pictures whose middle it covers. Under several links it is the
-// smallest that counts. Words side by side with one target have one span, and a
-// text that leads to one address as a whole says so itself. A cell of a table
-// has a link when it is one line of print, or when the rectangle goes around
-// all its lines, and so have its copies in the grid. What is linked already
-// stays as it is, and code has no place for a link.
+// smallest that counts, and of two in one place the later one in the file.
+// Words side by side with one target have one span, and a text that leads to
+// one address as a whole says so itself. A cell of a table has a link when it is
+// one line of print, when it is one word with the link on any of its lines, or
+// when the rectangle goes around all its lines: one that is lower than the cell
+// has to lie near its middle. The copies of a cell in the grid have its links.
+// What is linked already stays as it is, and code has no place for a link.
 void apply_pdf_catalog(const PdfCatalog& catalog,
                        ai::pipestream::document::v1::Document* document);
 

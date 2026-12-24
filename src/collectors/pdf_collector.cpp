@@ -53,6 +53,43 @@ std::vector<PdfHyperlinkRegion> links_of(const pdfv1::PdfMetadata& metadata) {
   return links;
 }
 
+// The size of a page as it is shown: the crop box as far as it lies in the
+// media box, turned like the page. Nothing for a page without a box.
+std::optional<docv1::Size> shown_size(const pdfv1::PageGeometry& page) {
+  const auto is_box = [](const pdfv1::Rect& box) { return box.width() > 0 && box.height() > 0; };
+  const pdfv1::Rect& media = is_box(page.media_box()) ? page.media_box() : page.crop_box();
+  const pdfv1::Rect& crop = is_box(page.crop_box()) ? page.crop_box() : media;
+  if (!is_box(media)) return std::nullopt;
+  double width = std::min(media.x() + media.width(), crop.x() + crop.width()) -
+                 std::max(media.x(), crop.x());
+  double height = std::min(media.y() + media.height(), crop.y() + crop.height()) -
+                  std::max(media.y(), crop.y());
+  if (width <= 0 || height <= 0) {
+    width = media.width();
+    height = media.height();
+  }
+  const bool on_its_side = page.rotation() % 180 == 90;
+  docv1::Size size;
+  size.set_width(on_its_side ? height : width);
+  size.set_height(on_its_side ? width : height);
+  return size;
+}
+
+// The links in the file's metadata with the sizes of the pages they are
+// measured on.
+PdfCatalog catalog_of_links(std::vector<PdfHyperlinkRegion> links,
+                            const pdfv1::PdfMetadata& metadata) {
+  PdfCatalog catalog;
+  catalog.hyperlinks = std::move(links);
+  for (const pdfv1::PageGeometry& page : metadata.pages()) {
+    const int page_no = static_cast<int>(page.page_no());
+    PdfPageCatalog& listed = catalog.pages[page_no];
+    listed.page_no = page_no;
+    listed.size = shown_size(page);
+  }
+  return catalog;
+}
+
 // How far a page's letters may sit from natural language before its words
 // are taken to be wrong. Over the corpus eval, pages with some bad glyphs in
 // good text score at most 0.06 and broken fonts from 0.17 up.
@@ -323,8 +360,17 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
   bool run_open = false;
   std::optional<std::pair<uint32_t, bool>> pending_page;
   std::optional<std::string> invalid_slice_error;
+  // What the info event said, until the sink has it together with the links.
+  std::optional<PdfClassification> info_only;
+  const auto hand_over_info = [&](const pdfv1::PdfMetadata& metadata) {
+    if (!info_only.has_value()) return;
+    info_sink(*info_only, catalog_of_links(result.links, metadata));
+    info_only.reset();
+  };
   pdfv1::ParsePdfResponse event;
   while (stream->Read(&event)) {
+    if (event.has_metadata()) result.links = links_of(event.metadata());
+    hand_over_info(event.metadata());
     if (event.has_info()) {
       const pdfv1::PdfInfo& info = event.info();
       switch (info.pdf_type()) {
@@ -360,12 +406,9 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
                        !result.classification.ocr_recommended && ocr_pages.empty();
       run_open = fast_path_open;
       if (info_sink) {
-        PdfClassification info_only = result.classification;
-        info_only.pages_needing_ocr.assign(ocr_pages.begin(), ocr_pages.end());
-        info_sink(info_only);
+        info_only = result.classification;
+        info_only->pages_needing_ocr.assign(ocr_pages.begin(), ocr_pages.end());
       }
-    } else if (event.has_metadata()) {
-      result.links = links_of(event.metadata());
     } else if (event.has_page()) {
       // The pass that decoded the page can convict it where the sampling
       // detection on info did not look.
@@ -446,6 +489,7 @@ PdfParseResult collect_pdf(const std::shared_ptr<grpc::Channel>& channel,
     }
     event.Clear();
   }
+  hand_over_info({});
   upload.join();
   if (!empty_pages.empty()) {
     // An empty page is a scan the detection missed when it drew a picture,

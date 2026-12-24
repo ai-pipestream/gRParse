@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <string_view>
 
 #include "chunking/token_counter.h"
@@ -12,8 +13,6 @@
 namespace grparse {
 namespace {
 
-// A piece this many times as high as the usual one goes over two lines.
-constexpr double kTwoLines = 1.5;
 // How far inside a word broken over two lines its two ends are looked for, in
 // shares of the page's width.
 constexpr double kInside = 0.002;
@@ -59,8 +58,12 @@ Letter letter_of(char32_t code) {
   return letter;
 }
 
-// Hebrew, Arabic and the scripts beside them.
+// The letters of Hebrew, Arabic and the scripts beside them, with the signs that
+// go with a word. The numbers of Arabic and its comma stay where they stand.
 bool is_written_leftwards(char32_t code) {
+  if (code == 0x060C || (code >= 0x0660 && code <= 0x066C) || (code >= 0x06F0 && code <= 0x06F9)) {
+    return false;
+  }
   return (code >= 0x0590 && code <= 0x08FF) || (code >= 0xFB1D && code <= 0xFDFF) ||
          (code >= 0xFE70 && code <= 0xFEFF) || (code >= 0x10800 && code <= 0x10FFF) ||
          (code >= 0x1E800 && code <= 0x1EFFF);
@@ -70,7 +73,9 @@ bool is_box(const TopDownBox& box) {
   return std::isfinite(box.width()) && std::isfinite(box.height());
 }
 
-double usual_height(std::span<const TextPiece> pieces) {
+// How high the pieces usually are, if there are enough of them to say.
+std::optional<double> usual_height(std::span<const TextPiece> pieces) {
+  if (pieces.size() < 3) return std::nullopt;
   std::vector<double> heights;
   heights.reserve(pieces.size());
   for (const TextPiece& piece : pieces) heights.push_back(piece.box.height());
@@ -95,7 +100,7 @@ class LetterPlaces {
     for (const char32_t code : text) letters_.push_back(letter_of(code));
   }
 
-  void add(const TextPiece& piece, double line_height) {
+  void add(const TextPiece& piece, std::optional<double> line_height) {
     if (before_ != nullptr && goes_on_in_line(*before_, piece)) {
       spread({before_->end,
               piece.start,
@@ -106,9 +111,14 @@ class LetterPlaces {
     } else {
       letters_[piece.start].starts_line = true;
     }
-    if (piece.box.height() > kTwoLines * line_height) {
-      add_broken_word(piece, line_height);
+    const double height = piece.box.height();
+    const std::optional<TextUnit> word = only_word_of(piece);
+    if (word.has_value() && height > kTwoLines * line_height.value_or(height)) {
+      add_ends(*word, piece.box, *line_height, 0);
     } else {
+      if (word.has_value() && !line_height.has_value()) {
+        add_ends(*word, piece.box, height / 2, height);
+      }
       spread(piece);
     }
     before_ = &piece;
@@ -129,39 +139,58 @@ class LetterPlaces {
   // Gives each letter of a piece its part of the box.
   void spread(const TextPiece& piece) {
     double whole = 0;
-    bool leftwards = false;
-    bool lettered = false;
-    for (int at = piece.start; at < piece.end; ++at) {
-      whole += letters_[at].width;
-      if (!lettered && letters_[at].kind == Kind::kLetter) {
-        lettered = true;
-        leftwards = is_written_leftwards(text_[at]);
-      }
-    }
+    for (int at = piece.start; at < piece.end; ++at) whole += letters_[at].width;
     const double scale = whole > 0 ? piece.box.width() / whole : 0;
     double before = 0;
     for (int at = piece.start; at < piece.end; ++at) {
       Letter& letter = letters_[at];
-      const double from = before * scale;
-      const double to = (before + letter.width) * scale;
-      before += letter.width;
       letter.box = piece.box;
-      letter.box.left = leftwards ? piece.box.right - to : piece.box.left + from;
-      letter.box.right = leftwards ? piece.box.right - from : piece.box.left + to;
+      letter.box.left = piece.box.left + before * scale;
+      before += letter.width;
+      letter.box.right = piece.box.left + before * scale;
       letter.page_no = piece.page_no;
+    }
+    for (int start = piece.start; start < piece.end;) {
+      int end = start;
+      while (end < piece.end && is_written_leftwards(text_[end])) ++end;
+      if (start < end) turn_around(start, end);
+      start = end + 1;
     }
   }
 
-  void add_broken_word(const TextPiece& piece, double line_height) {
+  // Lets the letters from `start` to `end` stand the other way round in the
+  // place they have together.
+  void turn_around(int start, int end) {
+    const double ends = letters_[start].box.left + letters_[end - 1].box.right;
+    for (int at = start; at < end; ++at) {
+      TopDownBox& box = letters_[at].box;
+      const double left = ends - box.right;
+      box.right = ends - box.left;
+      box.left = left;
+    }
+  }
+
+  // The word that a piece is without the spaces around it, if it is only one.
+  std::optional<TextUnit> only_word_of(const TextPiece& piece) const {
+    const auto is_space = [this](int at) { return letters_[at].kind == Kind::kSpace; };
     TextUnit word{piece.start, piece.end, piece.page_no};
-    while (word.start < word.end && letters_[word.start].kind == Kind::kSpace) ++word.start;
-    while (word.start < word.end && letters_[word.end - 1].kind == Kind::kSpace) --word.end;
-    if (word.start == word.end) return;
-    word.x = piece.box.right - kInside;
-    word.y = piece.box.top + line_height / 2;
+    while (word.start < word.end && is_space(word.start)) ++word.start;
+    while (word.start < word.end && is_space(word.end - 1)) --word.end;
+    for (int at = word.start; at < word.end; ++at) {
+      if (is_space(at)) return std::nullopt;
+    }
+    return word.start < word.end ? std::optional(word) : std::nullopt;
+  }
+
+  // Adds a word over lines of this height at the end of its first line and at
+  // the start of its last.
+  void add_ends(TextUnit word, const TopDownBox& box, double line_height, double maybe_lines) {
+    word.maybe_lines = maybe_lines;
+    word.x = box.right - kInside;
+    word.y = box.top + line_height / 2;
     units_.push_back(word);
-    word.x = piece.box.left + kInside;
-    word.y = piece.box.bottom - line_height / 2;
+    word.x = box.left + kInside;
+    word.y = box.bottom - line_height / 2;
     units_.push_back(word);
   }
 
@@ -222,7 +251,7 @@ std::vector<TextUnit> units_on_pages(std::span<const char32_t> text,
     size_t last = first + 1;
     while (last < all.size() && all[last].page_no == all[first].page_no) ++last;
     const std::span<const TextPiece> on_page = all.subspan(first, last - first);
-    const double line_height = usual_height(on_page);
+    const std::optional<double> line_height = usual_height(on_page);
     for (const TextPiece& piece : on_page) places.add(piece, line_height);
     first = last;
   }

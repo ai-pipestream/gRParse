@@ -30,11 +30,6 @@ inline std::string_view trim_left(std::string_view text) {
   return text;
 }
 
-inline std::string_view trim(std::string_view text) {
-  while (!text.empty() && is_ascii_space(text.back())) text.remove_suffix(1);
-  return trim_left(text);
-}
-
 // The run of ASCII letters that ends `text`.
 inline std::string_view trailing_word(std::string_view text) {
   size_t start = text.size();

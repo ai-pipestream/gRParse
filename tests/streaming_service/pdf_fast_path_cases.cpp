@@ -17,6 +17,7 @@
 
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
+#include "grparse/document_geometry.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
 
@@ -251,6 +252,13 @@ class SlicingPdfInspector final : public pdfv1::PdfParseService::Service {
   // for none.
   explicit SlicingPdfInspector(uint32_t needs_ocr_page = 0) : needs_ocr_page_(needs_ocr_page) {}
 
+  // The first two pages have a link to `uri` over their left upper corner. The
+  // inspector has put that of page one on the last word there, which is on the
+  // first of the three lines that its text has a box around.
+  void link_pages(std::string uri) { linked_to_ = std::move(uri); }
+  // Ends the call with an error in place of the Document and the trailer.
+  void fail_after_the_pages() { fails_ = true; }
+
   void first_page_read() {
     {
       const std::lock_guard<std::mutex> lock(mutex_);
@@ -277,6 +285,18 @@ class SlicingPdfInspector final : public pdfv1::PdfParseService::Service {
     event.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_TEXT_BASED);
     event.mutable_info()->set_page_count(3);
     stream->Write(event);
+    if (!linked_to_.empty()) {
+      event.Clear();
+      for (const uint32_t page_no : {1U, 2U}) {
+        pdfv1::LinkTarget* link = event.mutable_metadata()->add_links();
+        link->set_page_no(page_no);
+        link->set_uri(linked_to_);
+        link->mutable_rect()->set_y(700);
+        link->mutable_rect()->set_width(200);
+        link->mutable_rect()->set_height(92);
+      }
+      stream->Write(event);
+    }
     docv1::Document whole;
     whole.mutable_body()->set_self_ref("#/body");
     whole.mutable_furniture()->set_self_ref("#/furniture");
@@ -300,6 +320,21 @@ class SlicingPdfInspector final : public pdfv1::PdfParseService::Service {
       slice.mutable_body()->add_children()->set_ref(self_ref);
       auto& page = (*slice.mutable_pages())[static_cast<int>(page_no)];
       page.set_page_no(static_cast<int>(page_no));
+      if (!linked_to_.empty()) {
+        page.mutable_size()->set_width(612);
+        page.mutable_size()->set_height(792);
+        docv1::BoundingBox* box = base->mutable_prov(0)->mutable_bbox();
+        box->set_t(10);
+        box->set_r(600);
+        box->set_b(50);
+        box->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
+        if (page_no == 1) {
+          docv1::InlineSpan* span = base->add_spans();
+          span->mutable_range()->set_start(15);
+          span->mutable_range()->set_end(16);
+          span->set_hyperlink(linked_to_);
+        }
+      }
       *whole.add_texts() = slice.texts(0);
       whole.mutable_body()->add_children()->set_ref(self_ref);
       (*whole.mutable_pages())[static_cast<int>(page_no)] = page;
@@ -314,6 +349,7 @@ class SlicingPdfInspector final : public pdfv1::PdfParseService::Service {
         opened_ = condition_.wait_for(lock, 5s, [this] { return first_page_read_; });
       }
     }
+    if (fails_) return grpc::Status(grpc::StatusCode::INTERNAL, "inspector down");
     event.Clear();
     *event.mutable_document() = std::move(whole);
     stream->Write(event);
@@ -328,6 +364,8 @@ class SlicingPdfInspector final : public pdfv1::PdfParseService::Service {
 
  private:
   const uint32_t needs_ocr_page_;
+  std::string linked_to_;
+  bool fails_ = false;
   std::mutex mutex_;
   std::condition_variable condition_;
   bool first_page_read_ = false;
@@ -420,6 +458,51 @@ void verify_streaming_pdf_hands_the_rest_to_the_cv_path() {
             "the typed twins keep the order and the words");
     require(complete.typed_warnings(index).source().collector() == "grparse-cv",
             "the CV path is the source of the complete event's warnings");
+  }
+}
+
+// The inspector's pages have its links on their words already. At the end the
+// links of the file go only on the pages that recognition read, whether the
+// inspector lists them or, when it fails, the PDF backend.
+void verify_streaming_pdf_leaves_the_links_of_the_inspector_s_pages_alone() {
+  const std::string address = "https://example.invalid/notes";
+  grparse_test::FakePdfPage linked = grparse_test::text_page({"Linked"});
+  grparse_test::pdfv1::Hyperlink link;
+  link.set_uri(address);
+  link.mutable_bbox()->set_y0(700);
+  link.mutable_bbox()->set_x1(200);
+  link.mutable_bbox()->set_y1(792);
+  linked.hyperlinks.push_back(link);
+  grparse_test::ScopedPdfBackend pdf_backend;
+  pdf_backend.backend().add_document("%PDF-in-memory",
+                                     {linked, linked, grparse_test::text_page({"Three"})});
+  for (const bool fails : {false, true}) {
+    const std::string source = fails ? "from the backend" : "from the inspector";
+    SlicingPdfInspector inspector(/*needs_ocr_page=*/2);
+    inspector.link_pages(address);
+    if (fails) inspector.fail_after_the_pages();
+    PdfInspectorServer inspector_server(&inspector);
+    const StreamPdfRun run = run_stream_pdf(
+        inspector_server.target(), false, "%PDF-in-memory",
+        [&inspector](const pipestream::parse::v1::DocumentStreamEvent& event) {
+          if (event.has_page() && event.page().page_number() == 1) inspector.first_page_read();
+        });
+    require(run.status.ok(), "the handed-over stream failed: " + run.status.error_message());
+    const docv1::Document rebuilt = rebuild_streamed_pdf(run, source);
+    require_equal(rebuilt.texts_size(), 3, source + ": a text on each page");
+    std::vector<std::string> links;
+    for (const docv1::BaseTextItem& item : rebuilt.texts()) {
+      const docv1::TextItemBase* base = grparse::text_base_of(item);
+      std::string& linked_words = links.emplace_back();
+      for (const docv1::InlineSpan& span : base->spans()) {
+        require_equal(span.hyperlink(), address, "the one address");
+        linked_words += "[" + base->text().substr(span.range().start(),
+                                                  span.range().end() - span.range().start()) + "]";
+      }
+    }
+    require_equal(links[0], std::string("[1]"), source + ": page one as the inspector linked it");
+    require(links[1].size() > 2, source + ": page two, which recognition read, has the link");
+    require_equal(links[2], std::string(), source + ": page three has none");
   }
 }
 

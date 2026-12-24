@@ -2,12 +2,12 @@
 
 #include "grparse/document_repair.h"
 
-#include <algorithm>
+#include <cstddef>
 #include <cstdint>
-#include <string_view>
+#include <vector>
 
 #include "chunking/token_counter.h"
-#include "repair_items.h"
+#include "linked_letters.h"
 
 namespace grparse {
 
@@ -15,23 +15,23 @@ namespace {
 
 namespace docv1 = ai::pipestream::document::v1;
 
-int32_t code_points(std::string_view text) {
-  return static_cast<int32_t>(chunking::codepoint_length(text));
-}
-
+// Puts the address of a text on those of its words that have no link yet.
 void move_onto_words(docv1::TextItemBase* item) {
   if (!item->has_hyperlink()) return;
-  const std::string_view text = item->text();
-  const std::string_view words = repair::trim(text);
-  const bool on_words = std::ranges::any_of(item->spans(), [item](const docv1::InlineSpan& span) {
-    return span.hyperlink() == item->hyperlink();
-  });
-  if (!on_words && !words.empty()) {
-    const auto before = text.substr(0, static_cast<size_t>(words.data() - text.data()));
-    docv1::InlineSpan* span = item->add_spans();
-    span->mutable_range()->set_start(code_points(before));
-    span->mutable_range()->set_end(code_points(before) + code_points(words));
-    span->set_hyperlink(item->hyperlink());
+  const std::vector<char32_t> letters = chunking::decode_utf8(item->text());
+  const std::vector<bool> linked = linked_letters(item->spans(), letters.size());
+  docv1::InlineSpan* open = nullptr;
+  for (size_t at = 0; at < letters.size(); ++at) {
+    if (linked[at]) {
+      open = nullptr;
+    } else if (!chunking::is_wordish_whitespace(letters[at])) {
+      if (open == nullptr) {
+        open = item->add_spans();
+        open->mutable_range()->set_start(static_cast<int32_t>(at));
+        open->set_hyperlink(item->hyperlink());
+      }
+      open->mutable_range()->set_end(static_cast<int32_t>(at) + 1);
+    }
   }
   item->clear_hyperlink();
 }

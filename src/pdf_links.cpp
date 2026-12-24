@@ -12,6 +12,7 @@
 #include "chunking/token_counter.h"
 #include "grparse/document_geometry.h"
 #include "letter_places.h"
+#include "linked_letters.h"
 
 namespace grparse {
 
@@ -30,6 +31,12 @@ using Letters = std::vector<char32_t>;
 constexpr double kMargin = 0.001;
 // A table cell this many times as high as a link has more lines than the link.
 constexpr double kMoreLines = 1.8;
+// One this many times as high may have. A link on all of its lines then has its
+// middle within this share of the cell's height from the middle of the cell.
+constexpr double kMaybeMoreLines = 1.2;
+constexpr double kNearMiddle = 0.2;
+// What is more than this many times as high as a line is not one broken word.
+constexpr double kMostLines = 4;
 
 std::string page_ref(int page_no) { return "#/pages/" + std::to_string(page_no); }
 
@@ -178,7 +185,7 @@ struct LinkedText {
 struct LinkedCell {
   docv1::TableData* table = nullptr;
   int number = 0;
-  double height = 0;
+  TopDownBox box;
   Letters letters;
   std::vector<LinkedUnit> units;
 };
@@ -194,12 +201,26 @@ std::vector<LinkedUnit> not_linked_yet(const std::vector<TextUnit>& found) {
   return units;
 }
 
-// Marks the letters of a text that a span is on.
-void mark(const docv1::InlineSpan& span, std::vector<bool>* letters) {
-  const int size = static_cast<int>(letters->size());
-  const int start = std::clamp(span.range().start(), 0, size);
-  const int end = std::clamp(span.range().end(), start, size);
-  std::fill(letters->begin() + start, letters->begin() + end, true);
+// Says of each word that may be broken over lines whether it is. It comes at its
+// two ends and then as units of one line. It is broken when both ends have one
+// link, each on a line of it, or when one end has and no unit does.
+void choose_lines(std::vector<LinkedUnit>* units) {
+  for (size_t at = 0; at < units->size(); ++at) {
+    LinkedUnit& first = (*units)[at];
+    if (first.maybe_lines == 0) continue;
+    LinkedUnit& last = (*units)[++at];
+    for (LinkedUnit* end : {&first, &last}) {
+      if (end->link == nullptr) continue;
+      const double lines = end->maybe_lines / end->link->box.height();
+      if (lines < kTwoLines || lines > kMostLines) end->link = nullptr;
+    }
+    if (first.link != nullptr && last.link != nullptr && same_target(*first.link, *last.link)) {
+      continue;
+    }
+    for (size_t part = at + 1; part < units->size() && (*units)[part].start < first.end; ++part) {
+      if ((*units)[part].link != nullptr) first.link = last.link = nullptr;
+    }
+  }
 }
 
 // Whether a text has only spaces from `start` to `end`.
@@ -213,10 +234,7 @@ bool only_spaces(const Letters& letters, int start, int end) {
 // Adds the links of a text. Units with one target and only spaces between them
 // have one span. What is linked already stays as it is.
 void add_spans(const Letters& letters, const std::vector<LinkedUnit>& units, Spans* spans) {
-  std::vector<bool> linked(letters.size(), false);
-  for (const docv1::InlineSpan& span : *spans) {
-    if (span.has_hyperlink() || span.has_target()) mark(span, &linked);
-  }
+  std::vector<bool> linked = linked_letters(*spans, letters.size());
   docv1::InlineSpan* open = nullptr;
   const PlacedLink* open_link = nullptr;
   for (const LinkedUnit& unit : units) {
@@ -245,36 +263,48 @@ void add_spans(const Letters& letters, const std::vector<LinkedUnit>& units, Spa
 // they do not have one in common.
 const std::string* address_of_all(const Letters& letters, const Spans& spans) {
   const std::string* address = nullptr;
-  std::vector<bool> linked(letters.size(), false);
   for (const docv1::InlineSpan& span : spans) {
+    if (span.has_target()) return nullptr;
     if (!span.has_hyperlink()) continue;
     if (address != nullptr && *address != span.hyperlink()) return nullptr;
     address = &span.hyperlink();
-    mark(span, &linked);
   }
   if (address == nullptr) return nullptr;
+  const std::vector<bool> linked = linked_letters(spans, letters.size());
   for (int at = 0; at < static_cast<int>(letters.size()); ++at) {
     if (!linked[at] && !only_spaces(letters, at, at + 1)) return nullptr;
   }
   return address;
 }
 
-void put(const LinkedText& text) {
-  add_spans(text.letters, text.units, text.item->mutable_spans());
-  if (text.item->has_hyperlink()) return;
-  const std::string* address = address_of_all(text.letters, text.item->spans());
-  if (address != nullptr) text.item->set_hyperlink(*address);
+void put(LinkedText* text) {
+  // An address of its own is the link of all its letters.
+  if (text->item->has_hyperlink()) return;
+  choose_lines(&text->units);
+  add_spans(text->letters, text->units, text->item->mutable_spans());
+  const std::string* address = address_of_all(text->letters, text->item->spans());
+  if (address != nullptr) text->item->set_hyperlink(*address);
+}
+
+// Whether a link is on one line of a cell that has several.
+bool is_on_one_line_of(const TopDownBox& cell, const TopDownBox& link) {
+  const double lines = cell.height() / link.height();
+  const double off = std::abs(cell.top + cell.bottom - link.top - link.bottom) / 2;
+  return lines >= kMoreLines || (lines >= kMaybeMoreLines && off > kNearMiddle * cell.height());
 }
 
 // Links the cell and the copies of it that the grid has at every place the
 // cell covers.
 void put(LinkedCell* cell) {
   for (LinkedUnit& unit : cell->units) {
-    // One line of several: which of the words it is, the cell does not say.
-    if (unit.link != nullptr && cell->height >= kMoreLines * unit.link->box.height()) {
+    // Which of the words of several lines it is on, the cell does not say. If
+    // it has one word, that is the one.
+    if (unit.link != nullptr && unit.maybe_lines == 0 &&
+        is_on_one_line_of(cell->box, unit.link->box)) {
       unit.link = nullptr;
     }
   }
+  choose_lines(&cell->units);
   docv1::TableData* table = cell->table;
   add_spans(cell->letters, cell->units,
             table->mutable_table_cells(cell->number)->mutable_spans());
@@ -328,6 +358,8 @@ class Links {
       if (box.width() > 0 && box.height() > 0) page->second.links.push_back({box, &link});
     }
     for (auto& [page_no, page] : pages_) {
+      // Of two as large as each other the later one in the file lies on top.
+      std::ranges::reverse(page.links);
       std::ranges::stable_sort(page.links, {}, [](const PlacedLink& link) {
         return link.box.width() * link.box.height();
       });
@@ -348,7 +380,7 @@ class Links {
     for (LinkedCell& cell : cells_) add_units(&cell.units);
     for (LinkedPicture& picture : pictures_) add_units(&picture.units);
     for (auto& [page_no, page] : pages_) page.units.take(page.links);
-    for (const LinkedText& text : texts_) put(text);
+    for (LinkedText& text : texts_) put(&text);
     for (LinkedCell& cell : cells_) put(&cell);
     for (const LinkedPicture& picture : pictures_) put(picture);
   }
@@ -379,8 +411,8 @@ class Links {
       if (page == nullptr) continue;
       TextPiece piece{0, size, place.page_no(), share_of_page(place.bbox(), page->size)};
       if (place.has_charspan()) {
-        piece.start = place.charspan().start() - marker;
-        piece.end = place.charspan().end() - marker;
+        piece.start = std::max(place.charspan().start(), 0) - marker;
+        piece.end = std::max(place.charspan().end(), 0) - marker;
       }
       pieces.push_back(piece);
     }
@@ -409,7 +441,7 @@ class Links {
       Letters letters = chunking::decode_utf8(cell.text());
       std::vector<LinkedUnit> units = not_linked_yet(
           units_on_pages(letters, {{0, static_cast<int>(letters.size()), page_no, box}}));
-      cells_.push_back({table, number, box.height(), std::move(letters), std::move(units)});
+      cells_.push_back({table, number, box, std::move(letters), std::move(units)});
     }
   }
 

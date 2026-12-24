@@ -329,6 +329,18 @@ void absorb(docv1::TextItemBase* head, docv1::TextItemBase* tail) {
     head->set_orig(joined_text(head->orig().empty() ? head_text : head->orig(),
                                tail->orig().empty() ? tail->text() : tail->orig()));
   }
+  // A hyphen that the join dropped is no letter of the head any more.
+  const auto tail_start = static_cast<int32_t>(
+      shift + static_cast<int64_t>(tail->text().size() - trim_left(tail->text()).size()));
+  for (auto& entry : *head->mutable_prov()) {
+    if (entry.charspan().end() > tail_start) entry.mutable_charspan()->set_end(tail_start);
+  }
+  for (int at = head->spans_size() - 1; at >= 0; --at) {
+    auto* range = head->mutable_spans(at)->mutable_range();
+    if (range->end() <= tail_start) continue;
+    range->set_end(tail_start);
+    if (range->start() >= tail_start) head->mutable_spans()->DeleteSubrange(at, 1);
+  }
   // Charspans count code points of the text like spans do, so the tail's
   // provenance moves by the same shift.
   for (auto& entry : *tail->mutable_prov()) {

@@ -69,6 +69,8 @@ int main() {
         verify_submitted_early_still_carries_inspector_page_labels();
         verify_streamed_inspector_page_labels_land_on_page_events();
         verify_links_of_the_file_are_on_the_words_read();
+        verify_pages_ahead_of_the_inspector_have_their_links();
+        verify_an_inspector_without_metadata_holds_no_page();
         verify_streamed_pdf_fallback_is_a_typed_warning();
         verify_inspector_failure_after_an_early_cv_start_is_a_typed_warning();
         verify_stream_carries_what_the_unary_claims_hold();
@@ -110,6 +112,7 @@ int main() {
         verify_collector_document_moves_into_its_event();
         verify_streaming_pdf_fast_path_streams_page_by_page();
         verify_streaming_pdf_hands_the_rest_to_the_cv_path();
+        verify_streaming_pdf_leaves_the_links_of_the_inspector_s_pages_alone();
         verify_streaming_pdf_page_by_page_names_the_page_without_a_preview();
         verify_streaming_pdf_handed_to_the_cv_path_keeps_the_preview_warning();
         verify_streamed_pages_plus_repair_rebuild_the_document();

@@ -40,6 +40,8 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
   // The link annotations of the metadata event, which goes out when a call
   // asks for it.
   void set_links(std::vector<pdfv1::LinkTarget> links) { links_ = std::move(links); }
+  // The boxes of the pages, in the same event.
+  void set_pages(std::vector<pdfv1::PageGeometry> pages) { pages_ = std::move(pages); }
 
   // Pages the last dial asked for (PdfOptions.pages). Empty means the
   // client left the field unset and the collector extracts every page.
@@ -86,8 +88,9 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
     for (const uint32_t page : pages_needing_ocr_) info->add_pages_needing_ocr(page);
     stream->Write(event);
     event.Clear();
-    if (emit_metadata && !links_.empty()) {
+    if (emit_metadata && !(links_.empty() && pages_.empty())) {
       event.mutable_metadata()->mutable_links()->Assign(links_.begin(), links_.end());
+      event.mutable_metadata()->mutable_pages()->Assign(pages_.begin(), pages_.end());
       stream->Write(event);
       event.Clear();
     }
@@ -118,6 +121,7 @@ class FakePdfService final : public pdfv1::PdfParseService::Service {
   bool ocr_recommended_ = false;
   std::vector<pdfv1::OcrRecommendationReason> ocr_recommendation_reasons_;
   std::vector<pdfv1::LinkTarget> links_;
+  std::vector<pdfv1::PageGeometry> pages_;
   std::vector<uint32_t> last_pages_;
   std::optional<uint32_t> first_page_;
   std::optional<uint32_t> last_page_;

@@ -76,7 +76,8 @@ void DocumentStreamReactor::run_pdf_route(const std::weak_ptr<CallbackGate>& wea
   // trailer. Its tuning is the one the trailer would have produced (kForce
   // and kOff ignore the OCR page set the trailer could still widen).
   bool submitted_early = false;
-  const auto submit_on_info = [&weak_gate, &leg, &submitted_early](const PdfClassification& info) {
+  const auto submit_on_info = [&weak_gate, &leg, &submitted_early](const PdfClassification& info,
+                                                                   PdfCatalog catalog) {
     if (!pdf_info_forces_ocr(info)) return;
     PageScheduler::OcrTuning tuning = leg.tuning;
     if (tuning.mode == PageScheduler::OcrTuning::Mode::kSelective) {
@@ -84,7 +85,7 @@ void DocumentStreamReactor::run_pdf_route(const std::weak_ptr<CallbackGate>& wea
     }
     with_reactor(weak_gate, [&](DocumentStreamReactor& reactor) {
       submitted_early = true;
-      reactor.hold_for_inspector();
+      reactor.hold_for_inspector(std::move(catalog));
       reactor.submit_cv(leg.bytes, leg.pdf, std::move(tuning));
     });
   };
@@ -253,6 +254,7 @@ bool DocumentStreamReactor::on_streamed_page(PdfPageSlice slice) {
 // one document now carries both readings.
 void DocumentStreamReactor::note_streamed_prefix(int first_left) {
   std::lock_guard<ReactorMutex> lock(mutex_);
+  first_recognized_page_ = first_left;
   assembly_warnings_.push_back(
       "pages 1-" + std::to_string(first_left - 1) +
       " streamed from the pdf inspector's text layer as they were read; pages " +
@@ -278,6 +280,7 @@ void DocumentStreamReactor::note_cv_route(const PdfParseResult& parsed,
                                           const PdfRouteDecision& route, bool forced) {
   std::lock_guard<ReactorMutex> lock(mutex_);
   inspector_catalog_ = catalog_from_inspector_document(parsed.outcome.document, parsed.links);
+  drop_links_of_streamed_pages_locked(&*inspector_catalog_);
   catalog_bytes_.reset();
   if (parsed.outcome.document.has_source_meta()) {
     inspector_source_meta_ = parsed.outcome.document.source_meta();
@@ -290,12 +293,22 @@ void DocumentStreamReactor::note_cv_route(const PdfParseResult& parsed,
   route_warnings_.push_back(cv_route_warning(parsed.classification, route, forced));
 }
 
+// The pages the inspector streamed came with its links on their words. A
+// catalog that is put on the whole document at the end has none for them.
+void DocumentStreamReactor::drop_links_of_streamed_pages_locked(PdfCatalog* catalog) const {
+  std::erase_if(catalog->hyperlinks, [this](const PdfHyperlinkRegion& link) {
+    return link.page_no < first_recognized_page_;
+  });
+}
+
 // The CV run started on the info event while the inspector still
 // streams: the terminal event waits for the inspector as one more part,
-// so a failure it ends with still rides the complete event.
-void DocumentStreamReactor::hold_for_inspector() {
+// so a failure it ends with still rides the complete event. The pages
+// recognized until then get their links from `catalog`.
+void DocumentStreamReactor::hold_for_inspector(PdfCatalog catalog) {
   std::lock_guard<ReactorMutex> lock(mutex_);
   inspector_waiting_ = true;
+  early_catalog_ = std::move(catalog);
   ++pending_parts_;
 }
 

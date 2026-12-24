@@ -304,7 +304,8 @@ class DocumentStreamReactor final
   void note_streamed_prefix(int first_left);
   void note_preview_failures(std::vector<Warning> warnings);
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced);
-  void hold_for_inspector();
+  void drop_links_of_streamed_pages_locked(PdfCatalog* catalog) const;
+  void hold_for_inspector(PdfCatalog catalog);
   void release_inspector_hold(const CollectorOutcome& outcome);
   void note_pdf_fallback(const CollectorOutcome& outcome);
 
@@ -472,6 +473,11 @@ class DocumentStreamReactor final
   std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
   std::optional<PdfCatalog> inspector_catalog_;
   std::optional<PdfCatalogAnswer> catalog_answer_;
+  // The links of a document whose recognition started on the info event, for
+  // the pages that are done before either of the two above is there.
+  std::optional<PdfCatalog> early_catalog_;
+  // The pages before this one the inspector streamed.
+  int first_recognized_page_ = 1;
   // What the CV pages held for the table and figure passes, and the tuning
   // they ran under: together they decide which pass the deployment runs
   // without is named on the complete event (model_pass_report.h).

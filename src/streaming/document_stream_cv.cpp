@@ -206,6 +206,8 @@ void DocumentStreamReactor::drain_ready_cv_pages() {
         page_catalog = inspector_catalog_;
       } else if (catalog_answer_.has_value() && catalog_answer_->answered) {
         page_catalog = catalog_answer_->catalog;
+      } else {
+        page_catalog = early_catalog_;
       }
     }
     if (page_catalog.has_value()) {
@@ -346,6 +348,7 @@ void DocumentStreamReactor::on_catalog_done(PdfCatalogAnswer answer) {
     {
       std::unique_lock<ReactorMutex> lock(mutex_);
       if (client_cancelled_ || finish_requested_) return;
+      drop_links_of_streamed_pages_locked(&answer.catalog);
       catalog_answer_ = std::move(answer);
     }
     drain_ready_cv_pages();
