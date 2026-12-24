@@ -8,8 +8,8 @@
 namespace grparse::office_fold {
 
 void AnchorIndex::add_body_span(long long start, long long end,
-                                std::string ref) {
-  body_spans_.push_back({start, end, std::move(ref)});
+                                std::string ref, long long left_out) {
+  body_spans_.push_back({start, end, std::move(ref), left_out});
 }
 
 void AnchorIndex::add_comment(std::string ref, long long start,
@@ -59,9 +59,10 @@ bool AnchorIndex::resolve_doc_span(long long start, long long end,
   const BodySpan& span = *std::prev(after);
   if (start >= span.end && start != span.start) return false;
   out->set_ref(span.ref);
-  long long local_start = start - span.start;
-  long long local_end = (end > start ? end : start) - span.start;
-  long long length = span.end - span.start;
+  const long long origin = span.start + span.left_out;
+  long long local_start = std::max(0LL, start - origin);
+  long long local_end = std::max(0LL, (end > start ? end : start) - origin);
+  long long length = span.end - origin;
   out->mutable_range()->set_start(clamp32(std::min(local_start, length)));
   out->mutable_range()->set_end(clamp32(std::min(local_end, length)));
   return true;

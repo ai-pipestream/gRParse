@@ -6,6 +6,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -14,6 +15,7 @@
 #include "grparse/office_fold/fold_base.h"
 #include "grparse/office_fold/fold_common.h"
 #include "grparse/office_fold/list_nesting.h"
+#include "grparse/office_fold/run_text.h"
 #include "grparse/office_fold/shape_fold.h"
 
 namespace grparse::office_fold {
@@ -79,7 +81,7 @@ class WriterFold : public FoldBase {
                               const std::string& text);
   // The body item a paragraph becomes, by its style, outline level and list
   // level.
-  TextHandle add_paragraph_item(const officev1::Paragraph& paragraph);
+  TextHandle add_paragraph_item(const officev1::Paragraph& paragraph, const std::optional<Checkbox>& checkbox);
   // Folds one picture event; returns the picture it became or filled in,
   // empty when the event repeats a picture that is already placed.
   std::string place_embedded_image(const officev1::EmbeddedImage& image);

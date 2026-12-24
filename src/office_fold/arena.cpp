@@ -7,6 +7,7 @@
 
 #include "grparse/arena_ref.h"
 #include "grparse/office_fold/grid_cells.h"
+#include "grparse/office_fold/run_text.h"
 #include "grparse/office_fold/value_convert.h"
 #include "grparse/schema_version.h"
 
@@ -545,6 +546,7 @@ void DocumentArena::fold_table(const officev1::TableData& table,
       docv1::TableCell* unplaced = data->add_unplaced_cells();
       if (!cell.name().empty()) unplaced->set_source_name(cell.name());
       unplaced->set_text(cell.text());
+      add_run_spans(cell_runs(cell), unplaced->mutable_spans(), language_, "", 0, nullptr);
       continue;
     }
     int row_span = std::max(1, cell.row_span());
@@ -558,6 +560,7 @@ void DocumentArena::fold_table(const officev1::TableData& table,
     out->set_row_span(row_span);
     out->set_col_span(col_span);
     out->set_text(cell.text());
+    add_run_spans(cell_runs(cell), out->mutable_spans(), language_, "", 0, nullptr);
     if (!cell.line_rects().empty()) {
       docv1::BoundingBox box;
       if (cell_bbox(cell.line_rects(), &box)) *out->mutable_bbox() = box;

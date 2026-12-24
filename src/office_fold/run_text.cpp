@@ -1,5 +1,7 @@
 #include "grparse/office_fold/run_text.h"
 
+#include <algorithm>
+
 #include "grparse/office_fold/value_convert.h"
 
 namespace grparse::office_fold {
@@ -135,6 +137,53 @@ long long runs_length(const TextRuns& runs) {
   long long total = 0;
   for (const officev1::TextRun& run : runs) total += run.char_length();
   return total;
+}
+
+std::optional<Checkbox> take_checkbox(officev1::Paragraph* paragraph) {
+  auto* runs = paragraph->mutable_runs();
+  int first = 0;
+  while (first < runs->size() && runs->Get(first).text().empty()) ++first;
+  if (first == runs->size() || !runs->Get(first).has_checked()) return std::nullopt;
+  Checkbox taken{.checked = runs->Get(first).checked()};
+  const int after = first + 1;
+  for (int i = after; i < runs->size(); ++i) {
+    if (runs->Get(i).has_checked()) return std::nullopt;
+  }
+  for (int i = 0; i < after; ++i) taken.length += runs->Get(i).char_length();
+  runs->DeleteSubrange(0, after);
+  while (!runs->empty()) {
+    officev1::TextRun* run = runs->Mutable(0);
+    const size_t text = std::min(run->text().find_first_not_of(" \t"), run->text().size());
+    taken.length += static_cast<long long>(text);
+    if (text < run->text().size()) {
+      run->mutable_text()->erase(0, text);
+      run->set_char_length(run->char_length() - static_cast<long long>(text));
+      if (run->char_offset() >= 0) run->set_char_offset(run->char_offset() + static_cast<long long>(text));
+      break;
+    }
+    runs->DeleteSubrange(0, 1);
+  }
+  return taken;
+}
+
+google::protobuf::RepeatedPtrField<officev1::TextRun> cell_runs(const officev1::TableCellData& cell) {
+  google::protobuf::RepeatedPtrField<officev1::TextRun> runs;
+  std::string text;
+  for (int i = 0; i < cell.paragraphs_size(); ++i) {
+    if (i > 0) {
+      officev1::TextRun* line_break = runs.Add();
+      line_break->set_text("\n");
+      line_break->set_char_length(1);
+      line_break->set_highlight_rgb(-1);
+      text += "\n";
+    }
+    for (const officev1::TextRun& run : cell.paragraphs(i).runs()) {
+      *runs.Add() = run;
+      text += run.text();
+    }
+  }
+  if (text != cell.text()) runs.Clear();
+  return runs;
 }
 
 void set_uniform_formatting(const TextRuns& runs, docv1::TextItemBase* base) {

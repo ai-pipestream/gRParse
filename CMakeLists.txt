@@ -666,6 +666,7 @@ if(BUILD_TESTING)
     workbook-cells-test
     docling-map-trailing-pictures-test
     office-text-lists-test
+    office-text-runs-test
     docling-map-office-layout-test
     collector-route-by-bytes-test
     content-sniff-precedence-test

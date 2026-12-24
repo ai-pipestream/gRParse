@@ -1,0 +1,135 @@
+// What the runs of a text document say beyond its text: the state of a checkbox
+// line, and the looks and links inside a table's cell.
+
+#include <string>
+#include <vector>
+
+#include "ai/pipestream/document/v1/document.pb.h"
+#include "ai/pipestream/office/v1/office_service.pb.h"
+#include "grparse/docling_map.h"
+#include "grparse/document_render.h"
+#include "support/check.h"
+
+namespace docv1 = ai::pipestream::document::v1;
+namespace officev1 = ai::pipestream::office::v1;
+
+namespace {
+
+using grparse_test::require;
+using grparse_test::require_equal;
+
+officev1::TextRun* add_run(const std::string& text, long long length, officev1::Paragraph* paragraph) {
+  officev1::TextRun* run = paragraph->add_runs();
+  run->set_text(text);
+  run->set_char_length(length);
+  run->set_char_offset(-1);
+  run->set_highlight_rgb(-1);
+  return run;
+}
+
+struct Piece {
+  std::string text;
+  long long length;
+  int box = -1;  // The mark of a checkbox: 1 when it is checked, 0 when not.
+};
+
+// Adds a body paragraph and moves the offset on.
+void add_line(const std::vector<Piece>& pieces, long long* offset, grparse::DoclingMapper* mapper, int list_level = -1) {
+  officev1::StreamPagesResponse event;
+  officev1::Paragraph* paragraph = event.mutable_paragraph();
+  paragraph->set_list_level(list_level);
+  paragraph->set_char_offset(*offset);
+  for (const Piece& piece : pieces) {
+    officev1::TextRun* run = add_run(piece.text, piece.length, paragraph);
+    run->set_char_offset(*offset);
+    if (piece.box >= 0) run->set_checked(piece.box == 1);
+    *offset += piece.length;
+  }
+  *offset += 1;
+  mapper->consume(event);
+}
+
+docv1::Document finish(grparse::DoclingMapper* mapper) {
+  officev1::StreamPagesResponse end;
+  end.mutable_status()->set_state(officev1::RenderStatus::STATE_OK);
+  mapper->consume(end);
+  return mapper->take();
+}
+
+void verify_checkbox_lines() {
+  grparse::DoclingMapper mapper;
+  long long offset = 0;
+  add_line({{"☒", 1, 1}, {" ", 1}, {" done", 5}}, &offset, &mapper);
+  add_line({{"", 0}, {"☐", 1, 0}, {" open", 5}}, &offset, &mapper);
+  add_line({{"☐", 1, 0}, {" yes ", 5}, {"☒", 1, 1}, {" no", 3}}, &offset, &mapper);
+  add_line({{"say ", 4}, {"☒", 1, 1}}, &offset, &mapper);
+  add_line({{"☒", 1, 1}, {" item", 5}}, &offset, &mapper, 0);
+  add_line({{"☐", 1, 0}}, &offset, &mapper);
+  // Comments on "done" of the first line and on the mark of the second.
+  for (const auto& [start, end] : {std::pair(3, 7), std::pair(8, 9)}) {
+    officev1::StreamPagesResponse event;
+    officev1::Comment* comment = event.mutable_comment();
+    comment->set_text("note");
+    comment->set_name("note " + std::to_string(start));
+    comment->set_char_start(start);
+    comment->set_char_end(end);
+    mapper.consume(event);
+  }
+  const docv1::Document document = finish(&mapper);
+  const auto expect = [&](int index, docv1::DocItemLabel label, const std::string& text) {
+    const docv1::TextItemBase& base = document.texts(index).text().base();
+    require(base.label() == label && base.text() == text && base.orig() == text,
+            "line " + std::to_string(index) + " reads: " + base.text());
+  };
+  expect(0, docv1::DOC_ITEM_LABEL_CHECKBOX_SELECTED, "done");
+  expect(1, docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED, "open");
+  expect(2, docv1::DOC_ITEM_LABEL_TEXT, "☐ yes ☒ no");
+  expect(3, docv1::DOC_ITEM_LABEL_TEXT, "say ☒");
+  require_equal(document.texts(4).list_item().base().text(), std::string("☒ item"), "a list item keeps the mark");
+  expect(5, docv1::DOC_ITEM_LABEL_CHECKBOX_UNSELECTED, "");
+  const auto& done = document.texts(0).text().base().comments();
+  require(done.size() == 1 && done[0].range().start() == 0 && done[0].range().end() == 4, "the comment is on the word");
+  const auto& open = document.texts(1).text().base().comments();
+  require(open.size() == 1 && open[0].range().start() == 0 && open[0].range().end() == 0,
+          "the comment on the mark is at the start of the line");
+  require(grparse::render_markdown(document).starts_with("- [x] done\n"), "the Markdown has the box");
+}
+
+void verify_runs_of_a_cell() {
+  officev1::StreamPagesResponse event;
+  officev1::TableData* table = event.mutable_table();
+  table->set_rows(1);
+  table->set_columns(2);
+  officev1::TableCellData* cell = table->add_cells();
+  cell->set_name("A1");
+  cell->set_text("né 1\nlink");
+  add_run("né", 2, cell->add_paragraphs())->set_weight(150);
+  add_run(" 1", 2, cell->mutable_paragraphs(0));
+  add_run("link", 4, cell->add_paragraphs())->set_hyperlink_url("https://example.com/a");
+  // A table in the cell is in its text and not in its paragraphs.
+  officev1::TableCellData* other = table->add_cells();
+  other->set_name("B1");
+  other->set_column(1);
+  other->set_text("before\ninner");
+  add_run("before", 6, other->add_paragraphs())->set_italic(true);
+  grparse::DoclingMapper mapper;
+  mapper.consume(event);
+  const docv1::Document document = finish(&mapper);
+  const docv1::TableData& data = document.tables(0).data();
+  for (const docv1::TableCell* one : {&data.table_cells(0), &data.grid(0).cells(0)}) {
+    require_equal(one->text(), std::string("né 1\nlink"), "the text stays");
+    require_equal(one->spans_size(), 2, "the bold word and the link");
+    require(one->spans(0).formatting().bold() && one->spans(0).range().start() == 0 && one->spans(0).range().end() == 2,
+            "the word is bold");
+    require(one->spans(1).hyperlink() == "https://example.com/a" && one->spans(1).range().start() == 5 &&
+                one->spans(1).range().end() == 9,
+            "the link is on its word");
+  }
+  require_equal(data.table_cells(1).spans_size(), 0, "no span where the runs are not the whole text");
+}
+
+}  // namespace
+
+int main() {
+  return grparse_test::run_test_main("office_text_runs_test", "ok", {verify_checkbox_lines, verify_runs_of_a_cell});
+}

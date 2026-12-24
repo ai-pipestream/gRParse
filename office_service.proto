@@ -722,19 +722,16 @@ message TextRun {
   // run is not inside a hyperlink. Runs split at hyperlink boundaries, so
   // char_offset and char_length give the link's exact span.
   string hyperlink_url = 11;
-  // The hyperlink's target frame, for example "_blank"; empty when unset or
-  // when the run is not inside a hyperlink.
+  // The hyperlink's target frame, for example "_blank"; empty when unset.
   string hyperlink_target = 12;
-  // The hyperlink's name as authored; empty when unset or when the run is
-  // not inside a hyperlink.
+  // The hyperlink's name as authored; empty when unset.
   string hyperlink_name = 13;
   // Character escapement on the office core's percentage scale: positive
   // raises the run (superscript), negative lowers it (subscript), 0 sits on
   // the baseline.
   int32 escapement = 14;
-  // The run's own language as a BCP-47 tag built from the office core's
-  // character locale, for example "de-DE"; empty when the run declares no
-  // locale of its own.
+  // The run's own language as a BCP-47 tag, for example "de-DE"; empty when
+  // the run declares none.
   string language = 15;
   // The office field type this run's text was resolved from, as the last
   // segment of the field's programmatic service name, for example
@@ -747,19 +744,18 @@ message TextRun {
   // bookmark, reference mark, or sequence name); empty for every other
   // field and for authored text.
   string field_target = 17;
-  // True when the run's font declares a fixed pitch, which is what makes
-  // monospaced text monospaced.
+  // True when the run's font declares a fixed pitch.
   bool monospace = 18;
   // True when the run's case mapping renders it in small capitals.
   bool small_caps = 19;
   // True when the run is overlined.
   bool overline = 20;
-  // The run's named character style, for example "Emphasis"; empty when the
-  // run uses the paragraph's own character formatting.
+  // The run's named character style, for example "Emphasis"; empty for none.
   string char_style = 21;
-  // Highlight (character background) color as 0xRRGGBB; -1 when the run has
-  // no highlight, which is the office core's own transparent value.
+  // Highlight (character background) color as 0xRRGGBB; -1 for none.
   int32 highlight_rgb = 22;
+  // Set on the mark of a checkbox control ("☒"): whether it is checked.
+  optional bool checked = 23;
 }
 
 // ExtractionGap marks a typed event whose extraction the office core cut
@@ -1140,19 +1136,19 @@ message TableCellData {
   // The cell's plain text.
   string text = 4;
   // Per-line bounding rectangles of this cell's text from the live layout,
-  // in reading order. Emitted only when DOCUMENT_PART_CELL_LINE_RECTS is
-  // listed explicitly, since per-cell measurement costs one selection
-  // round-trip per cell; empty otherwise or when the layout could not be
-  // measured.
+  // in reading order. Only when DOCUMENT_PART_CELL_LINE_RECTS is listed, and
+  // empty when the layout could not be measured.
   repeated LineBox line_rects = 5;
-  // Row span of a vertical merge anchored at this cell: 1 when the cell is
-  // not merged, greater when the cell anchors a merged block. A text table
-  // leaves the cells a merge covers out of its cell list entirely, so a
-  // covered cell rarely gets an event of its own; 0 marks one that does.
+  // Row span of a vertical merge anchored at this cell: 1 when it is not
+  // merged. A text table leaves the cells a merge covers out of its cell
+  // list; 0 marks one that is in it nevertheless.
   int32 row_span = 6;
   // Column span of the cell, derived from the distance to the next cell
   // name in the same row: 1 when the cell is not merged horizontally.
   int32 column_span = 7;
+  // The cell's paragraphs with their runs, as in the body, without positions;
+  // index counts in the cell. A table in the cell is not among them.
+  repeated Paragraph paragraphs = 8;
 }
 
 // TableData is one table of a text document, in reading order, with its cell
