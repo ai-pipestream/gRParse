@@ -3,7 +3,14 @@ name: C++ build and contract tests
 on:
   push:
     branches: [main]
+  # Pull requests go into develop, where they get a compile check only
+  # (compile.yml). This workflow runs for the one that takes develop to main,
+  # once it is no draft, and for an urgent fix that goes straight to main. One
+  # that is made a draft again starts a run without a job, which cancels the
+  # run it replaces (`concurrency` below).
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # A manual run builds every image leg, like a push to main.
   workflow_dispatch:
 
@@ -22,8 +29,8 @@ jobs:
   # the required pull request gate and always runs; the other image legs
   # run on a PR only when execution-provider code or the image plumbing
   # changed (scripts/ci-changes.sh), when the PR carries the `ci:full`
-  # label or brings a batch together (a branch named batch/...), and always
-  # on main pushes and manual runs.
+  # label or takes develop to main, and always on main pushes and manual
+  # runs. A draft gets none of the jobs here.
   #
   # On a push to main on GitHub the whole image set is skipped here (#240):
   # publish.yml builds, tests and smoke-tests every image of that commit
@@ -31,7 +38,9 @@ jobs:
   # each other. demo-shell, fuzz-smoke and eval-tests still run on main.
   # Forgejo skips publish.yml, so its runners keep building on main.
   changes:
-    if: ${{ github.event_name != 'push' || github.server_url != 'https://github.com' }}
+    if: >-
+      !github.event.pull_request.draft &&
+      (github.event_name != 'push' || github.server_url != 'https://github.com')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -44,9 +53,9 @@ jobs:
         id: diff
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BATCH: ${{ startsWith(github.head_ref, 'batch/') }}
+          DEVELOP: ${{ github.head_ref == 'develop' }}
         run: |
-          if [ -z "$BASE_SHA" ] || [ "$BATCH" = true ]; then
+          if [ -z "$BASE_SHA" ] || [ "$DEVELOP" = true ]; then
             echo "ep=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -319,7 +328,9 @@ jobs:
     # It does not wait for `changes`, whose answer it has no use for: on a day
     # with every runner taken, `changes` waited 61 min for one and this job,
     # queued only after it, another 72 (medians of 2026-12-24).
-    if: ${{ github.event_name != 'push' || github.server_url != 'https://github.com' }}
+    if: >-
+      !github.event.pull_request.draft &&
+      (github.event_name != 'push' || github.server_url != 'https://github.com')
     # Heavy image build: the Forgejo `heavy` label exists only on krick-host
     # (64g/20cpu). nas-1/nas-2 cap jobs at 16g/5cpu and openvino-image failed
     # there (run 453). GitHub has no `heavy` runner, so it keeps ubuntu-latest.
@@ -466,6 +477,7 @@ jobs:
   # cache. It runs on every push to main and on a pull request that changes
   # the fetch pin, the requirements file, or the Renovate rule that guards it.
   models-fetch:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -526,6 +538,7 @@ jobs:
   # the sync script. CI has no sibling checkouts, so the sibling-vs-vendored
   # diff (sync-peer-protos.sh --check) stays a developer-side step.
   demo-shell:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -559,6 +572,7 @@ jobs:
   # target failed, so one finding does not hide another. Long campaigns run
   # nightly (fuzz-long in nightly.yml); see fuzz/README.md.
   fuzz-smoke:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -710,6 +724,7 @@ jobs:
   # byte-identical to its owner at the commit collectors/PINS.tsv names.
   # Public repositories only; no secrets.
   proto-contract:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -781,6 +796,7 @@ jobs:
   # battery checks, the scorecard metrics, the frozen-suite scorers, ruff, and the one-command corpus
   # eval wrapper's dry run. Stdlib only; no service, no network beyond ruff.
   eval-tests:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -817,7 +833,7 @@ jobs:
         run: sh scripts/test/ci-changes-test.sh
       - name: A compile cache without a compiled object is not kept
         run: sh scripts/test/ccache-mount-test.sh
-      - name: Which runs store caches and seeds, and what a batch runs
+      - name: Which runs store caches and seeds, and what runs for develop
         run: sh scripts/test/ci-wiring-test.sh
       - name: The fuzz-smoke apt cache key ignores RUNNER_OS casing
         run: sh scripts/test/fuzz-smoke-apt-key-test.sh

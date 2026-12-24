@@ -20,12 +20,14 @@ name: Release
 # workflow_dispatch with a version input runs the same job for an existing
 # tag. Tags themselves are only ever cut by a human (scripts/release.sh).
 #
-# On pull requests and main pushes that touch the release machinery, the
+# On pull requests to main and main pushes that touch the release machinery, the
 # `check` job runs offline: every ${STACK_TAG} image in the compose stack
 # must have a publisher in fleet.tsv, the release scripts must pass
 # shellcheck, and scripts/test/release-test.sh tags a throwaway fleet.
 on:
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - release/**
       - scripts/release.sh
@@ -68,7 +70,9 @@ permissions:
 jobs:
   check:
     name: Release machinery
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

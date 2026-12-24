@@ -384,7 +384,7 @@ Plugins follow docling-serve's connector plugin design: `PluginSource` and `Plug
 
 Every endpoint a request names is fetched under one network policy (`src/storage/http_call.h`), the S3 target's uploads included. The peer is checked on the socket libcurl actually connected, before any byte of the request is sent: a loopback, private (RFC 1918, IPv6 unique local), link-local (cloud metadata at 169.254.169.254), CGNAT, multicast or reserved address is refused as `INVALID_ARGUMENT`, so a hostname that resolves inward is refused too, and redirects are never followed. `GRPARSE_STORAGE_ALLOW_PRIVATE_ENDPOINTS=1` lifts that for deployments whose stores are emulators or in-cluster services (RustFS, MinIO, Azurite), and it is also what lets a Google token endpoint be plain `http://`; without it a `token_uri` must be https, because it receives the private-key assertion or the client secret. Behind an HTTP proxy the check sees the proxy's address, so such a deployment sets the variable and enforces egress at the proxy. An endpoint with userinfo, a query or a fragment is refused, since the request path is appended to it. A downloaded document is capped at `GRPARSE_SOURCE_MAX_BYTES` (default 268435456, 256 MiB; past it the source fails `UNAVAILABLE`), every other reply (listings, metadata, tokens) at 16 MiB, and finding the single object under a prefix lists at most 1000 names. At most `GRPARSE_REMOTE_FETCH_CONCURRENCY` sources (default 4) fetch at once, and a fetched document is charged to `GRPARSE_MAX_INFLIGHT_BYTES` before it is parsed (see the in-flight budget under Page-streaming OCR).
 
-`scripts/test/storage-connectors-e2e-test.sh <build-dir|image>` proves the connectors against fake-gcs-server, Azurite, RustFS (the S3 layout parity check) and a mock Google token endpoint and Drive API. Both scripts, and `scripts/test/chart-outputs-e2e-test.sh <build-dir|image> <grpc-enrich-image>`, take a build tree or an image built with `docker build -f Dockerfile.cpu --target e2e`, which carries the three test binaries on the runtime base; the GitHub `cpu-image` CI job builds that image and runs all three on every push and PR, and a skip or an emulator that never comes up fails the job.
+`scripts/test/storage-connectors-e2e-test.sh <build-dir|image>` proves the connectors against fake-gcs-server, Azurite, RustFS (the S3 layout parity check) and a mock Google token endpoint and Drive API. Both scripts, and `scripts/test/chart-outputs-e2e-test.sh <build-dir|image> <grpc-enrich-image>`, take a build tree or an image built with `docker build -f Dockerfile.cpu --target e2e`, which carries the three test binaries on the runtime base; the GitHub `cpu-image` CI job builds that image and runs all three for every pull request to main, and a skip or an emulator that never comes up fails the job.
 
 ### Examples: browser demo and other-language clients
 
@@ -1879,16 +1879,37 @@ nothing outside a git checkout; `scripts/build-image.sh` and
 `scripts/stack-e2e.sh` pass it by themselves, and a plain `docker compose
 build` without it leaves the label empty.
 
-On a pull request `cpu-image` is the required gate: it always runs, with the
+Pull requests go into `develop`, and one pull request takes `develop` to main
+for all of them (AGENTS.md, "Reviews and merges"). What runs when:
+
+| Event | Runs |
+|---|---|
+| Pull request into `develop`, draft or not | `compile.yml`: the server and every test are compiled and linked on the CPU toolchain, nothing is tested |
+| Push to `develop` | the same compile, whose cache the next pull requests start from, and the deps seeds `develop` lacks |
+| Pull request from `develop` to main | nothing while it is a draft. Once it is ready, and on each later push: every image with its tests but the arm64 CPU one, which only `publish.yml` builds, the sanitizer battery and the other jobs of `ci.yml` |
+| Another pull request to main (an urgent fix) | nothing while it is a draft, then `cpu-image` and the other short jobs of `ci.yml` |
+| Push to main | `publish.yml` and the short jobs of `ci.yml` |
+
+A pull request to main that changes the release files also runs `release.yml`
+once it is no draft. Any pull request that changes the ONNX Runtime pins also
+runs `ort-mirror.yml`, a draft too: it puts the archives in place that the
+builds download. On Forgejo any pull request with the `ci:gpu` label runs the
+Intel GPU gate (`gpu-gate.yml`).
+
+A pull request whose base branch is changed gets the checks of the new base on
+its next push, or when it is closed and opened again. On Forgejo, which has no
+event for a draft that is made ready, so does a draft to main.
+
+For an urgent fix `cpu-image` is the required gate: it always runs, with the
 models, and its ctest is the same suite the other images run. The `cuda-image`
 and `openvino-image` legs run only when the PR changes what they add, the
 execution-provider code and their image plumbing (`scripts/ci-changes.sh`
 lists the paths; `scripts/test/ci-changes-test.sh` pins them), or when the PR
 carries the `ci:full` label (it takes effect on the next run, so add it before
-the push you want fully built). A pull request that brings several together
-for one test run comes from a branch named `batch/...`: it builds every image
-and runs the sanitizer battery once for all of them. Manual
-`workflow_dispatch` runs build all three. A push to main builds each image once: on GitHub `publish.yml` is the
+the push you want fully built), which runs the sanitizer battery too. Any
+branch can be tested in full by hand: `gh workflow run ci.yml --ref <branch>`
+and `gh workflow run sanitize.yml --ref <branch>`. A push to main builds each
+image once: on GitHub `publish.yml` is the
 main gate (it builds, tests and smoke-tests every leg before any tag) and
 `ci.yml` runs only its non-image jobs there, while Forgejo, which skips
 `publish.yml`, builds all three in `ci.yml`.
@@ -1906,14 +1927,15 @@ in [docs/RELEASING.md](docs/RELEASING.md). With models present locally (or
 `scripts/smoke-test.sh <image> --full` additionally boots the server on the
 CPU provider and streams a fixture through the bundled client.
 
-Every push and PR also runs a short libFuzzer window over each in-process
-door that reads request bytes (OpenCV raster decode, the compound-file
-walker, the content sniff, the wiki storage parser, the base64 codec; PDFs
-parse in the backend service), and the nightly tier runs them for longer.
+Every push to main and every pull request to main also runs a short libFuzzer
+window over each in-process door that reads request bytes (OpenCV raster
+decode, the compound-file walker, the content sniff, the wiki storage parser,
+the base64 codec; PDFs parse in the backend service), and the nightly tier
+runs them for longer.
 See [fuzz/README.md](fuzz/README.md) for the standalone fuzz project. The
-`sanitize.yml` workflow runs every night on main, once for a batch (above) and
-on demand (`gh workflow run sanitize.yml --ref <branch>`), not on every pull
-request: a run takes 30 to 130 minutes. A nightly one that does not pass opens
+`sanitize.yml` workflow runs every night on main, on the pull request from
+`develop` to main and on demand, not on the pull requests that go into
+`develop`: a run takes 30 to 130 minutes. A nightly one that does not pass opens
 an issue. It
 builds the whole test battery with `-DGRPARSE_SANITIZE=address,undefined` in
 the image toolchain (the `deps` stage of `Dockerfile.cpu`) under
@@ -1922,7 +1944,7 @@ profile breaks LeakSanitizer, and runs it leak-checked under the
 `tests/lsan.supp` suppressions. The `cpu-image` CI job also fetches the
 pinned models (the `grparse-models` fetch stage) and builds with
 `GRPARSE_TEST_REQUIRE_MODELS=1`, so the layout, table-structure,
-figure-classifier and hf/1 tokenizer goldens run on every PR instead of
+figure-classifier and hf/1 tokenizer goldens run for every pull request to main instead of
 skipping.
 
 Each image Dockerfile has a `seed` stage: one full build in the `deps`
@@ -1952,9 +1974,9 @@ fresh scope compiles from verified hits instead of from a reused tree whose
 objects can be newer than their sources. A persistent daemon keeps the mount
 by itself; a hosted GitHub runner starts empty, so the image jobs carry it in
 the Actions cache under `ccache-<flavor>-<arch>-` keys and copy it in and out
-of the builder with `scripts/ccache-mount.sh`. Only runs on main store it:
-what a pull request stores no other one can restore, and it would push main's
-out of the 10 GB a repository gets. ccache is installed in the
+of the builder with `scripts/ccache-mount.sh`. Only runs on main store it, and
+the compile check on `develop`: what a pull request stores no other one can
+restore, and it would push main's out of the 10 GB a repository gets. ccache is installed in the
 build stage, below the seed marker, so no seed hash moved for it.
 
 Image job times on GitHub's hosted runners, main, before ccache (seeded
@@ -2016,8 +2038,8 @@ against the `default` configure preset's `build/`):
 
 | Tier | What it needs | Where it runs | Skips to read |
 |---|---|---|---|
-| `unit` | nothing: pure functions on fixtures | every image build, every PR (`pr` preset) | none |
-| `loopback` | an in-process gRPC server, fake backend or loopback HTTP | every image build, every PR | none |
+| `unit` | nothing: pure functions on fixtures | every image build, so every pull request to main (`pr` preset) | none |
+| `loopback` | an in-process gRPC server, fake backend or loopback HTTP | every image build, so every pull request to main | none |
 | `models` | the files under `models/` | every image build; they pass only on `cpu-image`, which provides the models and sets `GRPARSE_TEST_REQUIRE_MODELS=1` (`models` preset) | cuda and openvino builds skip these four |
 | `embeddings` | the embedding model bundle (`GRPARSE_EMBEDDING_TEST_MODELS`) | skip inside every image build; the openvino CI job runs both through the shipped binaries afterwards | all three, in-build |
 | `emulators` | fake-gcs, Azurite, RustFS, grpc-enrich and an emulated VLM; a document repository for `repository-target-e2e-test` | skip inside every image build; `cpu-image` runs the storage, remote source and chart suites afterwards from the e2e image with the emulators up; `repository-target-e2e-test` runs by hand against a repository (`GRPARSE_E2E_REPOSITORY`) | all four, in-build |
