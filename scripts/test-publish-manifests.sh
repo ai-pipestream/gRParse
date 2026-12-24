@@ -34,7 +34,8 @@ export FAKE_INDEX_JSON="$work/index.json"
 export FAKE_IMAGE_JSON="$work/image.json"
 
 # Two commits on main, and one on a branch that starts at the first.
-git init -q "$work/repo"
+git init -q --bare "$work/origin.git"
+git init -q -b main "$work/repo"
 cd "$work/repo"
 commit() {
   git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m "$1"
@@ -42,7 +43,8 @@ commit() {
 }
 older=$(commit older)
 newer=$(commit newer)
-git update-ref refs/remotes/origin/main HEAD
+git remote add origin "$work/origin.git"
+git push -q origin main
 git checkout -q -b branch "$older"
 beside=$(commit beside)
 
@@ -163,13 +165,14 @@ case_older_commit_leaves_latest() {
 }
 
 case_old_run_of_main_leaves_latest() {
-  # An old run started again: checkout has set origin's main to its commit.
-  local result=0
+  # Checkout has set origin's main to the run's own commit. One is on main
+  # still, and a forced push took the other off it.
+  local own
   published "$newer"
-  git update-ref refs/remotes/origin/main "$older"
-  publish_commit "$older" '' >/dev/null && created || result=1
-  git update-ref refs/remotes/origin/main "$newer"
-  return "$result"
+  for own in "$older" "$beside"; do
+    git update-ref refs/remotes/origin/main "$own"
+    publish_commit "$own" '' >/dev/null && created || return 1
+  done
 }
 
 case_commit_beside_main_leaves_latest() {
@@ -232,14 +235,13 @@ case_unknown_own_revision_fails() {
 case_shallow_clone_fails() {
   published "$newer"
   git clone -q --depth 1 "file://$work/repo" "$work/shallow" &&
-  git -C "$work/shallow" update-ref refs/remotes/origin/main HEAD &&
   ! (cd "$work/shallow" && publish_commit HEAD '') >/dev/null 2>&1 && created
 }
 
-case_clone_without_main_fails() {
-  published "$newer"
-  git init -q "$work/bare" && git -C "$work/bare" fetch -q "$work/repo" "$newer" &&
-  ! (cd "$work/bare" && publish_commit "$newer" '') >/dev/null 2>&1 && created
+case_origin_that_does_not_answer_fails() {
+  published "$older"
+  git clone -q "$work/repo" "$work/alone" && git -C "$work/alone" remote set-url origin "$work/nowhere" &&
+  ! (cd "$work/alone" && publish_commit "$newer" '') >/dev/null 2>&1 && created
 }
 
 case_damaged_clone_fails() {
@@ -247,7 +249,6 @@ case_damaged_clone_fails() {
   local middle last
   git clone -q "$work/repo" "$work/damaged" && git -C "$work/damaged" checkout -q "$newer" || return 1
   middle=$(cd "$work/damaged" && commit middle) && last=$(cd "$work/damaged" && commit last) || return 1
-  git -C "$work/damaged" update-ref refs/remotes/origin/main "$newer"
   rm -f "$work/damaged/.git/objects/${middle:0:2}/${middle:2}"
   published "$last"
   ! (cd "$work/damaged" && publish_commit "$older" '') >/dev/null 2>&1 && created
@@ -269,7 +270,7 @@ check "each registry is asked for itself" case_each_registry_is_asked
 check "a registry that does not answer, or not in JSON, fails the run" case_unreadable_registry_fails
 check "a revision git does not know fails the run" case_unknown_own_revision_fails
 check "a clone without history fails the run" case_shallow_clone_fails
-check "a clone without main fails the run" case_clone_without_main_fails
+check "an origin that does not answer fails the run" case_origin_that_does_not_answer_fails
 check "a clone that misses a commit fails the run" case_damaged_clone_fails
 
 [[ $failures -eq 0 ]] || { echo "$failures case(s) failed" >&2; exit 1; }
