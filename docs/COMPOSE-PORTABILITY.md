@@ -100,15 +100,16 @@ OpenVINO overlay (Intel GPU, whole graph on the device) or the CPU overlay.
 
 ## One file per GPU host
 
-`scripts/single-compose.py nvidia` and `scripts/single-compose.py intel`
-render the overlays above into one file that needs nothing beside it: no
-checkout, no host directories, no profile flags. Every release attaches
-both as `compose.nvidia.yaml` and `compose.intel.yaml`, pinned to that
-release.
+`scripts/single-compose.py` with `nvidia`, `intel` or `jetson` renders the
+overlays above into one file that needs nothing beside it: no checkout, no
+host directories, no profile flags. Every release attaches all three as
+`compose.nvidia.yaml`, `compose.intel.yaml` and `compose.jetson.yaml`,
+pinned to that release.
 
 ```sh
 docker compose -f compose.nvidia.yaml up -d     # NVIDIA GPU
 docker compose -f compose.intel.yaml up -d      # Intel Arc GPU
+docker compose -f compose.jetson.yaml up -d     # Jetson Orin Nano, 8 GB
 ```
 
 The demo shell answers on host port 8080 and gRPC on 127.0.0.1:50051.
@@ -116,11 +117,16 @@ When a port is taken, `GRPARSE_HTTP_PORT` and `GRPARSE_GRPC_PORT` move
 them.
 
 The files are generated, never edited: change an overlay and render again
-(`scripts/test/single-compose-test.sh` checks both). They start every
+(`scripts/test/single-compose-test.sh` checks all three). They start every
 parser, both PDF backends of the default stack, enrich, vlm-convert, the
 VLM server, ASR and the models volumes. grpc-poppler stays behind
-`--profile poppler`. Like the overlays they come from, they have been
-validated as configuration only and not yet run on either GPU host.
+`--profile poppler`. The runs of the NVIDIA and the Intel file on real hosts
+are in #492.
+
+The Jetson file has no VLM server, because the board has no room for one,
+runs speech on the CPU, and gives every service a memory limit.
+[JETSON.md](JETSON.md) says what runs on the board, what it needs, and what
+to run on a PC.
 
 ## Platform recipes
 
@@ -130,6 +136,7 @@ validated as configuration only and not yet run on either GPU host.
 | macOS, Intel | `base`, `cpu`, `standalone`, `models` | CPU only. Docker Desktop supports both Mac architectures, but this stack has no macOS GPU overlay. |
 | Linux amd64, CPU | `base`, `cpu`, `standalone`, `models` | CPU. |
 | Linux amd64, NVIDIA | `base`, `standalone`, `models` | CUDA image, existing `gpus: all` setting. Validate the host NVIDIA container runtime before startup. |
+| Jetson Orin Nano, 8 GB, JetPack 7 | `base`, `asr`, `models`, `jetson` | CUDA image, speech on the CPU. Run on the board, see [JETSON.md](JETSON.md). |
 | Linux amd64, Intel GPU | `base`, `openvino`, `standalone`, `models` | OpenVINO through `/dev/dri`; set `GRPARSE_RENDER_GID` to the render-node group if it is not `990`. |
 | Windows Docker Desktop/WSL2, CPU | Run from a WSL2 distribution: `base`, `cpu`, `standalone`, `models` | CPU. |
 | Windows Docker Desktop/WSL2, NVIDIA | Run from WSL2: `base`, `standalone`, `models` | CUDA when Docker's NVIDIA GPU-PV prerequisites pass. |
@@ -147,8 +154,8 @@ Sources: [Docker Desktop GPU support on Windows](https://docs.docker.com/desktop
 
 ## Scope and validation
 
-`scripts/compose-preflight.sh` validates base, CPU, OpenVINO, arm64 CPU,
-model-init, standalone, and gRPC-exposure combinations with `docker compose
+`scripts/compose-preflight.sh` validates base, CPU, OpenVINO, Jetson, arm64
+CPU, model-init, standalone, and gRPC-exposure combinations with `docker compose
 config --quiet`. It does not validate image availability, GPU drivers, model
 downloads, a Compose lifecycle, or an endpoint. Those are runtime concerns;
 record their command and exit status separately when a designated machine is

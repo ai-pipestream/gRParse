@@ -3,7 +3,14 @@ name: C++ build and contract tests
 on:
   push:
     branches: [main]
+  # Pull requests go into develop, where they get a compile check only
+  # (compile.yml). This workflow runs for the one that takes develop to main,
+  # once it is no draft, and for an urgent fix that goes straight to main. One
+  # that is made a draft again starts a run without a job, which cancels the
+  # run it replaces (`concurrency` below).
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # A manual run builds every image leg, like a push to main.
   workflow_dispatch:
 
@@ -19,10 +26,11 @@ concurrency:
 
 jobs:
   # Whether this run needs the cuda and openvino legs (#241). cpu-image is
-  # the required pull request gate and always runs; the other two image legs
+  # the required pull request gate and always runs; the other image legs
   # run on a PR only when execution-provider code or the image plumbing
   # changed (scripts/ci-changes.sh), when the PR carries the `ci:full`
-  # label, and always on main pushes and manual runs.
+  # label or takes develop to main, and always on main pushes and manual
+  # runs. A draft gets none of the jobs here.
   #
   # On a push to main on GitHub the whole image set is skipped here (#240):
   # publish.yml builds, tests and smoke-tests every image of that commit
@@ -30,7 +38,9 @@ jobs:
   # each other. demo-shell, fuzz-smoke and eval-tests still run on main.
   # Forgejo skips publish.yml, so its runners keep building on main.
   changes:
-    if: ${{ github.event_name != 'push' || github.server_url != 'https://github.com' }}
+    if: >-
+      !github.event.pull_request.draft &&
+      (github.event_name != 'push' || github.server_url != 'https://github.com')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -43,11 +53,13 @@ jobs:
         id: diff
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEVELOP: ${{ github.head_ref == 'develop' }}
         run: |
-          if [ -z "$BASE_SHA" ]; then
+          if [ -z "$BASE_SHA" ] || [ "$DEVELOP" = true ]; then
             echo "ep=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          set -o pipefail
           git diff --name-only "$BASE_SHA"...HEAD | tee changed-paths.txt
           sh scripts/ci-changes.sh < changed-paths.txt | tee -a "$GITHUB_OUTPUT"
 
@@ -129,10 +141,15 @@ jobs:
             --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
             --build-arg GRPARSE_REVISION="${{ github.sha }}" -t grparse-ci-cuda .
       - name: Copy the compile cache out of the ccache mount
-        if: ${{ github.server_url == 'https://github.com' }}
+        id: compile-cache
+        # On main only. A cache saved by a pull request run can be restored by
+        # that pull request alone, and one run saved up to 2.9 GB of them: the
+        # 10 GB a repository gets filled up and main's caches, the ones every
+        # pull request starts from, were evicted.
+        if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' }}
         run: sh scripts/ccache-mount.sh save cuda amd64 "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
-        if: ${{ github.server_url == 'https://github.com' }}
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -187,8 +204,11 @@ jobs:
             --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
             --build-arg GRPARSE_REVISION="${{ github.sha }}" -t grparse-ci-cuda .
       - name: Copy the compile cache out of the ccache mount
+        id: compile-cache
+        if: ${{ github.ref == 'refs/heads/main' }}
         run: sh scripts/ccache-mount.sh save cuda arm64 "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -207,10 +227,10 @@ jobs:
     # (64g/20cpu). nas-1/nas-2 cap jobs at 16g/5cpu and openvino-image failed
     # there (run 453). GitHub has no `heavy` runner, so it keeps ubuntu-latest.
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'heavy' }}
-    # Longest observed leg is 23 min with a cold seed and 58 min when a seed
-    # input changed; 75 min keeps that case green and still ends a hung
-    # build hours before GitHub's 6 h default (#242).
-    timeout-minutes: 75
+    # Longest finished leg without a seed (a seed input changed) is 65 min,
+    # so 75 left ten minutes for a slow runner. 120 min, as for cuda-image,
+    # still ends a hung build hours before GitHub's 6 h default (#242).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Free runner disk for the seeded build
@@ -261,10 +281,11 @@ jobs:
             --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
             --build-arg GRPARSE_REVISION="${{ github.sha }}" -t grparse-ci-openvino .
       - name: Copy the compile cache out of the ccache mount
-        if: ${{ github.server_url == 'https://github.com' }}
+        id: compile-cache
+        if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' }}
         run: sh scripts/ccache-mount.sh save openvino amd64 "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
-        if: ${{ github.server_url == 'https://github.com' }}
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -304,16 +325,20 @@ jobs:
   # missing model fail the in-build ctest instead of skipping.
   cpu-image:
     # Skipped with the other image legs on a GitHub main push (see changes).
-    needs: changes
-    if: ${{ needs.changes.result == 'success' }}
+    # It does not wait for `changes`, whose answer it has no use for: on a day
+    # with every runner taken, `changes` waited 61 min for one and this job,
+    # queued only after it, another 72 (medians of 2026-12-24).
+    if: >-
+      !github.event.pull_request.draft &&
+      (github.event_name != 'push' || github.server_url != 'https://github.com')
     # Heavy image build: the Forgejo `heavy` label exists only on krick-host
     # (64g/20cpu). nas-1/nas-2 cap jobs at 16g/5cpu and openvino-image failed
     # there (run 453). GitHub has no `heavy` runner, so it keeps ubuntu-latest.
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'heavy' }}
-    # Longest observed leg is 23 min with a cold seed and 58 min when a seed
-    # input changed; 75 min keeps that case green and still ends a hung
-    # build hours before GitHub's 6 h default (#242).
-    timeout-minutes: 75
+    # Longest finished leg without a seed (a seed input changed) is 57 min.
+    # 120 min, as for cuda-image, leaves room for a slow runner and still
+    # ends a hung build hours before GitHub's 6 h default (#242).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Log in to dhi.io
@@ -392,10 +417,11 @@ jobs:
             --build-arg GRPARSE_REVISION="${{ github.sha }}" \
             --build-arg GRPARSE_TEST_REQUIRE_MODELS=1 -t grparse-ci-cpu .
       - name: Copy the compile cache out of the ccache mount
-        if: ${{ github.server_url == 'https://github.com' }}
+        id: compile-cache
+        if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' }}
         run: sh scripts/ccache-mount.sh save cpu amd64 "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
-        if: ${{ github.server_url == 'https://github.com' }}
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -451,6 +477,7 @@ jobs:
   # cache. It runs on every push to main and on a pull request that changes
   # the fetch pin, the requirements file, or the Renovate rule that guards it.
   models-fetch:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -511,6 +538,7 @@ jobs:
   # the sync script. CI has no sibling checkouts, so the sibling-vs-vendored
   # diff (sync-peer-protos.sh --check) stays a developer-side step.
   demo-shell:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -544,6 +572,7 @@ jobs:
   # target failed, so one finding does not hide another. Long campaigns run
   # nightly (fuzz-long in nightly.yml); see fuzz/README.md.
   fuzz-smoke:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -695,6 +724,7 @@ jobs:
   # byte-identical to its owner at the commit collectors/PINS.tsv names.
   # Public repositories only; no secrets.
   proto-contract:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -766,6 +796,7 @@ jobs:
   # battery checks, the scorecard metrics, the frozen-suite scorers, ruff, and the one-command corpus
   # eval wrapper's dry run. Stdlib only; no service, no network beyond ruff.
   eval-tests:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -800,6 +831,12 @@ jobs:
         run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh
+      - name: Which images get a public name, and latest never goes back
+        run: bash scripts/test-publish-manifests.sh
+      - name: A compile cache without a compiled object is not kept
+        run: sh scripts/test/ccache-mount-test.sh
+      - name: Which runs store caches and seeds, and what runs for develop
+        run: sh scripts/test/ci-wiring-test.sh
       - name: The fuzz-smoke apt cache key ignores RUNNER_OS casing
         run: sh scripts/test/fuzz-smoke-apt-key-test.sh
       - name: The hard cap around every fuzz-smoke target

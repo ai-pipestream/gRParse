@@ -57,8 +57,8 @@ What each piece does:
 | `scripts/release-notes.sh` | the gRParse commits since the previous tag, grouped |
 
 Adding a parser to the stack means adding its line to `fleet.tsv` in the
-same change; the `Release machinery` check fails a pull request that adds
-a `${STACK_TAG}` image no fleet repository publishes.
+same change; the `Release machinery` check fails a pull request to main that
+adds a `${STACK_TAG}` image no fleet repository publishes.
 
 ## Cutting a release
 
@@ -166,6 +166,10 @@ A tag is never created or pushed by automation; a human cuts it.
 | push of tag `v<version>` | the three above, plus `<version>`, `<version>-cpu`, `<version>-openvino` |
 | `workflow_dispatch` with the `version` input | the same as a tag push (the input must equal the CMake version) |
 | `workflow_dispatch` without it | the same as a `main` push |
+
+A `latest` name only moves forward: when the image it holds was built from a
+later commit, a release that took longer than the next push to main, or a rerun
+of an old run, leaves it and gives out its version tags only.
 
 `latest` / `<version>` is the CUDA image (`Dockerfile`), a manifest list of
 linux/amd64 and linux/arm64 (Jetson with JetPack 7).

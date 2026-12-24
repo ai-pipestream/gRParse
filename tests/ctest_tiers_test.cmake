@@ -2,7 +2,11 @@
 #
 # Every test in the grparse suite carries exactly one tier label
 # (cmake/TestTiers.cmake, #244), so a test added without one fails here
-# instead of landing in no tier or two. Reads ctest's own JSON listing.
+# instead of landing in no tier or two. A test of the tiers unit and loopback
+# needs nothing and never skips, one of any other tier can: a model test left
+# out of its list, or without SKIP_RETURN_CODE, passes in cpu-image, which has
+# the models, and fails in every other image.
+# Reads ctest's own JSON listing.
 set(tiers unit loopback models embeddings emulators stack bench)
 
 execute_process(
@@ -20,6 +24,7 @@ math(EXPR last "${test_count} - 1")
 foreach(index RANGE ${last})
   string(JSON name GET "${listing}" tests ${index} name)
   set(labels "")
+  set(can_skip FALSE)
   string(JSON property_count ERROR_VARIABLE no_properties
     LENGTH "${listing}" tests ${index} properties)
   if(NOT no_properties AND property_count GREATER 0)
@@ -33,6 +38,8 @@ foreach(index RANGE ${last})
           string(JSON label GET "${listing}" tests ${index} properties ${p} value ${l})
           list(APPEND labels "${label}")
         endforeach()
+      elseif(property_name STREQUAL "SKIP_RETURN_CODE")
+        set(can_skip TRUE)
       endif()
     endforeach()
   endif()
@@ -49,6 +56,12 @@ foreach(index RANGE ${last})
   list(LENGTH found found_count)
   if(NOT found_count EQUAL 1)
     string(APPEND problems "\n  ${name}: tier labels [${found}] (labels: ${labels})")
+  elseif(found STREQUAL "unit" OR found STREQUAL "loopback")
+    if(can_skip)
+      string(APPEND problems "\n  ${name}: has a SKIP_RETURN_CODE, so its tier is not ${found}")
+    endif()
+  elseif(NOT can_skip)
+    string(APPEND problems "\n  ${name}: is ${found} and has no SKIP_RETURN_CODE")
   endif()
 endforeach()
 
@@ -56,7 +69,7 @@ if(grparse_count EQUAL 0)
   message(FATAL_ERROR "no grparse tests listed in ${GRPARSE_BINARY_DIR}")
 endif()
 if(problems)
-  message(FATAL_ERROR "every grparse test needs exactly one tier label "
+  message(FATAL_ERROR "every grparse test needs exactly one tier label, the one it needs "
     "(cmake/TestTiers.cmake):${problems}")
 endif()
 message(STATUS "ctest-tiers: ${grparse_count} grparse tests, one tier each")

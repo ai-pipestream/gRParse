@@ -336,6 +336,7 @@ docker compose -f compose.stack.yaml --profile parsers --profile heavy up   # + 
 #   -f compose.stack.expose-grpc.yaml   publish gRParse gRPC on the host (50051)
 #   -f compose.stack.cpu.yaml           CPU image
 #   -f compose.stack.openvino.yaml      Intel GPU image (OpenVINO, /dev/dri)
+#   -f compose.stack.jetson.yaml        8 GB Jetson Orin Nano (docs/JETSON.md)
 ```
 
 Only the nginx proxy publishes a port (8080); services reach each other by
@@ -382,7 +383,7 @@ Non-trivial work happens in a worktree, never in the sibling checkout:
 
 ```bash
 git -C gRParse fetch origin
-git -C gRParse worktree add ../worktrees/gRParse-<feature> -b <feature> origin/main
+git -C gRParse worktree add ../worktrees/gRParse-<feature> -b <feature> origin/develop
 ```
 
 Commit inside the worktree; merge and push from the main checkout. Remove the
@@ -391,6 +392,50 @@ worktree's image runs against the stack's collectors without touching the
 stack: `docker run --network parse-stack_default -e GRPARSE_ORT_EP=cpu` with
 the `GRPARSE_*_TARGET` values from `compose.stack.yaml` and the models
 directory mounted, then `run.py --target localhost:<port>`.
+
+## Reviews and merges
+
+- **Pull requests go into `develop`, not into main.** `develop` starts from
+  main, and one pull request takes it to main for everything in it. A draft
+  gets a compile check at most. Make it ready when the work is done; a ready
+  one with a green compile check is merged into `develop`. `README.md`,
+  "Development", lists what runs when, with two exceptions for drafts.
+- **The long checks and the reviews are for the merged version.** Every image
+  with its tests (the arm64 CPU one only after the merge) and the sanitizer
+  battery run for the pull request from `develop` to main, and its reviews are
+  posted there: two passes, three when the change is a complex one. That pull
+  request stays a draft while others still come in, so all of it runs once.
+- **The gate to main:** each review has a `PASS` at the head it is merged at,
+  from at least two reviewers who did not write it, no `BLOCK` is unresolved,
+  and the checks are green: every one that `README.md` lists for this kind of
+  pull request has run and passed. No script checks this gate in this
+  repository yet.
+- A `BLOCK` means a problem in the code, and the reviewer names it: the file
+  and the behaviour that is wrong. CI that has not finished, a reviewer
+  standing aside or recusing, and a conflict are not a `BLOCK`. A new commit
+  alone does not resolve one. Its reviewer withdraws it with a later `PASS`,
+  or a reviewer of the new head says in the `PASS` that the finding is fixed.
+- **One pull request that breaks `develop` does not hold the others.** Revert
+  its merge there (`git revert -m 1 <merge>`). It comes back as a new pull
+  request whose branch first reverts that revert: git takes its old commits
+  for merged.
+- **An urgent fix** has main as its base and passes the same gate. Merge main
+  back into `develop` right after it, and after anything else that reached
+  main another way: the version bump of `docs/RELEASING.md`, a dependency
+  bump, the merge of `develop` itself.
+- Whoever merges a pull request into `develop` closes the issues it settles;
+  GitHub does so by itself only for main. What a review finds is fixed in
+  `develop`, not put off to a new issue.
+- A reviewer may fix a draft, and comments on it first, so that two do not
+  work on the same thing.
+- `[ci skip]` is for a pull request that changes documents only. Leave it out
+  of the message of the merge commit: GitHub looks at the last commit of a
+  branch, and would skip every check of the pull request from `develop` to
+  main.
+- Dependency bumps keep the rule at the top of this file, here and in the
+  sister repositories. This section comes before any other line in this
+  repository that says to push or merge to `main`, or that sends pull
+  requests to another branch.
 
 ## Rules that hold across the family
 

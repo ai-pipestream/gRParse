@@ -5,33 +5,60 @@ if(NOT BUILD_TESTING)
   return()
 endif()
 
-target_sources(canonical-json-test PRIVATE
+# A case in a file of its own is no unused function when nobody runs it, so
+# the compiler says nothing. The objects do, and CheckTestCases.cmake reads
+# them before a split test is linked. A file that is not listed is not even
+# compiled, so the list has to have every .cpp file of the directory, less
+# what an editor hides there.
+function(grparse_split_test test_target)
+  target_sources(${test_target} PRIVATE ${ARGN})
+  list(GET ARGN 0 first_file)
+  cmake_path(GET first_file PARENT_PATH directory)
+  file(GLOB present LIST_DIRECTORIES false CONFIGURE_DEPENDS
+    RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/${directory}/[!.]*.cpp")
+  set(listed ${ARGN})
+  list(SORT listed)
+  if(NOT listed STREQUAL present)
+    message(FATAL_ERROR "${test_target} lists ${listed}\n"
+      "and ${directory} holds ${present}")
+  endif()
+  set(check "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CheckTestCases.cmake")
+  set_property(TARGET ${test_target} APPEND PROPERTY LINK_DEPENDS "${check}")
+  add_custom_command(TARGET ${test_target} PRE_LINK
+    COMMAND ${CMAKE_COMMAND} "-DNM=${CMAKE_NM}"
+      "-DOBJECTS=$<JOIN:$<TARGET_OBJECTS:${test_target}>,$<SEMICOLON>>"
+      -P "${check}"
+    VERBATIM)
+endfunction()
+
+grparse_split_test(canonical-json-test
   tests/canonical_json/document_cases.cpp
   tests/canonical_json/item_cases.cpp
   tests/canonical_json/value_cases.cpp)
 
-target_sources(chart-derender-test PRIVATE
+grparse_split_test(chart-derender-test
   tests/chart_derender/candidate_cases.cpp
   tests/chart_derender/failure_cases.cpp
   tests/chart_derender/fold_cases.cpp)
 
-target_sources(chunking-test PRIVATE
+grparse_split_test(chunking-test
   tests/chunking/hybrid_cases.cpp
   tests/chunking/item_cases.cpp
   tests/chunking/metadata_cases.cpp
   tests/chunking/walk_cases.cpp)
 
-target_sources(convert-options-test PRIVATE
+grparse_split_test(convert-options-test
   tests/convert_options/model_option_cases.cpp
   tests/convert_options/option_check_cases.cpp
   tests/convert_options/option_result_cases.cpp)
 
-target_sources(doclang-renderer-test PRIVATE
+grparse_split_test(doclang-renderer-test
   tests/doclang_renderer/archive_cases.cpp
   tests/doclang_renderer/element_cases.cpp
   tests/doclang_renderer/nested_cases.cpp)
 
-target_sources(docling-map-test PRIVATE
+grparse_split_test(docling-map-test
   tests/docling_map/chart_data_cases.cpp
   tests/docling_map/chart_place_cases.cpp
   tests/docling_map/document_cases.cpp
@@ -44,11 +71,11 @@ target_sources(docling-map-test PRIVATE
   tests/docling_map/text_cases.cpp
   tests/docling_map/typed_value_cases.cpp)
 
-target_sources(document-assembly-test PRIVATE
+grparse_split_test(document-assembly-test
   tests/document_assembly/float_assembly_cases.cpp
   tests/document_assembly/text_assembly_cases.cpp)
 
-target_sources(document-collectors-test PRIVATE
+grparse_split_test(document-collectors-test
   tests/document_collectors/asr_cases.cpp
   tests/document_collectors/calamine_cases.cpp
   tests/document_collectors/calamine_fanout_cases.cpp
@@ -62,30 +89,30 @@ target_sources(document-collectors-test PRIVATE
   tests/document_collectors/pdf_routing_cases.cpp
   tests/document_collectors/xml_cases.cpp)
 
-target_sources(document-render-test PRIVATE
+grparse_split_test(document-render-test
   tests/document_render/grid_bound_cases.cpp
   tests/document_render/markdown_cases.cpp
   tests/document_render/markup_cases.cpp
   tests/document_render/structured_cases.cpp)
 
-target_sources(document-repair-test PRIVATE
+grparse_split_test(document-repair-test
   tests/document_repair/common.cpp
   tests/document_repair/continuation_cases.cpp
   tests/document_repair/furniture_cases.cpp
   tests/document_repair/hyphenation_cases.cpp)
 
-target_sources(remote-pdf-source-test PRIVATE
+grparse_split_test(remote-pdf-source-test
   tests/remote_pdf_source/page_cases.cpp
   tests/remote_pdf_source/password_cases.cpp
   tests/remote_pdf_source/raster_cases.cpp
   tests/remote_pdf_source/stream_cases.cpp
   tests/remote_pdf_source/upload_cases.cpp)
 
-target_sources(repository-target-test PRIVATE
+grparse_split_test(repository-target-test
   tests/repository_target/refusal_cases.cpp
   tests/repository_target/save_cases.cpp)
 
-target_sources(streaming-service-test PRIVATE
+grparse_split_test(streaming-service-test
   tests/streaming_service/chunk_cases.cpp
   tests/streaming_service/collector_leg_cases.cpp
   tests/streaming_service/common.cpp
@@ -107,11 +134,11 @@ target_sources(streaming-service-test PRIVATE
   tests/streaming_service/upload_cases.cpp
   tests/streaming_service/vlm_pipeline_cases.cpp)
 
-target_sources(targets-test PRIVATE
+grparse_split_test(targets-test
   tests/targets/bundle_cases.cpp
   tests/targets/object_store_cases.cpp)
 
-target_sources(vlm-convert-test PRIVATE
+grparse_split_test(vlm-convert-test
   tests/vlm_convert/limit_cases.cpp
   tests/vlm_convert/mapping_cases.cpp
   tests/vlm_convert/stream_cases.cpp)
