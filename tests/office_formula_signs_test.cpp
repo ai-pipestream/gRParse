@@ -136,6 +136,12 @@ void verify_combining_marks() {
   starmath("2 ℓ in ℝ", "2 \\ell \\in \\mathbb{R}");
   // A quotation mark in a comment opens no text.
   starmath("%% 5\" pipe\n%beta\u0302", "\\hat{\\beta}");
+  // An escaped percent sign starts no comment, a comment after an escaped
+  // backslash is one.
+  starmath("50\\%%alpha + xŷz", "50\\% \\alpha +x\\hat{y}z");
+  starmath("50\\%%alpha + \"50%e\u0301lan\"", "50\\% \\alpha +\\text{50\\%élan}");
+  starmath("a\\\\%% \"b\n%beta\u0302", "a \\backslash \\hat{\\beta}");
+  starmath("\\\\\"50%% e\u0301lan\"", "\\backslash \\text{50\\%\\% élan}");
   starmath("x\u0338", "\\cancel{x}");
   starmath("a = \u0304", "a=\\bar{}");
   starmath("a =\u0302 b", "a\\mathrel{\\hat{=}}b");

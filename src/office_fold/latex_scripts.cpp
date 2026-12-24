@@ -418,7 +418,7 @@ LatexPiece text_piece(std::string_view utf8) {
   bool words = false;
   const auto end_text = [&] {
     if (text.empty()) return;
-    words = words || text != " ";
+    words = words || (text != " " && text != "\u00A0");
     LatexPiece piece;
     piece.text = "\\text{" + std::exchange(text, std::string()) + "}";
     piece.nesting = 1;
@@ -643,6 +643,7 @@ LatexPiece take_last(LatexPiece* row) {
   last.blank_after = std::exchange(row->blank_after, false);
   row->text.resize(row->tail);
   row->tail = kNoTail;
+  row->open_sign = std::string::npos;
   return last;
 }
 
