@@ -11,7 +11,7 @@
 #
 # Build args:
 #   MODELS_LAYOUT=heron|picodet|all   which layout detector(s) to include
-#   MODELS_TOKENIZER=0|1              add chunk/tokenizer.json (hf/1 counter)
+#   MODELS_TOKENIZER=0|1              add the chunker's tokenizer files (group tokenizer)
 #
 # Multi-arch for free: the model bytes are the same on every architecture,
 # so the fetch stage runs on the build host's own platform and the final

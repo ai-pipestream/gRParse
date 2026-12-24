@@ -2,18 +2,23 @@
 // free memory is read from the host and from the container's limit, a page
 // waiting until memory is back, pages under way counting against what is
 // free, the clean failure once the wait is over, cancel and shutdown ending a
-// wait, the startup check, and the scheduler answering with the failure.
+// wait, the startup check, and the scheduler answering with the failure. Then
+// how the server hands unused memory back while the host is short.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "grparse/host_memory_gate.h"
 #include "grparse/page_scheduler.h"
@@ -256,6 +261,159 @@ void verify_the_scheduler_fails_the_document_with_it() {
   require_equal(scheduler.metrics().pages_without_host_memory, uint64_t{1}, "the metrics count the page");
 }
 
+template <typename Condition>
+bool soon(Condition&& condition) {
+  const auto deadline = std::chrono::steady_clock::now() + 30s;
+  while (!condition()) {
+    if (std::chrono::steady_clock::now() > deadline) return false;
+    std::this_thread::sleep_for(1ms);
+  }
+  return true;
+}
+
+void verify_unused_memory_goes_back_only_while_the_host_is_short() {
+  std::atomic<uint64_t> available{150 * kMib};
+  std::atomic<int> looks{0};
+  std::atomic<int> trims{0};
+  const auto probe = [&] {
+    ++looks;
+    return std::optional<uint64_t>(available.load());
+  };
+  const auto looked = [&](int times) {
+    const int from = looks;
+    return soon([&, from] { return looks >= from + times; });
+  };
+  {
+    const grparse::HostMemoryRelief relief(options(60s), probe, [&] { ++trims; }, 5ms);
+    require(looked(5), "it keeps looking");
+    require_equal(trims.load(), 0, "enough is free: the heap stays as it is");
+    available = 50 * kMib;
+    require(soon([&] { return trims >= 3; }), "too little for a page: memory goes back, and again while it lasts");
+    available = 150 * kMib;
+    require(looked(3), "it still looks");
+    const int before = trims;
+    require(looked(5), "it still looks");
+    require_equal(trims.load(), before, "enough is free again: no more of it");
+  }
+  trims = 0;
+  available = 50 * kMib;
+  {
+    const grparse::HostMemoryRelief relief(options(60s), probe, [&] { ++trims; }, 1h);
+    require(soon([&] { return trims == 1; }), "too little is free");
+    require(looked(5), "it keeps looking while it rests");
+    require_equal(trims.load(), 1, "it rests after a trim, though the host is still short");
+    available = 45 * kMib;
+    require(looked(5), "it keeps looking");
+    require_equal(trims.load(), 1, "a little less is free: it still rests");
+  }  // and ends at once, not after the hour
+  HostMemoryOptions off = options(60s);
+  off.page_bytes = 0;
+  const int before = looks;
+  const grparse::HostMemoryRelief relief(off, probe, [&] { ++trims; });
+  std::this_thread::sleep_for(50ms);
+  require_equal(looks.load(), before, "with the check off it does not look");
+}
+
+// A document is still in progress when the host gets short, so the first trim
+// brings nothing. Then it is done, and a converter in another process starts.
+void verify_a_converter_that_grows_after_a_trim_is_not_left_alone() {
+  std::atomic<uint64_t> available{0};
+  std::atomic<int> looks{0};
+  std::atomic<int> trims{0};
+  HostMemoryOptions opts = options(60s);
+  opts.page_bytes = 768 * kMib;
+  const auto probe = [&] {
+    ++looks;
+    return std::optional<uint64_t>(available.load());
+  };
+  // Every reading from here on sees `free`; the second one is after the trim.
+  const auto trimmed_at = [&](uint64_t free, int times) {
+    available = free;
+    if (!soon([&] { return trims == times; })) return false;
+    const int from = looks;
+    return soon([&, from] { return looks >= from + 2; });
+  };
+  available = 700 * kMib;
+  const grparse::HostMemoryRelief relief(opts, probe, [&] { ++trims; }, 1h);
+  require(trimmed_at(700 * kMib, 1), "too little is free");
+  require(trimmed_at(600 * kMib, 2), "less is free than after that trim: another one, without the rest");
+  require(trimmed_at(40 * kMib, 3), "and again");
+  require(trimmed_at(30 * kMib, 4), "also when little is left");
+  require(trimmed_at(0, 5), "and when nothing is");
+  const int from = looks;
+  require(soon([&] { return looks >= from + 5; }), "it keeps looking");
+  require_equal(trims.load(), 5, "nothing changed: it rests");
+}
+
+void verify_a_reading_of_everything_is_not_a_fall() {
+  constexpr uint64_t kAll = std::numeric_limits<uint64_t>::max();
+  std::atomic<int> looks{0};
+  std::atomic<int> trims{0};
+  HostMemoryOptions opts = options(60s);
+  opts.page_bytes = kAll;
+  const auto probe = [&] {
+    ++looks;
+    return std::optional<uint64_t>(kAll - 1);
+  };
+  const grparse::HostMemoryRelief relief(opts, probe, [&] { ++trims; }, 1h);
+  require(soon([&] { return looks >= 10; }), "it keeps looking");
+  require_equal(trims.load(), 1, "the same reading every time: one trim");
+}
+
+void verify_a_failure_does_not_end_the_server() {
+  std::atomic<int> looks{0};
+  std::atomic<int> trims{0};
+  const auto probe = [&] {
+    if (++looks == 1) throw std::runtime_error("no reading (this test)");
+    return std::optional<uint64_t>(50 * kMib);
+  };
+  const auto trim = [&] {
+    if (++trims == 1) throw std::runtime_error("no trim (this test)");
+  };
+  const grparse::HostMemoryRelief relief(options(60s), probe, trim, 5ms);
+  require(soon([&] { return trims >= 3; }), "it goes on after a reading and a trim that failed");
+}
+
+void verify_relief_without_a_reading_of_its_own_uses_the_real_one() {
+  std::atomic<int> trims{0};
+  HostMemoryOptions opts = options(60s);
+  opts.page_bytes = std::numeric_limits<uint64_t>::max();  // always short
+  const grparse::HostMemoryRelief relief(opts, {}, [&] { ++trims; }, 1ms);
+  require(soon([&] { return trims >= 2; }), "the real reading is below the limit");
+}
+
+// Not under the sanitizers that bring an allocator of their own: malloc_trim
+// has nothing to give back there.
+#if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+uint64_t resident_now() {
+  std::ifstream status("/proc/self/status");
+  for (std::string line; std::getline(status, line);) {
+    if (line.starts_with("RssAnon:")) return std::stoull(line.substr(8)) * 1024;
+  }
+  throw std::runtime_error("no RssAnon in /proc/self/status");
+}
+
+void verify_the_host_gets_what_a_finished_document_left() {
+  // Small blocks, a few of which stay: the free ones between them are what
+  // glibc keeps.
+  constexpr size_t kBlock = 4000;
+  std::vector<std::unique_ptr<char[]>> blocks(200 * kMib / kBlock);
+  for (auto& block : blocks) {
+    block = std::make_unique_for_overwrite<char[]>(kBlock);
+    std::fill_n(block.get(), kBlock, 'x');
+  }
+  const uint64_t full = resident_now();
+  for (size_t i = 0; i < blocks.size(); ++i) {
+    if (i % 1000 != 999) blocks[i].reset();
+  }
+  require(resident_now() + 50 * kMib > full, "glibc keeps what the document freed");
+  HostMemoryOptions opts = options(60s);
+  opts.page_bytes = std::numeric_limits<uint64_t>::max();  // always short
+  const grparse::HostMemoryRelief relief(opts);  // the real reading and the real trim
+  require(soon([&] { return resident_now() + 150 * kMib < full; }), "the host has it back");
+}
+#endif
+
 }  // namespace
 
 int main() {
@@ -273,5 +431,13 @@ int main() {
       verify_the_check_can_be_off_or_blind,
       verify_startup_waits_then_fails,
       verify_the_scheduler_fails_the_document_with_it,
+      verify_unused_memory_goes_back_only_while_the_host_is_short,
+      verify_a_converter_that_grows_after_a_trim_is_not_left_alone,
+      verify_a_failure_does_not_end_the_server,
+      verify_a_reading_of_everything_is_not_a_fall,
+      verify_relief_without_a_reading_of_its_own_uses_the_real_one,
+#if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+      verify_the_host_gets_what_a_finished_document_left,
+#endif
   });
 }

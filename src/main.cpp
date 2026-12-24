@@ -306,6 +306,8 @@ int main() {
                    host_memory.pdf_bytes_per_pixel, host_memory.image_bytes_per_pixel);
     }
     grparse::await_startup_memory(host_memory);
+    // From before the engines are built: that is when the most is freed.
+    const grparse::HostMemoryRelief host_memory_relief(host_memory);
     const auto engines =
         grparse::build_engine_pool(process.models_dir, workers.inference_workers, workers.gpu_index);
     const auto layout = grparse::build_layout_engine(process.models_dir);

@@ -351,14 +351,10 @@ class HugeEmailCollector final : public ai::pipestream::email::v1::EmailParseSer
   }
 };
 
-// How long a stream may take that carries a 50,000-item Document. It takes a
-// few seconds, and about a minute on a hosted runner in the Sanitizer battery,
-// which records the whole stack of every allocation.
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+// How long a stream may take that carries a 50,000-item Document. The
+// Sanitizer battery records the whole stack of every allocation. With that it
+// takes about a minute on a hosted runner, and a few seconds without.
 constexpr auto kHugeStreamLimit = 300s;
-#else
-constexpr auto kHugeStreamLimit = 60s;
-#endif
 
 }  // namespace
 

@@ -3,14 +3,21 @@
 #include "cases.h"
 #include "common.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include <google/protobuf/descriptor.h>
 #include <grpcpp/grpcpp.h>
@@ -207,6 +214,119 @@ void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server) {
           "an unknown tokenizer must be rejected");
   require(tokenizer_status.error_message().contains("wordish/1"),
           "the rejection lists what is supported: " + tokenizer_status.error_message());
+
+  // A status longer than a client takes would arrive as an error of the
+  // transport's, so a value of any length still gets this refusal. It comes
+  // before the source is read, which has nothing to read here.
+  foreign_tokenizer.mutable_request()->mutable_chunking_options()->set_tokenizer(
+      std::string(17'000, 'a'));
+  foreign_tokenizer.mutable_request()->mutable_sources(0)->mutable_file()->set_base64_string("%");
+  grpc::ClientContext long_context;
+  const grpc::Status long_status =
+      client->ChunkHybridSource(&long_context, foreign_tokenizer, &tokenizer_rejected);
+  require(long_status.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              long_status.error_message().contains("wordish/1"),
+          "a long value is refused in the same way: " + long_status.error_message());
+}
+
+namespace {
+
+// "acme/tiny-embedder", the one model of the server's tokenizer directory
+// for as long as this object lives. It takes six tokens.
+class TinyEmbedder {
+ public:
+  TinyEmbedder() {
+    const char* data = std::getenv("GRPARSE_TEST_DATA_DIR");
+    require(data != nullptr, "GRPARSE_TEST_DATA_DIR must point at tests/data");
+    std::filesystem::create_directories(model_);
+    std::filesystem::copy_file(std::filesystem::path(data) / "chunk_tokenizer_tiny.json",
+                               model_ / "tokenizer.json",
+                               std::filesystem::copy_options::overwrite_existing);
+    std::ofstream(model_ / "sentence_bert_config.json") << R"({"max_seq_length": 6})";
+    setenv("GRPARSE_TOKENIZER_DIR", directory_.c_str(), 1);
+  }
+  ~TinyEmbedder() {
+    unsetenv("GRPARSE_TOKENIZER_DIR");
+    std::error_code ignored;  // The name holds the process id: no later run meets a leftover.
+    std::filesystem::remove_all(directory_, ignored);
+  }
+  TinyEmbedder(const TinyEmbedder&) = delete;
+  TinyEmbedder& operator=(const TinyEmbedder&) = delete;
+
+  void break_the_tokenizer() const { std::ofstream(model_ / "tokenizer.json") << "{}"; }
+
+ private:
+  const std::filesystem::path directory_ =
+      std::filesystem::temp_directory_path() / ("grparse-chunk-rpc-" + std::to_string(::getpid()));
+  const std::filesystem::path model_ = directory_ / "acme--tiny-embedder";
+};
+
+}  // namespace
+
+// A request that names a model and no budget is cut to what the model takes,
+// and the response says what that was. A model whose tokenizer.json is none is
+// refused as if it were not there, and not as a failure of the server.
+void verify_hybrid_chunk_rpc_states_the_budget_of_a_model(TestServer* server) {
+  const TinyEmbedder model;
+  pipestream::parse::v1::ChunkHybridSourceRequest request;
+  auto* source = request.mutable_request()->add_sources()->mutable_file();
+  source->set_filename("image.png");
+  source->set_base64_string("bWVtb3J5");
+  request.mutable_request()->mutable_chunking_options()->set_tokenizer("acme/tiny-embedder");
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ChunkHybridSourceResponse response;
+  const grpc::Status status =
+      server->unary_stub()->ChunkHybridSource(&context, request, &response);
+
+  model.break_the_tokenizer();
+  grpc::ClientContext broken_context;
+  broken_context.set_deadline(std::chrono::system_clock::now() + 10s);
+  pipestream::parse::v1::ChunkHybridSourceResponse no_chunks;
+  const grpc::Status broken =
+      server->unary_stub()->ChunkHybridSource(&broken_context, request, &no_chunks);
+  require(broken.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              broken.error_message().contains("'acme/tiny-embedder' is none of them"),
+          "a broken model is refused by its name: " + broken.error_message());
+
+  require(status.ok(), "a model's name needs no budget: " + status.error_message());
+  const auto& ran_with = response.response().chunker_settings().hybrid();
+  require(ran_with.tokenizer() == "acme/tiny-embedder" && ran_with.max_tokens() == 6,
+          "the settings name the model and its limit: " + ran_with.ShortDebugString());
+  require(response.response().chunks_size() > 0, "the page is chunked");
+  const std::string& digest = response.response().chunks(0).rules_digest();
+  require(digest.contains("tok=acme/tiny-embedder;") && digest.contains(";max_tokens=6;"),
+          "and so does every chunk: " + digest);
+}
+
+// The named tokenizer is read when the chunks are cut, after the parse. What
+// a conversion call refuses there names the call, as what it refuses before.
+void verify_a_refusal_after_the_parse_names_the_call(TestServer* server) {
+  namespace parsev1 = pipestream::parse::v1;
+  const TinyEmbedder model;
+  model.break_the_tokenizer();
+  parsev1::ConvertSourceRequest request = unary_request();
+  auto* options = request.mutable_request()->mutable_options();
+  options->add_to_formats(parsev1::OUTPUT_FORMAT_CHUNKS);
+  options->mutable_hybrid_chunking()->set_tokenizer("acme/tiny-embedder");
+
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 10s);
+  parsev1::ConvertSourceResponse response;
+  const grpc::Status unary = server->unary_stub()->ConvertSource(&context, request, &response);
+  require(unary.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              unary.error_message().starts_with("ConvertSource: ") &&
+              unary.error_message().contains("'acme/tiny-embedder' is none of them"),
+          "ConvertSource names itself: " + unary.error_message());
+
+  const auto client = server->stub();
+  const EnvelopeRun run = run_stream_document(client.get(), stream_document_request(request));
+  const auto refused = std::ranges::find_if(
+      run.envelopes, [](const auto& envelope) { return envelope.has_error(); });
+  require(refused != run.envelopes.end(), "the source fails on the stream too");
+  require(refused->error().code() == parsev1::STREAM_ERROR_CODE_INVALID_ARGUMENT &&
+              refused->error().message().starts_with("StreamDocument: "),
+          "StreamDocument names itself: " + refused->error().message());
 }
 
 namespace {
