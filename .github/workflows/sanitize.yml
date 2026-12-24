@@ -194,7 +194,9 @@ jobs:
             echo "kept=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Save the sanitizer compile cache
-        if: ${{ always() && steps.compile-cache.outputs.kept == 'true' }}
+        # On main only: a pull request's cache helps no other run, and one of
+        # up to 2 GB pushes main's out of the repository's 10 GB.
+        if: ${{ always() && steps.compile-cache.outputs.kept == 'true' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache

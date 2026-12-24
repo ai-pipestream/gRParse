@@ -291,11 +291,17 @@ jobs:
             org.opencontainers.image.version=${{ needs.version.outputs.served }}
           outputs: type=image,"name=${{ steps.names.outputs.names }}",push-by-digest=true,name-canonical=true,push=true
       - name: Copy the compile cache out of the ccache mount
+        # On main only: no other run can restore what a tag's run saves.
+        id: compile-cache
+        if: ${{ github.ref == 'refs/heads/main' }}
         env:
           VARIANT: ${{ matrix.variant }}
           ARCH: ${{ steps.names.outputs.arch }}
         run: sh scripts/ccache-mount.sh save "$VARIANT" "$ARCH" "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
+        # Not an empty one: the newest cache is the one every pull request
+        # restores until the next push to main.
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache

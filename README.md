@@ -1950,7 +1950,9 @@ fresh scope compiles from verified hits instead of from a reused tree whose
 objects can be newer than their sources. A persistent daemon keeps the mount
 by itself; a hosted GitHub runner starts empty, so the image jobs carry it in
 the Actions cache under `ccache-<flavor>-<arch>-` keys and copy it in and out
-of the builder with `scripts/ccache-mount.sh`. ccache is installed in the
+of the builder with `scripts/ccache-mount.sh`. Only runs on main store it:
+what a pull request stores no other one can restore, and it would push main's
+out of the 10 GB a repository gets. ccache is installed in the
 build stage, below the seed marker, so no seed hash moved for it.
 
 Image job times on GitHub's hosted runners, main, before ccache (seeded

@@ -132,10 +132,15 @@ jobs:
             --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
             --build-arg GRPARSE_REVISION="${{ github.sha }}" -t grparse-ci-cuda .
       - name: Copy the compile cache out of the ccache mount
-        if: ${{ github.server_url == 'https://github.com' }}
+        id: compile-cache
+        # On main only. A cache saved by a pull request run can be restored by
+        # that pull request alone, and one run saved up to 2.9 GB of them: the
+        # 10 GB a repository gets filled up and main's caches, the ones every
+        # pull request starts from, were evicted.
+        if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' }}
         run: sh scripts/ccache-mount.sh save cuda amd64 "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
-        if: ${{ github.server_url == 'https://github.com' }}
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -190,8 +195,11 @@ jobs:
             --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
             --build-arg GRPARSE_REVISION="${{ github.sha }}" -t grparse-ci-cuda .
       - name: Copy the compile cache out of the ccache mount
+        id: compile-cache
+        if: ${{ github.ref == 'refs/heads/main' }}
         run: sh scripts/ccache-mount.sh save cuda arm64 "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -264,10 +272,11 @@ jobs:
             --build-arg GRPARSE_DEPS_IMAGE="${{ steps.seed.outputs.image }}" \
             --build-arg GRPARSE_REVISION="${{ github.sha }}" -t grparse-ci-openvino .
       - name: Copy the compile cache out of the ccache mount
-        if: ${{ github.server_url == 'https://github.com' }}
+        id: compile-cache
+        if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' }}
         run: sh scripts/ccache-mount.sh save openvino amd64 "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
-        if: ${{ github.server_url == 'https://github.com' }}
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -397,10 +406,11 @@ jobs:
             --build-arg GRPARSE_REVISION="${{ github.sha }}" \
             --build-arg GRPARSE_TEST_REQUIRE_MODELS=1 -t grparse-ci-cpu .
       - name: Copy the compile cache out of the ccache mount
-        if: ${{ github.server_url == 'https://github.com' }}
+        id: compile-cache
+        if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' }}
         run: sh scripts/ccache-mount.sh save cpu amd64 "$RUNNER_TEMP/ccache"
       - name: Save the compile cache
-        if: ${{ github.server_url == 'https://github.com' }}
+        if: ${{ steps.compile-cache.outputs.kept == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -805,6 +815,8 @@ jobs:
         run: scripts/test/eval-scheduled-test.sh
       - name: Which paths pull the cuda and openvino legs into a PR
         run: sh scripts/test/ci-changes-test.sh
+      - name: A compile cache without a compiled object is not kept
+        run: sh scripts/test/ccache-mount-test.sh
       - name: The fuzz-smoke apt cache key ignores RUNNER_OS casing
         run: sh scripts/test/fuzz-smoke-apt-key-test.sh
       - name: The hard cap around every fuzz-smoke target
