@@ -24,6 +24,7 @@ void fill_slot(const docv1::TableCell& cell, docv1::TableCell* slot) {
   slot->set_row_section(cell.row_section());
   if (cell.has_value()) *slot->mutable_value() = cell.value();
   if (cell.has_bbox()) *slot->mutable_bbox() = cell.bbox();
+  *slot->mutable_spans() = cell.spans();
 }
 
 // The blank base grid: one single-cell slot per position.

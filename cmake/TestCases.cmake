@@ -31,6 +31,19 @@ target_sources(doclang-renderer-test PRIVATE
   tests/doclang_renderer/element_cases.cpp
   tests/doclang_renderer/nested_cases.cpp)
 
+target_sources(docling-map-test PRIVATE
+  tests/docling_map/chart_data_cases.cpp
+  tests/docling_map/chart_place_cases.cpp
+  tests/docling_map/document_cases.cpp
+  tests/docling_map/gap_cases.cpp
+  tests/docling_map/integrity_cases.cpp
+  tests/docling_map/page_cases.cpp
+  tests/docling_map/picture_cases.cpp
+  tests/docling_map/sheet_cases.cpp
+  tests/docling_map/table_cases.cpp
+  tests/docling_map/text_cases.cpp
+  tests/docling_map/typed_value_cases.cpp)
+
 target_sources(document-assembly-test PRIVATE
   tests/document_assembly/float_assembly_cases.cpp
   tests/document_assembly/text_assembly_cases.cpp)

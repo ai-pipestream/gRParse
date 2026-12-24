@@ -25,8 +25,8 @@ collectors/warc.proto	fastwarc-grpc	proto/fastwarc/v1/warc.proto	395dc12a51337d2
 collectors/warc_service.proto	fastwarc-grpc	proto/fastwarc/v1/warc_service.proto	395dc12a51337d2c48afc0563f73713c0a95b3f6
 backends/pdf_backend_types.proto	parser-protos	proto/ai/protomolt/parse/pdf/v1/pdf_backend_types.proto	af03ab88619d74135f29e31143a9b475c664471f
 backends/pdf_backend_service.proto	parser-protos	proto/ai/protomolt/parse/pdf/v1/pdf_backend_service.proto	ceff9fa9cb30a015510b834026d7b84695bc4604
-office_service.proto	grpc-libreoffice	proto/ai/pipestream/office/v1/office_service.proto	0b4cbf441d07f3e2678356e692bcba855c718f98
-examples/web-demo/peer-protos/grpc-libreoffice/proto/ai/pipestream/office/v1/office_service.proto	grpc-libreoffice	proto/ai/pipestream/office/v1/office_service.proto	0b4cbf441d07f3e2678356e692bcba855c718f98
+office_service.proto	grpc-libreoffice	proto/ai/pipestream/office/v1/office_service.proto	9e86bc42689fb6e5e1f568eb4aad8ccf04d47f9e
+examples/web-demo/peer-protos/grpc-libreoffice/proto/ai/pipestream/office/v1/office_service.proto	grpc-libreoffice	proto/ai/pipestream/office/v1/office_service.proto	9e86bc42689fb6e5e1f568eb4aad8ccf04d47f9e
 examples/web-demo/peer-protos/grpc-asr/proto/ai/pipestream/media/v1/media.proto	grpc-asr	proto/ai/pipestream/media/v1/media.proto	9f99c57579d9df92924cab875402b9bdbbe64da4
 document.proto	grpc-asr	proto/ai/pipestream/document/v1/document.proto	d408aa0389e8cc50b1f8da6e1561361144735c12
 document.proto	grpc-ebcdic	proto/ai/pipestream/document/v1/document.proto	e8c1c130c0a944564a2f58728f161669d1085f00

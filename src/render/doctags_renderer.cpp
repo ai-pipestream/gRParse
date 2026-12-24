@@ -260,7 +260,7 @@ class DocTagsRenderer : RendererBase {
       case docv1::BaseTextItem::kFormula: return wrap("formula", body);
       case docv1::BaseTextItem::kListItem:
         // A list item outside a list group still reads as a one-item list.
-        return wrap("unordered_list", wrap("list_item", body) + "\n");
+        return wrap("unordered_list", wrap("list_item", body + sublists(*base)) + "\n");
       default: break;
     }
     // The label short name IS the DocTags token for the labels docling
@@ -310,7 +310,7 @@ class DocTagsRenderer : RendererBase {
         if (item.item_case() == docv1::BaseTextItem::kListItem) {
           const auto* base = text_base(item);
           if (base == nullptr || excluded_layer(base->content_layer())) continue;
-          body = location_tokens(base->prov()) + trimmed(base->text());
+          body = location_tokens(base->prov()) + trimmed(base->text()) + sublists(*base);
         } else {
           body = render_text(item);
         }
@@ -327,6 +327,16 @@ class DocTagsRenderer : RendererBase {
     }
     joined.push_back('\n');
     return wrap(ordered_list(group) ? "ordered_list" : "unordered_list", joined);
+  }
+
+  // The lists under one list item, which go inside its element.
+  std::string sublists(const docv1::TextItemBase& base) {
+    std::string out;
+    for (const auto& child : base.children()) {
+      const docv1::GroupItem* list = list_at(child.ref());
+      if (list != nullptr && consume(child.ref())) out.append(render_list(*list));
+    }
+    return out;
   }
 
   bool ordered_list(const docv1::GroupItem& group) const {

@@ -1,5 +1,7 @@
 #include "grparse/office_fold/run_text.h"
 
+#include <algorithm>
+
 #include "grparse/office_fold/value_convert.h"
 
 namespace grparse::office_fold {
@@ -135,6 +137,68 @@ long long runs_length(const TextRuns& runs) {
   long long total = 0;
   for (const officev1::TextRun& run : runs) total += run.char_length();
   return total;
+}
+
+std::optional<bool> starting_checkbox(const TextRuns& runs) {
+  std::optional<bool> state;
+  bool over = false;
+  for (const officev1::TextRun& run : runs) {
+    if (run.text().empty()) continue;
+    if (!run.has_checked()) {
+      if (!state) return std::nullopt;
+      over = true;
+    } else if (over || (state && *state != run.checked())) {
+      return std::nullopt;
+    } else {
+      state = run.checked();
+    }
+  }
+  return state;
+}
+
+long long add_number(officev1::Paragraph* heading) {
+  // It looks like the text after it, not like a link, and is in no link or field.
+  const auto plain = std::ranges::find_if(heading->runs(), [](const officev1::TextRun& run) {
+    return run.hyperlink_url().empty() && !run.text().empty();
+  });
+  officev1::TextRun number = plain == heading->runs().end() ? heading->runs(0) : *plain;
+  number.clear_hyperlink_url();
+  number.clear_hyperlink_target();
+  number.clear_hyperlink_name();
+  number.clear_field_code();
+  number.clear_field_target();
+  number.clear_escapement();
+  number.clear_checked();
+  number.set_char_offset(-1);
+  number.set_text(heading->list_label() + " ");
+  long long length = 0;
+  for (const char byte : number.text()) length += (static_cast<unsigned char>(byte) & 0xC0) != 0x80;
+  number.set_char_length(length);
+  google::protobuf::RepeatedPtrField<officev1::TextRun> runs;
+  *runs.Add() = std::move(number);
+  runs.MergeFrom(heading->runs());
+  heading->mutable_runs()->Swap(&runs);
+  return length;
+}
+
+google::protobuf::RepeatedPtrField<officev1::TextRun> cell_runs(const officev1::TableCellData& cell) {
+  google::protobuf::RepeatedPtrField<officev1::TextRun> runs;
+  std::string text;
+  for (int i = 0; i < cell.paragraphs_size(); ++i) {
+    if (i > 0) {
+      officev1::TextRun* line_break = runs.Add();
+      line_break->set_text("\n");
+      line_break->set_char_length(1);
+      line_break->set_highlight_rgb(-1);
+      text += "\n";
+    }
+    for (const officev1::TextRun& run : cell.paragraphs(i).runs()) {
+      *runs.Add() = run;
+      text += run.text();
+    }
+  }
+  if (text != cell.text()) runs.Clear();
+  return runs;
 }
 
 void set_uniform_formatting(const TextRuns& runs, docv1::TextItemBase* base) {
