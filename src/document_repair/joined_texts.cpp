@@ -2,9 +2,11 @@
 
 #include "grparse/document_repair.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -62,9 +64,15 @@ Joined joined(std::string_view head, std::string_view tail, const TextJoin& join
   return both;
 }
 
+// A place that the numbers of a range do not reach is at the last of them.
+int32_t moved(int64_t place, int64_t by) {
+  using Reach = std::numeric_limits<int32_t>;
+  return static_cast<int32_t>(std::clamp<int64_t>(place + by, Reach::min(), Reach::max()));
+}
+
 void shift(int64_t by, docv1::IntSpan* range) {
-  range->set_start(static_cast<int32_t>(range->start() + by));
-  range->set_end(static_cast<int32_t>(range->end() + by));
+  range->set_start(moved(range->start(), by));
+  range->set_end(moved(range->end(), by));
 }
 
 }  // namespace

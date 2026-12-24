@@ -199,6 +199,9 @@ void verify_continuation_shifts_charspans_by_code_points() {
   require(merged.prov(1).charspan().start() == 21 && merged.prov(1).charspan().end() == 46,
           "the tail's line lands on its text in code points");
   require(!merged.prov(2).has_charspan(), "a place without a charspan stays without one");
+  require(merged.prov(3).charspan().start() == 19 &&
+              merged.prov(3).charspan().end() == std::numeric_limits<int32_t>::max(),
+          "one that ends out of reach ends at the last number there is");
 }
 
 // Charspans count in what was read, which can have more letters than the
