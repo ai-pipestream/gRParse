@@ -11,6 +11,8 @@
 #                    compiled object
 #   deps seeds       one leg of a kind at a time, built from the branch as it
 #                    is when the leg starts
+#   image names      the jobs that give them out can tell an older commit from
+#                    a later one
 set -eu
 
 python3 - <<'PY'
@@ -283,7 +285,7 @@ path = ".github/workflows/compile.yml"
 job = jobs_of(path)["compile"]
 step = next((s for s in steps_of(job) if "docker build" in s["text"]), {"text": ""})
 check(f"{path}: a failed compile can pass", not {"if", "continue-on-error"} & (set(step) | set(keys_of(job, 4)))
-      and not {"|", ";"} & set(step["text"].partition("run: |\n")[2]))
+      and not set("|;&") & set(step["text"].partition(" run: ")[2].removeprefix("|\n")))
 # A fork gets no secrets, and the login fails without them.
 logins = [s for s in steps_of(job) if "docker/login-action" in s.get("uses", "")]
 check(f"{path}: a pull request from a fork fails at the login",
@@ -327,6 +329,15 @@ for path, jobs_with_cache, branch in (("ci.yml", 4, "main"), ("publish.yml", 1, 
             check(f"{path} {name}: a later run does not find the compile cache {key}",
                   prefix.startswith("ccache-") and prefix.endswith("-") and key.startswith(prefix))
     check(f"{path}: {stored} jobs store a compile cache, not {jobs_with_cache}", stored == jobs_with_cache)
+
+# ---- The names of the images: publish-manifests.sh leaves `latest` when it
+# holds a later commit, which it can only tell in a clone with its history.
+path = ".github/workflows/publish.yml"
+naming = {name: job for name, job in jobs_of(path).items() if any("publish-manifests.sh" in line for line in job)}
+check(f"{path}: {sorted(naming)} name images", sorted(naming) == ["publish", "publish-demo-shell"])
+for name, job in naming.items():
+    check(f"{path} {name}: cannot tell an older commit from a later one",
+          "          fetch-depth: 0" in job and any('publish-manifests.sh --revision "$GITHUB_SHA" ' in line for line in job))
 
 # ---- The seeds: legs of a kind wait for each other, none is stopped half
 # way, and a push builds what its branch needs now, whichever run it belongs
