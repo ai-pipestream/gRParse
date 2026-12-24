@@ -121,12 +121,12 @@ jobs:
         # detect_container_overflow is off because instrumented first-party
         # code exchanges std::string/std::vector with the uninstrumented
         # fetched dependencies, which is the documented false-positive case.
-        # -DGRPARSE_ORT_PACKAGE=cpu is the seed's package, and so is the time
-        # limit of a test: without a seed the default of 120 seconds held, and
-        # form-keying-parity-test takes up to 300 here. fast_unwind_on_malloc=0
-        # records full malloc stacks: the ONNX Runtime suppression in
-        # tests/lsan.supp names the first frame outside that stripped
-        # library, which the frame-pointer unwinder never reaches.
+        # -DGRPARSE_ORT_PACKAGE=cpu is the seed's package, and
+        # -DGRPARSE_TEST_TIMEOUT=3000 its time limit of a test: without a seed
+        # the default of 120 seconds held. The one leak of a library is kept
+        # out by tests/support/known_leaks.cpp, not by a suppression file: that
+        # needs fast_unwind_on_malloc=0, which slows the tests several times
+        # over.
         # The checkout and the ccache directory are copied into and out of
         # the container rather than bind-mounted: on Forgejo the job itself
         # runs in a container and the Docker daemon is the host's, so "$PWD"
@@ -137,9 +137,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/ccache"
           cid=$(docker create --cap-add SYS_PTRACE -w /src \
-            -e ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:detect_container_overflow=0:fast_unwind_on_malloc=0 \
+            -e ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:detect_container_overflow=0 \
             -e UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
-            -e LSAN_OPTIONS=suppressions=/src/tests/lsan.supp \
             -e LD_LIBRARY_PATH=/opt/opencv/lib \
             -e GRPARSE_TEST_REQUIRE_MODELS=1 \
             -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=2G \

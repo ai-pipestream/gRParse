@@ -69,7 +69,7 @@ if ! image=$(docker buildx imagetools inspect "$name" --format '{{json .Image}}'
 fi
 # One image, or one per platform by name.
 unnamed="a commit it does not name"
-revisions=$(jq -r --arg unnamed "$unnamed" '., .[]? | objects | select(has("config"))
+revisions=$(jq -r --arg unnamed "$unnamed" 'if type == "object" and has("config") then . else .[]? end
   | .config.Labels["org.opencontainers.image.revision"] // $unnamed' <<<"$image")
 while IFS= read -r now; do
   if ! known "$now" || ! in_history_of "$commit" "$now"; then
