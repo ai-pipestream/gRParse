@@ -14,6 +14,13 @@
 # builder, the one the image build uses; the mount id is all they share.
 # --no-cache would hand the step an empty mount, so a per-call build arg is
 # what keeps the step from being answered from the build cache instead.
+#
+# After `save`, "kept=true" in $GITHUB_OUTPUT says that <dir> holds a compiled
+# object (ccache names those *R) and is worth storing. The mount can be gone by
+# then: Docker's builder drops cache mounts when less than a fifth of the disk
+# is free, which one build after another can cross. 13 of 395 image jobs
+# of December 2026 stored 4 KB, and the newest cache is the one every later
+# build restores.
 set -eu
 
 mode="${1:?load or save}"
@@ -38,6 +45,12 @@ case "$mode" in
       "RUN --mount=$mount mkdir /out && cp -a /ccache/. /out/ && du -sh /out" \
       'FROM scratch' 'COPY --from=copy /out/ /' \
       | docker buildx build --progress=plain --build-arg CCACHE_MOUNT_RUN="$run" --output "type=local,dest=$dir" -f - "$context"
+    if [ -n "$(find "$dir" -name '*R' -type f -print -quit)" ]; then
+      echo "kept=true" >> "${GITHUB_OUTPUT:-/dev/null}"
+    else
+      echo "::warning::ccache-mount: the $flavor $arch mount holds no compiled object; not keeping it"
+      df -h /
+    fi
     ;;
   *)
     echo "ccache-mount: unknown mode '$mode' (load or save)" >&2
