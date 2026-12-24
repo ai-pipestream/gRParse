@@ -455,12 +455,13 @@ void a_catalog_adds_what_another_leaves_open() {
   // No page can be told of a link that leads nowhere or that no word can be in.
   constexpr double kNoNumber = std::numeric_limits<double>::quiet_NaN();
   constexpr double kNoEnd = std::numeric_limits<double>::infinity();
-  std::vector<grparse::PdfHyperlinkRegion> useless(5, one.hyperlinks.front());
+  std::vector<grparse::PdfHyperlinkRegion> useless(6, one.hyperlinks.front());
   useless[0].uri.clear();
   useless[1].bbox = box(10, 10, 10, 20);
   useless[2].bbox = box(10, 10, 30, 10);
   useless[3].bbox = box(10, 10, kNoNumber, 20);
   useless[4].bbox = box(10, 10, 30, kNoEnd);
+  useless[5].bbox = box(10, 10, kNoEnd, 20);
   for (const grparse::PdfHyperlinkRegion& link : useless) {
     grparse::PdfCatalog with_it = plain;
     with_it.hyperlinks.push_back(link);
