@@ -47,7 +47,7 @@ From the in-process path `src/in_memory_document.cpp` had until M6
 - calls are serialized behind `PopplerGate` on arm64 (crash-driven), concurrent elsewhere
 
 Any backend that can serve those four families at parity replaces the
-in-process path; the client in `src/remote_page_source.cpp` maps contract
+in-process path; `src/remote_page_source/page_source_text.cpp` maps contract
 boxes (CropBox-relative or unshifted user space, as `PageInfo.page_space`
 says, before `/Rotate`) into the rendered page's frame. Everything else in the matrix is additional surface the
 common shape should carry so no backend's data is dropped.
