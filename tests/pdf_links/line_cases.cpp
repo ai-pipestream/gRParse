@@ -3,6 +3,7 @@
 
 #include "cases.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -239,6 +240,137 @@ void a_paragraph_in_one_box_is_linked_as_a_whole() {
   const Piece right{"and in the autumn it met again to look at the rest of them once more",
                     lines(320, 498, 0, 3)};
   require_lent({left, right}, {{left.place}}, {left.text + " -> " + kFirst}, "one of two boxes");
+}
+
+// However many lines a box has, one rectangle around some of them is not on the
+// whole text. The same goes for a word that is so long.
+void some_lines_of_a_box_are_not_all_of_it() {
+  constexpr double kColumn = 260;
+  const std::vector<std::string> words = {"The",  "members", "met",   "in",  "spring", "and",
+                                          "read", "all",     "of",    "the", "notes,", "see",
+                                          "the",  "guide",   "for",   "what", "they",  "said"};
+  for (const std::string between : {" ", "-"}) {
+    for (int lines = 3; lines <= 10; ++lines) {
+      Piece text{"", {kLeft, kTop, kLeft, kTop + lines * kLine}};
+      double end = kLeft;
+      for (int line = 1, word = 0; line < lines || end < kLeft + kColumn / 2; ++word) {
+        const std::string next = words[word % words.size()] + between;
+        if (end + width_of(next) > kLeft + kColumn) {
+          ++line;
+          end = kLeft;
+        }
+        end += width_of(next);
+        text.text += next;
+        text.place.right = std::max(text.place.right, end);
+      }
+      text.text.pop_back();
+      for (int from = 0; from < lines; ++from) {
+        for (int to = from + 1; to <= lines; ++to) {
+          const Place some{kLeft, kTop + from * kLine, text.place.right, kTop + to * kLine};
+          std::vector<std::string> expected;
+          if (to - from == lines) expected.push_back(text.text + " -> " + kFirst);
+          require_lent(std::vector{text}, {{some}}, expected,
+                       std::to_string(to - from) + " of " + std::to_string(lines) + " lines");
+        }
+      }
+    }
+  }
+}
+
+// Two lines close to each other, the second of them short, have a few more
+// letters than one line has room for. A low link on one of them is not on the
+// words that would stand there in a single line.
+void a_text_of_a_line_and_a_bit_may_have_two() {
+  const Piece above = line("The members met in spring and read all of the notes");
+  const Piece below = line("of the last year", kTop + kLine);
+  Piece read{above.text + " " + below.text, above.place};
+  read.place.bottom = kTop + 1.72 * kLine;
+  for (const auto& [on, words] : {std::pair{above, "notes"}, {above, "The"}, {below, "of"},
+                                  {below, "year"}}) {
+    Place low = under(on, words);
+    low.bottom = low.top + 0.72 * kLine;
+    require_lent(std::vector{read}, {{low}}, {}, "a link on a word of one of the lines");
+  }
+}
+
+// An address by itself is broken where the line is full, or where it has a sign.
+// It can begin behind other words, and its lines can be centred. Then a link that
+// is on its first line and on its last has all of it.
+void the_lines_of_an_address_are_not_equally_long() {
+  constexpr double kColumn = 240;
+  const std::string address =
+      "https://example.invalid/reports/2024/the-state-of-our-rivers-and-lakes-in-the-north-and-"
+      "in-the-south/tables-and-maps-of-all-the-places-that-were-visited-in-the-last-ten-years.html";
+  // From where to where each line goes, in shares of the column.
+  const std::vector<std::vector<std::pair<double, double>>> broken = {
+      {{0, 1}, {0, 0.1}},
+      {{0, 0.6}, {0, 1}},
+      {{0, 0.6}, {0, 1}, {0, 0.2}},
+      {{0, 0.7}, {0, 0.9}, {0, 1}, {0, 0.6}},
+      {{0.7, 1}, {0, 1}},
+      {{0.9, 1}, {0, 1}, {0, 0.3}},
+      {{0, 1}, {0.3, 0.7}},
+      {{0.2, 0.8}, {0, 1}, {0.4, 0.6}},
+  };
+  for (const auto& lines : broken) {
+    const double high = static_cast<double>(lines.size()) * kLine;
+    Piece read{"", {kLeft, kTop, kLeft + kColumn, kTop + high}};
+    std::vector<Link> links;
+    double width = 0;
+    for (const auto& [from, to] : lines) {
+      const double top = kTop + static_cast<double>(links.size()) * kLine;
+      links.push_back({{kLeft + from * kColumn, top, kLeft + to * kColumn, top + kLine}});
+      width += (to - from) * kColumn;
+    }
+    while (width_of(read.text) < width) read.text = address.substr(0, read.text.size() + 1);
+    const std::vector<std::string> whole = {read.text + " -> " + kFirst};
+    const std::string what = " on an address over " + std::to_string(lines.size()) + " lines";
+    require_lent(std::vector{read}, links, whole, "a link on each line" + what);
+    for (const Link& alone : links) {
+      require_lent(std::vector{read}, {alone}, {}, "a link on one line" + what);
+    }
+    std::vector<Link> two_targets = links;
+    two_targets.back().to = kSecond;
+    require_lent(std::vector{read}, two_targets, {}, "links that lead to two places" + what);
+    // The number of a note stands where the longest of the first lines end.
+    std::vector<Link> with_a_note = links;
+    const double end = read.place.right;
+    with_a_note.push_back({{end - 5, kTop, end, kTop + 0.6 * kLine}, kSecond});
+    if (lines.front() == std::pair{0.0, 1.0}) {
+      require_lent(std::vector{read}, with_a_note, whole, "a link of a note beside those" + what);
+    }
+  }
+}
+
+// How high a line is next to its letters does not depend on the page, only the
+// shares of its sides do.
+void a_line_is_as_high_on_a_page_of_any_shape() {
+  const Piece one_line = line("see www.example.invalid/map1 for it");
+  const std::string words = "example.invalid/map1";
+  Piece two_lines = line("https://www.example.invalid/reports/of-all-years/maps");
+  const double end = kLeft + 0.55 * width_of(two_lines.text);
+  two_lines.place.right = end;
+  two_lines.place.bottom = kTop + 2 * kLine;
+  const Link first{{kLeft, kTop, end, kTop + kLine}};
+  const Link last{{kLeft, kTop + kLine, end - 20, kTop + 2 * kLine}};
+  const std::vector<std::string> whole = {two_lines.text + " -> " + kFirst};
+  for (const auto& [wide, high] : {std::pair{960.0, 540.0}, {500.0, 2000.0}}) {
+    const auto require_on_this_page = [&, wide, high](const Piece& read,
+                                                      const std::vector<Link>& links,
+                                                      const std::vector<std::string>& expected) {
+      docv1::Document document = page_as_read(1, wide, high);
+      const docv1::TextItemBase* text = add_read(&document, {read});
+      const docv1::TableCell& cell = add_one_cell(&document, read)->table_cells(0);
+      lend(links, &document, wide, high);
+      const std::string what = " on a page of " + std::to_string(wide / high) + " to 1";
+      require_links(*text, expected, "a text" + what);
+      require_links(cell, expected, "a cell" + what);
+    };
+    require_on_this_page(one_line, {{under(one_line, words)}}, {words + " -> " + kFirst});
+    require_on_this_page(two_lines, {first, last}, whole);
+    require_on_this_page(two_lines, {first}, {});
+    require_on_this_page(two_lines, {last}, {});
+  }
 }
 
 }  // namespace pdf_links_test

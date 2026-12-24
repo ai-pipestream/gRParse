@@ -399,7 +399,7 @@ bool adds_to_pages(const PdfCatalog& catalog, const PdfCatalog& known, int first
   const auto leads = [first, last](const PdfCatalog& from) {
     std::vector<std::tuple<int, std::string_view, int>> all;
     for (const PdfHyperlinkRegion& link : from.hyperlinks) {
-      if (link.page_no < first || link.page_no > last) continue;
+      if (link.page_no < first || link.page_no > last || !can_be_put(link)) continue;
       all.emplace_back(link.page_no, link.uri, link.dest_page_no);
     }
     std::ranges::sort(all);

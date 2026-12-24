@@ -225,10 +225,12 @@ void a_rectangle_may_miss_the_middle_by_a_hair() {
     lend({{{words.left, top, words.right, bottom}}}, &document);
     return base->spans_size() == 1;
   };
-  require(linked(middle - 10, middle - 0.5), "half a point above the middle");
-  require(linked(middle + 0.5, middle + 10), "half a point below it");
-  require(!linked(middle - 10, middle - 1.5), "one and a half above");
-  require(!linked(middle + 1.5, middle + 10), "one and a half below");
+  require(linked(middle - 14, middle - 0.5), "half a point above the middle");
+  require(linked(middle + 0.5, middle + 14), "half a point below it");
+  require(!linked(middle - 14, middle - 1.5), "one and a half above");
+  require(!linked(middle + 1.5, middle + 14), "one and a half below");
+  require(linked(middle - 10, middle - 1.5), "the same with its own middle in the line");
+  require(!linked(middle + 1.5, middle + 10), "the same below, where no number is raised");
 }
 
 // Letters the file has no code for are read from the picture of the page and
@@ -717,13 +719,18 @@ int main() {
        a_page_in_larger_letters_has_no_broken_words,
        a_word_split_over_two_crooked_lines_is_in_both,
        a_lone_word_that_does_not_fit_in_a_line_is_broken,
-       a_paragraph_in_one_box_is_linked_as_a_whole,
+       a_paragraph_in_one_box_is_linked_as_a_whole, some_lines_of_a_box_are_not_all_of_it,
+       a_text_of_a_line_and_a_bit_may_have_two, the_lines_of_an_address_are_not_equally_long,
+       a_line_is_as_high_on_a_page_of_any_shape,
        letters_without_a_place_stand_between_their_neighbours,
        a_list_marker_does_not_shift_the_links, a_list_marker_has_its_room_in_the_line,
        the_places_of_a_text_come_in_any_order, letters_without_spaces_are_linked_one_by_one,
        words_from_right_to_left_are_linked_where_they_stand,
        a_cell_is_linked_when_its_words_are_certain,
-       a_raised_number_behind_a_lone_word_has_its_own_link, every_copy_of_a_cell_has_its_links,
+       a_high_link_on_one_line_of_a_cell_is_not_on_the_others, a_cell_may_be_wider_than_its_words,
+       a_raised_number_behind_a_lone_word_has_its_own_link,
+       a_raised_number_may_be_above_the_middle_of_its_line,
+       a_raised_number_is_in_the_nearest_line_under_it, every_copy_of_a_cell_has_its_links,
        a_text_that_is_one_link_says_so, a_picture_has_the_link_over_its_middle,
        a_link_stays_on_its_page, a_link_goes_on_over_a_page_break,
        a_paragraph_joined_over_a_hyphen_has_its_links,

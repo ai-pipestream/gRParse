@@ -18,11 +18,13 @@ constexpr double kTwoLines = 1.5;
 // How far inside its box the ends of the lines of a unit are looked for, in
 // shares of the page's width.
 constexpr double kInside = 0.002;
-// A word in one line is no more than this many times as high as its small
-// letters are wide. A long line can be higher, because its box is when the page
-// was fed in a little askew.
-constexpr double kLineOfWord = 3.75;
-constexpr double kLineOfWords = 5;
+// How many small letters stand side by side in a square as high as a line.
+constexpr double kLettersInHeight = 2.4;
+// A word that seems to have more lines than this has several. A long line can
+// seem to have more, because its box is higher when the page was fed in a little
+// askew.
+constexpr double kLineOfWord = 1.25;
+constexpr double kLineOfWords = 1.44;
 
 // An own letter is one of a script that puts no spaces between its words.
 enum class Kind { kSpace, kSign, kDigit, kLetter, kOwnLetter };
@@ -40,6 +42,7 @@ struct Letter {
   int page_no = 0;
   TopDownBox box;
   UnitKind unit = UnitKind::kInLine;
+  double line_height = 0;
 };
 
 double usual_width(char32_t code, int cells) {
@@ -138,21 +141,22 @@ class LetterPlaces {
     }
     before_ = &piece;
     const double height = piece.box.height();
+    const double lines = lines_of(piece);
+    const double one_of_them = height / std::max(2.0, std::round(lines));
     const TextUnit all = without_ends(piece);
     if (is_word(all)) {
       if (height > kTwoLines * line_height.value_or(height)) {
-        return add_lines(all, UnitKind::kBrokenWord, piece.box, *line_height);
+        return add_lines(all, UnitKind::kBrokenWord, piece, *line_height);
       }
-      if (!line_height.has_value() && is_higher_than(kLineOfWord, piece)) {
-        return add_lines(all, UnitKind::kWordOverLines, piece.box, height / 2);
+      if (!line_height.has_value() && lines > kLineOfWord) {
+        return add_lines(all, UnitKind::kWordOverLines, piece, one_of_them);
       }
       return spread(piece, UnitKind::kInLine);
     }
-    if (piece.is_cell) return spread(piece, UnitKind::kInCell);
-    if (all.start < all.end && is_higher_than(kLineOfWords, piece)) {
-      return add_lines(all, UnitKind::kWordsOnLines, piece.box, height / 2);
+    if (all.start < all.end && lines > kLineOfWords) {
+      return add_lines(all, UnitKind::kWordsOnLines, piece, one_of_them);
     }
-    spread(piece, UnitKind::kInLine);
+    spread(piece, piece.is_cell ? UnitKind::kInCell : UnitKind::kInLine);
   }
 
   std::vector<TextUnit> units() && {
@@ -178,16 +182,19 @@ class LetterPlaces {
     return width;
   }
 
-  // Whether a piece is higher than so many of its small letters are wide.
-  bool is_higher_than(double small_letters, const TextPiece& piece) const {
-    return piece.box.height() * piece.page_shape * width_of(piece) >
-           small_letters * piece.box.width();
+  // About how many lines a piece has. Twice as many letters in a box as wide need
+  // twice as many lines, and the box is twice as high then: its height times the
+  // letters goes with the square of the lines.
+  double lines_of(const TextPiece& piece) const {
+    return std::sqrt(piece.box.height() * piece.page_shape * width_of(piece) /
+                     (kLettersInHeight * piece.box.width()));
   }
 
   // Gives each letter of a piece its part of the box.
   void spread(const TextPiece& piece, UnitKind kind) {
     const double whole = width_of(piece);
     const double scale = whole > 0 ? piece.box.width() / whole : 0;
+    const bool one_line = kind == UnitKind::kInLine && lines_of(piece) <= kLineOfWord;
     double before = 0;
     for (int at = piece.start; at < piece.end; ++at) {
       Letter& letter = letters_[at];
@@ -197,6 +204,7 @@ class LetterPlaces {
       letter.box.right = piece.box.left + before * scale;
       letter.page_no = piece.page_no;
       letter.unit = kind;
+      letter.line_height = one_line ? piece.box.height() : 0;
     }
     for (int start = piece.start; start < piece.end;) {
       int end = start;
@@ -236,16 +244,24 @@ class LetterPlaces {
     return all.start < all.end;
   }
 
-  // Adds a unit over lines of this height at the end of the first and at the
-  // start of the last.
-  void add_lines(TextUnit unit, UnitKind kind, const TopDownBox& box, double line_height) {
+  // Adds a unit over lines of this height: at the end of the first and at the
+  // start of the last. The lines of a word by itself are not equally long, and a
+  // cell can be wider than its words, so those are in the middle of both as well.
+  void add_lines(TextUnit unit, UnitKind kind, const TextPiece& piece, double line_height) {
+    const TopDownBox& box = piece.box;
+    const bool in_the_middle = piece.is_cell || kind == UnitKind::kWordOverLines;
+    const auto add = [&](double end) {
+      unit.x = end;
+      units_.push_back(unit);
+      if (!in_the_middle) return;
+      unit.x = (box.left + box.right) / 2;
+      units_.push_back(unit);
+    };
     unit.kind = kind;
-    unit.x = box.right - kInside;
     unit.y = box.top + line_height / 2;
-    units_.push_back(unit);
-    unit.x = box.left + kInside;
+    add(box.right - kInside);
     unit.y = box.bottom - line_height / 2;
-    units_.push_back(unit);
+    add(box.left + kInside);
   }
 
   int end_of_unit(int start) const {
@@ -273,11 +289,13 @@ class LetterPlaces {
     int page_no = 0;
     TopDownBox around;
     UnitKind kind = UnitKind::kInLine;
+    double line_height = 0;
     for (int at = start; at < end; ++at) {
       const Letter& letter = letters_[at];
       if (letter.page_no == 0) continue;
       if (page_no == 0) around = letter.box;
       kind = letter.unit;
+      line_height = letter.line_height;
       page_no = letter.page_no;
       around.left = std::min(around.left, letter.box.left);
       around.right = std::max(around.right, letter.box.right);
@@ -286,7 +304,7 @@ class LetterPlaces {
     }
     if (page_no == 0) return;
     units_.push_back({start, end, page_no, (around.left + around.right) / 2,
-                      (around.top + around.bottom) / 2, kind});
+                      (around.top + around.bottom) / 2, kind, line_height});
   }
 
   std::vector<Letter> letters_;

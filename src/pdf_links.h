@@ -6,6 +6,9 @@
 
 namespace grparse {
 
+// Whether a link leads anywhere and has a rectangle that words can be in.
+bool can_be_put(const PdfHyperlinkRegion& link);
+
 // Puts the links of `catalog` on a document, or on a page of one that goes
 // out by itself, as apply_pdf_catalog says.
 void put_links(const PdfCatalog& catalog, ai::pipestream::document::v1::Document* document);

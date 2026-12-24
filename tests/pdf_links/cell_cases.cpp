@@ -20,18 +20,7 @@ using namespace grparse_test::linked_page;
 
 namespace {
 
-// A table of one cell.
-docv1::TableData* add_one_cell(docv1::Document* document, const Piece& read) {
-  docv1::TableItem* table = add_table(document, "#/body");
-  table->add_prov()->set_page_no(1);
-  docv1::TableData* data = table->mutable_data();
-  docv1::TableCell* cell = add_cell(data, nullptr, read.text, false, 0, 0);
-  set_place(read.place, cell->mutable_bbox());
-  *data->add_grid()->add_cells() = *cell;
-  return data;
-}
-
-// The same with a text in a box of so many lines.
+// A table of one cell with a text in a box of so many lines.
 docv1::TableData* add_one_cell(docv1::Document* document, const std::string& text, double lines) {
   Piece read = line(text);
   read.place.bottom = read.place.top + lines * kLine;
@@ -114,6 +103,48 @@ void a_cell_is_linked_when_its_words_are_certain() {
   require_links(on_two_pages, {}, "a cell of a table on two pages, which can be on either");
 }
 
+// The lines are as close to each other as they can be, and the link on a word is
+// half as high again as the print. So it reaches over the middle of the cell.
+void a_high_link_on_one_line_of_a_cell_is_not_on_the_others() {
+  constexpr double kLetters = 0.72 * kLine;
+  const auto require_none = [](const std::vector<std::string>& lines) {
+    Piece read = line(lines.front());
+    read.place.bottom = kTop + kLetters;
+    std::vector<Place> places = {read.place};
+    for (size_t at = 1; at < lines.size(); ++at) {
+      const double top = kTop + static_cast<double>(at) * kLine;
+      places.push_back({kLeft, top, kLeft + width_of(lines[at]), top + kLetters});
+      read.text += " " + lines[at];
+      read.place.right = std::max(read.place.right, places.back().right);
+      read.place.bottom = places.back().bottom;
+    }
+    for (Place place : places) {
+      const double middle = (place.top + place.bottom) / 2;
+      place.top = middle - 0.75 * kLine;
+      place.bottom = middle + 0.75 * kLine;
+      docv1::Document document = page_as_read();
+      const docv1::TableCell& cell = add_one_cell(&document, read)->table_cells(0);
+      lend({{place}}, &document);
+      require_links(cell, {}, "one of " + std::to_string(lines.size()) + " lines");
+    }
+  };
+  require_none({"Report on rivers", "Report on lakes"});
+  require_none({"Report on all the rivers", "see the map of it", "and"});
+}
+
+// Some readers give a cell the box that the lines of the table leave for it.
+void a_cell_may_be_wider_than_its_words() {
+  const std::string text = "Report on rivers and lakes in the north of the country";
+  const Place words{kLeft + 20, kTop, kLeft + 180, kTop + 2 * kLine};
+  for (const double room : {0.0, 20.0}) {
+    const Piece read{text, {words.left - room, kTop, words.right + room, words.bottom}};
+    docv1::Document document = page_as_read();
+    const docv1::TableCell& cell = add_one_cell(&document, read)->table_cells(0);
+    lend({{words}}, &document);
+    require_links(cell, {text + " -> " + kFirst}, "one link around two lines");
+  }
+}
+
 // The number of a note stands raised behind a word, in smaller print, and has a
 // link of its own. The two are as high as two lines of that print, but the word
 // is not broken.
@@ -125,7 +156,7 @@ void a_raised_number_behind_a_lone_word_has_its_own_link() {
     const double end = kLeft + width_of(word);
     const Piece both{word + number, {kLeft, kTop, end + 0.6 * width_of(number), kTop + kLine}};
     Place raised{end, kTop - 1, both.place.right + 1, kTop + 0.55 * kLine};
-    std::vector<std::string> expected = {number + " -> " + kFirst};
+    const std::vector<std::string> expected = {number + " -> " + kFirst};
     for (const std::string which : {"a rectangle that reaches the middle", "one that does not"}) {
       require_lent(std::vector{both}, {{raised}}, expected, which + ", in a text");
       docv1::Document document = page_as_read();
@@ -133,9 +164,83 @@ void a_raised_number_behind_a_lone_word_has_its_own_link() {
       lend({{raised}}, &document);
       require_links(cell, expected, which + ", in a cell");
       raised.bottom = kTop + 0.4 * kLine;
-      expected.clear();
     }
   }
+}
+
+// The box of a line goes up to the top of a raised number in it, and then all of
+// the number can be above the middle of the line. The rectangle of its link may
+// be no higher than its ink.
+void a_raised_number_may_be_above_the_middle_of_its_line() {
+  constexpr double kRaise = kLine / 3;
+  const auto require_on_number = [](const std::string& words, const std::string& number,
+                                    double height) {
+    Piece read = line(words + number);
+    Place raised = under(read, number);
+    raised.top -= kRaise;
+    raised.bottom = raised.top + height;
+    read.place.top -= kRaise;
+    const std::vector<std::string> expected = {number + " -> " + kFirst};
+    require_lent(std::vector{read}, {{raised}}, expected, "a number in a line by itself");
+    const std::string other = "Wheat, barley and other seeds are in the table on the next page";
+    docv1::Document document = page_as_read();
+    const docv1::TextItemBase* above = add_read(&document, {line(other, kTop - 1.1 * kLine)});
+    const docv1::TextItemBase* text = add_read(&document, {read});
+    const docv1::TextItemBase* below = add_read(&document, {line(other, kTop + 1.1 * kLine)});
+    const docv1::TableCell& cell = add_one_cell(&document, read)->table_cells(0);
+    lend({{raised}}, &document);
+    require_links(*text, expected, "a number in a line between others");
+    require_links(*above, {}, "the line above it");
+    require_links(*below, {}, "the line below it");
+    if (words.find(' ') == std::string::npos) require_links(cell, expected, "in a cell");
+  };
+  for (const std::string words : {"Total", "Oats", "The harvest of the last year"}) {
+    for (const std::string number : {"1", "12", "123456789012"}) {
+      for (const double height : {0.55 * kLine, 0.4 * kLine}) {
+        require_on_number(words, number, height);
+      }
+    }
+  }
+}
+
+// The box of the line above can go down as far as the number does. Another column
+// has a line there, and large letters can lie behind it all. What is below says
+// nothing about the line of the number.
+void a_raised_number_is_in_the_nearest_line_under_it() {
+  constexpr double kRaise = kLine / 3;
+  Piece read = line("Oats12");
+  Place raised = under(read, "12");
+  raised.top -= kRaise;
+  raised.bottom = raised.top + 0.4 * kLine;
+  read.place.top -= kRaise;
+  const double middle = (raised.left + raised.right) / 2;
+  const std::string over = "seeds";
+  const std::vector<Piece> others = {
+      line(over, kTop - 0.9 * kLine, middle - width_of(over) / 2),
+      line("Wheat", kTop - 0.5 * kLine, 320),
+      {"DRAFT", {middle - 180, kTop - 4 * kLine, middle + 180, kTop + 6 * kLine}}};
+  const Piece below = line("a map", kTop + 8 * kLine);
+  for (size_t before = 0; before <= others.size(); ++before) {
+    docv1::Document document = page_as_read();
+    const docv1::TextItemBase* text = nullptr;
+    std::vector<const docv1::TextItemBase*> around;
+    for (size_t at = 0; at <= others.size(); ++at) {
+      if (at == before) text = add_read(&document, {read});
+      if (at < others.size()) around.push_back(add_read(&document, {others[at]}));
+    }
+    const docv1::TableCell& cell = add_one_cell(&document, below)->table_cells(0);
+    lend({{raised}}, &document);
+    require_links(*text, {"12 -> " + kFirst}, "the line of the number");
+    for (const docv1::TextItemBase* other : around) require_links(*other, {}, "another line");
+    require_links(cell, {}, "a cell below it");
+  }
+
+  // Nothing but a cell below it.
+  docv1::Document document = page_as_read();
+  const docv1::TextItemBase* text = add_read(&document, {read});
+  add_one_cell(&document, below);
+  lend({{raised}}, &document);
+  require_links(*text, {"12 -> " + kFirst}, "a line at the top of the page");
 }
 
 // The grid of a table has a copy of a cell at every place the cell covers.

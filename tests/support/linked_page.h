@@ -99,10 +99,11 @@ inline std::vector<Piece> words_of(const Piece& line) {
   return words;
 }
 
-inline docv1::Document page_as_read(int pages = 1) {
+inline docv1::Document page_as_read(int pages = 1, double wide = kPointsWide,
+                                    double high = kPointsHigh) {
   docv1::Document document = base_document("linked.pdf");
   for (int page = 1; page <= pages; ++page) {
-    add_page(&document, page, kPixelsWide, kPixelsHigh)->set_unit("px");
+    add_page(&document, page, wide * kScale, high * kScale)->set_unit("px");
   }
   return document;
 }
@@ -130,6 +131,17 @@ inline docv1::TextItemBase* add_words(docv1::Document* document, const std::stri
   return grparse::mutable_text_base_of(document->mutable_texts(document->texts_size() - 1));
 }
 
+// A table of one cell.
+inline docv1::TableData* add_one_cell(docv1::Document* document, const Piece& read) {
+  docv1::TableItem* table = add_table(document, "#/body");
+  table->add_prov()->set_page_no(1);
+  docv1::TableData* data = table->mutable_data();
+  docv1::TableCell* cell = add_cell(data, nullptr, read.text, false, 0, 0);
+  set_place(read.place, cell->mutable_bbox());
+  *data->add_grid()->add_cells() = *cell;
+  return data;
+}
+
 // A paragraph read in these pieces, with a space between each two.
 inline docv1::TextItemBase* add_read(docv1::Document* document, const std::vector<Piece>& pieces) {
   std::string text;
@@ -151,15 +163,16 @@ struct Link {
   int page = 1;
 };
 
-inline std::vector<grparse::PdfHyperlinkRegion> in_the_file(const std::vector<Link>& links) {
+inline std::vector<grparse::PdfHyperlinkRegion> in_the_file(const std::vector<Link>& links,
+                                                            double page_high = kPointsHigh) {
   std::vector<grparse::PdfHyperlinkRegion> regions;
   for (const Link& link : links) {
     grparse::PdfHyperlinkRegion region;
     region.page_no = link.page;
     region.bbox.set_l(link.place.left);
-    region.bbox.set_t(kPointsHigh - link.place.top);
+    region.bbox.set_t(page_high - link.place.top);
     region.bbox.set_r(link.place.right);
-    region.bbox.set_b(kPointsHigh - link.place.bottom);
+    region.bbox.set_b(page_high - link.place.bottom);
     region.bbox.set_coord_origin(docv1::COORD_ORIGIN_BOTTOMLEFT);
     if (link.to.starts_with('#')) {
       region.dest_page_no = std::stoi(link.to.substr(1));
@@ -172,16 +185,19 @@ inline std::vector<grparse::PdfHyperlinkRegion> in_the_file(const std::vector<Li
 }
 
 // What the inspector says about the pages, whose text it read otherwise.
-inline docv1::Document inspected(int pages = 1) {
+inline docv1::Document inspected(int pages = 1, double wide = kPointsWide,
+                                 double high = kPointsHigh) {
   docv1::Document document = base_document("linked.pdf");
   for (int page = 1; page <= pages; ++page) {
-    add_page(&document, page, kPointsWide, kPointsHigh)->set_unit("pt");
+    add_page(&document, page, wide, high)->set_unit("pt");
   }
   return document;
 }
 
-inline void lend(const std::vector<Link>& links, docv1::Document* document) {
-  grparse::lend_pdf_catalog(inspected(document->pages_size()), in_the_file(links), document);
+inline void lend(const std::vector<Link>& links, docv1::Document* document,
+                 double wide = kPointsWide, double high = kPointsHigh) {
+  grparse::lend_pdf_catalog(inspected(document->pages_size(), wide, high),
+                            in_the_file(links, high), document);
 }
 
 // The links of a text or a table cell as "words -> where they lead", in the

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -89,6 +91,9 @@ struct LinkedUnit : TextUnit {
   const PlacedLink* link = nullptr;
 };
 
+// The middle of a box from its top to its bottom.
+double middle_of(const TopDownBox& box) { return (box.top + box.bottom) / 2; }
+
 // The middles of the units on a page. A link takes those inside its rectangle,
 // and what one link has taken the next does not get. Besides the units it
 // takes, a link looks at about the square root of all there are.
@@ -103,10 +108,15 @@ class UnitsOnPage {
     nodes_.clear();
     split(0, units_.size());
     for (const PlacedLink& link : links) {
-      TopDownBox box = link.box;
-      box.top -= kMargin;
-      box.bottom += kMargin;
-      take(0, box, link);
+      const auto [left, top, right, bottom] = link.box;
+      if (take(0, {left, top - kMargin, right, bottom + kMargin}, link) > 0) continue;
+      // A raised number makes the box of its line higher, and then its link can
+      // be all above the middle of the line. Its own middle is in the upper half
+      // of that box then, where it is in the lower half of the box above.
+      const LinkedUnit* line = nullptr;
+      double off = std::numeric_limits<double>::infinity();
+      find_line(0, link.box, &off, &line);
+      if (line != nullptr) take(0, {left, line->y - kMargin, right, line->y + kMargin}, link);
     }
   }
 
@@ -114,11 +124,12 @@ class UnitsOnPage {
   // So few units are looked at one by one.
   static constexpr size_t kFew = 8;
 
-  // The units from `first` to `last`: the box around their middles, how many
-  // of them no link has taken yet, and where the two halves of them are, if
-  // they are not few.
+  // The units from `first` to `last`: the box around their middles, the highest
+  // of their lines, how many of them no link has taken yet, and where the two
+  // halves of them are, if they are not few.
   struct Node {
     TopDownBox around;
+    double line_height = 0;
     size_t first = 0;
     size_t last = 0;
     size_t left_over = 0;
@@ -131,14 +142,20 @@ class UnitsOnPage {
       return units_.begin() + static_cast<std::ptrdiff_t>(index);
     };
     TopDownBox around{(*at(first))->x, (*at(first))->y, (*at(first))->x, (*at(first))->y};
-    std::for_each(at(first), at(last), [&around](const LinkedUnit* unit) {
+    double line_height = 0;
+    std::for_each(at(first), at(last), [&around, &line_height](const LinkedUnit* unit) {
+      line_height = std::max(line_height, unit->line_height);
       around.left = std::min(around.left, unit->x);
       around.top = std::min(around.top, unit->y);
       around.right = std::max(around.right, unit->x);
       around.bottom = std::max(around.bottom, unit->y);
     });
     const size_t node = nodes_.size();
-    nodes_.push_back({.around = around, .first = first, .last = last, .left_over = last - first});
+    nodes_.push_back({.around = around,
+                      .line_height = line_height,
+                      .first = first,
+                      .last = last,
+                      .left_over = last - first});
     if (last - first <= kFew) return node;
     const size_t middle = first + (last - first) / 2;
     const bool across = around.width() > around.height();
@@ -176,6 +193,35 @@ class UnitsOnPage {
     }
     node.left_over -= taken;
     return taken;
+  }
+
+  // Finds the line of a node that has the middle of a link in the upper half of
+  // its box, by one of its units under that. It is the nearest to it, and less
+  // than `off` away. Then `off` is how far.
+  void find_line(size_t index, const TopDownBox& link, double* off,
+                 const LinkedUnit** line) const {
+    const Node& node = nodes_[index];
+    const double middle = middle_of(link);
+    const double least = node.around.top - middle;
+    if (node.around.left > link.right || node.around.right < link.left ||
+        node.around.bottom < middle || least >= *off || 2 * least >= node.line_height) {
+      return;
+    }
+    if (node.half != 0) {
+      find_line(node.half, link, off, line);
+      find_line(node.other_half, link, off, line);
+      return;
+    }
+    for (size_t at = node.first; at < node.last; ++at) {
+      const LinkedUnit& unit = *units_[at];
+      const double away = unit.y - middle;
+      if (unit.x < link.left || unit.x > link.right || away < 0 || away >= *off ||
+          2 * away >= unit.line_height) {
+        continue;
+      }
+      *off = away;
+      *line = &unit;
+    }
   }
 
   std::vector<LinkedUnit*> units_;
@@ -218,31 +264,42 @@ std::vector<LinkedUnit> not_linked_yet(const std::vector<TextUnit>& found) {
   return units;
 }
 
-// The middle of a box from its top to its bottom.
-double middle_of(const TopDownBox& box) { return (box.top + box.bottom) / 2; }
-
-// The link of a unit that goes over lines, from the end of its first line and
-// the start of its last. One link that is on both is around all of them.
-const PlacedLink* link_over_lines(const LinkedUnit& first, const LinkedUnit& last) {
-  if (first.link == last.link) return first.link;
-  // Links on some of the words. On which, nobody says.
-  if (first.kind == UnitKind::kWordsOnLines) return nullptr;
-  if (first.link == nullptr || last.link == nullptr) {
-    // A link on one line of a broken word is on the whole word. But one at the
-    // end of what may be a single line can be on a raised number there.
-    if (first.kind == UnitKind::kWordOverLines) return nullptr;
-    return first.link == nullptr ? last.link : first.link;
+// The link of a unit that goes over lines. Half of its places are on its first
+// line, the others on its last.
+const PlacedLink* link_over_lines(std::span<const LinkedUnit> places) {
+  const size_t half = places.size() / 2;
+  const UnitKind kind = places.front().kind;
+  for (const LinkedUnit& first : places.first(half)) {
+    for (const LinkedUnit& last : places.subspan(half)) {
+      if (first.link == nullptr || last.link == nullptr) {
+        // A link on one line of a broken word is on the whole word. But one on
+        // what may be a single line can be on a raised number there.
+        if (kind != UnitKind::kBrokenWord) continue;
+        return first.link == nullptr ? last.link : first.link;
+      }
+      // One that is on both lines is around all of them. Two are on both lines of
+      // a word, if they lead to the same place, but only on some of several words,
+      // and on which, nobody says.
+      if (first.link == last.link ||
+          (kind != UnitKind::kWordsOnLines && same_target(*first.link, *last.link))) {
+        return first.link;
+      }
+    }
   }
-  // Two that lead to different places are on parts of the word.
-  return same_target(*first.link, *last.link) ? first.link : nullptr;
+  return nullptr;
 }
 
 // Decides which link the units have that go over lines.
 void choose_links_over_lines(std::vector<LinkedUnit>* units) {
-  for (size_t at = 1; at < units->size(); ++at) {
-    LinkedUnit& first = (*units)[at - 1];
-    LinkedUnit& last = (*units)[at];
-    if (first.start == last.start) first.link = last.link = link_over_lines(first, last);
+  for (auto first = units->begin(); first != units->end();) {
+    const auto next = std::find_if(first, units->end(), [first](const LinkedUnit& unit) {
+      return unit.start != first->start;
+    });
+    if (next - first > 1) {
+      const PlacedLink* link = link_over_lines({first, next});
+      std::for_each(first, next, [link](LinkedUnit& unit) { unit.link = link; });
+    }
+    first = next;
   }
 }
 
@@ -322,8 +379,9 @@ void put(LinkedCell* cell) {
   choose_links_over_lines(&cell->units);
   // Which of the words of several lines a link is on, the cell does not say.
   for (LinkedUnit& unit : cell->units) {
-    if (unit.kind == UnitKind::kInCell && unit.link != nullptr &&
-        is_on_one_line_of(cell->box, unit.link->box)) {
+    const bool has_other_words =
+        unit.kind == UnitKind::kInCell || unit.kind == UnitKind::kWordsOnLines;
+    if (has_other_words && unit.link != nullptr && is_on_one_line_of(cell->box, unit.link->box)) {
       unit.link = nullptr;
     }
   }
@@ -364,7 +422,7 @@ class Links {
   template <typename PageRead>
   Links(const PdfCatalog& catalog, const PageRead& page_read) {
     for (const PdfHyperlinkRegion& link : catalog.hyperlinks) {
-      if (link.uri.empty() && link.dest_page_no <= 0) continue;
+      if (!can_be_put(link)) continue;
       auto page = pages_.find(link.page_no);
       if (page == pages_.end()) {
         const docv1::PageItem* read = page_read(link.page_no);
@@ -383,7 +441,7 @@ class Links {
       }
       const TopDownBox box =
           turned(share_of_page(link.bbox, page->second.size_in_file), page->second.turn);
-      if (box.width() > 0 && box.height() > 0) page->second.links.push_back({box, &link});
+      page->second.links.push_back({box, &link});
     }
     for (auto& [page_no, page] : pages_) {
       // Of two as large as each other the later one in the file lies on top.
@@ -503,6 +561,12 @@ class Links {
 };
 
 }  // namespace
+
+bool can_be_put(const PdfHyperlinkRegion& link) {
+  const TopDownBox box = top_down_box(link.bbox, 0);
+  return (!link.uri.empty() || link.dest_page_no > 0) && std::isfinite(box.width()) &&
+         std::isfinite(box.height()) && box.width() > 0 && box.height() > 0;
+}
 
 void put_links(const PdfCatalog& catalog, docv1::Document* document) {
   Links links(catalog, [document](int page_no) {

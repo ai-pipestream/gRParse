@@ -21,7 +21,7 @@ struct TextPiece {
 };
 
 // What a unit is. The first two have one place, their middle. The others go over
-// lines and have two, the end of their first line and the start of their last.
+// lines, and half of their places are on the first of these, half on the last.
 enum class UnitKind {
   // A word, a number or a sign, or a letter of a script that has no spaces.
   // Hebrew and Latin letters side by side are two words.
@@ -38,7 +38,7 @@ enum class UnitKind {
 };
 
 // The code points `start` to `end` of a text and a place they have on a page, in
-// shares of its sides. A unit with two places comes twice.
+// shares of its sides. A unit comes once for each of its places.
 struct TextUnit {
   int start = 0;
   int end = 0;
@@ -46,6 +46,8 @@ struct TextUnit {
   double x = 0;
   double y = 0;
   UnitKind kind = UnitKind::kInLine;
+  // How high the line around it is, or 0 when its box may have more lines.
+  double line_height = 0;
 };
 
 // The units of a text in the order they stand.

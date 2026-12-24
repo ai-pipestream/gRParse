@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <map>
 #include <string>
 #include <utility>
@@ -382,14 +383,16 @@ void page_data_takes_label_and_links() {
 // links and is nothing the page lacks.
 void a_catalog_adds_what_another_leaves_open() {
   using State = void (*)(grparse::PdfCatalog*);
+  static const docv1::BoundingBox kPlace = box(10, 10, 30, 20);
   const std::vector<std::pair<std::string, State>> states = {
       {"a link",
        [](grparse::PdfCatalog* catalog) {
-         catalog->hyperlinks.push_back({.page_no = 2, .bbox = {}, .uri = "https://a.invalid/"});
+         catalog->hyperlinks.push_back({.page_no = 2, .bbox = kPlace, .uri = "https://a.invalid/"});
        }},
       {"a link to a page",
        [](grparse::PdfCatalog* catalog) {
-         catalog->hyperlinks.push_back({.page_no = 2, .bbox = {}, .uri = {}, .dest_page_no = 3});
+         catalog->hyperlinks.push_back(
+             {.page_no = 2, .bbox = kPlace, .uri = {}, .dest_page_no = 3});
        }},
       {"a label", [](grparse::PdfCatalog* catalog) { catalog->pages[2].page_label = "ii"; }},
       {"a MediaBox size",
@@ -423,7 +426,7 @@ void a_catalog_adds_what_another_leaves_open() {
   grparse::PdfCatalog one = plain;
   states.front().second(&one);
   grparse::PdfCatalog elsewhere = one;
-  elsewhere.hyperlinks.front().bbox.set_r(30);
+  elsewhere.hyperlinks.front().bbox.set_r(40);
   require(!adds_to_pages(elsewhere, one, 1, 3), "a rectangle that was read in another way");
   grparse::PdfCatalog two = one;
   two.hyperlinks.push_back(one.hyperlinks.front());
@@ -448,6 +451,22 @@ void a_catalog_adds_what_another_leaves_open() {
   require(!adds_to_pages(both, both_the_other_way, 1, 3) &&
               !adds_to_pages(both_the_other_way, both, 1, 3),
           "the same links in another order add nothing");
+
+  // No page can be told of a link that leads nowhere or that no word can be in.
+  constexpr double kNoNumber = std::numeric_limits<double>::quiet_NaN();
+  constexpr double kNoEnd = std::numeric_limits<double>::infinity();
+  std::vector<grparse::PdfHyperlinkRegion> useless(5, one.hyperlinks.front());
+  useless[0].uri.clear();
+  useless[1].bbox = box(10, 10, 10, 20);
+  useless[2].bbox = box(10, 10, 30, 10);
+  useless[3].bbox = box(10, 10, kNoNumber, 20);
+  useless[4].bbox = box(10, 10, 30, kNoEnd);
+  for (const grparse::PdfHyperlinkRegion& link : useless) {
+    grparse::PdfCatalog with_it = plain;
+    with_it.hyperlinks.push_back(link);
+    require(!adds_to_pages(with_it, plain, 1, 3), "a link that cannot be put adds nothing");
+    require(adds_to_pages(one, with_it, 1, 3), "one that can be put adds something to it");
+  }
 }
 
 }  // namespace
