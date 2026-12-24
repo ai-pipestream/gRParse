@@ -226,10 +226,17 @@ void verify_where_the_limit_is_read() {
   require_equal(budget(counting_with(kModel)), 30, "sentence_bert_config.json goes first");
   directory.write(fs::path(kFolder) / kLimit, R"({"max_seq_length": 256, "max_seq_length": 64})");
   require_equal(budget(counting_with(kModel)), 62, "of a member written twice the last counts");
+  for (const std::string_view whole : {"128.0", "1.28e2"}) {
+    directory.write(fs::path(kFolder) / kLimit, std::format(R"({{"max_seq_length": {}}})", whole));
+    require_equal(budget(counting_with(kModel)), 126, std::format("{} is a whole number", whole));
+  }
+  directory.write(fs::path(kFolder) / kLimit, R"({"max_seq_length": 1000000})");
+  require_equal(budget(counting_with(kModel)), 999'998, "a million is a limit");
 }
 
 // A tokenizer may read more than its model has positions for, and then the
-// positions are the limit. What the model's own configuration states of its
+// positions are the limit. A model that reads more than text has those for its
+// text in a `text_config`. What the model's own configuration states of its
 // input stands whatever they are.
 void verify_the_positions_of_a_model_bound_its_limit() {
   const TokenizerDirectory directory;
@@ -244,12 +251,21 @@ void verify_the_positions_of_a_model_bound_its_limit() {
            {R"({"max_position_embeddings": 262144})", 131070},
            {R"({"max_position_embeddings": null})", 131070},
            {R"({"model_type": "bert"})", 131070},
+           {R"({"max_position_embeddings": 514.0})", 512},
+           {R"({"text_config": {"max_position_embeddings": 32768}})", 32766},
+           {R"({"max_position_embeddings": null, "text_config": {"max_position_embeddings": 64}})",
+            62},
+           {R"({"max_position_embeddings": 512, "text_config": {"max_position_embeddings": 64}})",
+            510},
+           {R"({"text_config": {"model_type": "bert"}})", 131070},
+           {R"({"text_config": null})", 131070},
        }) {
     directory.write(positions, config);
     require_equal(budget(counting_with(kModel)), expected, std::format("beside {}", config));
   }
   for (const std::string_view config :
-       {R"({"max_position_embeddings": "512"})", R"({"max_position_embeddings": 0})", "[]", ""}) {
+       {R"({"max_position_embeddings": "512"})", R"({"max_position_embeddings": 0})",
+        R"({"text_config": {"max_position_embeddings": "512"}})", "[]", ""}) {
     directory.write(positions, config);
     const std::string message = refusal(counting_with(kModel));
     require(message.contains("max_tokens") && message.contains("config.json"),
@@ -300,7 +316,7 @@ void verify_a_limit_that_cannot_be_used_is_refused() {
     return message;
   };
   for (const std::string_view content :
-       {R"({"max_seq_length": 256.0})", R"({"max_seq_length": "256"})", R"({"max_seq_length": 0})",
+       {R"({"max_seq_length": 256.5})", R"({"max_seq_length": "256"})", R"({"max_seq_length": 0})",
         R"({"max_seq_length": -5})", R"({"max_seq_length": true})", R"({"max_seq_length": [256]})",
         R"([256])", R"({"max_seq_length": 256)", ""}) {
     const TokenizerDirectory directory;
@@ -450,9 +466,9 @@ void verify_other_names_are_refused_alike() {
 
 // A file that is JSON and no tokenizer is found out when the tokenizer is
 // built, and is refused as if it were not there.
-void verify_a_broken_tokenizer_is_refused_like_a_missing_one() {
+void refuses_like_a_missing_one(std::string_view tokenizer) {
   const TokenizerDirectory directory;
-  const fs::path broken = directory.write("acme--broken/tokenizer.json", "{}");
+  const fs::path broken = directory.write("acme--broken/tokenizer.json", tokenizer);
   directory.write(fs::path("acme--broken") / kLimit, R"({"max_seq_length": 256})");
   const std::string name = "acme/broken";
   const std::string missing_name = "acme/missing";
@@ -481,6 +497,18 @@ void verify_a_broken_tokenizer_is_refused_like_a_missing_one() {
     require(own.error_code() == grpc::StatusCode::INTERNAL, "the deployment's to mend");
     require(own.error_message().contains(path), "the file is named: " + own.error_message());
   }
+}
+
+void verify_a_broken_tokenizer_is_refused_like_a_missing_one() {
+  refuses_like_a_missing_one("{}");
+  // The library returns no error for these but panics, and that used to end
+  // the process: a map of characters that is not there, as some published
+  // files have it, and a prefix longer than what it is a prefix of.
+  refuses_like_a_missing_one(
+      changed(plain_tokenizer(), R"("normalizer": null)",
+              R"("normalizer": {"type": "Precompiled", "precompiled_charsmap": null})"));
+  refuses_like_a_missing_one(changed(plain_tokenizer(), R"("continuing_subword_prefix": null)",
+                                     R"("continuing_subword_prefix": "##")"));
 }
 
 // The library does not look, when it loads a tokenizer.json, whether each
@@ -614,8 +642,8 @@ void verify_a_text_the_tokenizer_cannot_count_is_refused() {
   directory.write(fs::path(kFolder) / "tokenizer.json",
                   changed(plain_tokenizer(), R"("unk_token": null)", R"("unk_token": "[UNK]")"));
   const auto chunk = [](std::string_view text, std::vector<parsev1::Chunk>* chunks) {
-    return grparse::chunking::chunk_hybrid(one_paragraph(text), {}, within(8, counting_with(kModel)),
-                                           "doc.txt", chunks);
+    const auto options = within(8, counting_with(kModel));
+    return grparse::chunking::chunk_hybrid(one_paragraph(text), {}, options, "doc.txt", chunks);
   };
   std::vector<parsev1::Chunk> chunks;
   require(chunk("hello world", &chunks).ok(), "it has tokens for this text");

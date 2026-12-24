@@ -15,10 +15,10 @@ index 2a7b993..cf71a73 100644
    ${CMAKE_COMMAND} -E copy
    ${TOKENIZERS_RUST_LIB} "${CMAKE_CURRENT_BINARY_DIR}"
 diff --git a/rust/src/lib.rs b/rust/src/lib.rs
-index 8494a38..2b0fbee 100644
+index 3c34082..e2aebcb 100644
 --- a/rust/src/lib.rs
 +++ b/rust/src/lib.rs
-@@ -160,12 +160,32 @@ extern "C" fn tokenizers_encode(
+@@ -163,12 +163,32 @@ extern "C" fn tokenizers_encode(
      out_result: *mut TokenizerEncodeResult,
  ) {
      unsafe {
@@ -57,7 +57,7 @@ index 8494a38..2b0fbee 100644
          };
      }
  }
-@@ -202,6 +222,10 @@ extern "C" fn tokenizers_free_encode_results(results: *mut TokenizerEncodeResult
+@@ -205,6 +225,10 @@ extern "C" fn tokenizers_free_encode_results(results: *mut TokenizerEncodeResult
      unsafe {
          let slice = std::slice::from_raw_parts_mut(results, num_seqs);
          for result in &mut *slice {

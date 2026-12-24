@@ -339,14 +339,15 @@ FetchContent_MakeAvailable(simdutf)
 # abseil whose absl::* target names collide with the ones gRPC expects from
 # its own bundled abseil), and null-on-parse-error keeps a bad tokenizer file
 # from taking the server down: upstream unwraps the tokenizer.json parse
-# inside an extern "C" fn, and a panic across that boundary aborts the host
-# process, so the patched code returns a null handle that FromBlobJSON turns
-# into a null Tokenizer and the caller reports as INVALID_ARGUMENT. A third
-# patch, native-aarch64, keeps upstream's aarch64 branch from naming a cross
-# toolchain (aarch64-unknown-linux-gnu-gcc) when the build host itself is
-# arm64: there the compiler is plain gcc, the prefixed name does not exist,
-# and the onig_sys crate's build script fails to find any C compiler. The
-# prefixed names are now set only under CMAKE_CROSSCOMPILING. A fourth,
+# inside an extern "C" fn, the library itself panics on some files, and a panic
+# across that boundary aborts the host process, so the patched code returns a
+# null handle that FromBlobJSON turns into a null Tokenizer and the caller
+# reports as INVALID_ARGUMENT. A third patch, native-aarch64, keeps upstream's
+# aarch64 branch from naming a cross toolchain (aarch64-unknown-linux-gnu-gcc)
+# when the build host itself is arm64: there the compiler is plain gcc, the
+# prefixed name does not exist, and the onig_sys crate's build script fails to
+# find any C compiler. The prefixed names are now set only under
+# CMAKE_CROSSCOMPILING. A fourth,
 # cargo-lock, adds rust/Cargo.lock (upstream ships none) and builds with
 # --locked, so the crate graph linked into the server is the reviewed one,
 # checksums included, rather than whatever crates.io resolves that day. To
@@ -374,13 +375,13 @@ FetchContent_MakeAvailable(tokenizers_cpp)
 # before the patch existed would keep the panicking load. Fail the configure
 # instead, same guard as rapidocr above.
 file(READ "${tokenizers_cpp_SOURCE_DIR}/rust/src/lib.rs" GRPARSE_TOKENIZERS_C_SOURCE)
-string(FIND "${GRPARSE_TOKENIZERS_C_SOURCE}" "std::ptr::null_mut()" GRPARSE_TOKENIZERS_PATCH_AT)
+string(FIND "${GRPARSE_TOKENIZERS_C_SOURCE}" "does not load is a null handle" GRPARSE_TOKENIZERS_PATCH_AT)
 if(GRPARSE_TOKENIZERS_PATCH_AT EQUAL -1)
   message(FATAL_ERROR "rust/src/lib.rs is unpatched: the tokenizers_cpp source tree predates "
     "patches/tokenizers-cpp-null-on-parse-error.patch. Delete _deps/tokenizers_cpp-* from the "
     "build directory (or the docker build cache) and re-run CMake.")
 endif()
-string(FIND "${GRPARSE_TOKENIZERS_C_SOURCE}" "catch_unwind" GRPARSE_TOKENIZERS_PATCH_AT)
+string(FIND "${GRPARSE_TOKENIZERS_C_SOURCE}" "cannot be encoded as a null" GRPARSE_TOKENIZERS_PATCH_AT)
 if(GRPARSE_TOKENIZERS_PATCH_AT EQUAL -1)
   message(FATAL_ERROR "rust/src/lib.rs is unpatched: the tokenizers_cpp source tree predates "
     "patches/tokenizers-cpp-null-on-encode-error.patch. Delete _deps/tokenizers_cpp-* from the "

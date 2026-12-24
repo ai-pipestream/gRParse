@@ -171,6 +171,20 @@ void verify_load_failures_are_invalid_argument_not_crashes() {
   require(schema.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
           "a JSON file that is not a tokenizer.json is INVALID_ARGUMENT");
 
+  // As deep as the library does read: normalizers in lists of normalizers.
+  std::string normalizer = R"({"type": "Lowercase"})";
+  for (int level = 0; level < 62; ++level) {
+    normalizer = R"({"type": "Sequence", "normalizers": [)" + normalizer + "]}";
+  }
+  std::ifstream fixture(fixture_path());
+  std::string deep{std::istreambuf_iterator<char>(fixture), std::istreambuf_iterator<char>()};
+  constexpr std::string_view kNoNormalizer = R"("normalizer": null)";
+  deep.replace(deep.find(kNoNormalizer), kNoNormalizer.size(), R"("normalizer": )" + normalizer);
+  const std::string deepest = write_temp("grparse-hf-deepest.json", deep);
+  const grpc::Status loads = TokenCounter::huggingface(deepest, &counter);
+  require(loads.ok(), "a file the library can read loads: " + loads.error_message());
+  require_eq(counter.count("HELLO"), 1, "and its normalizers work");
+
   // Lists in lists, far deeper than the library reads. Following them all
   // the way down took more stack than a thread has.
   const std::string nested =
@@ -182,6 +196,7 @@ void verify_load_failures_are_invalid_argument_not_crashes() {
   std::filesystem::remove(garbage);
   std::filesystem::remove(trailing);
   std::filesystem::remove(not_a_tokenizer);
+  std::filesystem::remove(deepest);
   std::filesystem::remove(nested);
 }
 

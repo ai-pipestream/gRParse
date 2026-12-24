@@ -1,6 +1,7 @@
 #include "hybrid_options.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -94,25 +95,36 @@ constexpr std::int64_t kLongestInput = 1'000'000;
 // A limit, nothing when none is stated, or what is wrong with the one that is.
 using Limit = std::expected<std::optional<std::int64_t>, std::string>;
 
-// The limit that `config`, one of a model's files, states as `member`.
+// What `object` states as `member`; null is nothing. Of a member that is written
+// twice the last one counts, as for the tools these files are written for.
+const json::Value* stated(const json::Value& object, std::string_view member) {
+  const json::Value* value = nullptr;
+  for (const json::Member& entry : object.members) {
+    if (entry.name == member) value = &entry.value;
+  }
+  return value == nullptr || value->kind == json::Value::Kind::kNull ? nullptr : value;
+}
+
+// The limit that `config`, one of a model's files, states as `member`. A model
+// that reads more than text may state that of its text apart, in `text_config`.
 Limit stated_limit(const json::Value& config, std::string_view member) {
   using Kind = json::Value::Kind;
   if (config.kind != Kind::kObject) return std::unexpected("is not a JSON object");
-  // Of a member that is written twice the last one counts, as for the tools
-  // these files are written for.
-  const json::Value* limit = nullptr;
-  for (const json::Member& entry : config.members) {
-    if (entry.name == member) limit = &entry.value;
+  const json::Value* limit = stated(config, member);
+  if (limit == nullptr) {
+    const json::Value* text = stated(config, "text_config");
+    if (text != nullptr) limit = stated(*text, member);
   }
-  if (limit == nullptr || limit->kind == Kind::kNull) return std::nullopt;
-  if ((limit->kind == Kind::kInteger && limit->integer > kLongestInput) ||
-      (limit->kind == Kind::kNumber && limit->number > static_cast<double>(kLongestInput))) {
-    return std::nullopt;
-  }
-  if (limit->kind != Kind::kInteger || limit->integer <= 0) {
+  if (limit == nullptr) return std::nullopt;
+  // A whole number may be written like any other: 512.0.
+  const double tokens = limit->kind == Kind::kInteger  ? static_cast<double>(limit->integer)
+                        : limit->kind == Kind::kNumber ? limit->number
+                                                       : 0;
+  if (tokens > static_cast<double>(kLongestInput)) return std::nullopt;
+  if (tokens < 1 || tokens != std::trunc(tokens)) {
     return std::unexpected("has a " + std::string(member) + " that is no number of tokens");
   }
-  return limit->integer;
+  return static_cast<std::int64_t>(tokens);
 }
 
 // The limit that the file `name` beside `tokenizer` states as `member`. A
