@@ -1235,8 +1235,9 @@ at depth one, unnumbered headings join the nearest size cluster, and the
 first page's opening heading block becomes the `TitleItem`; run-in headings
 (`4.2 CAPS WORDS Sentence...`) and checkbox or `Label: ____` rows split into
 their own items with provenance cut proportionally. Pictures the office CV
-enrichment detects are deduplicated against the collector's own pictures and
-placed after the paragraph they sit beside, in page order, so output is
+enrichment detects are deduplicated against the collector's own pictures (by
+place, and by size and pixels for a picture drawn away from its anchor), tables and
+formulas, and placed after the paragraph they sit beside, in page order, so output is
 identical run to run; spreadsheets skip that enrichment. Office charts map to
 one `CHART` picture with a bound `TableItem` (series as columns, categories
 as row headers, typed numeric cells, a caption from the chart title), sheet
@@ -1246,7 +1247,8 @@ first title placeholder is the title while later slide titles are section
 headers. The lines of one outline placeholder are one `LIST` group. Comments on
 cells are in the `NOTES` layer like speaker notes; a threaded comment under
 Excel's English notice for older programs is one item for each comment of the
-thread. The text of a formula object is LaTeX, converted from the StarMath
+thread. The list items of a text document stand in `LIST` groups, one for each
+run of them. The text of a formula object is LaTeX, converted from the StarMath
 command the office core keeps for it, and `orig` holds that command. The origin
 mimetype is resolved from the declared type, then magic bytes and zip entries,
 then the extension, with the evidence on the origin.

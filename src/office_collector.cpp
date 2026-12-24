@@ -9,6 +9,7 @@
 #include "collectors/collector_support.h"
 #include "grparse/content_sniff.h"
 #include "grparse/docling_map.h"
+#include "grparse/document_assembly.h"
 
 namespace officev1 = ai::pipestream::office::v1;
 
@@ -130,6 +131,11 @@ CollectorOutcome collect_office_document(
   for (Warning& unreadable : enriched.warnings) {
     outcome.warnings.push_back(std::move(unreadable));
   }
+  // A list item belongs to a list; without one its readers make one up. The
+  // items are grouped once the figures are in their places, so that a figure
+  // drawn between two of them stays there. A slide's items are in the slide's
+  // group and stay in it.
+  group_list_items(&outcome.document);
   outcome.success = true;
   return outcome;
 }
