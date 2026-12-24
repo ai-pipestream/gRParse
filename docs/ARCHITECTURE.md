@@ -361,6 +361,12 @@ are the stable include paths; the units below sit behind them.
 - Remote PDF backend: `src/remote_page_source.cpp` (channels, the factory)
   over `src/remote_page_source/`: the parse stream, and the page source in
   three parts, its session, its text and its raster.
+- Chunkers: `src/chunking/chunker.cpp` (the hierarchical and the hybrid one)
+  over the rest of `src/chunking/`: `document_walk`, `heading_content` and
+  `table_text` (the document into chunks), `hybrid_options`,
+  `hybrid_passes`, `pack_spans`, `sentence_rules` and `token_counter`
+  (joining and splitting them to a token budget), `chunk_proto`,
+  `chunk_options`, `text_offsets`.
 - Collector legs: `src/collectors/<name>.cpp`, one per remote collector, over
   `src/collectors/collector_support.{h,cpp}` (stream drain, status text,
   deadlines). The lol-html leg's fold is in `src/collectors/lol_html/`.
