@@ -231,6 +231,52 @@ void verify_pdf_says_what_the_file_has_ahead_of_the_pages() {
           "an inspector without metadata has the caller told all the same");
 }
 
+namespace {
+
+// Calls a document scanned and ends the call there, well or not.
+class ShortPdfService final : public pdfv1::PdfParseService::Service {
+ public:
+  explicit ShortPdfService(grpc::Status end) : end_(std::move(end)) {}
+
+  grpc::Status ParsePdf(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream)
+      override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    pdfv1::ParsePdfResponse event;
+    event.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_SCANNED);
+    stream->Write(event);
+    return end_;
+  }
+
+ private:
+  const grpc::Status end_;
+};
+
+}  // namespace
+
+// Recognition starts on what the inspector says first. It has to hear it also
+// when that is all it ever says.
+void verify_pdf_says_what_it_knows_when_the_inspector_ends_early() {
+  for (const grpc::Status& end :
+       {grpc::Status::OK, grpc::Status(grpc::StatusCode::INTERNAL, "lopdf panicked")}) {
+    ShortPdfService service(end);
+    ServerFixture server(&service);
+    int heard = 0;
+    const auto result = grparse::collect_pdf(
+        server.channel(), "%PDF-fake", grparse::kNoCollectorDeadline, std::nullopt, {}, {},
+        [&heard](const grparse::PdfClassification& info, const grparse::PdfCatalog& catalog) {
+          require(info.pdf_class == grparse::PdfClass::kScanned, "with the classification");
+          require(catalog.hyperlinks.empty() && catalog.pages.empty(), "and nothing else");
+          ++heard;
+        });
+    require(!result.outcome.success, "a stream without a document is none");
+    require_equal(heard, 1, "the caller hears it once");
+  }
+}
+
 // Docling page_range → PdfOptions.first_page/last_page: an inclusive
 // 1-indexed span costs two numbers however long it is, and never a page
 // list; unset leaves the selection empty (all pages).

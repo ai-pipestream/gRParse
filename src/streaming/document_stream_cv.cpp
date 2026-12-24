@@ -3,6 +3,7 @@
 
 #include "document_stream_reactor.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -199,19 +200,19 @@ void DocumentStreamReactor::drain_ready_cv_pages() {
     auto event = std::make_unique<Event>();
     append_page_data(*page_it->second, next_page_, &assembly_cursor_,
                      event->message.mutable_page(), &page_warnings);
-    PdfCatalog page_catalog;
+    std::vector<const PdfCatalog*> catalogs;
     {
       std::lock_guard<ReactorMutex> catalog_lock(mutex_);
-      if (inspector_catalog_.has_value()) {
-        page_catalog = *inspector_catalog_;
-      } else if (catalog_answer_.has_value() && catalog_answer_->answered) {
-        page_catalog = catalog_answer_->catalog;
-      } else {
-        page_catalog = early_catalog_;
-        if (!early_catalog_.pages.contains(next_page_)) pages_before_catalog_.push_back(next_page_);
+      catalogs = catalogs_locked();
+      if (std::ranges::none_of(catalogs, [this](const PdfCatalog* catalog) {
+            return catalog->pages.contains(next_page_);
+          })) {
+        pages_before_catalog_.push_back(next_page_);
       }
     }
-    apply_pdf_catalog_to_page(page_catalog, event->message.mutable_page());
+    for (const PdfCatalog* catalog : catalogs) {
+      apply_pdf_catalog_to_page(*catalog, event->message.mutable_page());
+    }
     pass_demand_.note(*page_it->second);
     page_scores_.push_back(page_confidence(*page_it->second, next_page_));
     fold_locked(event->message.page());
@@ -361,6 +362,21 @@ void DocumentStreamReactor::on_catalog_done(PdfCatalogAnswer answer) {
   std::unique_lock<ReactorMutex> lock(mutex_);
   if (client_cancelled_ || finish_requested_) return;
   settle_part(lock);
+}
+
+// What is known by now of the file's pages, each account to fill in what those
+// before it leave open. The inspector's document says all there is. Until it is
+// there, and when it never comes, there are the backend that stands in for it
+// and what the inspector said before it went on to read. None of them changes
+// once it is there, so they can be read after the lock is let go.
+std::vector<const PdfCatalog*> DocumentStreamReactor::catalogs_locked() const {
+  if (inspector_catalog_.has_value()) return {&*inspector_catalog_};
+  std::vector<const PdfCatalog*> catalogs;
+  if (catalog_answer_.has_value() && catalog_answer_->answered) {
+    catalogs.push_back(&catalog_answer_->catalog);
+  }
+  if (early_catalog_.has_value()) catalogs.push_back(&*early_catalog_);
+  return catalogs;
 }
 
 // True while a backend catalog read is in flight and pdf-inspector is

@@ -29,6 +29,7 @@ void verify_continuation_keeps_suspended_hyphen();
 void verify_continuation_shifts_spans_by_code_points();
 void verify_continuation_shifts_charspans_by_code_points();
 void verify_continuation_keeps_a_link_on_its_own_words();
+void verify_continuation_counts_charspans_in_what_was_read();
 void verify_continuation_takes_a_dropped_hyphen_from_places_and_spans();
 void verify_continuation_carries_the_typed_meta_of_the_tail();
 void verify_continuation_whose_meta_cannot_be_carried_stays_apart();

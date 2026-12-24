@@ -45,8 +45,8 @@ const std::string kPdf = "%PDF-good-text-layer";
 constexpr int kPages = 2;
 
 // Calls a two-page document text-based, reads "text layer of page N" on each
-// page and gives page N the label "p.N". `fails` ends the call with an error
-// before it says anything.
+// page and gives page N the label "p.N". `fails` ends the call with an error,
+// before it says anything or after describe_first().
 class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
  public:
   explicit TextLayerInspector(bool fails = false) : fails_(fails) {}
@@ -56,9 +56,10 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
   void release() { held_ = false; }
   // Has nothing to say of a page but its size and its text.
   void leave_labels_out() { labels_ = false; }
-  // Keeps every call waiting until release() like hold(), but for what the
-  // metadata event says of the pages.
-  void hold_after_the_metadata() { held_after_metadata_ = held_ = true; }
+  // Has a metadata event before the pages, with their labels.
+  void describe_first() { describes_ = true; }
+  // Keeps every call waiting until release() like hold(), but for that event.
+  void hold_after_the_metadata() { describes_ = held_after_metadata_ = held_ = true; }
   // Whether a call has come in, whether the metadata has gone out, whether a
   // call was answered, whether one failed.
   bool asked() const { return asked_; }
@@ -78,16 +79,17 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
     const auto wait = [&] {
       while (held_ && !context->IsCancelled()) std::this_thread::sleep_for(2ms);
     };
-    if (!held_after_metadata_) wait();
-    if (fails_) {
+    const auto fail = [this] {
       failed_ = true;
       return grpc::Status(grpc::StatusCode::INTERNAL, "the inspector broke");
-    }
+    };
+    if (!held_after_metadata_) wait();
+    if (fails_ && !describes_) return fail();
     inspectorv1::ParsePdfResponse event;
     event.mutable_info()->set_pdf_type(inspectorv1::PDF_TYPE_TEXT_BASED);
     event.mutable_info()->set_page_count(kPages);
     stream->Write(event);
-    if (held_after_metadata_) {
+    if (describes_) {
       for (int page_no = 1; page_no <= kPages; ++page_no) {
         inspectorv1::PageGeometry* page = event.mutable_metadata()->add_pages();
         page->set_page_no(static_cast<uint32_t>(page_no));
@@ -95,7 +97,8 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
       }
       stream->Write(event);
       described_ = true;
-      wait();
+      if (held_after_metadata_) wait();
+      if (fails_) return fail();
     }
     docv1::Document whole = base_document("good.pdf");
     whole.mutable_source_meta()->set_title("what the file calls itself");
@@ -132,6 +135,7 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
  private:
   const bool fails_;
   std::atomic<bool> held_ = false;
+  std::atomic<bool> describes_ = false;
   std::atomic<bool> held_after_metadata_ = false;
   std::atomic<bool> labels_ = true;
   std::atomic<bool> asked_ = false;
@@ -354,20 +358,26 @@ void verify_a_forced_stream_outlives_the_inspector() {
                 "and the end says what failed beside them");
 }
 
-// The PDF backend says what the file says of itself when the inspector cannot.
-// It is asked while the pages are read or after the last of them, and the
-// stream ends either way.
-void verify_a_backend_stands_in_for_the_inspector() {
-  ScopedPdfBackend pdfs;
+// Has the backend know the file: its title and a link all over page 2, but no
+// printed numbers.
+void teach(ScopedPdfBackend* pdfs) {
   std::vector<FakePdfPage> pages = {text_page({"one"}), text_page({"two"})};
   auto& link = pages[1].hyperlinks.emplace_back();
   link.set_uri("https://example.invalid/two");
   link.mutable_bbox()->set_x1(612);
   link.mutable_bbox()->set_y1(792);
-  pdfs.backend().add_document(kPdf, pages);
+  pdfs->backend().add_document(kPdf, pages);
   FakePdfCatalog catalog;
   catalog.meta.emplace().set_title("what the backend reads");
-  pdfs.backend().add_catalog(kPdf, catalog);
+  pdfs->backend().add_catalog(kPdf, catalog);
+}
+
+// The PDF backend says what the file says of itself when the inspector cannot.
+// It is asked while the pages are read or after the last of them, and the
+// stream ends either way.
+void verify_a_backend_stands_in_for_the_inspector() {
+  ScopedPdfBackend pdfs;
+  teach(&pdfs);
   for (const bool late : {false, true}) {
     for (int round = 0; round < 10; ++round) {
       Bench bench(/*inspector_fails=*/true);
@@ -480,6 +490,29 @@ void verify_what_the_inspector_says_too_late_is_repaired_or_named() {
 
   Bench unread(/*inspector_fails=*/true);
   require(!leaves_the_catalog_out(ask(unread, no_repair)), "nor does one whose inspector fails");
+
+  // What the inspector said before it failed is still true, also when a backend
+  // is asked in its place, whether that knows the file or not.
+  struct Backend {
+    bool is_there = false;
+    std::string title;
+  };
+  for (const Backend& backend :
+       {Backend{}, Backend{true, ""}, Backend{true, "what the backend reads"}}) {
+    std::optional<ScopedPdfBackend> pdfs;
+    if (backend.is_there) pdfs.emplace();
+    if (!backend.title.empty()) teach(&*pdfs);
+    Bench broken_off(/*inspector_fails=*/true);
+    broken_off.inspector.describe_first();
+    const Stream half_read = ask(broken_off, forced_chunk());
+    require_equal(on_pages(half_read), std::string("[][]"), "no page waits for its label");
+    require_equal(on_repair(half_read), std::string("[p.1][p.2]"),
+                  "the repair event has what was said");
+    require_equal(half_read.complete.source_meta().title(), backend.title,
+                  "the backend answers if it can");
+    require(leaves_the_catalog_out(ask(broken_off, no_repair)),
+            "and without it the end says that nothing carries it");
+  }
 
   parsev1::DocumentChunk plain;
   plain.set_repair_delta(false);

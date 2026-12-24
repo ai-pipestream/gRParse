@@ -333,17 +333,20 @@ void verify_title_merge_shifts_spans_by_code_points() {
 }
 
 // A line's charspan and its link are about its own words, wherever the title
-// has them: the link in the text, the charspan in the text as it was read.
-void verify_title_merge_keeps_what_is_said_about_a_line() {
+// has them: the link in the text, the charspan in the text as it was read. Of
+// the blanks a line ends in the title keeps one.
+void verify_title_merge_keeps_what_is_said_about_a_line(const std::string& blanks) {
   const std::string link = "https://example.invalid/noise";
+  const int size = static_cast<int>(blanks.size());
   docv1::Document document = base_document();
-  add_header(&document, "CODE DIFFUSION M\xC3\x96" "DELS", 1, 76, 17.2, "pdf");
+  add_header(&document, "CODE DIFFUSION M\xC3\x96" "DELS" + blanks, 1, 76, 17.2, "pdf");
   add_header(&document, "  NOISE OPERATORS", 2, 100, 13.8, "pdf", 108, 243);
   const auto header = [&document](int index) {
     return document.mutable_texts(index)->mutable_section_header()->mutable_base();
   };
-  header(0)->set_orig("CODE  DIFFUSION M\xC3\x96" "DELS");
-  header(0)->mutable_prov(0)->mutable_charspan()->set_end(22);
+  header(0)->set_orig("CODE  DIFFUSION M\xC3\x96" "DELS" + blanks);
+  header(0)->mutable_prov(0)->mutable_charspan()->set_end(22 + size);
+  header(0)->mutable_spans(0)->mutable_range()->set_end(21 + size);
   header(1)->mutable_prov(0)->mutable_charspan()->set_start(2);
   header(1)->mutable_prov(0)->mutable_charspan()->set_end(17);
   header(1)->set_hyperlink(link);
@@ -353,8 +356,11 @@ void verify_title_merge_keeps_what_is_said_about_a_line() {
   add_prose(&document, "Diffusion for code generates code", 210);
   require(grparse::infer_heading_hierarchy(&document).titles_merged == 1, "the title lines fold");
   const auto& title = document.texts(0).title().base();
-  require(title.prov(0).charspan().start() == 0 && title.prov(0).charspan().end() == 22,
-          "the first line's charspan");
+  const int kept = std::min(size, 1);
+  require(title.prov(0).charspan().start() == 0 && title.prov(0).charspan().end() == 22 + kept,
+          "the first line's charspan ends before the second line");
+  require(title.spans(0).range().start() == 0 && title.spans(0).range().end() == 21 + kept,
+          "and so does its span");
   require(title.orig() == "CODE  DIFFUSION M\xC3\x96" "DELS NOISE OPERATORS", "as it was read");
   require(title.prov(1).charspan().start() == 23 && title.prov(1).charspan().end() == 38,
           "the second line's charspan lands on its words");
@@ -666,7 +672,8 @@ int main() {
       verify_font_sizes_win_when_complete,
       verify_document_title_merge_and_levels,
       verify_title_merge_shifts_spans_by_code_points,
-      verify_title_merge_keeps_what_is_said_about_a_line,
+      [] { verify_title_merge_keeps_what_is_said_about_a_line(""); },
+      [] { verify_title_merge_keeps_what_is_said_about_a_line("  "); },
       verify_prose_headings_demoted,
       verify_producer_levels_win,
   });

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "grparse/document_repair.h"
@@ -180,19 +181,56 @@ void verify_continuation_shifts_charspans_by_code_points() {
   auto* head_line = document.mutable_texts(0)->mutable_text()->mutable_base()->mutable_prov(0);
   head_line->mutable_charspan()->set_start(0);
   head_line->mutable_charspan()->set_end(20);
-  auto* tail_line = document.mutable_texts(1)->mutable_text()->mutable_base()->mutable_prov(0);
-  tail_line->mutable_charspan()->set_start(2);  // "weiteren Schritte folgen."
-  tail_line->mutable_charspan()->set_end(27);
+  auto* tail = document.mutable_texts(1)->mutable_text()->mutable_base();
+  tail->mutable_prov(0)->mutable_charspan()->set_start(2);  // "weiteren Schritte folgen."
+  tail->mutable_prov(0)->mutable_charspan()->set_end(27);
+  tail->add_prov()->set_page_no(2);  // A box that is not tied to any letters.
 
   require(grparse::merge_continuations(&document, {}) == 1, "the continuation merges");
   const auto& merged = base_at(document, head);
   require(merged.text() == "Die Pr\xC3\xBC" "fung \xC3\xBC" "ber die weiteren Schritte folgen.",
           "texts join with one space");
-  require(merged.prov_size() == 2, "the tail's provenance appends to the head's");
+  require(merged.prov_size() == 3, "the tail's provenance appends to the head's");
   require(merged.prov(0).charspan().start() == 0 && merged.prov(0).charspan().end() == 20,
           "the head's line keeps its charspan");
   require(merged.prov(1).charspan().start() == 21 && merged.prov(1).charspan().end() == 46,
           "the tail's line lands on its text in code points");
+  require(!merged.prov(2).has_charspan(), "a place without a charspan stays without one");
+}
+
+// Charspans count in what was read, which can have more letters than the
+// text: a bullet, a space too many. Spans count in the text.
+void verify_continuation_counts_charspans_in_what_was_read() {
+  docv1::Document document = base_document();
+  add_pages(&document, 2);
+  const std::string head = add_prose(&document, "The report has more infor-", 1, 900.0, 920.0);
+  add_prose(&document, "mation on the web site", 2, 100.0, 120.0);
+  const auto set = [&document](int index, const std::string& orig, std::pair<int, int> charspan,
+                               std::pair<int, int> span) {
+    auto* base = document.mutable_texts(index)->mutable_text()->mutable_base();
+    base->set_orig(orig);
+    base->mutable_prov(0)->mutable_charspan()->set_start(charspan.first);
+    base->mutable_prov(0)->mutable_charspan()->set_end(charspan.second);
+    auto* range = base->add_spans()->mutable_range();
+    range->set_start(span.first);
+    range->set_end(span.second);
+  };
+  set(0, "\u2022 The report has more infor-", {2, 28}, {20, 26});
+  set(1, "mation  on the web site", {0, 23}, {0, 6});
+
+  require(grparse::merge_continuations(&document, {}) == 1, "the continuation merges");
+  const auto& merged = base_at(document, head);
+  require_equal(merged.orig(),
+                std::string("\u2022 The report has more information  on the web site"),
+                "what was read is joined too");
+  const auto require_range = [](const docv1::IntSpan& range, int start, int end,
+                                const std::string& what) {
+    require(range.start() == start && range.end() == end, what);
+  };
+  require_range(merged.prov(0).charspan(), 2, 27, "the head's place loses the hyphen");
+  require_range(merged.prov(1).charspan(), 27, 50, "the tail's place moves with what was read");
+  require_range(merged.spans(0).range(), 20, 25, "the head's span loses the hyphen");
+  require_range(merged.spans(1).range(), 25, 31, "the tail's span moves with the text");
 }
 
 // The hyphen that ends the head is no letter of the joined text when the join
@@ -233,7 +271,8 @@ void verify_continuation_takes_a_dropped_hyphen_from_places_and_spans() {
                 "The report has more information on the web site: 0-25 25-47; 0-25 20-25 25-31",
                 "a word cut in two");
   require_equal(joined("The plan covers the short-", "  and long-term costs"),
-                "The plan covers the short- and long-term costs: 0-26 27-46; 0-26 25-26 20-26 27-33",
+                "The plan covers the short- and long-term costs: "
+                "0-26 27-46; 0-26 25-26 20-26 27-33",
                 "a hyphen that stays");
 }
 
@@ -298,7 +337,12 @@ void verify_continuation_keeps_a_link_on_its_own_words() {
   blank.set_text("  ");
   blank.set_hyperlink(first);
   docv1::TextItemBase words;
-  grparse::keep_links_on_their_words(&blank, &words);
+  words.set_text("The office");
+  const auto side_by_side = [](std::string_view head, std::string_view tail) {
+    return std::string(head) + std::string(tail);
+  };
+  require_equal(grparse::join_texts(&blank, &words, side_by_side), int64_t{2},
+                "the letters of the tail move behind the head");
   require(blank.spans().empty() && !blank.has_hyperlink(), "a text without words links none");
 }
 

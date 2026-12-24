@@ -324,6 +324,7 @@ class DocumentStreamReactor final
   void start_backend_catalog_fetch();
   void on_catalog_done(PdfCatalogAnswer answer);
   bool hold_cv_pages_for_backend_catalog();
+  std::vector<const PdfCatalog*> catalogs_locked() const;
 
   // The steps on the recognized pages (document_stream_post.cpp).
   bool form_widgets_deliverable(bool collector_document) const;
@@ -474,9 +475,9 @@ class DocumentStreamReactor final
   std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
   std::optional<PdfCatalog> inspector_catalog_;
   std::optional<PdfCatalogAnswer> catalog_answer_;
-  // What the file says of its pages when recognition runs beside the inspector,
-  // for those that are done before either of the two above is there.
-  PdfCatalog early_catalog_;
+  // What the file says of its pages when recognition runs beside the inspector:
+  // what the inspector said of them before it went on to read.
+  std::optional<PdfCatalog> early_catalog_;
   // The CV pages that went out before any of the three said something of them,
   // in order. What the catalog states of them is the repair event's to carry.
   std::vector<int> pages_before_catalog_;

@@ -190,6 +190,7 @@ TopDownBox top_down_box(const docv1::BoundingBox& box, double page_height) {
 }
 
 int turn_of(const docv1::PageItem& page) {
+  if (page.unit() == kPointsUnit) return 0;
   return static_cast<int>(page.quality().rotation_degrees());
 }
 

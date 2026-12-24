@@ -24,6 +24,8 @@ struct Letter {
   Kind kind = Kind::kSpace;
   // Its usual width, in widths of a small letter.
   double width = 0;
+  // Part of a word that is written from right to left.
+  bool leftwards = false;
   // The first of a piece that does not go on in the line of the one before.
   bool starts_line = false;
   // The page it stands on; 0 when no piece has it.
@@ -33,16 +35,32 @@ struct Letter {
 
 double usual_width(char32_t code, int cells) {
   using namespace std::string_view_literals;
+  if (code == U'\t') return 4;
   if (cells != 1) return std::max(cells, 0);
   if (U"iljtfrI.,:;'|!()[]{} "sv.contains(code)) return 0.55;
   if (U"mwMW@%"sv.contains(code)) return 1.5;
   return code >= U'A' && code <= U'Z' ? 1.25 : 1;
 }
 
-Letter letter_of(char32_t code) {
+// The letters of Hebrew, Arabic and the scripts beside them, with the signs that
+// go with a word. The numbers of Arabic and its comma stay where they stand.
+bool is_written_leftwards(char32_t code) {
+  if (code == 0x060C || (code >= 0x0660 && code <= 0x066C) || (code >= 0x06F0 && code <= 0x06F9)) {
+    return false;
+  }
+  return (code >= 0x0590 && code <= 0x08FF) || (code >= 0xFB1D && code <= 0xFDFF) ||
+         (code >= 0xFE70 && code <= 0xFEFF) || (code >= 0x10800 && code <= 0x10FFF) ||
+         (code >= 0x1E800 && code <= 0x1EFFF);
+}
+
+// `after_leftwards`: the letter before it is written from right to left.
+Letter letter_of(char32_t code, bool after_leftwards) {
   const int cells = render::code_point_width(code);
   Letter letter;
   letter.width = usual_width(code, cells);
+  // What has no width, like the joiner in a Persian word, goes with the letter
+  // before it.
+  letter.leftwards = is_written_leftwards(code) || (cells == 0 && after_leftwards);
   if (chunking::is_wordish_whitespace(code)) {
     letter.kind = Kind::kSpace;
   } else if (code >= U'0' && code <= U'9') {
@@ -56,17 +74,6 @@ Letter letter_of(char32_t code) {
     letter.kind = cells == 2 ? Kind::kWideLetter : Kind::kLetter;
   }
   return letter;
-}
-
-// The letters of Hebrew, Arabic and the scripts beside them, with the signs that
-// go with a word. The numbers of Arabic and its comma stay where they stand.
-bool is_written_leftwards(char32_t code) {
-  if (code == 0x060C || (code >= 0x0660 && code <= 0x066C) || (code >= 0x06F0 && code <= 0x06F9)) {
-    return false;
-  }
-  return (code >= 0x0590 && code <= 0x08FF) || (code >= 0xFB1D && code <= 0xFDFF) ||
-         (code >= 0xFE70 && code <= 0xFEFF) || (code >= 0x10800 && code <= 0x10FFF) ||
-         (code >= 0x1E800 && code <= 0x1EFFF);
 }
 
 bool is_box(const TopDownBox& box) {
@@ -95,9 +102,11 @@ bool goes_on_in_line(const TextPiece& piece, const TextPiece& next_piece) {
 
 class LetterPlaces {
  public:
-  explicit LetterPlaces(std::span<const char32_t> text) : text_(text) {
+  LetterPlaces(std::span<const char32_t> text, int marker) : marker_(marker) {
     letters_.reserve(text.size());
-    for (const char32_t code : text) letters_.push_back(letter_of(code));
+    for (const char32_t code : text) {
+      letters_.push_back(letter_of(code, !letters_.empty() && letters_.back().leftwards));
+    }
   }
 
   void add(const TextPiece& piece, std::optional<double> line_height) {
@@ -126,12 +135,16 @@ class LetterPlaces {
 
   std::vector<TextUnit> units() && {
     const int size = static_cast<int>(letters_.size());
-    for (int start = 0; start < size;) {
+    for (int start = marker_; start < size;) {
       const int end = end_of_unit(start);
       if (letters_[start].kind != Kind::kSpace) add_unit(start, end);
       start = end;
     }
     std::ranges::stable_sort(units_, {}, &TextUnit::start);
+    for (TextUnit& unit : units_) {
+      unit.start -= marker_;
+      unit.end -= marker_;
+    }
     return std::move(units_);
   }
 
@@ -152,7 +165,7 @@ class LetterPlaces {
     }
     for (int start = piece.start; start < piece.end;) {
       int end = start;
-      while (end < piece.end && is_written_leftwards(text_[end])) ++end;
+      while (end < piece.end && letters_[end].leftwards) ++end;
       if (start < end) turn_around(start, end);
       start = end + 1;
     }
@@ -170,10 +183,11 @@ class LetterPlaces {
     }
   }
 
-  // The word that a piece is without the spaces around it, if it is only one.
+  // The word that a piece is without a marker and spaces around it, if it is
+  // only one.
   std::optional<TextUnit> only_word_of(const TextPiece& piece) const {
     const auto is_space = [this](int at) { return letters_[at].kind == Kind::kSpace; };
-    TextUnit word{piece.start, piece.end, piece.page_no};
+    TextUnit word{std::max(piece.start, marker_), piece.end, piece.page_no};
     while (word.start < word.end && is_space(word.start)) ++word.start;
     while (word.start < word.end && is_space(word.end - 1)) --word.end;
     for (int at = word.start; at < word.end; ++at) {
@@ -195,11 +209,11 @@ class LetterPlaces {
   }
 
   int end_of_unit(int start) const {
-    const Kind kind = letters_[start].kind;
+    const Letter& first = letters_[start];
     int end = start + 1;
-    if (kind != Kind::kLetter && kind != Kind::kDigit) return end;
-    while (end < static_cast<int>(letters_.size()) && letters_[end].kind == kind &&
-           !letters_[end].starts_line) {
+    if (first.kind != Kind::kLetter && first.kind != Kind::kDigit) return end;
+    while (end < static_cast<int>(letters_.size()) && letters_[end].kind == first.kind &&
+           letters_[end].leftwards == first.leftwards && !letters_[end].starts_line) {
       ++end;
     }
     return end;
@@ -223,15 +237,15 @@ class LetterPlaces {
                       (around.top + around.bottom) / 2});
   }
 
-  std::span<const char32_t> text_;
   std::vector<Letter> letters_;
+  int marker_ = 0;
   std::vector<TextUnit> units_;
   const TextPiece* before_ = nullptr;
 };
 
 }  // namespace
 
-std::vector<TextUnit> units_on_pages(std::span<const char32_t> text,
+std::vector<TextUnit> units_on_pages(std::span<const char32_t> text, int marker,
                                      std::vector<TextPiece> pieces) {
   for (TextPiece& piece : pieces) {
     piece.start = std::max(piece.start, 0);
@@ -245,7 +259,7 @@ std::vector<TextUnit> units_on_pages(std::span<const char32_t> text,
     return next.start < piece.end;
   };
   if (std::ranges::adjacent_find(pieces, have_the_same) != pieces.end()) return {};
-  LetterPlaces places(text);
+  LetterPlaces places(text, marker);
   const std::span<const TextPiece> all = pieces;
   for (size_t first = 0; first < all.size();) {
     size_t last = first + 1;

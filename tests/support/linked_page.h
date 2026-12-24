@@ -64,10 +64,11 @@ inline double width_of(const std::string& text) {
   int width = 0;
   for (const char32_t code : grparse::chunking::decode_utf8(text)) {
     const bool chinese = code >= 0x4E00 && code <= 0x9FFF;
-    const bool accent = code >= 0x0300 && code <= 0x036F;
+    // An accent, and the joiner inside a word.
+    const bool nothing = (code >= 0x0300 && code <= 0x036F) || code == 0x200C;
     width += code >= U' ' && code <= U'~' ? kHelvetica[code - U' ']
              : chinese                    ? 1000
-             : accent                     ? 0
+             : nothing                    ? 0
                                           : 556;
   }
   return width * kLine / 1000;

@@ -143,11 +143,19 @@ void inspector_lend_keeps_cv_page_geometry() {
 }
 
 void a_sheet_turns_with_its_page() {
-  docv1::Document cv = cv_document();
-  cv.mutable_pages()->at(1).mutable_quality()->set_rotation_degrees(270);
+  docv1::Document shown = cv_document();
+  shown.mutable_pages()->at(1).mutable_quality()->set_rotation_degrees(270);
+  docv1::Document cv = shown;
+  cv.mutable_pages()->at(1).clear_unit();
   grparse::lend_pdf_catalog(inspector_document(), {}, &cv);
   require_equal(cv.pages().at(1).media_size().width(), 810.0, "the sheet's height is its width");
   require_equal(cv.pages().at(1).media_size().height(), 630.0, "and its width its height");
+
+  // A page in points was read as the file shows it. The rotation it states is the
+  // one the file shows it with, and the sheet has that already.
+  grparse::lend_pdf_catalog(inspector_document(), {}, &shown);
+  require_equal(shown.pages().at(1).media_size().width(), 630.0, "the sheet as it is shown");
+  require_equal(shown.pages().at(1).media_size().height(), 810.0, "and its height");
 }
 
 void inspector_lend_does_not_clobber_cv_meta() {

@@ -20,7 +20,8 @@ struct TextPiece {
 };
 
 // A word, a number, a wide letter or a sign of a text: the code points `start`
-// to `end`, and where on which page their middle is.
+// to `end`, and where on which page their middle is. Hebrew and Latin letters
+// side by side are two words.
 struct TextUnit {
   int start = 0;
   int end = 0;
@@ -34,6 +35,10 @@ struct TextUnit {
 // The units of a text in the order they stand. The boxes are as shares of
 // their page's sides, and so are the middles.
 //
+// The first `marker` letters are those of a list item's bullet or number. They
+// take their room in the line, but are none of the text, which the units begin
+// to count behind them.
+//
 // A piece says nothing about its letters one by one, so they are spread over
 // its box by how wide such letters usually are. The words of a line are read as
 // they stand, from left to right, in every writing. Only the letters of a
@@ -46,7 +51,7 @@ struct TextUnit {
 // how high a line is. There a word comes as one that may be broken, twice, and
 // then as the units of one line. Two pieces that have the same letters
 // contradict each other, and then the text has no units.
-std::vector<TextUnit> units_on_pages(std::span<const char32_t> text,
+std::vector<TextUnit> units_on_pages(std::span<const char32_t> text, int marker,
                                      std::vector<TextPiece> pieces);
 
 }  // namespace grparse

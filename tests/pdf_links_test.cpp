@@ -157,6 +157,11 @@ void letters_are_not_equally_wide() {
     const Piece print = line(text);
     require_lent(print, {{under(print, number)}}, {number + " -> " + kFirst}, "one of the line");
   }
+
+  const double end = kLeft + 60;
+  const Piece columns = {"No.\t7", {kLeft, kTop, end, kTop + kLine}};
+  require_lent(std::vector{columns}, {{{end - width_of("7"), kTop, end, kTop + kLine}}},
+               {"7 -> " + kFirst}, "a tab goes further than a letter");
 }
 
 // An accent of its own is no wider than nothing, and belongs to its letter.
@@ -224,6 +229,14 @@ void a_rectangle_may_miss_the_middle_by_a_hair() {
   require(!linked(middle + 1.5, middle + 10), "one and a half below");
 }
 
+// The place of a word whose line is printed twice as large.
+Place twice_as_large(Place place) {
+  place.left = kLeft + 2 * (place.left - kLeft);
+  place.right = kLeft + 2 * (place.right - kLeft);
+  place.bottom = place.top + 2 * kLine;
+  return place;
+}
+
 // An address broken over two lines comes as one word, in a box around both.
 void a_word_broken_over_two_lines_is_linked_as_one() {
   constexpr double kRight = 400;
@@ -241,6 +254,10 @@ void a_word_broken_over_two_lines_is_linked_as_one() {
   }
   require_lent(pieces, {{under(before, "in")}, {under(after, "since")}},
                {"in -> " + kFirst, "since -> " + kFirst}, "the words around it have theirs");
+  require_lent(pieces, {{under(before, "in")}, first, second},
+               {"in " + address + " -> " + kFirst}, "one link from the word before it on");
+  require_lent(pieces, {{under(before, "in")}, first, {second.place, kSecond}},
+               {"in -> " + kFirst}, "two links on it, and nobody says where one ends");
 
   Piece large = line("Chapter3");
   const Place number = under(large, "3");
@@ -249,20 +266,53 @@ void a_word_broken_over_two_lines_is_linked_as_one() {
                {"3 -> " + kFirst}, "a word in larger letters is not broken");
 
   // A line of a title is twice as high, and has several words.
-  const auto twice = [](Place place) {
-    place.left = kLeft + 2 * (place.left - kLeft);
-    place.right = kLeft + 2 * (place.right - kLeft);
-    place.bottom = place.top + 2 * kLine;
-    return place;
-  };
   const Piece title = line("Annual Report 2024 Download");
-  const std::vector<Piece> page = {{title.text, twice(title.place)},
+  const std::vector<Piece> page = {{title.text, twice_as_large(title.place)},
                                    line("All figures", kTop + 3 * kLine),
                                    line("are in euros", kTop + 4 * kLine)};
   for (const std::string word : {"Annual Report", "2024", "Download"}) {
-    require_lent(page, {{twice(under(title, word))}}, {word + " -> " + kFirst},
+    require_lent(page, {{twice_as_large(under(title, word))}}, {word + " -> " + kFirst},
                  "a line in larger letters");
   }
+}
+
+// How high a line is, each page says for itself.
+void a_page_in_larger_letters_has_no_broken_words() {
+  const Piece small = line("See the list of all annexes in");
+  const Piece large = line("Annex7 to the report");
+  docv1::Document document = page_as_read(2);
+  docv1::TextItemBase* base = add_words(&document, small.text + " " + large.text);
+  int start = 0;
+  for (const auto& [page, print] : {std::pair{1, small}, {2, large}}) {
+    for (const Piece& word : words_of(print)) {
+      const int end = start + static_cast<int>(word.text.size());
+      add_place(base, page == 1 ? word.place : twice_as_large(word.place), start, end, page);
+      start = end + 1;
+    }
+  }
+  lend({{under(small, "list"), kSecond}, {twice_as_large(under(large, "7")), kFirst, 2}},
+       &document);
+  require_links(*base, {"list -> " + kSecond, "7 -> " + kFirst}, "a number in larger letters");
+}
+
+// The boxes of two lines share most of their height when a page was fed in
+// askew. A word that goes on in the second is in two places all the same.
+void a_word_split_over_two_crooked_lines_is_in_both() {
+  Piece above = line("Look at the exam", kTop, 400);
+  Piece below = line("ple below", kTop + kLine);
+  const std::vector<Link> links = {{under(above, "exam")}, {under(below, "ple")}};
+  docv1::Document document = page_as_read();
+  docv1::TextItemBase* base = add_words(&document, above.text + below.text);
+  const int split = static_cast<int>(above.text.size());
+  const int end = split + static_cast<int>(below.text.size());
+  above.place.bottom += 2 * kLine;
+  below.place.bottom += 2 * kLine;
+  add_place(base, above.place, 0, split);
+  add_place(base, below.place, split, end);
+  lend({{{links[0].place.left, kTop, links[0].place.right, above.place.bottom}},
+        {{links[1].place.left, kTop + kLine, links[1].place.right, below.place.bottom}}},
+       &document);
+  require_links(*base, {"example -> " + kFirst}, "both parts of the word");
 }
 
 // A text of one word has no other piece that shows how high a line is. The links
@@ -271,21 +321,28 @@ void a_lone_word_may_be_broken_over_lines_too() {
   constexpr double kRight = 400;
   const std::string address = "https://example.invalid/data";
   const Piece word{address, {kLeft, kTop, kRight, kTop + 2 * kLine}};
-  const Link first{{kRight - 10, kTop, kRight, kTop + kLine}};
-  const Link second{{kLeft, kTop + kLine, 90, kTop + 2 * kLine}};
-  for (const std::vector<Link>& links :
-       {std::vector{first, second}, std::vector{first}, std::vector{second}}) {
-    require_lent(std::vector{word}, links, {address + " -> " + kFirst}, "the address has the link");
+  // The links end where the first line does or a little above it.
+  for (const double higher : {0.0, 2.0}) {
+    const double top = kTop - higher;
+    const Link first{{kLeft + 60, top, kRight, top + kLine}};
+    const Link indented{{250, top, kRight, top + kLine}};
+    const Link last{{kLeft, top + kLine, 90, top + 2 * kLine}};
+    const Link wide{{kLeft, top + kLine, 380, top + 2 * kLine}};
+    for (const std::vector<Link>& links :
+         {std::vector{first}, std::vector{last}, std::vector{wide}, std::vector{first, last},
+          std::vector{indented, last}, std::vector{indented, wide}}) {
+      require_lent(std::vector{word}, links, {address + " -> " + kFirst},
+                   "the address has the link");
+    }
+    const Piece number{"4", {kLeft - 8, kTop, kLeft - 4, kTop + 0.6 * kLine}};
+    const Piece bracket{"5", {kRight + 4, kTop + kLine, kRight + 8, kTop + 1.6 * kLine}};
+    const Link of_bracket{bracket.place, kThird};
+    require_lent({number, word}, {first}, {address + " -> " + kFirst}, "a small number before it");
+    for (const Link& at_end : {first, indented}) {
+      require_lent({word, bracket}, {at_end, {last.place, kSecond}, of_bracket},
+                   {"5 -> " + kThird}, "two links on it, and nobody says where one ends");
+    }
   }
-  const Piece number{"4", {kLeft - 8, kTop, kLeft - 4, kTop + 0.6 * kLine}};
-  require_lent({number, word}, {first}, {address + " -> " + kFirst}, "a small number before it");
-
-  // Together they are over all of it but the middle, and a little too high.
-  const std::vector<Link> around_the_middle = {
-      {{250, kTop - 2, kRight, kTop + kLine - 2}},
-      {{kLeft, kTop + kLine - 2, 180, kTop + 2 * kLine - 2}}};
-  require_lent(std::vector{word}, around_the_middle, {address + " -> " + kFirst},
-               "no hole in the middle");
 
   Piece heading = line("Introduction1");
   heading.place.bottom += 1;
@@ -295,12 +352,22 @@ void a_lone_word_may_be_broken_over_lines_too() {
                "a raised number has its own link");
   require_lent(std::vector{heading}, {{under(heading, "1")}}, {"1 -> " + kFirst},
                "or one of the whole line");
+  Place low = under(heading, "Introduction");
+  low.top += 0.2 * kLine;
+  low.bottom -= 0.2 * kLine;
+  require_lent(std::vector{heading}, {{low}}, {"Introduction -> " + kFirst},
+               "a low link in the middle is on what it covers");
   const Place beside{heading.place.right - 2, kTop, heading.place.right + 60, kTop + kLine};
   require_lent(std::vector{heading}, {{beside}}, {}, "the link of the words after it");
+  for (const double lower : {-0.65, 0.65}) {
+    const double top = kTop + lower * kLine;
+    const Place other_line{kLeft, top, heading.place.right, top + kLine};
+    require_lent(std::vector{heading}, {{other_line}}, {}, "a link that reaches into its line");
+  }
 
   // The halves of a word in two columns, with one box around both.
   const Piece columns{"ferric-NOM", {kLeft, kTop, kRight, kTop + 40 * kLine}};
-  const Place other_words{kRight - 50, kTop + 9.5 * kLine, kRight + 50, kTop + 10.5 * kLine};
+  const Place other_words{kLeft + 20, kTop + 9.5 * kLine, kRight + 50, kTop + 10.5 * kLine};
   require_lent(std::vector{columns}, {{other_words}}, {}, "a line of forty is another text's");
 }
 
@@ -359,6 +426,35 @@ void a_list_marker_does_not_shift_the_links() {
   require_links(*base, {"the -> " + kFirst}, "a place from before the first letter on");
 }
 
+// A line of a list that was read in one piece begins with the marker, which
+// takes its room in it.
+void a_list_marker_has_its_room_in_the_line() {
+  const std::string address = "https://example.invalid/data";
+  const Piece print = line("(viii) " + address + " has more");
+  for (const bool is_said : {true, false}) {
+    docv1::Document document = page_as_read();
+    add_text(&document, "#/body", docv1::BaseTextItem::kListItem, docv1::DOC_ITEM_LABEL_LIST_ITEM,
+             address + " has more");
+    docv1::TextItemBase* base = grparse::mutable_text_base_of(document.mutable_texts(0));
+    base->set_orig(print.text);
+    docv1::ProvenanceItem* place =
+        add_place(base, print.place, 0, static_cast<int>(print.text.size()));
+    if (!is_said) place->clear_charspan();
+    lend({{under(print, address)}}, &document);
+    require_links(*base, {address + " -> " + kFirst}, "all of the address behind the marker");
+  }
+
+  // An address over two lines that is the whole item, and its number.
+  docv1::Document document = page_as_read();
+  add_text(&document, "#/body", docv1::BaseTextItem::kListItem, docv1::DOC_ITEM_LABEL_LIST_ITEM,
+           address);
+  docv1::TextItemBase* base = grparse::mutable_text_base_of(document.mutable_texts(0));
+  base->set_orig("7. " + address);
+  add_place(base, {kLeft, kTop, 400, kTop + 2 * kLine}, 0, static_cast<int>(base->orig().size()));
+  lend({{{kLeft, kTop + kLine, 90, kTop + 2 * kLine}}}, &document);
+  require_links(*base, {address + " -> " + kFirst}, "the one word behind the marker");
+}
+
 void the_places_of_a_text_come_in_any_order() {
   const Piece above = line("See the paper");
   const Piece below = line("for more details", kTop + kLine);
@@ -398,6 +494,20 @@ void words_from_right_to_left_are_linked_where_they_stand() {
     }
   }
 
+  // Two writings meet without a space, and each part goes its own way.
+  const std::string three_parts = article + "PDF" + here;
+  const Piece mixed = line(three_parts);
+  for (const std::string& part : {article, std::string("PDF"), here}) {
+    require_lent(mixed, {{under(mixed, part)}}, {part + " -> " + kFirst}, "a part of the word");
+  }
+
+  // A Persian word with a joiner inside is one word.
+  const std::string books = "\u06a9\u062a\u0627\u0628\u200c\u0647\u0627";
+  const Piece persian = line(books + " PDF");
+  Place from_its_middle = under(persian, books);
+  from_its_middle.left += (from_its_middle.right - from_its_middle.left) * 0.4;
+  require_lent(persian, {{from_its_middle}}, {books + " -> " + kFirst}, "a word with a joiner");
+
   // The question mark ends the word, which is at its left.
   const std::string mark = "\u061f";
   const Piece question = line(arabic + mark);
@@ -410,17 +520,22 @@ void words_from_right_to_left_are_linked_where_they_stand() {
   require_lent(question, {{of_word}}, {arabic + " -> " + kFirst}, "the word right of it");
 }
 
-// A table of one cell, which has the text in a box of so many lines.
-docv1::TableData* add_one_cell(docv1::Document* document, const std::string& text, double lines) {
+// A table of one cell.
+docv1::TableData* add_one_cell(docv1::Document* document, const Piece& read) {
   docv1::TableItem* table = add_table(document, "#/body");
   table->add_prov()->set_page_no(1);
   docv1::TableData* data = table->mutable_data();
-  docv1::TableCell* cell = add_cell(data, nullptr, text, false, 0, 0);
-  const Place first = line(text).place;
-  set_place({first.left, first.top, first.right, first.top + lines * kLine},
-            cell->mutable_bbox());
+  docv1::TableCell* cell = add_cell(data, nullptr, read.text, false, 0, 0);
+  set_place(read.place, cell->mutable_bbox());
   *data->add_grid()->add_cells() = *cell;
   return data;
+}
+
+// The same with a text in a box of so many lines.
+docv1::TableData* add_one_cell(docv1::Document* document, const std::string& text, double lines) {
+  Piece read = line(text);
+  read.place.bottom = read.place.top + lines * kLine;
+  return add_one_cell(document, read);
 }
 
 void a_cell_is_linked_when_its_words_are_certain() {
@@ -483,6 +598,28 @@ void a_cell_is_linked_when_its_words_are_certain() {
   document.mutable_tables(0)->add_prov()->set_page_no(2);
   lend({{under(line(text), "map")}}, &document);
   require_links(on_two_pages, {}, "a cell of a table on two pages, which can be on either");
+}
+
+// The number of a note stands raised behind a word, in smaller print, and has a
+// link of its own. The two are as high as two lines of that print, but the word
+// is not broken.
+void a_raised_number_behind_a_lone_word_has_its_own_link() {
+  for (const auto& [word, number] :
+       {std::pair<std::string, std::string>{"Total", "1"}, {"B", "1"}, {"x", "12"}}) {
+    const double end = kLeft + width_of(word);
+    const Piece both{word + number, {kLeft, kTop, end + 0.6 * width_of(number), kTop + kLine}};
+    Place raised{end, kTop - 1, both.place.right + 1, kTop + 0.55 * kLine};
+    std::vector<std::string> expected = {number + " -> " + kFirst};
+    for (const std::string which : {"a rectangle that reaches the middle", "one that does not"}) {
+      require_lent(std::vector{both}, {{raised}}, expected, which + ", in a text");
+      docv1::Document document = page_as_read();
+      const docv1::TableCell& cell = add_one_cell(&document, both)->table_cells(0);
+      lend({{raised}}, &document);
+      require_links(cell, expected, which + ", in a cell");
+      raised.bottom = kTop + 0.4 * kLine;
+      expected.clear();
+    }
+  }
 }
 
 // The grid of a table has a copy of a cell at every place the cell covers.
@@ -647,6 +784,27 @@ void links_turn_with_their_page() {
   }
 }
 
+void set_place_in_points(const Place& place, docv1::BoundingBox* box) {
+  box->set_l(place.left);
+  box->set_t(place.top);
+  box->set_r(place.right);
+  box->set_b(place.bottom);
+}
+
+// The inspector reads a page as the file shows it and states the rotation it is
+// shown with. Nobody turned the page after that.
+void a_page_read_off_the_file_is_not_turned() {
+  const Piece text = line("See the paper");
+  for (const double degrees : {90, 180, 270}) {
+    docv1::Document document = inspected();
+    document.mutable_pages()->at(1).mutable_quality()->set_rotation_degrees(degrees);
+    docv1::TextItemBase* base = add_words(&document, text.text);
+    set_place_in_points(text.place, add_place(base, text.place, 0, 13)->mutable_bbox());
+    lend({{under(text, "paper")}}, &document);
+    require_links(*base, {"paper -> " + kFirst}, "a page that the file has rotated");
+  }
+}
+
 // A side of a page that only one reading knows is taken for the other's. On a
 // page that was turned to be read it is the other side.
 void a_page_without_a_size_is_measured_like_the_other() {
@@ -659,17 +817,14 @@ void a_page_without_a_size_is_measured_like_the_other() {
       docv1::Document file = inspected();
       docv1::Document document = inspected();
       docv1::PageItem* page = &document.mutable_pages()->at(1);
+      page->set_unit("px");
       if (on_its_side) {
         page->mutable_size()->set_width(kPointsHigh);
         page->mutable_size()->set_height(kPointsWide);
         page->mutable_quality()->set_rotation_degrees(90);
       }
       docv1::TextItemBase* base = add_words(&document, text.text);
-      docv1::BoundingBox* box = add_place(base, text.place, 0, 13)->mutable_bbox();
-      box->set_l(text.place.left);
-      box->set_t(text.place.top);
-      box->set_r(text.place.right);
-      box->set_b(text.place.bottom);
+      set_place_in_points(text.place, add_place(base, text.place, 0, 13)->mutable_bbox());
       (the_file_knows ? *page : file.mutable_pages()->at(1)).clear_size();
       grparse::lend_pdf_catalog(file, in_the_file({{on_its_side ? before_the_turn : paper}}),
                                 &document);
@@ -788,15 +943,18 @@ int main() {
        an_accent_is_linked_with_its_letter, signs_have_links_like_words,
        words_with_one_target_have_one_link, the_smallest_link_over_a_word_counts,
        a_rectangle_may_miss_the_middle_by_a_hair, a_word_broken_over_two_lines_is_linked_as_one,
-       a_lone_word_may_be_broken_over_lines_too,
+       a_page_in_larger_letters_has_no_broken_words,
+       a_word_split_over_two_crooked_lines_is_in_both, a_lone_word_may_be_broken_over_lines_too,
        letters_without_a_place_stand_between_their_neighbours,
-       a_list_marker_does_not_shift_the_links, the_places_of_a_text_come_in_any_order,
-       wide_letters_are_linked_one_by_one,
+       a_list_marker_does_not_shift_the_links, a_list_marker_has_its_room_in_the_line,
+       the_places_of_a_text_come_in_any_order, wide_letters_are_linked_one_by_one,
        words_from_right_to_left_are_linked_where_they_stand,
-       a_cell_is_linked_when_its_words_are_certain, every_copy_of_a_cell_has_its_links,
+       a_cell_is_linked_when_its_words_are_certain,
+       a_raised_number_behind_a_lone_word_has_its_own_link, every_copy_of_a_cell_has_its_links,
        a_text_that_is_one_link_says_so, a_picture_has_the_link_over_its_middle,
        a_link_stays_on_its_page, a_link_goes_on_over_a_page_break,
        a_paragraph_joined_over_a_hyphen_has_its_links, links_turn_with_their_page,
-       a_page_without_a_size_is_measured_like_the_other, what_nobody_can_place_gets_no_link,
+       a_page_read_off_the_file_is_not_turned, a_page_without_a_size_is_measured_like_the_other,
+       what_nobody_can_place_gets_no_link,
        a_page_of_many_links_is_done_soon, a_text_over_many_pages_is_done_soon});
 }

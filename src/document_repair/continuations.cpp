@@ -85,15 +85,6 @@ VerticalSpan vertical_span(const docv1::BoundingBox& box, double height) {
   return {flipped.top, flipped.bottom};
 }
 
-// The code-point position of byte `byte` in `text`.
-size_t codepoint_at(std::string_view text, size_t byte) {
-  size_t count = 0;
-  for (size_t index = 0; index < byte && index < text.size(); ++index) {
-    if ((static_cast<unsigned char>(text[index]) & 0xC0U) != 0x80U) ++count;
-  }
-  return count;
-}
-
 bool ends_open(std::string_view text) {
   const std::string_view trimmed = trim_right(text);
   if (trimmed.empty()) return false;
@@ -316,47 +307,7 @@ void carry_meta(docv1::BaseMeta* from, int64_t shift, docv1::BaseMeta* onto) {
 }
 
 void absorb(docv1::TextItemBase* head, docv1::TextItemBase* tail) {
-  keep_links_on_their_words(head, tail);
-  const std::string head_text = head->text();
-  const std::string joined = joined_text(head_text, tail->text());
-  // Spans measure code points from the item's own start; the tail's move
-  // by however much text now precedes what was its first character, less
-  // the leading whitespace the join trimmed from it.
-  const int64_t shift = static_cast<int64_t>(codepoint_at(joined, joined.size())) -
-                        static_cast<int64_t>(codepoint_at(tail->text(), tail->text().size()));
-  head->set_text(joined);
-  if (!head->orig().empty() || !tail->orig().empty()) {
-    head->set_orig(joined_text(head->orig().empty() ? head_text : head->orig(),
-                               tail->orig().empty() ? tail->text() : tail->orig()));
-  }
-  // A hyphen that the join dropped is no letter of the head any more.
-  const auto tail_start = static_cast<int32_t>(
-      shift + static_cast<int64_t>(tail->text().size() - trim_left(tail->text()).size()));
-  for (auto& entry : *head->mutable_prov()) {
-    if (entry.charspan().end() > tail_start) entry.mutable_charspan()->set_end(tail_start);
-  }
-  for (int at = head->spans_size() - 1; at >= 0; --at) {
-    auto* range = head->mutable_spans(at)->mutable_range();
-    if (range->end() <= tail_start) continue;
-    range->set_end(tail_start);
-    if (range->start() >= tail_start) head->mutable_spans()->DeleteSubrange(at, 1);
-  }
-  // Charspans count code points of the text like spans do, so the tail's
-  // provenance moves by the same shift.
-  for (auto& entry : *tail->mutable_prov()) {
-    if (entry.has_charspan()) {
-      auto* charspan = entry.mutable_charspan();
-      charspan->set_start(static_cast<int32_t>(charspan->start() + shift));
-      charspan->set_end(static_cast<int32_t>(charspan->end() + shift));
-    }
-    *head->add_prov() = std::move(entry);
-  }
-  for (auto& span : *tail->mutable_spans()) {
-    auto* range = span.mutable_range();
-    range->set_start(static_cast<int32_t>(range->start() + shift));
-    range->set_end(static_cast<int32_t>(range->end() + shift));
-    *head->add_spans() = std::move(span);
-  }
+  const int64_t shift = join_texts(head, tail, joined_text);
   for (auto& comment : *tail->mutable_comments()) *head->add_comments() = std::move(comment);
   for (const auto& source : tail->source()) {
     const bool known = std::ranges::any_of(head->source(), [&source](const auto& have) {

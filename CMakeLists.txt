@@ -115,7 +115,7 @@ add_library(grparse_core STATIC
   src/warning.cpp
   src/document_repair.cpp
   src/document_repair/continuations.cpp
-  src/document_repair/joined_links.cpp
+  src/document_repair/joined_texts.cpp
   src/document_repair/hyphenation.cpp
   src/document_repair/running_furniture.cpp
   src/document_repair/text_retirement.cpp

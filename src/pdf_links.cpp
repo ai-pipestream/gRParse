@@ -36,6 +36,12 @@ constexpr double kMaybeMoreLines = 1.2;
 constexpr double kNearMiddle = 0.2;
 // What is more than this many times as high as a line is not one broken word.
 constexpr double kMostLines = 4;
+// A link on a line of a broken word has its middle more than this share of its
+// height above or below the middle of the word.
+constexpr double kOffMiddle = 0.25;
+// The first line of a broken word goes on to its right end. A link there that
+// goes over less than this share of the line is one of a number behind a word.
+constexpr double kMostOfLine = 0.75;
 
 std::string page_ref(int page_no) { return "#/pages/" + std::to_string(page_no); }
 
@@ -217,25 +223,46 @@ std::vector<LinkedUnit> not_linked_yet(const std::vector<TextUnit>& found) {
   return units;
 }
 
-// Says of each word that may be broken over lines whether it is. It comes at its
-// two ends and then as units of one line. It is broken when both ends have one
-// link, each on a line of it, or when one end has and no unit does.
+// The middle of a box from its top to its bottom.
+double middle_of(const TopDownBox& box) { return (box.top + box.bottom) / 2; }
+
+// Whether a link is on the first or the last line of a word that is `height`
+// high around `middle`, if the word has several.
+bool is_on_line_of_word(const TopDownBox& link, double middle, double height) {
+  const double lines = height / link.height();
+  return lines >= kTwoLines && lines <= kMostLines &&
+         std::abs(middle_of(link) - middle) > kOffMiddle * link.height();
+}
+
+// Decides which link a word has that is broken over lines, or may be. It comes
+// at the end of its first line and at the start of its last, and one that may
+// be broken then comes as units of one line. A link that is on one of its lines
+// is on the whole word. Two that lead to different places are on parts of it,
+// and nobody says on which.
 void choose_lines(std::vector<LinkedUnit>* units) {
-  for (size_t at = 0; at < units->size(); ++at) {
+  for (size_t at = 0; at + 1 < units->size(); ++at) {
     LinkedUnit& first = (*units)[at];
-    if (first.maybe_lines == 0) continue;
-    LinkedUnit& last = (*units)[++at];
-    for (LinkedUnit* end : {&first, &last}) {
-      if (end->link == nullptr) continue;
-      const double lines = end->maybe_lines / end->link->box.height();
-      if (lines < kTwoLines || lines > kMostLines) end->link = nullptr;
+    LinkedUnit& last = (*units)[at + 1];
+    if (first.start != last.start) continue;
+    if (first.maybe_lines > 0) {
+      const double middle = (first.y + last.y) / 2;
+      for (LinkedUnit* end : {&first, &last}) {
+        if (end->link != nullptr &&
+            !is_on_line_of_word(end->link->box, middle, first.maybe_lines)) {
+          end->link = nullptr;
+        }
+      }
+      if (first.link != nullptr && last.link == nullptr &&
+          first.link->box.left > first.x - kMostOfLine * (first.x - last.x)) {
+        first.link = nullptr;
+      }
     }
-    if (first.link != nullptr && last.link != nullptr && same_target(*first.link, *last.link)) {
-      continue;
+    if (first.link != nullptr && last.link != nullptr && !same_target(*first.link, *last.link)) {
+      for (size_t part = at; part < units->size() && (*units)[part].start < first.end; ++part) {
+        (*units)[part].link = nullptr;
+      }
     }
-    for (size_t part = at + 1; part < units->size() && (*units)[part].start < first.end; ++part) {
-      if ((*units)[part].link != nullptr) first.link = last.link = nullptr;
-    }
+    ++at;
   }
 }
 
@@ -305,22 +332,24 @@ void put(LinkedText* text) {
 // Whether a link is on one line of a cell that has several.
 bool is_on_one_line_of(const TopDownBox& cell, const TopDownBox& link) {
   const double lines = cell.height() / link.height();
-  const double off = std::abs(cell.top + cell.bottom - link.top - link.bottom) / 2;
+  const double off = std::abs(middle_of(cell) - middle_of(link));
   return lines >= kMoreLines || (lines >= kMaybeMoreLines && off > kNearMiddle * cell.height());
 }
 
 // Links the cell and the copies of it that the grid has at every place the
 // cell covers.
 void put(LinkedCell* cell) {
-  for (LinkedUnit& unit : cell->units) {
-    // Which of the words of several lines it is on, the cell does not say. If
-    // it has one word, that is the one.
-    if (unit.link != nullptr && unit.maybe_lines == 0 &&
-        is_on_one_line_of(cell->box, unit.link->box)) {
-      unit.link = nullptr;
+  const bool is_one_word = !cell->units.empty() && cell->units.front().maybe_lines > 0;
+  if (is_one_word) {
+    choose_lines(&cell->units);
+  } else {
+    // Which of the words of several lines a link is on, the cell does not say.
+    for (LinkedUnit& unit : cell->units) {
+      if (unit.link != nullptr && is_on_one_line_of(cell->box, unit.link->box)) {
+        unit.link = nullptr;
+      }
     }
   }
-  choose_lines(&cell->units);
   docv1::TableData* table = cell->table;
   add_spans(cell->letters, cell->units,
             table->mutable_table_cells(cell->number)->mutable_spans());
@@ -422,23 +451,25 @@ class Links {
     Letters letters = chunking::decode_utf8(item->text());
     // Charspans count in `orig`, which has the marker of a list item in front
     // of the text.
-    const int size = static_cast<int>(letters.size());
-    int marker = 0;
+    Letters read = letters;
     if (item->orig().size() > item->text().size() && item->orig().ends_with(item->text())) {
-      marker = static_cast<int>(chunking::codepoint_length(item->orig())) - size;
+      read = chunking::decode_utf8(item->orig());
     }
+    const int marker = static_cast<int>(read.size() - letters.size());
     std::vector<TextPiece> pieces;
     for (const docv1::ProvenanceItem& place : item->prov()) {
       const Page* page = page_of(place);
       if (page == nullptr) continue;
-      TextPiece piece{0, size, place.page_no(), share_of_page(place.bbox(), page->size)};
+      TextPiece piece{0, static_cast<int>(read.size()), place.page_no(),
+                      share_of_page(place.bbox(), page->size)};
       if (place.has_charspan()) {
-        piece.start = std::max(place.charspan().start(), 0) - marker;
-        piece.end = std::max(place.charspan().end(), 0) - marker;
+        piece.start = place.charspan().start();
+        piece.end = place.charspan().end();
       }
       pieces.push_back(piece);
     }
-    std::vector<LinkedUnit> units = not_linked_yet(units_on_pages(letters, std::move(pieces)));
+    std::vector<LinkedUnit> units =
+        not_linked_yet(units_on_pages(read, marker, std::move(pieces)));
     texts_.push_back({item, std::move(letters), std::move(units)});
   }
 
@@ -462,7 +493,7 @@ class Links {
       const TopDownBox box = share_of_page(cell.bbox(), page->second.size);
       Letters letters = chunking::decode_utf8(cell.text());
       std::vector<LinkedUnit> units = not_linked_yet(
-          units_on_pages(letters, {{0, static_cast<int>(letters.size()), page_no, box}}));
+          units_on_pages(letters, 0, {{0, static_cast<int>(letters.size()), page_no, box}}));
       cells_.push_back({table, number, box, std::move(letters), std::move(units)});
     }
   }

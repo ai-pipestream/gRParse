@@ -45,9 +45,14 @@ struct TopDownBox {
 
 TopDownBox top_down_box(const ai::pipestream::document::v1::BoundingBox& box, double page_height);
 
+// PageItem.unit of a page that is measured in points.
+inline constexpr std::string_view kPointsUnit = "pt";
+
 // The degrees a page was turned clockwise before it was read: 0, 90, 180 or
 // 270. Its size and the boxes on it are those of the turned page. What the file
-// says of the page is not.
+// says of the page is not. A page measured in points was read off the file, as
+// the file shows it. The rotation it states is the file's own, and it was not
+// turned any further.
 int turn_of(const ai::pipestream::document::v1::PageItem& page);
 
 // The size of what was `width` by `height` after a turn of so many degrees.
