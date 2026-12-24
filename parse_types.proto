@@ -2973,12 +2973,14 @@ message HierarchicalChunkerOptions {
 message HybridChunkerOptions {
   bool use_markdown_tables = 1;
   bool include_raw_text = 2;
-  // The most tokens a chunk may have, its headings included. Required with
-  // "wordish/1". Unset with a model's tokenizer it is the longest input the
-  // model takes, less the special tokens the model puts around every input;
-  // the server reads that limit beside the tokenizer.json, and rejects the
-  // request with INVALID_ARGUMENT when the model states none it can use.
-  // ChunkerSettings returns the number that was used.
+  // The most tokens a chunk may have, its headings included. A chunk whose
+  // headings alone reach it is not split and has more, as Chunk.num_tokens
+  // says. Required with "wordish/1". Unset with a model's tokenizer it is the
+  // longest input the model takes, less the special tokens the model puts
+  // around every input; the server reads that limit beside the
+  // tokenizer.json, and rejects the request with INVALID_ARGUMENT when the
+  // model states none it can use. ChunkerSettings returns the number that was
+  // used.
   optional int32 max_tokens = 3;
   // The token counter max_tokens and Chunk.num_tokens are measured with. One
   // of:

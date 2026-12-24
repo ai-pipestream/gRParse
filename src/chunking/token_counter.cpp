@@ -291,15 +291,20 @@ struct JsonCursor {
     return false;  // unterminated
   }
 
-  bool skip_value() {
+  // How deep the values of a member may nest. The tokenizers crate reads no
+  // file that nests deeper, and the walk down must not run out of stack.
+  static constexpr int kDeepestNesting = 128;
+
+  bool skip_value(int nesting_left = kDeepestNesting) {
     skip_ws();
     if (pos >= text.size()) return false;
     if (text[pos] == '"') return skip_string();
+    if ((text[pos] == '{' || text[pos] == '[') && nesting_left == 0) return false;
     if (text[pos] == '{') {
       ++pos;
       if (consume('}')) return true;
       while (true) {
-        if (!skip_string() || !consume(':') || !skip_value()) return false;
+        if (!skip_string() || !consume(':') || !skip_value(nesting_left - 1)) return false;
         if (consume(',')) continue;
         return consume('}');
       }
@@ -308,7 +313,7 @@ struct JsonCursor {
       ++pos;
       if (consume(']')) return true;
       while (true) {
-        if (!skip_value()) return false;
+        if (!skip_value(nesting_left - 1)) return false;
         if (consume(',')) continue;
         return consume(']');
       }
@@ -434,10 +439,12 @@ grpc::Status TokenCounter::huggingface(std::string_view path, TokenCounter* out)
 namespace {
 
 // The tokens of `text`, which must be well-formed UTF-8, with or without
-// those the model puts around it.
-int encoded_length(void* tokenizer, const std::string& text, bool with_special) {
+// those the model puts around it. Nothing when the tokenizer cannot encode
+// it; the patched library has logged why.
+std::optional<int> encoded_length(void* tokenizer, const std::string& text, bool with_special) {
   TokenizerEncodeResult tokens{};
   tokenizers_encode(tokenizer, text.data(), text.size(), with_special ? 1 : 0, &tokens);
+  if (tokens.token_ids == nullptr) return std::nullopt;
   const auto length = static_cast<int>(tokens.len);
   tokenizers_free_encode_results(&tokens, 1);
   return length;
@@ -458,13 +465,22 @@ int TokenCounter::count(std::string_view text) const {
 int TokenCounter::count(const char32_t* begin, const char32_t* end) const {
   if (hf_ == nullptr) return count_tokens(begin, end);
   // encode_utf8 output is well-formed by construction.
-  return encoded_length(hf_.get(), encode_utf8(begin, end), /*with_special=*/false);
+  const std::optional<int> length =
+      encoded_length(hf_.get(), encode_utf8(begin, end), /*with_special=*/false);
+  if (!length.has_value()) {
+    throw UncountableText(
+        "chunking option 'tokenizer': its tokenizer.json cannot encode a text of this document; "
+        "most often it lacks a token for one of the letters and its own unknown token too");
+  }
+  return *length;
 }
 
-int TokenCounter::special_tokens() const {
+std::optional<int> TokenCounter::special_tokens() const {
   if (hf_ == nullptr) return 0;
-  return encoded_length(hf_.get(), "", /*with_special=*/true) -
-         encoded_length(hf_.get(), "", /*with_special=*/false);
+  const std::optional<int> with = encoded_length(hf_.get(), "", /*with_special=*/true);
+  const std::optional<int> without = encoded_length(hf_.get(), "", /*with_special=*/false);
+  if (!with.has_value() || !without.has_value()) return std::nullopt;
+  return *with - *without;
 }
 
 }  // namespace grparse::chunking

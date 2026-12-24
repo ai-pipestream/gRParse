@@ -1313,13 +1313,17 @@ grpc::Status chunk_hybrid(const docv1::Document& document, const OffsetTable& of
   Chunker chunker(document, offsets, serialization);
   std::vector<WorkChunk> work = chunker.run();
   chunker.report(omissions);
-  if (peers) work = merge_peers(std::move(work), max_tokens, counter);
-  work = split_oversized(std::move(work), max_tokens, counter);
-  *out = materialize(work, filename, serialization,
-                     hybrid_rules_digest(max_tokens, peers,
-                                         settled.has_tokenizer() ? settled.tokenizer()
-                                                                 : counter.rules()),
-                     counter, document);
+  try {
+    if (peers) work = merge_peers(std::move(work), max_tokens, counter);
+    work = split_oversized(std::move(work), max_tokens, counter);
+    *out = materialize(work, filename, serialization,
+                       hybrid_rules_digest(max_tokens, peers,
+                                           settled.has_tokenizer() ? settled.tokenizer()
+                                                                   : counter.rules()),
+                       counter, document);
+  } catch (const UncountableText& error) {
+    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, error.what());
+  }
   if (ran_with != nullptr) *ran_with = std::move(settled);
   return grpc::Status::OK;
 }

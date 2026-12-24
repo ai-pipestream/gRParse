@@ -180,7 +180,7 @@ void render_exports(const pipestream::parse::v1::ConvertDocumentOptions& options
 }
 
 grpc::Status render_chunks(
-    const pipestream::parse::v1::ConvertDocumentOptions& options,
+    const std::string& surface, const pipestream::parse::v1::ConvertDocumentOptions& options,
     const pipestream::document::v1::Document& document, const chunking::OffsetTable& offsets,
     std::string_view filename,
     google::protobuf::RepeatedPtrField<pipestream::parse::v1::Chunk>* chunks,
@@ -195,7 +195,9 @@ grpc::Status render_chunks(
     const grpc::Status chunked =
         chunking::chunk_hybrid(document, offsets, options.hybrid_chunking(), filename, &rendered,
                                omissions);
-    if (!chunked.ok()) return chunked;
+    if (!chunked.ok()) {
+      return grpc::Status(chunked.error_code(), surface + ": " + chunked.error_message());
+    }
   } else {
     // hierarchical_chunking, chunking_preset, or CHUNKS with no config:
     // hierarchical defaults (validate_options admits no other preset).

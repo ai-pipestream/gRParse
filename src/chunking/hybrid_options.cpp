@@ -91,13 +91,19 @@ std::optional<std::string> model_folder(std::string_view name) {
 // number far beyond it.
 constexpr std::int64_t kLongestInput = 1'000'000;
 
-// The limit that `config`, one of a model's files, states as `member`, or
-// nothing when it states none. The error says what is wrong with it.
-std::expected<std::optional<std::int64_t>, std::string> stated_limit(const json::Value& config,
-                                                                     std::string_view member) {
+// A limit, nothing when none is stated, or what is wrong with the one that is.
+using Limit = std::expected<std::optional<std::int64_t>, std::string>;
+
+// The limit that `config`, one of a model's files, states as `member`.
+Limit stated_limit(const json::Value& config, std::string_view member) {
   using Kind = json::Value::Kind;
   if (config.kind != Kind::kObject) return std::unexpected("is not a JSON object");
-  const json::Value* limit = config.find(member);
+  // Of a member that is written twice the last one counts, as for the tools
+  // these files are written for.
+  const json::Value* limit = nullptr;
+  for (const json::Member& entry : config.members) {
+    if (entry.name == member) limit = &entry.value;
+  }
   if (limit == nullptr || limit->kind == Kind::kNull) return std::nullopt;
   if ((limit->kind == Kind::kInteger && limit->integer > kLongestInput) ||
       (limit->kind == Kind::kNumber && limit->number > static_cast<double>(kLongestInput))) {
@@ -109,49 +115,44 @@ std::expected<std::optional<std::int64_t>, std::string> stated_limit(const json:
   return limit->integer;
 }
 
+// The limit that the file `name` beside `tokenizer` states as `member`. A
+// file that is not there states none.
+Limit limit_beside(const ModelFile& tokenizer, std::string_view name, std::string_view member) {
+  const ModelFile config = tokenizer.beside(name);
+  if (config.absent()) return std::nullopt;
+  const std::string where = "the model's " + std::string(name) + " ";
+  const std::optional<std::string> path = config.resolve();
+  std::string text;
+  if (!path.has_value() || !read_tokenizer_file(*path, &text).ok()) {
+    return std::unexpected(where + "cannot be read");
+  }
+  const json::Parsed parsed = json::parse(text, {.max_depth = 64, .max_values = 1'000'000});
+  if (!parsed.ok) {
+    return std::unexpected(where + "is not JSON: " + parsed.error + " at byte " +
+                           std::to_string(parsed.offset));
+  }
+  Limit limit = stated_limit(parsed.value, member);
+  if (!limit.has_value()) return std::unexpected(where + limit.error());
+  return limit;
+}
+
 // The longest input the model of `tokenizer` takes, its special tokens
 // included, or why that is not known.
 std::expected<std::int64_t, std::string> input_limit(const ModelFile& tokenizer) {
-  struct Statement {
-    std::string_view file;
-    std::string_view member;
-  };
-  for (const auto& [file, member] :
-       {Statement{"sentence_bert_config.json", "max_seq_length"},
-        Statement{"tokenizer_config.json", "model_max_length"}}) {
-    const ModelFile config = tokenizer.beside(file);
-    if (config.absent()) continue;
-    const std::string where = "the model's " + std::string(file) + " ";
-    const std::optional<std::string> path = config.resolve();
-    std::string text;
-    if (!path.has_value() || !read_tokenizer_file(*path, &text).ok()) {
-      return std::unexpected(where + "cannot be read");
-    }
-    const json::Parsed parsed = json::parse(text, {.max_depth = 64, .max_values = 1'000'000});
-    if (!parsed.ok) {
-      return std::unexpected(where + "is not JSON: " + parsed.error + " at byte " +
-                             std::to_string(parsed.offset));
-    }
-    const auto limit = stated_limit(parsed.value, member);
-    if (!limit.has_value()) return std::unexpected(where + limit.error());
-    if (limit->has_value()) return **limit;
+  const Limit own = limit_beside(tokenizer, "sentence_bert_config.json", "max_seq_length");
+  if (!own.has_value()) return std::unexpected(own.error());
+  if (own->has_value()) return **own;
+  const Limit read = limit_beside(tokenizer, "tokenizer_config.json", "model_max_length");
+  if (!read.has_value()) return std::unexpected(read.error());
+  if (!read->has_value()) {
+    return std::unexpected(
+        "the model states no limit, neither as max_seq_length in sentence_bert_config.json nor "
+        "as model_max_length in tokenizer_config.json");
   }
-  return std::unexpected(
-      "the model states no limit, neither as max_seq_length in sentence_bert_config.json nor as "
-      "model_max_length in tokenizer_config.json");
-}
-
-// How many tokens of text fit into the model's input.
-std::expected<int, std::string> room_for_text(const ModelFile& tokenizer,
-                                              const TokenCounter& counter) {
-  const std::expected<std::int64_t, std::string> limit = input_limit(tokenizer);
-  if (!limit.has_value()) return std::unexpected(limit.error());
-  const std::int64_t room = *limit - counter.special_tokens();
-  if (room <= 0) {
-    return std::unexpected("the model takes " + std::to_string(*limit) +
-                           " tokens and none of them are left for text");
-  }
-  return static_cast<int>(room);
+  // The tokenizer may read more than the model has positions for.
+  const Limit positions = limit_beside(tokenizer, "config.json", "max_position_embeddings");
+  if (!positions.has_value()) return std::unexpected(positions.error());
+  return std::min(**read, positions->value_or(**read));
 }
 
 // The tokenizer.json a request counts with: that of the model it names, its
@@ -208,6 +209,17 @@ grpc::Status refuse_tokenizer(const parsev1::HybridChunkerOptions& options, cons
                  file.path.string() + "')");
 }
 
+// Says that the tokenizer the options name turned out to be none when it was
+// built. A file of the request's choosing reads like one that is missing; no
+// request can do anything about the server's own.
+grpc::Status refuse_built(const parsev1::HybridChunkerOptions& options, const ModelFile& file,
+                          const grpc::Status& why) {
+  if (file.requested) return refuse_tokenizer(options, file, why);
+  return grpc::Status(grpc::StatusCode::INTERNAL,
+                      "the server's own tokenizer.json for hf/1 does not load: " +
+                          why.error_message());
+}
+
 // Says that a request without a budget gets none from its model.
 grpc::Status refuse_budget(const std::string& why) {
   return invalid(std::string(kNoBudget) + ": " + why);
@@ -254,15 +266,22 @@ grpc::Status settle_hybrid_options(parsev1::HybridChunkerOptions* options, Token
   }
   const ModelFile file = tokenizer_file(*options);
   if (const grpc::Status loaded = load(file, counter); !loaded.ok()) {
-    if (file.requested) return refuse_tokenizer(*options, file, loaded);
-    return grpc::Status(grpc::StatusCode::INTERNAL,
-                        "the server's own tokenizer.json for hf/1 does not load: " +
-                            loaded.error_message());
+    return refuse_built(*options, file, loaded);
   }
   if (options->has_max_tokens()) return grpc::Status::OK;
-  const std::expected<int, std::string> room = room_for_text(file, *counter);
-  if (!room.has_value()) return refuse_budget(room.error());
-  options->set_max_tokens(*room);
+  const std::expected<std::int64_t, std::string> limit = input_limit(file);
+  if (!limit.has_value()) return refuse_budget(limit.error());
+  const std::optional<int> special = counter->special_tokens();
+  if (!special.has_value()) {
+    return refuse_built(*options, file, invalid("'" + file.path.string() +
+                                                "' cannot put its special tokens around a text"));
+  }
+  const std::int64_t room = *limit - *special;
+  if (room <= 0) {
+    return refuse_budget("the model takes " + std::to_string(*limit) +
+                         " tokens and none of them are left for text");
+  }
+  options->set_max_tokens(static_cast<int>(room));
   return grpc::Status::OK;
 }
 

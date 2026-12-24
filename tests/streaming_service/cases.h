@@ -157,6 +157,7 @@ void verify_chunk_rpcs_refuse_targets_and_surface_failures(TestServer* server);
 void verify_hierarchical_chunk_rpc_carries_digest_and_offsets(TestServer* server);
 void verify_hybrid_chunk_rpc_merges_and_validates(TestServer* server);
 void verify_hybrid_chunk_rpc_states_the_budget_of_a_model(TestServer* server);
+void verify_a_refusal_after_the_parse_names_the_call(TestServer* server);
 void verify_the_retired_chunk_maps_are_off_the_wire();
 void verify_stream_chunks_matches_the_unary_chunkers(TestServer* server);
 void verify_stream_chunks_returns_its_charge_when_the_reader_cancels();

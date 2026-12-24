@@ -12,10 +12,13 @@
 // longest input the model takes, less the special tokens the model puts
 // around every input: its limit has those in it, a chunk's count does not.
 // The limit is stated beside the tokenizer.json, as max_seq_length in
-// sentence_bert_config.json or, when that file or member is not there, as
-// model_max_length in tokenizer_config.json. A file that is there and cannot
-// be used is no reason to ask the next one, which may state more than the
-// model takes. wordish/1 is no model's and has no limit to give.
+// sentence_bert_config.json or, when that states none, as the smaller of
+// model_max_length in tokenizer_config.json and max_position_embeddings in
+// config.json: a tokenizer may read more than its model has positions for.
+// config.json alone is no statement, because some models keep a few of their
+// positions to themselves. A file that is there and cannot be used is no
+// reason to ask the next one, which may state more than the model takes.
+// wordish/1 is no model's and has no limit to give.
 #ifndef GRPARSE_CHUNKING_HYBRID_OPTIONS_H
 #define GRPARSE_CHUNKING_HYBRID_OPTIONS_H
 
@@ -39,10 +42,10 @@ grpc::Status validate_hybrid_options(
 // Builds the tokenizer the options name in `counter` and fills in the
 // max_tokens they leave to its model. A large vocabulary takes a second and
 // some hundred MiB, so this belongs in the worker that chunks. It refuses
-// what validate_hybrid_options refuses, in the same words, and a file the
-// request names that turns out to be no tokenizer reads like one that is
-// missing. The server's own hf/1 file not loading is INTERNAL: no request can
-// do anything about that.
+// what validate_hybrid_options refuses, and a file the request names that
+// turns out to be no tokenizer in the words for one that is missing. The
+// server's own hf/1 file being none is INTERNAL: no request can do anything
+// about that.
 grpc::Status settle_hybrid_options(ai::pipestream::parse::v1::HybridChunkerOptions* options,
                                    TokenCounter* counter);
 

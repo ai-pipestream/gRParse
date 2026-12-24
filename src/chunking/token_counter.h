@@ -65,6 +65,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -146,6 +147,13 @@ grpc::Status load_hf_tokenizer_json(std::string_view path, std::string* json_out
 grpc::Status strip_hf_tokenizer_json(std::string_view raw, std::string_view source_name,
                                      std::string* json_out);
 
+// A tokenizer was handed a text it cannot encode: it has no token for one of
+// the letters, say, and does not define its unknown token either.
+class UncountableText final : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
 // The boundary-deciding counter of the hybrid chunker. The default
 // constructor is wordish/1; TokenCounter::huggingface loads hf/1. It moves
 // and does not copy, because the hf/1 state is an FFI handle.
@@ -157,7 +165,8 @@ class TokenCounter {
   // Loads the tokenizer.json at `path` (already resolved, see
   // resolve_hf_tokenizer_path) into `out`. A file that does not load is an
   // INVALID_ARGUMENT naming it; the patched tokenizers-cpp reports a parse
-  // failure as a null handle rather than aborting the process.
+  // failure as a null handle rather than aborting the process. A file that
+  // loads may still be unable to encode a text; that shows when it counts.
   static grpc::Status huggingface(std::string_view path, TokenCounter* out);
 
   // The rule-set identifier this counter counts under, for the digest.
@@ -169,13 +178,14 @@ class TokenCounter {
   // the hf/1 cut measures instead.
   bool codepoint_bounded() const { return hf_ == nullptr; }
 
+  // Throws UncountableText. wordish/1 counts everything.
   int count(std::string_view text) const;
   int count(const char32_t* begin, const char32_t* end) const;
 
   // How many tokens of its own the model puts around every text (CLS and SEP,
   // say). A model's input limit has them in it and count() leaves them out. 0
-  // for wordish/1.
-  int special_tokens() const;
+  // for wordish/1. Nothing when the tokenizer names one it does not define.
+  std::optional<int> special_tokens() const;
 
  private:
   struct Free {

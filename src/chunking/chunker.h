@@ -167,8 +167,9 @@ std::vector<ai::pipestream::parse::v1::Chunk> chunk_hierarchical(
 // The hybrid chunker: the hierarchical chunks, then peer merging under the
 // token budget, then a sentence-wise split of anything still over it.
 // `options` must have passed validate_hybrid_options (hybrid_options.h). The
-// tokenizer they name is built here, and one that does not build is an error
-// (settle_hybrid_options's), never a silent fallback to wordish/1 counts.
+// tokenizer they name is built here. One that does not build is an error
+// (settle_hybrid_options's), and so is one that cannot count a text of the
+// document (INVALID_ARGUMENT), never a silent fallback to wordish/1 counts.
 // `omissions` is filled as chunk_hierarchical fills it: the hybrid passes
 // regroup the walk's chunks and leave nothing more out. `ran_with`, unless
 // null, gets the options with the budget the chunks were cut to, which a

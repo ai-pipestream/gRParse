@@ -333,7 +333,7 @@ FetchContent_MakeAvailable(simdutf)
 # "hf/1" token counter. It wraps the Rust tokenizers crate behind a small C
 # ABI, so the build needs cargo on PATH (the Dockerfiles and the CI runner
 # images carry it; a local build needs a Rust toolchain). Pinned to a commit
-# because the project publishes no releases. Four patches ride on top:
+# because the project publishes no releases. Five patches ride on top:
 # hf-only-build drops the sentencepiece and msgpack subdirectories (this
 # counter never loads those formats, and sentencepiece vendors its own
 # abseil whose absl::* target names collide with the ones gRPC expects from
@@ -351,7 +351,12 @@ FetchContent_MakeAvailable(simdutf)
 # --locked, so the crate graph linked into the server is the reviewed one,
 # checksums included, rather than whatever crates.io resolves that day. To
 # move it, regenerate the lock with `cargo update` in rust/ and refresh the
-# patch.
+# patch. A fifth, null-on-encode-error, does for tokenizers_encode what
+# null-on-parse-error does for the load: a file that loads and still cannot
+# encode a text (its template names a special token it does not define, say)
+# answers null instead of aborting the process. It also names the Rust sources
+# as what the library is built from, so that a build directory that holds the
+# library already builds it again when a patch changes them.
 FetchContent_Declare(tokenizers_cpp
   GIT_REPOSITORY https://github.com/mlc-ai/tokenizers-cpp.git
   GIT_TAG c586c52f93f7b060753bd2388eb96a105cb7374d
@@ -362,7 +367,8 @@ FetchContent_Declare(tokenizers_cpp
         COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/tokenizers-cpp-hf-only-build.patch"
         COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/tokenizers-cpp-null-on-parse-error.patch"
         COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/tokenizers-cpp-native-aarch64.patch"
-        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/tokenizers-cpp-cargo-lock.patch")
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/tokenizers-cpp-cargo-lock.patch"
+        COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/patches/tokenizers-cpp-null-on-encode-error.patch")
 FetchContent_MakeAvailable(tokenizers_cpp)
 # FetchContent only patches when it populates, so a dependency tree cached
 # before the patch existed would keep the panicking load. Fail the configure
@@ -372,6 +378,12 @@ string(FIND "${GRPARSE_TOKENIZERS_C_SOURCE}" "std::ptr::null_mut()" GRPARSE_TOKE
 if(GRPARSE_TOKENIZERS_PATCH_AT EQUAL -1)
   message(FATAL_ERROR "rust/src/lib.rs is unpatched: the tokenizers_cpp source tree predates "
     "patches/tokenizers-cpp-null-on-parse-error.patch. Delete _deps/tokenizers_cpp-* from the "
+    "build directory (or the docker build cache) and re-run CMake.")
+endif()
+string(FIND "${GRPARSE_TOKENIZERS_C_SOURCE}" "catch_unwind" GRPARSE_TOKENIZERS_PATCH_AT)
+if(GRPARSE_TOKENIZERS_PATCH_AT EQUAL -1)
+  message(FATAL_ERROR "rust/src/lib.rs is unpatched: the tokenizers_cpp source tree predates "
+    "patches/tokenizers-cpp-null-on-encode-error.patch. Delete _deps/tokenizers_cpp-* from the "
     "build directory (or the docker build cache) and re-run CMake.")
 endif()
 unset(GRPARSE_TOKENIZERS_C_SOURCE)

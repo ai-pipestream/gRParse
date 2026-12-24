@@ -171,9 +171,18 @@ void verify_load_failures_are_invalid_argument_not_crashes() {
   require(schema.error_code() == grpc::StatusCode::INVALID_ARGUMENT,
           "a JSON file that is not a tokenizer.json is INVALID_ARGUMENT");
 
+  // Lists in lists, far deeper than the library reads. Following them all
+  // the way down took more stack than a thread has.
+  const std::string nested =
+      write_temp("grparse-hf-nested.json", "{\"model\": " + std::string(4'000'000, '['));
+  require(TokenCounter::huggingface(nested, &counter).error_code() ==
+              grpc::StatusCode::INVALID_ARGUMENT,
+          "a file that nests without end is INVALID_ARGUMENT");
+
   std::filesystem::remove(garbage);
   std::filesystem::remove(trailing);
   std::filesystem::remove(not_a_tokenizer);
+  std::filesystem::remove(nested);
 }
 
 // -- option validation ----------------------------------------------------------
