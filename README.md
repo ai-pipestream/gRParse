@@ -1502,6 +1502,8 @@ at a time. A large page asks for more, by its size in pixels
 needs more than the system has in all. `scripts/test/gpu-shared-memory-test.sh` checks this on the board. The engines take 17 minutes or more to build there on the first
 start, so give the cache a volume. CI builds the image on an ARM runner; do
 not build it on the Jetson, which runs out of memory.
+[docs/JETSON.md](docs/JETSON.md) runs the whole stack on the board from one
+Compose file and lists what each feature needs there.
 
 **Engines and startup.** One engine per model file, shared by every worker,
 built at startup from the ONNX file with explicit optimization profiles.
