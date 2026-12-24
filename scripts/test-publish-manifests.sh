@@ -162,6 +162,16 @@ case_older_commit_leaves_latest() {
   done
 }
 
+case_old_run_of_main_leaves_latest() {
+  # An old run started again: checkout has set origin's main to its commit.
+  local result=0
+  published "$newer"
+  git update-ref refs/remotes/origin/main "$older"
+  publish_commit "$older" '' >/dev/null && created || result=1
+  git update-ref refs/remotes/origin/main "$newer"
+  return "$result"
+}
+
 case_commit_beside_main_leaves_latest() {
   # A tag somebody set on a branch gives out its version and nothing else,
   # even when `latest` is from the commit the branch starts at.
@@ -252,6 +262,7 @@ check "a malformed digest is refused" case_bad_digest_refused
 check "an older commit leaves latest alone" case_older_commit_leaves_latest
 check "an older commit still gets its version tag" case_older_commit_still_gets_its_version
 check "main's commit names latest" case_main_names_latest
+check "an old run of main leaves latest alone" case_old_run_of_main_leaves_latest
 check "a commit beside main leaves latest alone" case_commit_beside_main_leaves_latest
 check "the first publish of a name works" case_first_publish_names_latest
 check "each registry is asked for itself" case_each_registry_is_asked

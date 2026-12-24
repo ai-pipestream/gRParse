@@ -21,7 +21,9 @@
 # The publish workflows ask before they move a `latest`. A release tag
 # publishes beside main and takes an hour, and somebody can start an old run
 # again: either could put an older image back. The current directory has to be
-# a clone with its history and origin's main. The docker binary comes from
+# a clone with its history and origin's main. (In a run of main actions/checkout
+# sets that to the run's own commit, also when main has moved on. The later
+# commits are in the clone all the same.) The docker binary comes from
 # PATH, so a test can stand in a fake one (scripts/test-publish-manifests.sh).
 set -euo pipefail
 
