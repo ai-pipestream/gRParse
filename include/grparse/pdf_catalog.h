@@ -1,7 +1,9 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -14,19 +16,29 @@
 
 namespace grparse {
 
-// One link of a page, over the words it was put on or, when those are not
-// known, over a box. Exactly one of `uri` and `dest_page_no` is set: an
-// external URI, or a one-based destination page.
+// A text of a page as the pdf inspector reads it. Its box is in the page space
+// whose size PdfPageCatalog::size states, whichever origin the box names.
+struct PdfPageText {
+  std::string text;
+  ai::pipestream::document::v1::BoundingBox bbox;
+};
+
+// The words a link is on: the code points `start` to `end` of a text of
+// PdfPageCatalog::texts.
+struct PdfLinkWords {
+  size_t text = 0;
+  size_t start = 0;
+  size_t end = 0;
+};
+
+// One link of a page, on words or, when those are not known, over a box.
+// Exactly one of `uri` and `dest_page_no` is set: an external URI, or a
+// one-based destination page.
 struct PdfHyperlinkRegion {
   int page_no = 0;
-  // In the page space whose size PdfPageCatalog::size states, whichever
-  // origin the box names. Unset when the words are known.
+  // In the page space of PdfPageText's boxes. Unset when the words are known.
   ai::pipestream::document::v1::BoundingBox bbox;
-  // The words the link is on, and some of the text that stands before and
-  // after them.
-  std::string words;
-  std::string before;
-  std::string after;
+  std::optional<PdfLinkWords> words;
   std::string uri;
   int dest_page_no = 0;
 };
@@ -40,6 +52,9 @@ struct PdfPageCatalog {
   // Display size the catalog measured in, used to scale boxes onto a CV
   // page whose size is in another unit (raster pixels).
   std::optional<ai::pipestream::document::v1::Size> size;
+  // The page's texts in reading order, when some of their words are links.
+  // Every page of a stream gets a copy of the catalog, so they are shared.
+  std::shared_ptr<const std::vector<PdfPageText>> texts;
 };
 
 // Outline, attachments, anchors, DocumentMeta, page labels and hyperlink
@@ -78,9 +93,17 @@ void lend_pdf_catalog(const ai::pipestream::document::v1::Document& from,
 
 // Applies `catalog` onto a CV Document: fill-if-empty for outline,
 // attachments, anchors and DocumentMeta fields; page_label / media_size /
-// user_unit when unset; hyperlinks onto InlineSpan and pictures. A link that
-// names its words goes on those words, when its page has them in one place
-// only. Any other goes on each run and picture whose middle its box covers.
+// user_unit when unset; hyperlinks onto InlineSpan and pictures.
+//
+// A link whose words are known goes on the same words of the page, in a text
+// or a table cell. They are the same when their letters and digits are, when
+// they stand in the same place, and when at least twelve letters agree, those
+// around the words included, or as many as their texts have. Where the page
+// has such words more than once, the link goes where most agrees around them.
+// It stays off the page when its words were misread or are in code, when two
+// places agree equally well, and when the words found are more like others
+// that the inspector read. Any other link goes on each line and picture whose
+// middle its box covers.
 void apply_pdf_catalog(const PdfCatalog& catalog,
                        ai::pipestream::document::v1::Document* document);
 

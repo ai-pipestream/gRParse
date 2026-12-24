@@ -231,6 +231,8 @@ add_library(grparse_core STATIC
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
   src/pdf_catalog.cpp
+  src/page_letters.cpp
+  src/page_words.cpp
   src/pdf_links.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp

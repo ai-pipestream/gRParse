@@ -237,7 +237,7 @@ PdfCatalog catalog_from_inspector_document(const docv1::Document& inspector) {
     if (page.has_size()) item.size = page.size();
     catalog.pages[page_no] = std::move(item);
   }
-  catalog.hyperlinks = inspector_links(inspector);
+  read_links(inspector, &catalog);
   return catalog;
 }
 
@@ -374,31 +374,7 @@ void apply_pdf_catalog(const PdfCatalog& catalog, docv1::Document* document) {
     if (it == document->mutable_pages()->end()) continue;
     apply_page_fields(page, &it->second);
   }
-  if (catalog.hyperlinks.empty()) return;
-  std::map<int, LinkablePage> linked;
-  for (const PdfHyperlinkRegion& link : catalog.hyperlinks) linked[link.page_no];
-  // An item stands once on each page it has a place on.
-  const auto sort_in = [&linked](auto* item, const auto& prov, auto LinkablePage::* kind) {
-    for (const docv1::ProvenanceItem& place : prov) {
-      const auto page = linked.find(place.page_no());
-      if (page == linked.end()) continue;
-      auto& items = page->second.*kind;
-      if (items.empty() || items.back() != item) items.push_back(item);
-    }
-  };
-  for (docv1::BaseTextItem& item : *document->mutable_texts()) {
-    docv1::TextItemBase* base = mutable_text_base_of(&item);
-    if (base != nullptr) sort_in(base, base->prov(), &LinkablePage::texts);
-  }
-  for (docv1::PictureItem& picture : *document->mutable_pictures()) {
-    sort_in(&picture, picture.prov(), &LinkablePage::pictures);
-  }
-  for (auto& [page_no, page] : linked) {
-    if (const auto found = document->pages().find(page_no); found != document->pages().end()) {
-      page.size = found->second.size();
-    }
-    put_links(catalog, page_no, page);
-  }
+  put_links(catalog, document);
 }
 
 void lend_pdf_catalog(const docv1::Document& from, docv1::Document* to) {
@@ -410,16 +386,7 @@ void apply_pdf_catalog_to_page(const PdfCatalog& catalog, parsev1::PageData* pag
   if (const auto it = catalog.pages.find(page->page_number()); it != catalog.pages.end()) {
     apply_page_fields(it->second, page->mutable_page_meta());
   }
-  LinkablePage linkable;
-  linkable.size = page->page_meta().size();
-  for (docv1::BaseTextItem& item : *page->mutable_texts()) {
-    docv1::TextItemBase* base = mutable_text_base_of(&item);
-    if (base != nullptr) linkable.texts.push_back(base);
-  }
-  for (docv1::PictureItem& picture : *page->mutable_pictures()) {
-    linkable.pictures.push_back(&picture);
-  }
-  put_links(catalog, page->page_number(), linkable);
+  put_links(catalog, page);
 }
 
 PdfCatalogFetch fetch_pdf_catalog(const std::string& bytes, const std::string& target,
