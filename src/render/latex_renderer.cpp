@@ -29,7 +29,9 @@
 
 #include "grparse/document_render.h"
 #include "latex_packages.h"
+#include "latex_text.h"
 #include "load_normalization.h"
+#include "markdown_text.h"
 #include "renderer_base.h"
 #include "text_class.h"
 
@@ -49,66 +51,8 @@ constexpr std::string_view kFormulaPlaceholder = "% formula-not-decoded";
 constexpr std::string_view kMissingKeyValue = "% missing-key-value-item";
 constexpr std::string_view kMissingForm = "% missing-form-item";
 constexpr int kListIndent = 2;
-
-// docling's _escape_latex verbatim: a per-character map. Never applied inside
-// math or verbatim contexts, exactly like the reference.
-std::string escape_latex(const std::string& text) {
-  std::string out;
-  out.reserve(text.size());
-  for (const char c : text) {
-    switch (c) {
-      case '\\': out.append("\\textbackslash{}"); break;
-      case '{': out.append("\\{"); break;
-      case '}': out.append("\\}"); break;
-      case '#': out.append("\\#"); break;
-      case '$': out.append("\\$"); break;
-      case '%': out.append("\\%"); break;
-      case '&': out.append("\\&"); break;
-      case '_': out.append("\\_"); break;
-      case '~': out.append("\\textasciitilde{}"); break;
-      case '^': out.append("\\textasciicircum{}"); break;
-      default: out.push_back(c);
-    }
-  }
-  return out;
-}
-
-// The reference joins drop empty parts, so this one does too.
-std::string join(const std::vector<std::string>& parts, std::string_view sep) {
-  std::string out;
-  for (const auto& part : parts) {
-    if (part.empty()) continue;
-    if (!out.empty()) out.append(sep);
-    out.append(part);
-  }
-  return out;
-}
-
-// The reference's post_process: escape first, then the formatting wrappers
-// (bold innermost, the scripts outermost), then the hyperlink.
-std::string post_process(const std::string& text, const docv1::Formatting* formatting,
-                         const std::string* hyperlink) {
-  std::string out = escape_latex(text);
-  if (formatting != nullptr) {
-    if (formatting->bold()) out = "\\textbf{" + out + "}";
-    if (formatting->italic()) out = "\\textit{" + out + "}";
-    if (formatting->underline()) out = "\\underline{" + out + "}";
-    if (formatting->strikethrough()) out = "\\sout{" + out + "}";
-    if (formatting->script() == docv1::SCRIPT_SUB) {
-      out = "$_{" + out + "}$";
-    } else if (formatting->script() == docv1::SCRIPT_SUPER) {
-      out = "$^{" + out + "}$";
-    }
-  }
-  if (hyperlink != nullptr) {
-    // The model layer parses the hyperlink into a URL type whose serializer
-    // normalizes it; the escape is the reference's own for the URL argument.
-    // An unsafe scheme keeps only the text (docling-core #920).
-    const std::string uri = normalized_uri(*hyperlink);
-    if (is_safe_hyperlink(uri)) out = "\\href{" + escape_latex(uri) + "}{" + out + "}";
-  }
-  return out;
-}
+// How deep the lists of the article class nest.
+constexpr int kDeepestList = 4;
 
 class LatexRenderer : RendererBase {
  public:
@@ -438,18 +382,34 @@ class LatexRenderer : RendererBase {
   // A list group is one itemize or enumerate environment; the environment is
   // chosen by the first list item's enumerated flag, the begin/end lines
   // indent by two spaces per nesting level, and the items themselves are not
-  // indented.
+  // indented. LaTeX has kDeepestList levels; the items of a deeper list go on
+  // in the last one, with their labels.
   std::string serialize_list(const docv1::GroupItem& group, int list_level,
                              bool inline_scope) {
     std::vector<std::string> parts;
+    const bool enumerated = first_item_is_enumerated(group);
+    const bool printed = printed_labels(group);
+    const bool too_deep = list_level >= kDeepestList;
+    ItemCount count;
     for (const auto& child : group.children()) {
       if (!consume(child.ref())) continue;
       if (excluded_layer(layer_of(child.ref()))) continue;
       std::string part = serialize(child.ref(), list_level + 1, inline_scope);
+      const auto* item = text_at(child.ref());
+      if (item != nullptr && (too_deep || (enumerated && printed))) label_item(*item, list_level > 0, &count, &part);
       if (!part.empty()) parts.push_back(std::move(part));
+      const auto* base = item != nullptr ? text_base(*item) : nullptr;
+      if (base == nullptr) continue;
+      for (const auto& nested : base->children()) {
+        const docv1::GroupItem* list = list_at(nested.ref());
+        if (list == nullptr || !consume(nested.ref())) continue;
+        std::string sublist = serialize_list(*list, list_level + 1, inline_scope);
+        if (!sublist.empty()) parts.push_back(std::move(sublist));
+      }
     }
     if (parts.empty()) return std::string();
-    const std::string env = first_item_is_enumerated(group) ? "enumerate" : "itemize";
+    if (too_deep) return join(parts, "\n");
+    const std::string env = enumerated ? "enumerate" : "itemize";
     const std::string indent(static_cast<std::size_t>(std::max(list_level, 0)) *
                                  static_cast<std::size_t>(kListIndent),
                              ' ');

@@ -2,6 +2,7 @@
 // a uniform run sequence carries, and the inline spans a mixed one needs.
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include "grparse/office_fold/anchor_index.h"
@@ -16,6 +17,18 @@ std::string concat_runs(const TextRuns& runs);
 // lines with included) or a zero-width space or byte-order mark.
 bool blank_text(const std::string& text);
 long long runs_length(const TextRuns& runs);
+
+// Whether the checkbox that a paragraph starts with is checked. Nothing when the
+// paragraph starts with something else or has another checkbox.
+std::optional<bool> starting_checkbox(const TextRuns& runs);
+
+// Puts the number a heading is shown with before its text, and a space. Returns
+// how many characters that adds. The paragraph has a run.
+long long add_number(officev1::Paragraph* heading);
+
+// The runs of all paragraphs of a text table's cell, with a line break between
+// two of them. Nothing when they are not the cell's text, as with a table in it.
+google::protobuf::RepeatedPtrField<officev1::TextRun> cell_runs(const officev1::TableCellData& cell);
 
 // Sets item-level Formatting when every run agrees on the flags the item
 // level models; mixed-format text keeps item formatting unset and is

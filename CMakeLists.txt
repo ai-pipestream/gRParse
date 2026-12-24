@@ -95,6 +95,7 @@ add_library(grparse_core STATIC
   src/office_fold/latex_accents.cpp
   src/office_fold/latex_scripts.cpp
   src/office_fold/latex_symbols.cpp
+  src/office_fold/list_nesting.cpp
   src/office_fold/object_fold.cpp
   src/office_fold/page_fold.cpp
   src/office_fold/run_text.cpp
@@ -145,6 +146,7 @@ add_library(grparse_core STATIC
   src/render/vtt_renderer.cpp
   src/render/latex_packages.cpp
   src/render/latex_renderer.cpp
+  src/render/latex_text.cpp
   src/collectors/asr_audio_fold.cpp
   src/collectors/asr_collector.cpp
   src/collectors/calamine_collector.cpp
@@ -675,6 +677,7 @@ if(BUILD_TESTING)
     cell-pictures-test
     docling-map-trailing-pictures-test
     office-text-lists-test
+    office-text-runs-test
     docling-map-office-layout-test
     office-formula-item-test
     office-formula-latex-test
