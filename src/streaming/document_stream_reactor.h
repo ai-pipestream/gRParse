@@ -492,7 +492,8 @@ class DocumentStreamReactor final
   // Whether one of the three came with something new about a page that had
   // gone out already. That is the repair event's to carry.
   bool pages_miss_catalog_ = false;
-  // The pages before this one the inspector streamed.
+  // The first page that recognition reads. Those before it the inspector
+  // streamed, or the request left them out.
   int first_recognized_page_ = 1;
   // What the CV pages held for the table and figure passes, and the tuning
   // they ran under: together they decide which pass the deployment runs

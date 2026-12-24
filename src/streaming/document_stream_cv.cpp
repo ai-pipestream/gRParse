@@ -46,6 +46,7 @@ void DocumentStreamReactor::submit_cv(std::shared_ptr<const std::string> bytes, 
     if (tuning.page_range.has_value() && next_page_ < tuning.page_range->first) {
       next_page_ = tuning.page_range->first;
     }
+    first_recognized_page_ = next_page_;
     // The CV pages of a PDF get its AcroForm widgets on their repair
     // event. The bytes are kept for that read, which starts once the
     // pages are recognized (on_scheduler_finish).

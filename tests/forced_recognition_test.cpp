@@ -553,9 +553,12 @@ enum class Labels {
 
 // A stream whose pages have their labels. How soon the stream hears of them is
 // up to the machine, so the pages are held back longer each time until it has.
-// `check` looks at every stream on the way there.
+// `check` looks at every stream on the way there. The request asks for the pages
+// from `first` to `last`, and the file says something of all it has.
 Stream labelled_stream(Labels labels, bool repair,
-                       const std::function<void(const Stream&)>& check) {
+                       const std::function<void(const Stream&)>& check, int first = 1,
+                       int last = kPages) {
+  const auto asked_for = static_cast<size_t>(last - first + 1);
   for (auto patience = 50ms;; patience *= 2) {
     std::function<bool()> said_so;
     Bench bench(/*inspector_fails=*/labels == Labels::kOfTheMetadataAlone, [&said_so, patience] {
@@ -569,24 +572,31 @@ Stream labelled_stream(Labels labels, bool repair,
     };
     parsev1::DocumentChunk chunk = forced_chunk();
     chunk.set_repair_delta(repair);
-    Stream stream = bench.stream(chunk, [&bench](size_t pages) {
-      if (pages == kPages) bench.inspector.release();
+    chunk.mutable_options()->mutable_page_range()->set_start(first);
+    chunk.mutable_options()->mutable_page_range()->set_end(last);
+    Stream stream = bench.stream(chunk, [&bench, asked_for](size_t pages) {
+      if (pages == asked_for) bench.inspector.release();
     });
     require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
-    require_equal(stream.pages.size(), size_t{kPages}, "each page goes out once");
+    require_equal(stream.pages.size(), asked_for, "each page goes out once");
+    require_equal(stream.pages.front().page_number(), first, "from the first on");
     check(stream);
     if (are_labelled(stream)) return stream;
     require(patience < 3s, "no page ever had its label");
   }
 }
 
+// Nor do the pages nobody asked for, which never go out.
 void verify_pages_that_have_their_labels_lack_nothing() {
+  const auto check = [](const Stream& stream) {
+    require_equal(leaves_the_catalog_out(stream), !are_labelled(stream),
+                  "the end names what a page lacks, and only that");
+  };
   for (const Labels labels :
        {Labels::kOfTheDocument, Labels::kOfTheMetadata, Labels::kOfTheMetadataAlone}) {
-    labelled_stream(labels, /*repair=*/false, [](const Stream& stream) {
-      require_equal(leaves_the_catalog_out(stream), !are_labelled(stream),
-                    "the end names what a page lacks, and only that");
-    });
+    labelled_stream(labels, /*repair=*/false, check);
+    labelled_stream(labels, /*repair=*/false, check, kPages, kPages);
+    labelled_stream(labels, /*repair=*/false, check, 1, 1);
   }
 }
 
