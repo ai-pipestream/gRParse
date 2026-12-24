@@ -2973,10 +2973,10 @@ message HierarchicalChunkerOptions {
 message HybridChunkerOptions {
   bool use_markdown_tables = 1;
   bool include_raw_text = 2;
-  // The most tokens a chunk has, headings included, if its text can be cut to
-  // fit beside them; Chunk.rules_digest names it. INVALID_ARGUMENT when unset,
-  // unless the files beside a model's tokenizer.json state its longest input:
-  // then it is that, less the special tokens the model puts around every input.
+  // How many tokens chunks are cut to, headings included; Chunk.num_tokens can
+  // still be more. INVALID_ARGUMENT when unset, unless the files beside a
+  // model's tokenizer.json state its longest input: then it is that, less the
+  // special tokens the model puts around every input.
   optional int32 max_tokens = 3;
   // What counts max_tokens and Chunk.num_tokens. INVALID_ARGUMENT unless it is
   //   "wordish/1"  the built-in deterministic rule set; the default

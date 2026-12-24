@@ -13,6 +13,8 @@
 
 #include <tokenizers_c.h>
 
+#include "grparse/json_reader.h"
+
 namespace grparse::chunking {
 namespace {
 
@@ -391,12 +393,12 @@ grpc::Status strip_hf_tokenizer_json(std::string_view raw, std::string_view path
       cursor.skip_ws();
       const std::size_t member_start = cursor.pos;
       if (!cursor.skip_string()) return invalid_tokenizer_json(path, "bad member name");
-      const std::size_t key_start = member_start + 1;
-      const std::size_t key_end = cursor.pos - 1;
+      // The library knows a member by its name with the escapes resolved.
+      const std::string name =
+          json::parse(view.substr(member_start, cursor.pos - member_start)).value.string;
       if (!cursor.consume(':')) return invalid_tokenizer_json(path, "missing ':'");
       if (!cursor.skip_value()) return invalid_tokenizer_json(path, "bad member value");
-      const std::string_view key = view.substr(key_start, key_end - key_start);
-      if (key != "padding" && key != "truncation") {
+      if (name != "padding" && name != "truncation") {
         kept.push_back(view.substr(member_start, cursor.pos - member_start));
       }
       if (cursor.consume(',')) continue;

@@ -105,26 +105,30 @@ const json::Value* stated(const json::Value& object, std::string_view member) {
   return value == nullptr || value->kind == json::Value::Kind::kNull ? nullptr : value;
 }
 
-// The limit that `config`, one of a model's files, states as `member`. A model
-// that reads more than text may state that of its text apart, in `text_config`.
-Limit stated_limit(const json::Value& config, std::string_view member) {
+// The limit that `object` states as `member`.
+Limit limit_in(const json::Value& object, std::string_view member) {
   using Kind = json::Value::Kind;
-  if (config.kind != Kind::kObject) return std::unexpected("is not a JSON object");
-  const json::Value* limit = stated(config, member);
-  if (limit == nullptr) {
-    const json::Value* text = stated(config, "text_config");
-    if (text != nullptr) limit = stated(*text, member);
-  }
+  const json::Value* limit = stated(object, member);
   if (limit == nullptr) return std::nullopt;
   // A whole number may be written like any other: 512.0.
   const double tokens = limit->kind == Kind::kInteger  ? static_cast<double>(limit->integer)
                         : limit->kind == Kind::kNumber ? limit->number
                                                        : 0;
-  if (tokens > static_cast<double>(kLongestInput)) return std::nullopt;
   if (tokens < 1 || tokens != std::trunc(tokens)) {
     return std::unexpected("has a " + std::string(member) + " that is no number of tokens");
   }
+  if (tokens > static_cast<double>(kLongestInput)) return std::nullopt;
   return static_cast<std::int64_t>(tokens);
+}
+
+// The limit that `config`, one of a model's files, states as `member`. A model
+// that reads more than text may state that of its text apart, in `text_config`.
+Limit stated_limit(const json::Value& config, std::string_view member) {
+  if (config.kind != json::Value::Kind::kObject) return std::unexpected("is not a JSON object");
+  const Limit own = limit_in(config, member);
+  if (!own.has_value() || own->has_value()) return own;
+  const json::Value* text = stated(config, "text_config");
+  return text == nullptr ? own : limit_in(*text, member);
 }
 
 // The limit that the file `name` beside `tokenizer` states as `member`. A
@@ -140,7 +144,7 @@ Limit limit_beside(const ModelFile& tokenizer, std::string_view name, std::strin
   }
   const json::Parsed parsed = json::parse(text, {.max_depth = 64, .max_values = 1'000'000});
   if (!parsed.ok) {
-    return std::unexpected(where + "is not JSON: " + parsed.error + " at byte " +
+    return std::unexpected(where + "does not read as JSON: " + parsed.error + " at byte " +
                            std::to_string(parsed.offset));
   }
   Limit limit = stated_limit(parsed.value, member);

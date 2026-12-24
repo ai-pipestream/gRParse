@@ -257,6 +257,9 @@ void verify_the_positions_of_a_model_bound_its_limit() {
             62},
            {R"({"max_position_embeddings": 512, "text_config": {"max_position_embeddings": 64}})",
             510},
+           // A number that is no limit does not hide the text's own.
+           {R"({"max_position_embeddings": 1e30, "text_config": {"max_position_embeddings": 64}})",
+            62},
            {R"({"text_config": {"model_type": "bert"}})", 131070},
            {R"({"text_config": null})", 131070},
        }) {
@@ -265,7 +268,8 @@ void verify_the_positions_of_a_model_bound_its_limit() {
   }
   for (const std::string_view config :
        {R"({"max_position_embeddings": "512"})", R"({"max_position_embeddings": 0})",
-        R"({"text_config": {"max_position_embeddings": "512"}})", "[]", ""}) {
+        R"({"text_config": {"max_position_embeddings": "512"}})",
+        R"({"text_config": {"max_position_embeddings": 1000000.5}})", "[]", ""}) {
     directory.write(positions, config);
     const std::string message = refusal(counting_with(kModel));
     require(message.contains("max_tokens") && message.contains("config.json"),
@@ -316,7 +320,8 @@ void verify_a_limit_that_cannot_be_used_is_refused() {
     return message;
   };
   for (const std::string_view content :
-       {R"({"max_seq_length": 256.5})", R"({"max_seq_length": "256"})", R"({"max_seq_length": 0})",
+       {R"({"max_seq_length": 256.5})", R"({"max_seq_length": 1000000.5})",
+        R"({"max_seq_length": 1e400})", R"({"max_seq_length": "256"})", R"({"max_seq_length": 0})",
         R"({"max_seq_length": -5})", R"({"max_seq_length": true})", R"({"max_seq_length": [256]})",
         R"([256])", R"({"max_seq_length": 256)", ""}) {
     const TokenizerDirectory directory;
