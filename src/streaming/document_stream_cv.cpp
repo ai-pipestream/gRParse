@@ -64,7 +64,10 @@ void DocumentStreamReactor::submit_cv(std::shared_ptr<const std::string> bytes, 
   start_backend_catalog_fetch();
   try {
     const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
-    auto ticket = scheduler_.submit(
+    // No page goes out before ticket_ is set: a page needs this lock too, and
+    // once it is written its credit goes back through the ticket.
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    ticket_ = scheduler_.submit(
         std::move(bytes), pdf, tuning,
         PageScheduler::Callbacks{
             [weak_gate](int total_pages) {
@@ -85,8 +88,7 @@ void DocumentStreamReactor::submit_cv(std::shared_ptr<const std::string> bytes, 
                 reactor.on_scheduler_finish(std::move(failure));
               });
             }});
-    std::lock_guard<ReactorMutex> lock(mutex_);
-    ticket_ = std::move(ticket);
+    at_step(StreamStep::kSubmitted);
     if (finish_requested_) cancel_ticket_locked();
     start_cv_deadline_watch_locked();
   } catch (...) {
@@ -178,8 +180,9 @@ PageScheduler::DeliveryResult DocumentStreamReactor::on_page(int page_number,
     ++buffered_pages_;
   }
   completed_pages_.emplace(page_number, std::move(page));
-  if (hold_cv_pages_for_backend_catalog()) {
-    return PageScheduler::DeliveryResult::kAccepted;
+  {
+    std::lock_guard<ReactorMutex> lock(mutex_);
+    if (catalog_awaited_locked()) return PageScheduler::DeliveryResult::kAccepted;
   }
   drain_ready_cv_pages();
   std::lock_guard<ReactorMutex> lock(mutex_);
@@ -234,62 +237,66 @@ void DocumentStreamReactor::drain_ready_cv_pages() {
   pump_locked();
 }
 
+// Recognition is over. While the backend's catalog is still to come, the pages
+// wait for it, and once every page was read, so does the end of the CV part
+// (on_catalog_done). A failure has nothing to wait for.
 void DocumentStreamReactor::on_scheduler_finish(std::exception_ptr failure) {
-  int next_page = 0;
-  bool leftover_pages = false;
-  PassDemand demand;
+  grpc::Status status = status_from_exception(std::move(failure));
+  at_step(StreamStep::kRecognized);
   {
-    std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
-    next_page = next_page_;
-    leftover_pages = !completed_pages_.empty();
-    demand = pass_demand_;
-  }
-  bool start_post = false;
-  {
-    std::unique_lock<ReactorMutex> lock(mutex_);
-    if (client_cancelled_ || context_->IsCancelled()) {
-      const grpc::Status cancelled(grpc::StatusCode::CANCELLED, "request cancelled");
-      record_collector_done_cv_locked(cancelled);
-      request_finish_locked(cancelled);
-      return;
-    }
-    if (leftover_pages && catalog_fetch_started_ && !catalog_answer_.has_value() &&
-        !inspector_catalog_.has_value() && !inspector_waiting_) {
-      deferred_cv_finish_ = std::move(failure);
-      return;
-    }
-    grpc::Status status = status_from_exception(std::move(failure));
+    std::lock_guard<ReactorMutex> lock(mutex_);
     // Unary CvCollector fails the CV leg when document_timeout (or the
     // call deadline) passes, even if the scheduler later finishes. Raster
-    // sources ignore tuning.deadline, so the stream applies the same cut.
+    // sources ignore tuning.deadline, so the stream applies the same cut. It
+    // is applied here: what the catalog takes beyond that is not recognition's.
     if (inbound_deadline_ != kNoCollectorDeadline &&
         std::chrono::system_clock::now() >= inbound_deadline_) {
       status = grpc::Status(grpc::StatusCode::DEADLINE_EXCEEDED,
                             "document deadline exceeded before every page was read");
-    } else if (status.ok() && (next_page != total_pages_ + 1 || leftover_pages)) {
-      status = grpc::Status(grpc::StatusCode::INTERNAL,
-                            "scheduler completed before every page was assembled");
     }
-    if (status.ok()) {
-      // A pass this deployment runs without is said once for the document,
-      // on the complete event, now that every page has shown what it held.
-      for (Warning& warning :
-           disabled_pass_warnings(scheduler_.model_passes(), cv_tuning_, demand)) {
-        assembly_warnings_.push_back(std::move(warning));
-      }
-    }
-    record_collector_done_cv_locked(status);
-    if (status.ok()) {
-      ++succeeded_parts_;
-      start_post = true;
-    } else {
-      record_part_failure_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, status);
-      settle_part(lock);
+    if (status.ok() && !finish_requested_ && catalog_awaited_locked()) {
+      cv_end_waits_ = true;
+      at_step(StreamStep::kWaiting);
       return;
     }
   }
-  if (start_post) start_cv_post_leg();
+  settle_cv(std::move(status));
+}
+
+// The end of the CV part: recognition failed with `status`, or every page was
+// read and none waits for the catalog any more.
+void DocumentStreamReactor::settle_cv(grpc::Status status) {
+  std::unique_lock<AssemblyMutex> assembly(assembly_mutex_);
   std::unique_lock<ReactorMutex> lock(mutex_);
+  if (finish_requested_) {
+    record_collector_done_cv_locked(
+        grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled"));
+    return;
+  }
+  if (status.ok() && (next_page_ != total_pages_ + 1 || !completed_pages_.empty())) {
+    status = grpc::Status(grpc::StatusCode::INTERNAL,
+                          "scheduler completed before every page was assembled");
+  }
+  if (status.ok()) {
+    // A pass this deployment runs without is said once for the document,
+    // on the complete event, now that every page has shown what it held.
+    for (Warning& warning :
+         disabled_pass_warnings(scheduler_.model_passes(), cv_tuning_, pass_demand_)) {
+      assembly_warnings_.push_back(std::move(warning));
+    }
+  }
+  // The last part to settle folds the document under assembly_mutex_.
+  assembly.unlock();
+  record_collector_done_cv_locked(status);
+  if (!status.ok()) {
+    record_part_failure_locked(pipestream::parse::v1::COLLECTOR_GRPARSE_CV, status);
+    settle_part(lock);
+    return;
+  }
+  ++succeeded_parts_;
+  lock.unlock();
+  start_cv_post_leg();
+  lock.lock();
   settle_part(lock);
 }
 
@@ -301,7 +308,8 @@ void DocumentStreamReactor::on_scheduler_finish(std::exception_ptr failure) {
 //
 // The read is queued under the lock, so pages wait for an answer, and the
 // stream counts one more part, only when one is on its way. A read that
-// the full queue refuses is a warning on the complete event.
+// the full queue refuses is a warning on the complete event. It has the
+// document's time, like the collectors: document_timeout ends it as well.
 void DocumentStreamReactor::start_backend_catalog_fetch() {
   std::shared_ptr<const std::string> bytes;
   std::lock_guard<ReactorMutex> lock(mutex_);
@@ -312,7 +320,7 @@ void DocumentStreamReactor::start_backend_catalog_fetch() {
   }
   bytes = std::exchange(catalog_bytes_, nullptr);
   const std::weak_ptr<CallbackGate> weak_gate = callback_gate_;
-  const std::chrono::system_clock::time_point deadline = context_->deadline();
+  const CollectorDeadline deadline = inbound_deadline_;
   std::string refused;
   try {
     catalog_fetch_started_ = executor_.submit([weak_gate, bytes, deadline] {
@@ -344,7 +352,7 @@ void DocumentStreamReactor::start_backend_catalog_fetch() {
 // after assembly_mutex_ is let go, because the last part to settle folds the
 // document under it.
 void DocumentStreamReactor::on_catalog_done(PdfCatalogAnswer answer) {
-  std::optional<std::exception_ptr> deferred_finish;
+  bool cv_ends = false;
   {
     std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
     {
@@ -353,12 +361,13 @@ void DocumentStreamReactor::on_catalog_done(PdfCatalogAnswer answer) {
       drop_links_of_streamed_pages_locked(&answer.catalog);
       catalog_answer_ = std::move(answer);
     }
+    at_step(StreamStep::kAnswered);
     drain_ready_cv_pages();
     std::lock_guard<ReactorMutex> lock(mutex_);
     if (client_cancelled_ || finish_requested_) return;
-    deferred_finish = std::exchange(deferred_cv_finish_, std::nullopt);
+    cv_ends = std::exchange(cv_end_waits_, false);
   }
-  if (deferred_finish.has_value()) on_scheduler_finish(std::move(*deferred_finish));
+  if (cv_ends) settle_cv(grpc::Status::OK);
   std::unique_lock<ReactorMutex> lock(mutex_);
   if (client_cancelled_ || finish_requested_) return;
   settle_part(lock);
@@ -383,8 +392,7 @@ std::vector<const PdfCatalog*> DocumentStreamReactor::catalogs_locked() const {
 // not the catalog source. CV pages wait so their events can carry the
 // answer. An inspector still in flight does not hold pages: the early
 // OCR route must emit the first CV page before the trailer.
-bool DocumentStreamReactor::hold_cv_pages_for_backend_catalog() {
-  std::lock_guard<ReactorMutex> lock(mutex_);
+bool DocumentStreamReactor::catalog_awaited_locked() const {
   return catalog_fetch_started_ && !catalog_answer_.has_value() &&
          !inspector_catalog_.has_value() && !inspector_waiting_;
 }

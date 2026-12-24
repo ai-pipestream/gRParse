@@ -424,7 +424,8 @@ inline StreamPdfRun run_stream_pdf(
     const std::string& pdf_bytes = "%PDF-in-memory",
     const std::function<void(const pipestream::parse::v1::DocumentStreamEvent&)>& observe = {},
     bool slim_collector_documents = false, std::optional<bool> repair_delta = std::nullopt,
-    const std::string& enrich_target = {}, bool chart_passes = false) {
+    const std::string& enrich_target = {}, bool chart_passes = false,
+    const std::string& password = {}) {
   FakeRecognizer recognizer;
   ChartRegionDetector detector;
   BarChartClassifier classifier;
@@ -454,6 +455,7 @@ inline StreamPdfRun run_stream_pdf(
       grpc::CreateChannel("127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
   grpc::ClientContext context;
   context.set_deadline(std::chrono::system_clock::now() + 10s);
+  if (!password.empty()) context.AddMetadata("document-password", password);
   auto stream = client->StreamProcessDocument(&context);
   pipestream::parse::v1::DocumentChunk chunk;
   chunk.set_document_id("pdf-routing");

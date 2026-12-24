@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +19,7 @@
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
 #include "grparse/document_geometry.h"
+#include "grparse/document_passwords.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
 
@@ -212,6 +214,30 @@ void verify_unary_pdf_fast_path_renders_previews_of_an_encrypted_pdf() {
           "the request's password opens the document for previews");
   require(document.pages().at(1).has_image() && document.pages().at(2).has_image(),
           "both pages of the encrypted document carry their images");
+}
+
+// A stream's call carries the password as well. One that is too long is the
+// caller's mistake and ends the stream.
+void verify_streaming_pdf_fast_path_renders_previews_of_an_encrypted_pdf() {
+  grparse_test::ScopedPdfBackend pdf_backend;
+  add_two_page_pdf(pdf_backend.backend());
+  pdf_backend.backend().require_password(kTwoPagePdf, "open-sesame");
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {}, /*paged_document=*/true);
+  PdfInspectorServer inspector_server(&inspector);
+  const auto run_with = [&inspector_server](const std::string& password) {
+    return run_stream_pdf(inspector_server.target(), /*capture_page_images=*/true, kTwoPagePdf, {},
+                          false, std::nullopt, {}, false, password);
+  };
+  const StreamPdfRun run = run_with("open-sesame");
+  require(run.status.ok(), "encrypted fast-path stream failed: " + run.status.error_message());
+  require(run.events.at(0).page().page_meta().has_image() &&
+              run.events.at(1).page().page_meta().has_image(),
+          "both pages of the encrypted document stream with their images");
+  const grpc::Status refused =
+      run_with(std::string(grparse::kMaxDocumentPasswordBytes + 1, 'x')).status;
+  require(refused.error_code() == grpc::StatusCode::INVALID_ARGUMENT &&
+              refused.error_message().starts_with("StreamProcessDocument: a document-password "),
+          "a password over the bound is refused by name: " + refused.error_message());
 }
 
 // The streamed fast path reports the same loss: the collector document that

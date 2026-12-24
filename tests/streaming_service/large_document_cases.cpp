@@ -351,6 +351,15 @@ class HugeEmailCollector final : public ai::pipestream::email::v1::EmailParseSer
   }
 };
 
+// How long a stream may take that carries a 50,000-item Document. It takes a
+// few seconds, and about a minute on a hosted runner in the Sanitizer battery,
+// which records the whole stack of every allocation.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr auto kHugeStreamLimit = 300s;
+#else
+constexpr auto kHugeStreamLimit = 60s;
+#endif
+
 }  // namespace
 
 // A 50,000-item collector Document must not pin mutex_ while its repair
@@ -391,7 +400,7 @@ void verify_collector_delta_does_not_block_write_done() {
       // build). The wait has its own deadline so a collector that never
       // delivers fails the checks below instead of hanging the test.
       if (!held_.exchange(true)) {
-        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        const auto deadline = std::chrono::steady_clock::now() + kHugeStreamLimit / 2;
         while (!probe_.collector_delta_computing.load() &&
                std::chrono::steady_clock::now() < deadline) {
           std::this_thread::sleep_for(1ms);
@@ -437,7 +446,7 @@ void verify_collector_delta_does_not_block_write_done() {
       grpc::CreateCustomChannel("127.0.0.1:" + std::to_string(port),
                                 grpc::InsecureChannelCredentials(), arguments));
   grpc::ClientContext context;
-  context.set_deadline(std::chrono::system_clock::now() + 60s);
+  context.set_deadline(std::chrono::system_clock::now() + kHugeStreamLimit);
   auto stream = client->StreamProcessDocument(&context);
   pipestream::parse::v1::DocumentChunk source;
   source.set_document_id("huge-delta");

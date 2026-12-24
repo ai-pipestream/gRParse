@@ -111,6 +111,7 @@ void verify_streaming_pdf_fast_path_skips_previews_when_off();
 void verify_unary_pdf_fast_path_names_the_page_without_a_preview();
 void verify_unary_pdf_fast_path_says_when_no_preview_could_be_rendered();
 void verify_unary_pdf_fast_path_renders_previews_of_an_encrypted_pdf();
+void verify_streaming_pdf_fast_path_renders_previews_of_an_encrypted_pdf();
 void verify_streaming_pdf_fast_path_names_the_page_without_a_preview();
 void verify_streaming_pdf_fast_path_streams_page_by_page();
 void verify_streaming_pdf_hands_the_rest_to_the_cv_path();
