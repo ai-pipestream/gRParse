@@ -7,7 +7,12 @@ permissions:
   contents: read
 jobs:
   measure:
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+        part: [whole, alone]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
@@ -18,11 +23,11 @@ jobs:
           username: ${{ secrets.DOCKER_USER }}
           password: ${{ secrets.DOCKER_TOKEN }}
       - id: seed
-        run: sh scripts/find-seed.sh Dockerfile cuda arm64 >> "$GITHUB_OUTPUT"
+        run: sh scripts/find-seed.sh Dockerfile cuda ${{ matrix.arch }} >> "$GITHUB_OUTPUT"
       - run: sh scripts/free-runner-disk.sh wait
       - name: Measure
         env:
           SEED: ${{ steps.seed.outputs.image }}
         run: |
           test "$SEED" != deps
-          docker run --rm -v "$PWD:/src" -w /src "$SEED" bash scratch/inside.sh
+          docker run --rm -v "$PWD:/src" -w /src "$SEED" bash scratch/inside.sh ${{ matrix.part }}

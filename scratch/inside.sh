@@ -7,12 +7,13 @@ cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
   -DGRPARSE_WERROR=ON -DGRPARSE_EMBED_TENSORRT=ON -DGRPARSE_NATIVE_TENSORRT=ON -DOpenCV_DIR=/opt/opencv/lib/cmake/opencv5 > /tmp/cmake.log || { tail -40 /tmp/cmake.log; exit 1; }
 uname -m; getconf PAGESIZE; nproc
 git apply scratch/variant.patch
-cmake --build /build --target streaming-service-test --parallel "$(nproc)" | grep -E 'error|FAILED|Linking' 
-bash scratch/measure.sh whole-move 10 1
-bash scratch/measure.sh whole-move-busy 24 4
-CASE_ALONE=1 bash scratch/measure.sh alone-move 40 1
-CASE_ALONE=1 bash scratch/measure.sh alone-move-busy 40 4
-CASE_ALONE=1 REAL_COPY=1 bash scratch/measure.sh alone-copy 40 1
-CASE_ALONE=1 REAL_COPY=1 bash scratch/measure.sh alone-copy-busy 40 4
-REAL_COPY=1 bash scratch/measure.sh whole-copy 10 1
-REAL_COPY=1 bash scratch/measure.sh whole-copy-busy 24 4
+cmake --build /build --target streaming-service-test --parallel "$(nproc)" | grep -E 'error:|FAILED|Linking'
+if [ "$1" = whole ]; then
+  bash scratch/measure.sh whole-move-busy 24 4
+  REAL_COPY=1 bash scratch/measure.sh whole-copy-busy 24 4
+else
+  for n in 1 4 12; do
+    CASE_ALONE=1 bash scratch/measure.sh "alone-move-$n-at-once" 60 $n
+    CASE_ALONE=1 REAL_COPY=1 bash scratch/measure.sh "alone-copy-$n-at-once" 60 $n
+  done
+fi
