@@ -19,9 +19,16 @@ std::string escape_latex(const std::string& text);
 std::string post_process(const std::string& text, const ai::pipestream::document::v1::Formatting* formatting,
                          const std::string* hyperlink);
 
+// The number the next item of a list has, and the one LaTeX gives it: an item
+// with a label of its own does not move the count of LaTeX on.
+struct ItemCount {
+  int number = 1;
+  int latex = 1;
+};
+
 // Writes an item's own label where counting on would print another one, as
 // it always does in a list under another: "(a)" for the first item.
-void label_item(const ai::pipestream::document::v1::BaseTextItem& item, bool always, int* next, std::string* part);
+void label_item(const ai::pipestream::document::v1::BaseTextItem& item, bool always, ItemCount* count, std::string* part);
 
 }  // namespace grparse::render
 

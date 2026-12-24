@@ -53,15 +53,19 @@ std::string post_process(const std::string& text, const docv1::Formatting* forma
   return out;
 }
 
-void label_item(const docv1::BaseTextItem& item, bool always, int* next, std::string* part) {
+void label_item(const docv1::BaseTextItem& item, bool always, ItemCount* count, std::string* part) {
   constexpr std::string_view kItem = "\\item ";
   if (item.item_case() != docv1::BaseTextItem::kListItem || !part->starts_with(kItem)) return;
   const std::string& marker = item.list_item().marker();
-  if (marker.empty() || (!always && printed_number(item) == *next)) {
-    ++*next;
-    return;
+  const int number = printed_number(item).value_or(count->number);
+  const bool counted = marker.empty() || (!always && printed_number(item) == count->number);
+  if (counted && count->latex == count->number) {
+    ++count->latex;
+  } else {
+    const std::string label = marker.empty() ? std::to_string(number) + "." : marker;
+    part->replace(0, kItem.size(), "\\item[{" + escape_latex(label) + "}] ");
   }
-  part->replace(0, kItem.size(), "\\item[{" + escape_latex(marker) + "}] ");
+  count->number = number + 1;
 }
 
 }  // namespace grparse::render

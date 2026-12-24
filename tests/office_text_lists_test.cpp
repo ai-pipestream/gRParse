@@ -16,6 +16,7 @@
 #include "grparse/document_render.h"
 #include "grparse/office_collector.h"
 #include "support/check.h"
+#include "support/document_builder.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 namespace officev1 = ai::pipestream::office::v1;
@@ -259,6 +260,48 @@ between
   require(grparse::render_gdocs_json(document).contains("\"startNumber\": 100"), "Google Docs starts at the number: " + grparse::render_gdocs_json(document));
 }
 
+// Markup collectors send the markers as typed: they are no labels to show where
+// they repeat or are only signs.
+void verify_typed_markers_count_on() {
+  const auto list = [](const std::vector<std::string>& markers) {
+    docv1::Document document = grparse_test::base_document("typed");
+    const std::string group = grparse_test::add_group(&document, "#/body", docv1::GROUP_LABEL_ORDERED_LIST);
+    for (const std::string& marker : markers) {
+      grparse_test::add_text(&document, group, docv1::BaseTextItem::kListItem, docv1::DOC_ITEM_LABEL_LIST_ITEM, "x", 0, true);
+      document.mutable_texts(document.texts_size() - 1)->mutable_list_item()->set_marker(marker);
+    }
+    return document;
+  };
+  const std::string counted = "<ol><li>x</li><li>x</li></ol>";
+  for (const std::vector<std::string>& markers :
+       {std::vector<std::string>{"1.", "1."}, {"1)", "1)"}, {".", "."}, {"-", "-"}, {"", ""}}) {
+    const docv1::Document document = list(markers);
+    require(grparse::render_html(document).contains(counted), markers[0] + " counts on in HTML: " + grparse::render_html(document));
+    require(grparse::render_latex(document).contains("\\item x\n\\item x"), markers[0] + " counts on in LaTeX");
+    require(grparse::render_doclang(document).contains("ordinal=\"2\""), markers[0] + " counts on in DocLang");
+  }
+  require(grparse::render_html(list({"3.", "3."})).contains("<ol><li value=\"3\">x</li><li>x</li></ol>"),
+          "the first number starts the count");
+  require(grparse::render_html(list({"一、", "二、"})).contains("'二、 '"), "a sign of another script is a label");
+  require(grparse::render_doclang(list({"2147483647."})).contains("ordinal=\"1\""), "no number of ten digits");
+}
+
+// Two lists at one depth keep their own kind and first number.
+void verify_lists_of_one_depth_are_two_in_google_docs() {
+  const std::string json = grparse::render_gdocs_json(fold({{"a", 0, "1.", true, 1}, {"dot", 1, "•", false, 2},
+                                                            {"b", 0, "2.", true, 1}, {"five", 1, "5.", true, 3},
+                                                            {"c", 0, "3.", true, 1}, {"dot", 1, "•", false, 2}}));
+  require(json.contains("kix.list1") && !json.contains("kix.list2\": {") && json.contains("\"startNumber\": 5"),
+          "a list of numbers after one of bullets: " + json);
+}
+
+// A label of its own does not move LaTeX's count on.
+void verify_latex_counts_on_after_a_label() {
+  const std::string latex = grparse::render_latex(
+      fold({{"outer", 0, "1.", true, 1}, {"first", 1, "1.", true, 1}, {"second", 1, "", true, 1}, {"last", 0, "2.", true, 1}}));
+  require(latex.contains("\\item[{1.}] first\n\\item[{2.}] second") && latex.contains("\\item last"), latex);
+}
+
 // LaTeX nests four lists and refuses a fifth.
 void verify_a_deep_list_stays_in_what_latex_nests() {
   const docv1::Document document = fold({{"a", 0, "1.", true, 1}, {"b", 1, "1.", true, 1}, {"c", 2, "1.", true, 1},
@@ -316,6 +359,9 @@ int main() {
       verify_labels_and_depth_reach_the_markdown,
       verify_every_export_has_all_items_in_order,
       verify_the_printed_numbers_reach_the_exports,
+      verify_typed_markers_count_on,
+      verify_lists_of_one_depth_are_two_in_google_docs,
+      verify_latex_counts_on_after_a_label,
       verify_a_deep_list_stays_in_what_latex_nests,
       verify_a_list_that_starts_deep,
       verify_a_figure_between_list_items_stays_there,

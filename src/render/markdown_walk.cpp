@@ -514,8 +514,9 @@ std::string MarkdownWalk::serialize_list(const std::string& ref, int list_level,
     if (!own && !item.empty() && part.text.starts_with(' ')) {
       // A list under the item: right of the item's label, and with a blank line
       // before a number that cannot follow a line of text directly.
-      apart[i] = std::exchange(after_item, false) && !can_follow_text(part.text);
       const std::string prefix = list_item_prefix(item, *text_at(item));
+      apart[i] = std::exchange(after_item, false) && parts[i - 1].text.size() > prefix.size() + 1 &&
+                 !can_follow_text(part.text);
       const std::size_t column = std::min(prefix.find(' '), prefix.size()) + 1;
       texts.push_back(indent_lines(part.text, std::string(column - std::min(column, kListIndent), ' ')));
       continue;

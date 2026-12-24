@@ -388,14 +388,15 @@ class LatexRenderer : RendererBase {
                              bool inline_scope) {
     std::vector<std::string> parts;
     const bool enumerated = first_item_is_enumerated(group);
+    const bool printed = printed_labels(group);
     const bool too_deep = list_level >= kDeepestList;
-    int next = 1;
+    ItemCount count;
     for (const auto& child : group.children()) {
       if (!consume(child.ref())) continue;
       if (excluded_layer(layer_of(child.ref()))) continue;
       std::string part = serialize(child.ref(), list_level + 1, inline_scope);
       const auto* item = text_at(child.ref());
-      if (item != nullptr && (enumerated || too_deep)) label_item(*item, list_level > 0, &next, &part);
+      if (item != nullptr && (too_deep || (enumerated && printed))) label_item(*item, list_level > 0, &count, &part);
       if (!part.empty()) parts.push_back(std::move(part));
       const auto* base = item != nullptr ? text_base(*item) : nullptr;
       if (base == nullptr) continue;

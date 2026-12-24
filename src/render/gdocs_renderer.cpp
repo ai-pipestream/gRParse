@@ -123,6 +123,8 @@ struct Bullet {
 struct ListLevel {
   bool enumerated = false;
   int start = 1;
+
+  bool operator==(const ListLevel&) const = default;
 };
 
 // One paragraph structural element, before it is written out. The four
@@ -470,18 +472,28 @@ class GdocsRenderer : RendererBase {
     return lists_.size() - 1;
   }
 
-  // Grows a list's level table far enough to declare `level`, filling every
-  // level it passes with the glyph the reaching group asked for. An existing
-  // level keeps the glyph it was opened with.
-  void record_level(std::size_t list, int level, ListLevel opened) {
-    auto& levels = lists_[list];
-    while (static_cast<int>(levels.size()) <= level) levels.push_back(opened);
+  // The list whose `level` labels its items as `opened` says: this one, grown
+  // to the level where need be, or a new one when a list before it at the same
+  // depth is of another kind or starts at another number.
+  std::size_t list_for(std::size_t list, int level, ListLevel opened) {
+    const auto depth = static_cast<std::size_t>(level);
+    std::vector<ListLevel> levels = lists_[list];
+    if (levels.size() > depth && levels[depth] == opened) return list;
+    const bool own = levels.size() <= depth;
+    levels.resize(depth, opened);
+    levels.push_back(opened);
+    if (!own) {
+      lists_.push_back(std::move(levels));
+      return lists_.size() - 1;
+    }
+    lists_[list] = std::move(levels);
+    return list;
   }
 
   // Emits one bulleted paragraph per item of a list group. A nested list
   // group keeps the identifier and steps the nesting level.
   void render_list(const docv1::GroupItem& group, std::size_t list, int level) {
-    record_level(list, level, level_of(group));
+    list = list_for(list, level, level_of(group));
     for (const auto& child : group.children()) {
       const ArenaRef ref = parse_ref(child.ref());
       if (ref.kind == ArenaRef::kGroup && ref.index < document_.groups_size()) {
