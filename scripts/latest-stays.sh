@@ -32,48 +32,56 @@ set -euo pipefail
 
 [[ $# -eq 2 ]] || { echo "usage: latest-stays.sh IMAGE COMMIT" >&2; exit 64; }
 name=$1
-commit=$2
 main=refs/remotes/origin/main
 
-known() { git rev-parse --quiet --verify "$1^{commit}" >/dev/null; }
+# A whole commit id this clone has, not a name such as HEAD that stands for one.
+known() {
+  local found
+  found=$(git cat-file --batch-check <<<"$1^{commit}") || { echo "git cannot look for $1" >&2; exit 1; }
+  [[ "$found" == "$1 commit "* ]]
+}
 
 # in_history_of B A: A is B or comes before it.
 in_history_of() {
-  local answer=0
-  git merge-base --is-ancestor "$2" "$1" || answer=$?
-  [[ $answer -le 1 ]] || { echo "git cannot compare $2 with $1" >&2; exit 1; }
-  return "$answer"
+  local status=0
+  git merge-base --is-ancestor "$2" "$1" || status=$?
+  [[ $status -le 1 ]] || { echo "git cannot compare $2 with $1" >&2; exit 1; }
+  return "$status"
 }
 
-known "$commit" || { echo "this clone does not have $commit" >&2; exit 1; }
-commit=$(git rev-parse "$commit^{commit}")
+commit=$(git rev-parse --quiet --verify "$2^{commit}") || { echo "this clone does not have $2" >&2; exit 1; }
 # Without its history a clone cannot tell which of two commits is the later.
-[[ $(git rev-parse --is-shallow-repository) == false ]] || {
+shallow=$(git rev-parse --is-shallow-repository)
+[[ "$shallow" == false ]] || {
   echo "this clone is a shallow one; check out with fetch-depth: 0" >&2
   exit 1
 }
 
 git fetch --quiet --no-tags origin "+refs/heads/main:$main"
-[[ "$commit" != "$(git rev-parse "$main")" ]] || exit 0
+head=$(git rev-parse "$main")
+[[ "$commit" != "$head" ]] || exit 0
 if ! in_history_of "$main" "$commit"; then
   echo "$commit is not on main"
   exit 0
 fi
 
-errors=$(mktemp)
-trap 'rm -f "$errors"' EXIT
-if ! image=$(docker buildx imagetools inspect "$name" --format '{{json .Image}}' 2>"$errors"); then
-  [[ "$(<"$errors")" == *": not found"* ]] && exit 0
-  cat "$errors" >&2
+answer=$(mktemp -d)
+trap 'rm -rf "$answer"' EXIT
+if ! docker buildx imagetools inspect "$name" --format '{{json .Image}}' >"$answer/image" 2>"$answer/errors"; then
+  [[ "$(<"$answer/errors")" == *"$name: not found"* ]] && exit 0
+  cat "$answer/errors" >&2
   exit 1
 fi
-# One image, or one per platform by name.
-unnamed="a commit it does not name"
-revisions=$(jq -r --arg unnamed "$unnamed" 'if type == "object" and has("config") then . else .[]? end
-  | .config.Labels["org.opencontainers.image.revision"] // $unnamed' <<<"$image")
+# One image, or one per platform by name: its label as JSON, which is one line
+# for each, whatever is in it. No platform at all names no commit either.
+jq -c 'if type == "object" and has("config") then . else .[]? end
+  | .config.Labels["org.opencontainers.image.revision"] // ""' "$answer/image" >"$answer/revisions"
+[[ -s "$answer/revisions" ]] || echo '""' >"$answer/revisions"
 while IFS= read -r now; do
+  now=${now#\"}
+  now=${now%\"}
   if ! known "$now" || ! in_history_of "$commit" "$now"; then
-    echo "its image is from $now, which is not known to come before $commit"
+    echo "its image is from ${now:-a commit it does not name}, which is not known to come before $commit"
     exit 0
   fi
-done <<<"${revisions:-$unnamed}"
+done <"$answer/revisions"
