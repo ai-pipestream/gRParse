@@ -12,7 +12,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -26,6 +25,7 @@
 #include "grparse/pdf_catalog.h"
 #include "grparse/pdf_form_widgets.h"
 #include "grparse/prometheus_metrics.h"
+#include "stream_support.h"
 
 namespace grparse::streaming {
 
@@ -70,14 +70,14 @@ void DocumentStreamReactor::run_pdf_route(const std::weak_ptr<CallbackGate>& wea
     });
     return accepted;
   };
-  // An info event that already forces recognition on every page settles
-  // the route before the inspector has read a page: the CV run starts
-  // right there, beside the inspector's drain, instead of after its
-  // trailer. Its tuning is the one the trailer would have produced (kForce
-  // and kOff ignore the OCR page set the trailer could still widen).
+  // A request that has every page recognized settles the route itself, and
+  // an info event that already forces recognition on every page settles it
+  // before the inspector has read one: the CV run starts right there, beside
+  // the inspector's drain, instead of after its trailer. Its tuning is the
+  // one the trailer would have produced (kForce and kOff ignore the OCR page
+  // set the trailer could still widen).
   bool submitted_early = false;
-  const auto submit_on_info = [&weak_gate, &leg, &submitted_early](const PdfClassification& info) {
-    if (!pdf_info_forces_ocr(info)) return;
+  const auto submit_early = [&weak_gate, &leg, &submitted_early] {
     PageScheduler::OcrTuning tuning = leg.tuning;
     if (tuning.mode == PageScheduler::OcrTuning::Mode::kSelective) {
       tuning.mode = PageScheduler::OcrTuning::Mode::kForce;
@@ -88,18 +88,30 @@ void DocumentStreamReactor::run_pdf_route(const std::weak_ptr<CallbackGate>& wea
       reactor.submit_cv(leg.bytes, leg.pdf, std::move(tuning));
     });
   };
+  const bool ocr_requested = leg.tuning.mode == PageScheduler::OcrTuning::Mode::kForce;
+  PdfPageSink page_sink;
+  PdfInfoSink info_sink;
+  if (ocr_requested) {
+    submit_early();
+  } else {
+    page_sink = stream_page;
+    info_sink = [&submit_early](const PdfClassification& info) {
+      if (pdf_info_forces_ocr(info)) submit_early();
+    };
+  }
   const auto pdf_started = std::chrono::steady_clock::now();
   PdfParseResult parsed = collect_pdf(
       leg.endpoints == nullptr
           ? nullptr
           : leg.endpoints->channel(pipestream::parse::v1::COLLECTOR_PDF),
-      *leg.bytes, leg.deadline, leg.tuning.page_range, leg_cancelled(weak_gate), stream_page,
-      submit_on_info);
+      *leg.bytes, leg.deadline, leg.tuning.page_range, leg_cancelled(weak_gate),
+      std::move(page_sink), std::move(info_sink));
   const auto pdf_elapsed_ns = static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now() - pdf_started)
           .count());
-  const PdfRouteDecision route = route_pdf_by_classification(parsed.classification);
+  const PdfRouteDecision route =
+      route_pdf_for_request(parsed.classification, {.forces_ocr = ocr_requested});
   // The request's own mode, before the route touches it: the CV run was
   // forced exactly when the route had a selective request to force.
   const bool forced =
@@ -115,7 +127,7 @@ void DocumentStreamReactor::run_pdf_route(const std::weak_ptr<CallbackGate>& wea
         pdf_elapsed_ns, parsed.outcome.warnings.size());
     with_reactor(weak_gate, [&parsed, &route, forced](DocumentStreamReactor& reactor) {
       if (parsed.outcome.success) reactor.note_cv_route(parsed, route, forced);
-      reactor.release_inspector_hold(parsed.outcome);
+      reactor.release_inspector_hold(parsed.outcome, route.ocr_requested);
     });
     return;
   }
@@ -290,9 +302,9 @@ void DocumentStreamReactor::note_cv_route(const PdfParseResult& parsed,
   route_warnings_.push_back(cv_route_warning(parsed.classification, route, forced));
 }
 
-// The CV run started on the info event while the inspector still
-// streams: the terminal event waits for the inspector as one more part,
-// so a failure it ends with still rides the complete event.
+// The CV run started while the inspector still streams: the terminal event
+// waits for the inspector as one more part, so a failure it ends with still
+// rides the complete event.
 void DocumentStreamReactor::hold_for_inspector() {
   std::lock_guard<ReactorMutex> lock(mutex_);
   inspector_waiting_ = true;
@@ -302,21 +314,25 @@ void DocumentStreamReactor::hold_for_inspector() {
 // An inspector that fails is a failure entry on the complete event, and
 // a typed warning there too (WARNING_CODE_COLLECTOR_FALLBACK, as on the
 // unary Document): the pages were read without the inspector's result,
-// and a client learns how a document was read from its warnings.
-void DocumentStreamReactor::release_inspector_hold(const CollectorOutcome& outcome) {
+// and a client learns how a document was read from its warnings. It is not
+// the failure of a part: the CV run owns the result, so when that fails as
+// well its status is the stream's, whichever of the two came first.
+void DocumentStreamReactor::release_inspector_hold(const CollectorOutcome& outcome,
+                                                   bool ocr_requested) {
   {
     std::lock_guard<ReactorMutex> lock(mutex_);
     inspector_waiting_ = false;
     if (!outcome.success) {
-      static constexpr std::string_view kAlreadyReading =
-          "the CV path was already reading the document on the inspector's OCR recommendation";
-      record_part_failure_locked(
-          pipestream::parse::v1::COLLECTOR_PDF,
-          grpc::Status(outcome.code, outcome.error + "; " + std::string(kAlreadyReading)));
+      const std::string already_reading =
+          std::string("the CV path was already reading the document on the ") +
+          (ocr_requested ? "request's demand that every page be recognized"
+                         : "inspector's OCR recommendation");
+      report_collector_failure(pipestream::parse::v1::COLLECTOR_PDF, outcome.code,
+                               outcome.error + "; " + already_reading,
+                               collector_failures_.Add());
       route_warnings_.push_back(
           Warning(pipestream::document::v1::WARNING_CODE_COLLECTOR_FALLBACK,
-                  "pdf collector failed (" + outcome.error + "); " +
-                      std::string(kAlreadyReading)));
+                  "pdf collector failed (" + outcome.error + "); " + already_reading));
     } else {
       catalog_bytes_.reset();
     }

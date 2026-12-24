@@ -219,6 +219,7 @@ add_library(grparse_core STATIC
   src/office_collector.cpp
   src/document_passwords.cpp
   src/office_cv_enrichment.cpp
+  src/office_known_pictures.cpp
   src/figure_classifier.cpp
   src/document_assembly.cpp
   src/assembly_floats.cpp
@@ -396,6 +397,7 @@ if(BUILD_TESTING)
     check-box-mark-test
     unmapped-characters-test
     page-layer-route-test
+    forced-recognition-test
     pdf-source-unmapped-test
     assembly-blocks-test
     region-geometry-test
@@ -673,6 +675,7 @@ if(BUILD_TESTING)
     workbook-cells-test
     cell-pictures-test
     docling-map-trailing-pictures-test
+    office-text-lists-test
     docling-map-office-layout-test
     office-formula-item-test
     office-formula-latex-test

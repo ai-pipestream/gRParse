@@ -43,6 +43,8 @@ struct LatexPiece {
   bool function = false;
   // Whether the text is an operator that takes limits as its scripts.
   bool limits = false;
+  // Whether the text ends in words.
+  bool words = false;
   // Whether a blank is drawn before the text and after it. It is written only
   // between two operands, where math has no space of its own. A blank alone is
   // a piece without text.

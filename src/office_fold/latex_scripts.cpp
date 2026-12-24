@@ -313,6 +313,7 @@ Letters letters_from(std::string_view utf8, size_t at) {
 LatexPiece upright(std::string_view letters) {
   LatexPiece piece;
   piece.text = "\\text{" + std::string(letters) + "}";
+  piece.words = true;
   piece.nesting = 1;
   piece.unit = true;
   return piece;
@@ -361,6 +362,7 @@ LatexPiece accented(LatexPiece base, std::string_view marks) {
   base.text = std::move(text);
   base.nesting += static_cast<int>(commands.size());
   base.unit = true;
+  base.words = false;
   base.spaced = false;
   return base;
 }
@@ -413,11 +415,14 @@ LatexPiece math_piece(std::string_view utf8) {
 LatexPiece text_piece(std::string_view utf8) {
   LatexPiece out;
   std::string text;
+  bool words = false;
   const auto end_text = [&] {
     if (text.empty()) return;
+    words = words || (text != " " && text != "\u00A0");
     LatexPiece piece;
     piece.text = "\\text{" + std::exchange(text, std::string()) + "}";
     piece.nesting = 1;
+    piece.words = true;
     append_piece(std::move(piece), &out);
   };
   for (size_t at = 0; at < utf8.size();) {
@@ -443,7 +448,10 @@ LatexPiece text_piece(std::string_view utf8) {
     }
   }
   end_text();
-  return as_item(std::move(out));
+  out = as_item(std::move(out));
+  // Also when a symbol ends them, as in "from 0 to ∞".
+  out.words = words;
+  return out;
 }
 
 LatexPiece quoted_piece(std::string_view utf8) {
@@ -488,19 +496,12 @@ bool number_sign(std::string_view latex) {
   return std::ranges::contains(kSigns, trim_latex(latex));
 }
 
-// Whether the row ends in words.
-bool ends_in_words(const LatexPiece& row) {
-  if (row.tail == kNoTail || row.spaced) return false;
-  const std::string_view last = trim_latex(std::string_view(row.text).substr(row.tail));
-  return last.starts_with("\\text{") || last.starts_with("\\boldsymbol{\\text{");
-}
-
 // Whether a blank is written between the two, where math has no space.
 bool blank_between(const LatexPiece& left, const LatexPiece& right) {
   const bool blank = left.blank_after || right.blank_before;
   if (right.sign_first) {
     // "if -1", but not "gain - loss".
-    return right.number_sign && !right.spaced && (blank || right.blank_before_sign) && ends_in_words(left);
+    return right.number_sign && !right.spaced && (blank || right.blank_before_sign) && left.words;
   }
   return blank && !left.spaced && !(right.spaced && right.tail == 0);
 }
@@ -510,8 +511,10 @@ bool blank_between(const LatexPiece& left, const LatexPiece& right) {
 void close_sign(const LatexPiece& next, LatexPiece* out) {
   const size_t at = std::exchange(out->open_sign, std::string::npos);
   if (at == std::string::npos || out->blank_after || next.blank_before) return;
-  out->text.insert(at, "\\ ");
-  if (out->tail != 0 && out->tail != kNoTail) out->tail += 2;
+  // The sign may have a space before it already.
+  const std::string_view blank = out->text[at] == ' ' ? "\\" : "\\ ";
+  out->text.insert(at, blank);
+  if (out->tail != 0 && out->tail != kNoTail) out->tail += blank.size();
 }
 
 void append_piece(LatexPiece next, LatexPiece* out) {
@@ -563,7 +566,7 @@ void append_piece(LatexPiece next, LatexPiece* out) {
       out->text += "\\ ";
       begin = out->text.size();
     } else if ((out->blank_after || next.blank_before) && next.spaced && next.tail == 0 &&
-               number_sign(text) && ends_in_words(*out)) {
+               number_sign(text) && out->words) {
       out->open_sign = begin;
     }
     join_latex(text, &out->text);
@@ -585,6 +588,7 @@ void append_piece(LatexPiece next, LatexPiece* out) {
   out->bracketed = false;
   out->function = next.function;
   out->limits = false;
+  out->words = next.words;
   out->blank_after = next.blank_after;
   out->spaced = next.spaced;
 }
@@ -609,6 +613,7 @@ void append_operator(LatexPiece sign, LatexPiece* out) {
   out->bracketed = false;
   out->function = false;
   out->limits = false;
+  out->words = false;
   out->blank_after = false;
   out->open_sign = std::string::npos;
   out->spaced = true;
@@ -634,9 +639,11 @@ LatexPiece take_last(LatexPiece* row) {
   last.nesting = row->nesting;
   last.unit = row->tail_unit;
   last.function = std::exchange(row->function, false);
+  last.words = std::exchange(row->words, false);
   last.blank_after = std::exchange(row->blank_after, false);
   row->text.resize(row->tail);
   row->tail = kNoTail;
+  row->open_sign = std::string::npos;
   return last;
 }
 

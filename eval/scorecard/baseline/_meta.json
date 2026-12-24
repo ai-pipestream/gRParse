@@ -1010,6 +1010,15 @@
    "reason": "computed by hand, not recorded from a run: the Markdown of an HTML page no longer starts with its <title>, which is furniture",
    "service": "",
    "timestamp": "2026-12-23T09:10:00+00:00"
+  },
+  {
+   "documents": [
+    "docx-sample3"
+   ],
+   "partial": true,
+   "reason": "The file holds two pictures, not four; its list items are one list",
+   "service": "gRParse grparse-0.3.0-cpu",
+   "timestamp": "2026-12-23T09:36:38+00:00"
   }
  ],
  "manifest": "eval/scorecard/corpus.json",

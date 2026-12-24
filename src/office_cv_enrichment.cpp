@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -15,6 +17,7 @@
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "grparse/arena_ref.h"
 #include "grparse/barcode_decoder.h"
@@ -23,6 +26,7 @@
 #include "grparse/document_reading_order.h"
 #include "grparse/in_memory_document.h"
 #include "grparse/region_geometry.h"
+#include "office_known_pictures.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 
@@ -93,38 +97,159 @@ OfficeCvCounters& counters() {
   return instance;
 }
 
-// Two picture boxes cover the same place when their overlap is at least
-// half of their union or either holds the other's center.
-constexpr double kDuplicateIou = 0.5;
-
-bool same_place(const TopDownBox& a, const TopDownBox& b) {
-  const double left = std::max(a.left, b.left);
-  const double top = std::max(a.top, b.top);
-  const double right = std::min(a.right, b.right);
-  const double bottom = std::min(a.bottom, b.bottom);
-  const double intersection = std::max(0.0, right - left) * std::max(0.0, bottom - top);
-  const auto contains_center = [](const TopDownBox& outer, const TopDownBox& inner) {
-    const double x = (inner.left + inner.right) / 2;
-    const double y = (inner.top + inner.bottom) / 2;
-    return x >= outer.left && x <= outer.right && y >= outer.top && y <= outer.bottom;
-  };
-  if (intersection > 0 && (contains_center(a, b) || contains_center(b, a))) return true;
-  const double union_area = a.width() * a.height() + b.width() * b.height() - intersection;
-  return union_area > 0 && intersection / union_area >= kDuplicateIou;
-}
-
-// The boxes of the pictures the document already places on `page`, in the
-// page's own top-down space.
-std::vector<TopDownBox> existing_picture_boxes(const docv1::Document& document, int page,
+// The boxes of the formulas the document places on `page`.
+std::vector<TopDownBox> existing_formula_boxes(const docv1::Document& document, int page,
                                                double page_height) {
   std::vector<TopDownBox> boxes;
-  for (const auto& picture : document.pictures()) {
-    for (const auto& entry : picture.prov()) {
+  for (const auto& text : document.texts()) {
+    if (!text.has_formula()) continue;
+    for (const auto& entry : text.formula().base().prov()) {
       if (entry.page_no() != page || !entry.has_bbox()) continue;
       boxes.push_back(top_down_box(entry.bbox(), page_height));
     }
   }
   return boxes;
+}
+
+// How far, in gray levels, a pixel is from the paper to be ink. The render has
+// no noise, and the pale fills of a diagram's boxes are 13 levels from white.
+constexpr int kInkContrast = 8;
+
+// The share of a detection's ink that formulas can leave uncovered: an
+// equation's number, an edge the detector took in.
+constexpr double kInkBesideFormulas = 0.2;
+
+// The longest side of one connected stroke of that ink that is still a
+// character, such as one of an equation's number: the height of the tallest
+// formula, or fifteen points when that is less. A diagram's box or line is
+// longer.
+constexpr double kCharacterTwips = 300;
+
+// How far out of a formula's box its glyphs reach at most. The arrow of a box
+// beside a tall formula starts right behind it.
+constexpr double kGlyphReachTwips = 80;
+
+// How much of the paper beside a shaded paragraph a detection may take in: a
+// strip as thin as this along one of its sides.
+constexpr double kStripTwips = 25;
+
+// How many pieces the bars in a stroke are, when every one goes from one of its
+// ends to the other, give or take the slack.
+std::optional<int> from_end_to_end(const cv::Mat& bars, cv::ConnectedComponentsTypes side, int length,
+                                   int slack) {
+  cv::Mat labels;
+  cv::Mat pieces;
+  cv::Mat centers;
+  const int count = cv::connectedComponentsWithStats(bars, labels, pieces, centers);
+  for (int i = 1; i < count; ++i) {
+    if (pieces.at<int>(i, side) + slack <= length) return std::nullopt;
+  }
+  return count - 1;
+}
+
+// Whether a stroke is a rule, or some that meet, as around a table's cells or
+// along a shaded paragraph: bars along the page's axes, each as long as the
+// stroke is, that go on outside the detection. The lines of a diagram often
+// leave the axes, an arrow has its head, and the bars of a step plot or a bent
+// connector end where the line turns. Two bars each way close a box, and bars
+// that meet are a drawing when one of them stops inside, at no other bar. A rule
+// that goes on behind a formula does not stop: `seen` has it, where `beside`
+// lacks what the formulas' boxes cover.
+bool made_of_rules(const cv::Mat& stroke, int run, const cv::Rect& place, const cv::Mat& seen,
+                   const cv::Mat& beside) {
+  // Outside its image a stroke counts as going on, so a thin one would be a bar
+  // both ways without the paper around it.
+  cv::Mat framed;
+  cv::copyMakeBorder(stroke, framed, run, run, run, run, cv::BORDER_CONSTANT, cv::Scalar::all(0));
+  cv::Mat across;
+  cv::Mat down;
+  cv::morphologyEx(framed, across, cv::MORPH_OPEN, cv::Mat::ones(1, run, CV_8U));
+  cv::morphologyEx(framed, down, cv::MORPH_OPEN, cv::Mat::ones(run, 1, CV_8U));
+  if (cv::countNonZero(stroke) - cv::countNonZero(across | down) >= run) return false;
+  const std::optional<int> rows = from_end_to_end(across, cv::CC_STAT_WIDTH, stroke.cols, run);
+  const std::optional<int> columns = from_end_to_end(down, cv::CC_STAT_HEIGHT, stroke.rows, run);
+  if (!rows || !columns || (*rows > 1 && *columns > 1)) return false;
+  if (*rows > 0 && place.x > 0 && place.br().x < seen.cols) return false;
+  if (*columns > 0 && place.y > 0 && place.br().y < seen.rows) return false;
+  const auto drawn = [](const cv::Mat& part) { return cv::countNonZero(part) > 0; };
+  if (*rows == 0 || *columns == 0) return true;
+  // Whether the stroke leaves the detection at the side that starts at `from`,
+  // or the ink in front of one of its pixels there comes out of the formula's
+  // box or leaves the detection. The formula's own ink does neither.
+  const cv::Rect inside({}, seen.size());
+  const auto goes_on = [&](cv::Point from, const cv::Point& along, const cv::Point& out) {
+    if (!inside.contains(from + out)) return true;
+    for (; place.contains(from); from += along) {
+      if (stroke.at<uint8_t>(from - place.tl()) == 0) continue;
+      cv::Point next = from + out;
+      while (inside.contains(next) && seen.at<uint8_t>(next) != 0 && beside.at<uint8_t>(next) == 0) next += out;
+      if (!inside.contains(next) || seen.at<uint8_t>(next) != 0) return true;
+    }
+    return false;
+  };
+  const cv::Point last = place.br() - cv::Point(1, 1);
+  const int near = 2 * run;
+  return (goes_on(place.tl(), {1, 0}, {0, -1}) || drawn(across.rowRange(0, near)))
+         && (goes_on({place.x, last.y}, {1, 0}, {0, 1})
+             || drawn(across.rowRange(across.rows - near, across.rows)))
+         && (goes_on(place.tl(), {0, 1}, {-1, 0}) || drawn(down.colRange(0, near)))
+         && (goes_on({last.x, place.y}, {0, 1}, {1, 0}) || drawn(down.colRange(down.cols - near, down.cols)));
+}
+
+// Whether a detection is a formula, or a column of them, seen as a figure:
+// next to nothing is drawn in it beside the formulas with their center in it.
+// A diagram with formulas in its boxes has its lines and shapes beside them.
+bool only_formulas(const std::vector<TopDownBox>& formulas, const TopDownBox& detected,
+                   const cv::Mat& raster, const cv::Rect& region, double twips_per_pixel) {
+  std::vector<cv::Rect> covered;
+  double tallest = 0;
+  for (const TopDownBox& formula : formulas) {
+    const double x = (formula.left + formula.right) / 2;
+    const double y = (formula.top + formula.bottom) / 2;
+    if (x < detected.left || x > detected.right || y < detected.top || y > detected.bottom) continue;
+    // A glyph can reach a little out of the formula's box.
+    const double margin = std::min(0.1 * formula.height(), kGlyphReachTwips);
+    const auto pixel = [twips_per_pixel](double value) {
+      return static_cast<int>(std::lround(value / twips_per_pixel));
+    };
+    const cv::Point from(pixel(formula.left - margin), pixel(formula.top - margin));
+    const cv::Point to(pixel(formula.right + margin), pixel(formula.bottom + margin));
+    const cv::Rect inside = cv::Rect(from, to) & region;
+    if (inside.empty()) continue;
+    covered.push_back(inside - region.tl());
+    tallest = std::max(tallest, formula.height() / twips_per_pixel);
+  }
+  if (covered.empty() || region.empty()) return false;
+  cv::Mat gray;
+  cv::cvtColor(raster(region), gray, cv::COLOR_BGR2GRAY);
+  cv::Mat ink;
+  cv::absdiff(gray, cv::Scalar(paper_shade(gray)), ink);
+  ink = ink > kInkContrast;
+  const int all = cv::countNonZero(ink);
+  const cv::Mat seen = ink.clone();
+  for (const cv::Rect& rect : covered) ink(rect).setTo(0);
+  if (all == 0 || cv::countNonZero(ink) > kInkBesideFormulas * all) return false;
+  // Little ink can still be a diagram, drawn in thin lines. A straight stroke
+  // that reaches the detection's edge belongs to what is around it: a table's
+  // rule, the edge of a shaded paragraph. One that reaches three of the edges
+  // goes around the formulas: a diagram's frame.
+  const double character = std::min(tallest, kCharacterTwips / twips_per_pixel);
+  const int run = std::max(3, static_cast<int>(character / 2));
+  cv::Mat labels;
+  cv::Mat strokes;
+  cv::Mat centers;
+  const int count = cv::connectedComponentsWithStats(ink, labels, strokes, centers);
+  for (int i = 1; i < count; ++i) {
+    const cv::Rect stroke(strokes.at<int>(i, cv::CC_STAT_LEFT), strokes.at<int>(i, cv::CC_STAT_TOP),
+                          strokes.at<int>(i, cv::CC_STAT_WIDTH), strokes.at<int>(i, cv::CC_STAT_HEIGHT));
+    const int across = (stroke.x == 0) + (stroke.br().x == ink.cols);
+    const int down = (stroke.y == 0) + (stroke.br().y == ink.rows);
+    if (std::max(stroke.width, stroke.height) < character) continue;
+    if (across + down == 3 && std::min(stroke.width, stroke.height) * twips_per_pixel <= kStripTwips) continue;
+    if (across + down < 3 && made_of_rules(labels(stroke) == i, run, stroke, seen, ink)) continue;
+    return false;
+  }
+  return true;
 }
 
 // A detection that is mostly one of the document's own tables (the table
@@ -310,17 +435,43 @@ std::vector<std::string> add_page_figures(const OfficeCvEnrichment& enrichment, 
   std::erase_if(regions, [](const LayoutRegion& region) { return region.label != "picture"; });
   std::ranges::stable_sort(regions, region_before);
   const std::string layout_model = enrichment.detector->model_name();
-  std::vector<TopDownBox> taken = existing_picture_boxes(*document, page_number, page.size().height());
-  const std::vector<TopDownBox> tables = existing_table_boxes(*document, page_number, page.size().height());
-  for (auto& region : regions) {
-    const TopDownBox box{region.left * scale, region.top * scale, region.right * scale,
-                         region.bottom * scale};
+  const double page_height = page.size().height();
+  OfficeKnownPictures known(*document, page_number, page_height);
+  const std::vector<TopDownBox> formulas = existing_formula_boxes(*document, page_number, page_height);
+  const std::vector<TopDownBox> tables = existing_table_boxes(*document, page_number, page_height);
+  const auto page_box = [scale](const LayoutRegion& region) {
+    return TopDownBox{region.left * scale, region.top * scale, region.right * scale,
+                      region.bottom * scale};
+  };
+  // A slide has no anchors: its pictures are placed where they are drawn.
+  const bool on_slide = parent != "#/body";
+  // Everything that is at a place the document knows first, so that only what
+  // is left over is looked for among the pictures drawn elsewhere.
+  std::vector<LayoutRegion> elsewhere;
+  std::vector<TopDownBox> taken;
+  for (LayoutRegion& region : regions) {
+    const TopDownBox box = page_box(region);
+    if (known.at_place(box)) {
+      ++report->pictures_deduplicated;
+      continue;
+    }
     if (std::ranges::any_of(taken, [&box](const TopDownBox& have) { return same_place(have, box); }) ||
-        std::ranges::any_of(tables, [&box](const TopDownBox& table) { return mostly_table(table, box); })) {
+        std::ranges::any_of(tables, [&box](const TopDownBox& table) { return mostly_table(table, box); }) ||
+        only_formulas(formulas, box, raster, clip_region(region, raster.cols, raster.rows), scale)) {
       ++report->pictures_deduplicated;
       continue;
     }
     taken.push_back(box);
+    elsewhere.push_back(std::move(region));
+  }
+  const std::vector<bool> drawn =
+      on_slide ? std::vector<bool>(taken.size(), false) : known.drawn_at(taken, raster, scale);
+  for (size_t i = 0; i < elsewhere.size(); ++i) {
+    LayoutRegion& region = elsewhere[i];
+    if (drawn[i]) {
+      ++report->pictures_deduplicated;
+      continue;
+    }
     const cv::Mat crop = crop_region(raster, region);
     if (crop.empty()) continue;
     if (enrichment.classifier != nullptr) {
