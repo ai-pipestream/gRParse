@@ -6,9 +6,9 @@
 // on a page gives up past its own limit. How many pages a document has is
 // no reason not to read them.
 
-#include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <ctime>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -88,6 +88,13 @@ class Limits {
   }
 };
 
+// The processor time the test has used so far. The clock on the wall also
+// counts the waits for a processor: pages that take 0.4 s of work took 5.4 s
+// on a build machine four times oversubscribed.
+double processor_seconds() {
+  return static_cast<double>(std::clock()) / static_cast<double>(CLOCKS_PER_SEC);
+}
+
 // What pages that cost only what they hold are well under. There is no time
 // limit under the sanitizer: sanitize.yml has it record a full stack for each
 // allocation, which slows these pages more than a hundred times, and by how
@@ -101,11 +108,10 @@ constexpr double kPagesSeconds = 5.0;
 // One warning naming the counts, every widget a field with no key, and
 // every word left in the body; the page's words are not read.
 void require_unread(FormPage* page, int widgets, int words, bool items) {
-  const auto start = std::chrono::steady_clock::now();
+  const double start = processor_seconds();
   const std::vector<grparse::Warning> warnings = grparse::fold_pdf_form_widgets_geometric(
       {page->widgets}, "grpc-pdfium", &page->document, 10.0);
-  const double seconds =
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  const double seconds = processor_seconds() - start;
   require_equal(warnings.size(), size_t{1}, "one warning");
   require_equal(warnings[0].message,
                 "form field keying, page 1: the keying abstained (skipped: " +
@@ -261,11 +267,10 @@ void verify_a_drawn_page_is_read() {
   page.text("Name", {72, 20, 120, 30});
   page.field(pdfv1::FORM_FIELD_KIND_TEXT, "f0", {140, 20, 300, 30});
   paint(&page, 40'000);
-  const auto start = std::chrono::steady_clock::now();
+  const double start = processor_seconds();
   const std::vector<grparse::Warning> warnings = grparse::fold_pdf_form_widgets_geometric(
       {page.widgets}, "grpc-pdfium", &page.document, 10.0);
-  const double seconds =
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  const double seconds = processor_seconds() - start;
   require(warnings.empty(), "read, got: " +
                                 (warnings.empty() ? std::string() : warnings[0].message));
   const std::string tree = outline(page.document);
@@ -299,11 +304,10 @@ std::vector<grparse::PdfPageWidgets> pages_of(int count, int lines, FormPage* pa
 void require_every_page_read(int count, int lines) {
   FormPage page;
   const std::vector<grparse::PdfPageWidgets> pages = pages_of(count, lines, &page);
-  const auto start = std::chrono::steady_clock::now();
+  const double start = processor_seconds();
   const std::vector<grparse::Warning> warnings =
       grparse::fold_pdf_form_widgets_geometric(pages, "grpc-pdfium", &page.document, 10.0);
-  const double seconds =
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  const double seconds = processor_seconds() - start;
   require(warnings.empty(), "every page is read, got: " +
                                 (warnings.empty() ? std::string() : warnings[0].message));
   require_equal(page.document.field_items_size(), count * lines, "every widget is a field");
@@ -333,11 +337,10 @@ void verify_a_large_page_is_read() {
   // takes, and the keying's own limit on values and texts abstains, as the
   // reference's does.
   FormPage page = page_of(2000, 20000, true);
-  const auto start = std::chrono::steady_clock::now();
+  const double start = processor_seconds();
   const std::vector<grparse::Warning> warnings = grparse::fold_pdf_form_widgets_geometric(
       {page.widgets}, "grpc-pdfium", &page.document, 10.0);
-  const double seconds =
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  const double seconds = processor_seconds() - start;
   require_equal(warnings.size(), size_t{1}, "one warning");
   require(warnings[0].message.contains("values x") &&
               warnings[0].message.contains("key texts exceed the page limit"),
