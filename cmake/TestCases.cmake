@@ -61,6 +61,13 @@ target_sources(document-repair-test PRIVATE
   tests/document_repair/furniture_cases.cpp
   tests/document_repair/hyphenation_cases.cpp)
 
+target_sources(remote-pdf-source-test PRIVATE
+  tests/remote_pdf_source/page_cases.cpp
+  tests/remote_pdf_source/password_cases.cpp
+  tests/remote_pdf_source/raster_cases.cpp
+  tests/remote_pdf_source/stream_cases.cpp
+  tests/remote_pdf_source/upload_cases.cpp)
+
 target_sources(repository-target-test PRIVATE
   tests/repository_target/refusal_cases.cpp
   tests/repository_target/save_cases.cpp)
