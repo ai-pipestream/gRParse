@@ -71,8 +71,8 @@ services:
 
   # The C library keeps what this service frees. After heavy papers and big
   # scans that was 0.4 GB, and a deck of 130 slides on the web page then left
-  # the board less than 0.1 GB. With two heaps and a fixed limit for what one
-  # keeps, it is about half, at the same speed.
+  # the board less than 0.1 GB. With two heaps, and large blocks that go back at
+  # once, it is about half, at the same speed.
   pdf-inspector:
     environment:
       GRPC_PDF_MAX_CONCURRENT_PARSES: "2"
@@ -142,7 +142,8 @@ services:
 
   # The web page holds an upload and its answer up to ten times over: 0.4 GB
   # for a scan of 41 MB, and this whole limit for one of 98 MB. More than this
-  # does not help there: gRParse then waits for the memory the page holds.
+  # does not help the scan: gRParse then waits for the memory the page holds.
+  # Large tables take far more: a workbook of 6 MB with 600,000 cells fills it.
   shell:
     mem_limit: 1g
 

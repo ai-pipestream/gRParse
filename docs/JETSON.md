@@ -56,24 +56,28 @@ other parsers together 0.1 GB.
 | EPUB | epub, and markup for its chapters | 0.05 GB |
 | XML, mainframe files, web archives | xml, ebcdic, fastwarc | 0.02 GB, 0.1 GB, and less than 0.01 GB |
 | Speech and video to text (whisper base) | asr on the CPU | 0.45 GB |
-| The web page and the page of each parser | proxy, shell, the `-ui` services | 0.02 to 0.06 GB each. While a file is converted, the Document page takes about ten times its size and the LibreOffice page six times |
+| The web page and the page of each parser | proxy, shell, the `-ui` services | 0.02 to 0.06 GB each. While a file is converted, the Document page takes about ten times its size, far more when it holds very large tables, and the LibreOffice page six times |
 
 Give the Document page one file of up to about 40 MB at a time; a scan of 41 MB
-took 80 seconds. With a scan of 98 MB the page itself needs 1 GB. That worked
-once, but later the page restarted or gave up after 10 minutes. Send larger
-files over gRPC, where the same scan took 2 minutes.
+took 80 seconds. Give it much less when the file holds very large tables: a
+workbook of 6 MB with 600,000 cells is too much for its limit of 1 GB (tried on
+a PC, with a stand-in for gRParse). With a scan of 98 MB the page itself needs
+1 GB. That worked once; in the next run the page was stopped at its limit, and
+a higher limit did not help. Send all of these over gRPC, where the same scan
+took 2 minutes.
 
 The page converts every file twice, once to show the progress. A deck of 130
 slides took 3 minutes there and left 0.2 GB of memory. An office file that takes
 much longer can run into the limit of 5 minutes, so send it over gRPC, where it
 is converted once.
 
-The LibreOffice, FastWARC and ASR pages take larger files; the LibreOffice page
-converted a Word file with 111 MB of pictures. The PDF, EPUB, markup, XML,
-email, mainframe and LOL HTML pages stop at files of more than a few MB, with a
-message that no bytes arrived. This is so on every machine. Use the Document
-page for larger PDF, EPUB, markup, XML and email files, and gRPC for larger
-mainframe files and for picking parts of a page.
+The LibreOffice, FastWARC and ASR pages take larger files. The LibreOffice page
+converted a Word file with 111 MB of pictures; at six times the file, its limit
+of 1 GB ends at about 150 MB. The PDF, EPUB, markup, XML, email, mainframe and
+LOL HTML pages stop at files of more than a few MB, with a message that no bytes
+arrived. This is so on every machine. Use the Document page for larger PDF,
+EPUB, markup, XML and email files, and gRPC for larger mainframe files and for
+picking parts of a page.
 
 ## Run it on a PC
 
@@ -137,8 +141,8 @@ A page converted by a vision model goes to another server. `VLM_ENDPOINT` and
   million characters, a deck of 130 slides, and a scan of 98 MB, with at least
   0.3 GB left.
 - To leave something out, stop it:
-  `docker compose -f compose.jetson.yaml stop asr email enrich` gives 0.6 GB
-  back. Files that need a stopped service then fail.
+  `docker compose -f compose.jetson.yaml stop asr email enrich` gives about
+  0.45 GB back. Files that need a stopped service then fail.
 - To see what is in use: `docker stats --no-stream` and `free -m`. `docker
   stats` shows GPU memory only in part. The GPU driver also keeps up to 0.9 GB
   of freed GPU memory for itself, which `free` shows as used and the next page

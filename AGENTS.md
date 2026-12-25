@@ -398,8 +398,8 @@ directory mounted, then `run.py --target localhost:<port>`.
 ## Reviews and merges
 
 - **A pull request that stands on its own goes straight to main**, once it
-  passes the gate below. It needs no new run when its last one is recent and
-  main has hardly changed since.
+  passes the gate below. It needs no new run when the last one at its head is
+  recent and main has hardly changed since.
 - **Changes that need testing together go into `develop`.** `develop` starts
   from main, and one pull request takes it to main for everything in it. A
   draft gets a compile check at most. Make it ready when the work is done; a
@@ -408,20 +408,23 @@ directory mounted, then `run.py --target localhost:<port>`.
 - **For `develop` the long checks and the reviews are for the merged version.**
   Every image with its tests (the arm64 CPU one only after the merge) and the
   sanitizer battery run for the pull request from `develop` to main, and its
-  reviews are posted there: two passes, three when the change is a complex
-  one. That pull request stays a draft while others still come in, so all of
-  it runs once. A branch cut from `develop` at the reviewed commit, whose pull
-  request to main has the `ci:full` label, runs the same and lets `develop` go
-  on meanwhile.
+  reviews are posted there: two passes, three when the change is a complex one.
+  That pull request stays a draft while others still come in, so all of it runs
+  once. A branch cut from `develop` at the reviewed commit runs the same and
+  lets `develop` go on meanwhile: open its pull request to main as a draft, add
+  the `ci:full` label, then make it ready. A label added later starts nothing.
+  A batch that changes nothing the images are built from and nothing the
+  sanitizer battery runs needs no label.
 - **Every pull request shows its receipts:** the tests its author wrote for the
   change, and the run where they passed.
 - **The gate to main:** each review has a `PASS` at the head it is merged at,
   from at least two reviewers who did not write it, no `BLOCK` is unresolved,
-  and the checks are green: every one that `docs/CI.md` lists for this kind of
-  pull request has run and passed. A `PASS` says that the reviewer checked the
-  author's tests: they call the function that changed, reach its edge cases,
-  and fail without the change. No script checks this gate in this repository
-  yet.
+  every other finding is fixed or answered, and the checks are green: every one
+  that `docs/CI.md` lists for this kind of pull request has run and passed. A
+  `PASS` says that the reviewer checked the author's tests: they call the
+  function that changed, reach its edge cases, and fail without the change
+  where it changes what the code does. No script checks this gate in this
+  repository yet.
 - A `BLOCK` means a problem in the code, and the reviewer names it: the file
   and the behaviour that is wrong. CI that has not finished, a reviewer
   standing aside or recusing, and a conflict are not a `BLOCK`. A new commit
