@@ -15,6 +15,7 @@ void some_lines_of_a_box_are_not_all_of_it();
 void a_text_of_a_line_and_a_bit_may_have_two();
 void the_lines_of_an_address_are_not_equally_long();
 void links_around_an_address_are_not_on_it();
+void the_link_of_an_address_can_come_in_pieces();
 void an_address_with_two_targets_has_no_link();
 void a_word_in_a_narrow_column_is_on_all_its_lines();
 void a_line_is_as_high_on_a_page_of_any_shape();

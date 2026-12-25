@@ -420,7 +420,14 @@ void links_around_an_address_are_not_on_it() {
       return std::vector<Place>{{left, kTop - 1.6 * kLine, right, kTop + 0.6 * kLine},
                                 {left, bottom - 0.6 * kLine, right, bottom + 1.6 * kLine}};
     };
+    // A mark or a number stands by itself behind each line, or in front of it.
+    const std::vector<Place> behind = lines_of({kRight - 2, kTop, kRight + 10, bottom}, lines);
+    std::vector<Place> at_both_ends = lines_of({kLeft - 10, kTop, kLeft + 2, bottom}, lines);
+    at_both_ends.insert(at_both_ends.end(), behind.begin(), behind.end());
     std::vector<std::pair<std::string, std::vector<Place>>> around = {
+        {"a mark behind each line", lines_of({kRight - 2, kTop, kRight + 6, bottom}, lines)},
+        {"a number behind each line", behind},
+        {"a number at both ends of each line", at_both_ends},
         {"the text to its right", {to_its_right}},
         {"the lines of the text to its right", lines_of(to_its_right, lines)},
         {"the text to its left", {to_its_left}},
@@ -470,6 +477,36 @@ void links_around_an_address_are_not_on_it() {
       }
     }
   }
+  // In a narrow column the number of a note takes more of its line.
+  const Piece narrow{address_of(80), {kLeft, kTop, kLeft + 50, kTop + 2 * kLine}};
+  std::vector<Link> links = {{{kLeft + 40, kTop, kLeft + 50, kTop + 0.6 * kLine}, kSecond}};
+  for (const Place& line : lines_of(narrow.place, 2)) links.push_back({line});
+  require_in_both(narrow, links, {narrow.text + " -> " + kFirst},
+                  "the number of a note on a narrow address");
+}
+
+// A writer can cut the link of an address in pieces, one for each letter, and
+// there can be slivers of other links on its lines.
+void the_link_of_an_address_can_come_in_pieces() {
+  for (int lines = 2; lines <= 5; ++lines) {
+    const Piece read{address_of((lines - 0.4) * 120),
+                     {kLeft, kTop, kLeft + 120, kTop + lines * kLine}};
+    const std::vector<std::string> whole = {read.text + " -> " + kFirst};
+    const std::string over = " over " + std::to_string(lines) + " lines";
+    std::vector<Link> pieces;
+    std::vector<Link> with_slivers;
+    for (const Place& line : lines_of(read.place, lines)) {
+      with_slivers.push_back({line});
+      for (int at = 0; at < 48; ++at) {
+        const double left = kLeft + 2.5 * at;
+        pieces.push_back({{left, line.top, left + 2.5, line.bottom}});
+        if (at % 6 != 0) continue;
+        with_slivers.push_back({{left, line.top, left + 0.4, line.bottom}, kSecond});
+      }
+    }
+    require_in_both(read, pieces, whole, "many pieces of a link on each line" + over);
+    require_in_both(read, with_slivers, whole, "eight slivers of another on each line" + over);
+  }
 }
 
 // Links that lead to two places are on an address, and nobody says which of its
@@ -500,6 +537,19 @@ void an_address_with_two_targets_has_no_link() {
                     {{{kLeft, kTop, kMiddle, read.place.bottom}},
                      {{kMiddle, kTop, kRight, read.place.bottom}, kSecond}},
                     {}, "two links side by side" + over);
+    // On each line the second has more than what stands beside an address has there,
+    // behind the first or at both ends of it.
+    for (const auto& [before, behind] : {std::pair{0, 36}, {0, 24}, {18, 18}}) {
+      std::vector<Link> links = on_each;
+      for (const Link& line : on_each) {
+        const auto [left, top, right, bottom] = line.place;
+        if (before > 0) links.push_back({{left, top, left + before, bottom}, kSecond});
+        links.push_back({{right - behind, top, right, bottom}, kSecond});
+      }
+      require_in_both(read, links, {},
+                      "a second link on each line" + over + ", " + std::to_string(before) +
+                          " and " + std::to_string(behind) + " wide");
+    }
     for (size_t other = 0; other < on_each.size(); ++other) {
       std::vector<Link> links = on_each;
       links[other].to = kSecond;
