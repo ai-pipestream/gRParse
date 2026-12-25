@@ -49,25 +49,68 @@ async function postWarc(base) {
   return (await response.text()).trimEnd().split("\n").map((line) => JSON.parse(line));
 }
 
-test("a WARC parse the service refuses is reported once and the bridge keeps serving", { timeout: 60_000 }, async (t) => {
+// Starts a WARC service that answers with parseWarc and returns its target.
+async function startWarcService(t, parseWarc) {
   const { fastwarc } = peers.KNOWN_UIS;
   const { service } = peers.loadServiceCtor("fastwarc", peers.resolveServiceProto(fastwarc, [peers.PEER_PROTOS_DIR]));
   const server = new grpc.Server();
-  server.addService(service, {
-    ParseWarc: (call) => {
-      call.on("data", () => {});
-      call.on("end", () => call.emit("error", { code: grpc.status.INVALID_ARGUMENT, details: "no WARC header" }));
-    },
-  });
+  server.addService(service, { ParseWarc: parseWarc });
   const port = await new Promise((resolve, reject) => {
     server.bindAsync("127.0.0.1:0", grpc.ServerCredentials.createInsecure(), (error, bound) => (error ? reject(error) : resolve(bound)));
   });
   t.after(() => server.forceShutdown());
-  const base = await startBridge(t, { FASTWARC_TARGET: `127.0.0.1:${port}` });
+  return `127.0.0.1:${port}`;
+}
+
+test("a WARC parse the service refuses is reported once and the bridge keeps serving", { timeout: 60_000 }, async (t) => {
+  const target = await startWarcService(t, (call) => {
+    call.on("data", () => {});
+    call.on("end", () => call.emit("error", { code: grpc.status.INVALID_ARGUMENT, details: "no WARC header" }));
+  });
+  const base = await startBridge(t, { FASTWARC_TARGET: target });
 
   const lines = await postWarc(base);
   assert.deepEqual(lines.map((line) => line.type), ["error", "done"]);
   assert.ok(lines[0].message.includes("no WARC header"), lines[0].message);
+  assert.equal((await fetch(`${base}index.html`)).status, 200, "the bridge still answers");
+});
+
+test("a WARC record with a date no calendar has is relayed without it and the bridge keeps serving", { timeout: 60_000 }, async (t) => {
+  // The last second a Date holds on either side, the first one past it, and
+  // the far end of the field.
+  const last = 8.64e12;
+  const dates = [1735084800, last, last + 1, -last, -last - 1, "9223372036854775807", undefined];
+  const target = await startWarcService(t, (call) => {
+    call.on("data", () => {});
+    call.on("end", () => {
+      dates.forEach((seconds, index) => {
+        const recordDate = seconds === undefined ? undefined : { seconds };
+        call.write({ recordStart: { metadata: { recordId: `<urn:${index}>`, streamPos: index * 10, recordDate } } });
+        call.write({ payloadChunk: { data: Buffer.from(`text ${index}`) } });
+        call.write({ recordEnd: { payloadLength: 6 } });
+      });
+      call.end();
+    });
+  });
+  const base = await startBridge(t, { FASTWARC_TARGET: target });
+
+  const lines = await postWarc(base);
+  assert.deepEqual(lines.filter((line) => line.type === "start").map((line) => line.recordDate), [
+    "2024-12-25T00:00:00.000Z", "+275760-09-13T00:00:00.000Z", undefined, "-271821-04-20T00:00:00.000Z", undefined, undefined, undefined,
+  ]);
+  // The page hangs a preview and a length on the row it added last, so a bad
+  // date is reported before its record.
+  const record = ["start", "preview", "end"];
+  const reported = ["error", ...record];
+  assert.deepEqual(lines.map((line) => line.type), [
+    ...record, ...record, ...reported, ...record, ...reported, ...reported, ...record, "done",
+  ]);
+  assert.deepEqual(lines.filter((line) => line.type === "error").map((line) => [line.streamPos, line.recoverable, line.message]), [
+    [20, true, "the record's date is out of range: 8640000000001 seconds from 1970"],
+    [40, true, "the record's date is out of range: -8640000000001 seconds from 1970"],
+    [50, true, "the record's date is out of range: 9223372036854776000 seconds from 1970"],
+  ]);
+  assert.equal(lines.at(-1).records, dates.length);
   assert.equal((await fetch(`${base}index.html`)).status, 200, "the bridge still answers");
 });
 

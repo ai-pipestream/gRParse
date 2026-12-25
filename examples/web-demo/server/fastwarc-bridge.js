@@ -186,6 +186,18 @@ routes.post(
         const metadata = event.recordStart.metadata || {};
         records += 1;
         preview = { wanted: previewable(metadata), chunks: [], bytes: 0 };
+        // A Timestamp holds dates that a Date does not. toISOString() throws
+        // on those, and a throw in here would end the server for everyone.
+        const date = metadata.recordDate && new Date(Number(metadata.recordDate.seconds) * 1000);
+        const dated = Boolean(date) && !Number.isNaN(date.getTime());
+        if (date && !dated) {
+          send({
+            type: "error",
+            streamPos: metadata.streamPos,
+            recoverable: true,
+            message: `the record's date is out of range: ${metadata.recordDate.seconds} seconds from 1970`,
+          });
+        }
         send({
           type: "start",
           recordIndex: records - 1,
@@ -193,9 +205,7 @@ routes.post(
           streamPos: metadata.streamPos,
           contentLength: metadata.contentLength,
           recordId: metadata.recordId || undefined,
-          recordDate: metadata.recordDate
-            ? new Date(Number(metadata.recordDate.seconds) * 1000).toISOString()
-            : undefined,
+          recordDate: dated ? date.toISOString() : undefined,
           isHttp: Boolean(metadata.isHttp),
           httpContentType: metadata.httpContentType || undefined,
         });
