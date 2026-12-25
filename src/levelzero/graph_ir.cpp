@@ -309,8 +309,10 @@ void Lowering::read_window(const OnnxNode& n, const std::vector<int64_t>& kernel
   }
   const OnnxAttribute* automatic = n.attribute("auto_pad");
   const std::string asked = automatic == nullptr ? "NOTSET" : automatic->s;
-  out->same_pad = asked == "SAME_UPPER" || asked == "SAME_LOWER";
-  const bool known = asked == "NOTSET" || ((asked == "VALID" || out->same_pad) && std::ranges::max(pads) == 0);
+  if (asked == "SAME_UPPER") out->padding = Padding::kSameUpper;
+  if (asked == "SAME_LOWER") out->padding = Padding::kSameLower;
+  const bool same = out->padding != Padding::kWritten;
+  const bool known = asked == "NOTSET" || ((asked == "VALID" || same) && std::ranges::max(pads) == 0);
   const bool dilated = (dilations[0] > 1 && kernel[0] > 1) || (dilations[1] > 1 && kernel[1] > 1);
   if (!known || dilated) {
     fail(n.outputs[0], "an undilated window with either pads or an auto_pad of ONNX");

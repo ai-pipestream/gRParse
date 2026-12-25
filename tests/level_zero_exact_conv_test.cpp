@@ -208,6 +208,7 @@ struct Misfit {
 
 const std::vector<Misfit>& misfits() {
   using lz::graph::IrOp;
+  using enum lz::graph::Padding;
   static const std::vector<Misfit> all = {
       {"a MatMul of [] by []", {1, 1}, {.op = IrOp::kMatMulConst, .inputs = {1}, .k = 1, .n = 4}, true},
       {"a MatMul of [] by []", {1, 1}, {.op = IrOp::kMatMul, .inputs = {1, 1}}, true},
@@ -287,19 +288,21 @@ const std::vector<Misfit>& misfits() {
        {.op = IrOp::kConv, .inputs = {0}, .kernel_w = 5, .out_channels = 1, .k = 5}},
       {"an auto_pad that pads or cuts [1,1,3,4]", {1, 1, 3, 4},
        {.op = IrOp::kMaxPool, .inputs = {0}, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
-        .same_pad = true}},
+        .padding = kSameUpper}},
       {"an auto_pad that pads or cuts [1,1,2,3]", {1, 1, 2, 3},
-       {.op = IrOp::kConv, .inputs = {0}, .kernel_w = 3, .same_pad = true, .out_channels = 1, .k = 3}},
-      // ONNX Runtime starts these at the second row and at the second column.
+       {.op = IrOp::kConv, .inputs = {0}, .kernel_w = 3, .padding = kSameUpper, .out_channels = 1, .k = 3}},
+      // ONNX Runtime starts these at the second row or column.
       {"an auto_pad that pads or cuts [1,1,4,4]", {1, 1, 4, 4},
-       {.op = IrOp::kConv, .inputs = {0}, .stride_h = 4, .same_pad = true, .out_channels = 1, .k = 1}},
+       {.op = IrOp::kConv, .inputs = {0}, .stride_h = 4, .padding = kSameUpper, .out_channels = 1, .k = 1}},
+      {"an auto_pad that pads or cuts [1,1,1,5]", {1, 1, 1, 5},
+       {.op = IrOp::kConv, .inputs = {0}, .stride_w = 5, .padding = kSameLower, .out_channels = 1, .k = 1}},
       {"an auto_pad that pads or cuts [1,1,2,3]", {1, 1, 2, 3},
-       {.op = IrOp::kAveragePool, .inputs = {0}, .stride_w = 3, .same_pad = true}},
+       {.op = IrOp::kAveragePool, .inputs = {0}, .stride_w = 3, .padding = kSameUpper}},
       // One row, and one column: ONNX Runtime refuses this maximum, and this mean before version 19 of the operator.
       {"an auto_pad that pads or cuts [1,1,2,4]", {1, 1, 2, 4},
-       {.op = IrOp::kMaxPool, .inputs = {0}, .stride_h = 3, .stride_w = 3, .same_pad = true}},
+       {.op = IrOp::kMaxPool, .inputs = {0}, .stride_h = 3, .stride_w = 3, .padding = kSameUpper}},
       {"an auto_pad that pads or cuts [1,1,2,4]", {1, 1, 2, 4},
-       {.op = IrOp::kAveragePool, .inputs = {0}, .stride_w = 2, .same_pad = true}},
+       {.op = IrOp::kAveragePool, .inputs = {0}, .stride_w = 2, .padding = kSameUpper}},
       {"a window of 2 over nothing but padding", {1, 1, 0, 4},
        {.op = IrOp::kMaxPool, .inputs = {0}, .kernel_h = 2, .pad_h = 1, .pad_h_end = 1}},
   };
@@ -368,6 +371,7 @@ const std::vector<Rare>& rare_shapes() {
   using lz::graph::BinaryOp;
   using lz::graph::IrOp;
   using lz::graph::UnaryOp;
+  using enum lz::graph::Padding;
   const auto flatten = [](std::vector<int> from, int to, int axis) {
     return lz::graph::IrNode{.op = IrOp::kView, .onnx_op = "Flatten", .inputs = std::move(from), .output = to, .axis = axis};
   };
@@ -409,16 +413,18 @@ const std::vector<Rare>& rare_shapes() {
        {2, 3}, {{1, 1, 2, 2}, {1, 1, 2, 2}}, {{3, 4.5F, 7.5F, 9}, {2.8125F, 2.25F, 3, 2.25F}}},
       {"padding that is to be the same, where that is none", {1, 1, 2, 4},
        {{.op = IrOp::kMaxPool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
-         .same_pad = true},
+         .padding = kSameUpper},
         {.op = IrOp::kAveragePool, .inputs = {0}, .output = 3, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
-         .same_pad = true},
-        {.op = IrOp::kMaxPool, .inputs = {0}, .output = 4, .stride_w = 3, .same_pad = true}},
+         .padding = kSameUpper},
+        {.op = IrOp::kMaxPool, .inputs = {0}, .output = 4, .stride_w = 3, .padding = kSameUpper}},
        {2, 3, 4}, {{1, 1, 1, 2}, {1, 1, 1, 2}, {1, 1, 2, 2}}, {{6, 8}, {3.5F, 5.5F}, {1, 4, 5, 8}}},
-      // Half of one is none, so ONNX Runtime starts at the first row and column too.
-      {"one row and column behind the last window", {1, 2, 2, 4},
-       {{.op = IrOp::kConv, .inputs = {0}, .output = 2, .stride_h = 2, .stride_w = 2, .groups = 2, .same_pad = true,
-         .out_channels = 4, .weights = 16, .bias = 32, .k = 1}},
-       {2}, {{1, 4, 1, 2}}, {{1, 3, 2, 6, 27, 33, 36, 44}}},
+      // ONNX Runtime starts at the first element with up to two left behind for SAME_UPPER, and three for SAME_LOWER.
+      {"rows and columns behind the last window", {1, 2, 3, 4},
+       {{.op = IrOp::kConv, .inputs = {0}, .output = 2, .stride_h = 3, .stride_w = 2, .groups = 2,
+         .padding = kSameUpper, .out_channels = 4, .weights = 16, .bias = 32, .k = 1},
+        {.op = IrOp::kConv, .inputs = {0}, .output = 3, .stride_h = 3, .stride_w = 4, .groups = 2,
+         .padding = kSameLower, .out_channels = 4, .weights = 16, .bias = 32, .k = 1}},
+       {2, 3}, {{1, 4, 1, 2}, {1, 4, 1, 1}}, {{1, 3, 2, 6, 39, 45, 52, 60}, {1, 2, 39, 52}}},
       {"the means of planes added to a map", {1, 2, 1, 2},
        {{.op = IrOp::kGlobalAveragePool, .inputs = {0}, .output = 2},
         {.op = IrOp::kScaleMerge, .inputs = {2, -1, 0}, .output = 3, .ints = {1, 2}},
