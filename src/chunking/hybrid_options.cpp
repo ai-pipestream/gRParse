@@ -206,7 +206,8 @@ grpc::Status refuse_tokenizer(const parsev1::HybridChunkerOptions& options, cons
                    ", " + std::string(kHfTokenizerRules) +
                    ", or the name of a Hugging Face model whose tokenizer.json is in the "
                    "tokenizer directory ($GRPARSE_TOKENIZER_DIR, defaulting to "
-                   "$GRPARSE_MODELS_DIR) as <organization>--<model>/tokenizer.json; " +
+                   "$GRPARSE_MODELS_DIR) as <organization>--<model>/tokenizer.json, or as "
+                   "<model>/tokenizer.json when the name has no organization; " +
                    repeated(options.tokenizer()) + " is none of them");
   }
   if (file.requested) {
