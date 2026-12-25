@@ -2008,17 +2008,14 @@ binaries there and run them with
 `docker run --security-opt seccomp=unconfined`. The scheduler, resource pool,
 and PDF page source tests are the concurrency-carrying ones and are expected to
 be ThreadSanitizer-clean. The whole `grparse` suite is AddressSanitizer- and
-UndefinedBehaviorSanitizer-clean with
-`LSAN_OPTIONS=suppressions=tests/lsan.supp` and
-`ASAN_OPTIONS=fast_unwind_on_malloc=0` (checked locally in the sanitize.yml
-setup). The suppression file covers one-time process-global allocations in
-third-party code: the 14-byte allocation ONNX Runtime makes while building
-its first `Ort::Env`, and the OpenSSL state curl_global_init leaves; none is
-per page or per request. Each entry names the call that allocates, not a
-whole library, so a leak elsewhere in ONNX Runtime (a session, a run) still
-fails the sanitizer run. Under `undefined`, the tests that include protobuf's
-MessageDifferencer header build without the null and nonnull checks, which
-GCC otherwise rejects in abseil's constexpr code. Generated protobuf and
+UndefinedBehaviorSanitizer-clean, with every leak reported. An
+AddressSanitizer build links `tests/support/known_leaks.cpp` into its tests,
+which runs `curl_global_init` before `main`, where LeakSanitizer does not
+look: OpenSSL keeps the state that leaves for the life of the process, once,
+not per page or per request. Under `undefined`, the tests that include
+protobuf's MessageDifferencer header build without the null and nonnull
+checks, which GCC otherwise rejects in abseil's constexpr code.
+Generated protobuf and
 gRPC sources stay inside the build directory and are not committed; the
 document messages live in a single canonical `document.proto`.
 `parse_types.proto` imports two vendored collector contracts for the typed

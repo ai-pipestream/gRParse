@@ -12,7 +12,8 @@
 #   deps seeds       one leg of a kind at a time, built from the branch as it
 #                    is when the leg starts
 #   image names      the jobs that give them out can tell an older commit from
-#                    a later one, and run one at a time
+#                    a later one, run one at a time, and are missed when they
+#                    do not run
 set -eu
 
 python3 - <<'PY'
@@ -261,10 +262,26 @@ for github, result, want in ((other("schedule", "main"), "failure", True),
     got = "report-failure" in jobs_that_run(path, github, False, result)
     check(f"{path}: {github.event_name} on {github.server_url}, battery {result}: reported is {got}, not {want}",
           got == want)
-job = "\n".join(jobs_of(path).get("report-failure", []))
-check(f"{path}: the report cannot open an issue", all(line in job for line in (
-    "    needs: [asan-ubsan]\n", "      issues: write\n      contents: read\n",
-    "          GH_TOKEN: ${{ github.token }}\n", "        run: sh scripts/report-workflow-failure.sh")))
+REPORTS = {"sanitize.yml": "asan-ubsan", "publish.yml": "publish, publish-demo-shell",
+           "publish-models.yml": "publish-models", "publish-deps.yml": "seed", "ort-mirror.yml": "mirror"}
+for name, reported in REPORTS.items():
+    job = jobs_of(".github/workflows/" + name).get("report-failure", [])
+    check(f"{name}: the report cannot open an issue",
+          f"    needs: [{reported}]" in job and "    runs-on: ubuntu-latest" in job
+          and "      issues: write" in under(job, "permissions", 4)
+          and not any(line.startswith("    continue-on-error") for line in job)
+          and under(job, "steps", 4) == ["      - uses: actions/checkout@v7", "      - env:",
+                                         "          GH_TOKEN: ${{ github.token }}",
+                                         "        run: sh scripts/report-workflow-failure.sh"])
+# A seed or a mirror that failed is reported on main. One that was cancelled
+# is not, whether another push took its place or it ran into its time limit.
+for name in ("publish-deps.yml", "ort-mirror.yml"):
+    for event in ("push", "schedule", "workflow_dispatch"):
+        for branch, result, want in (("main", "failure", True), ("main", "cancelled", False),
+                                     ("main", "success", False), ("develop", "failure", False)):
+            got = holds(condition_of(jobs_of(".github/workflows/" + name)["report-failure"]),
+                        github=other(event, branch), failure=lambda: result == "failure")
+            check(f"{name}: {event} on {branch}, {result}: opens an issue is {got}", got == want)
 
 # The step that answers whether the device images are built, run as the
 # runner runs it, for a pull request that changes nothing.
@@ -343,30 +360,80 @@ for path, jobs_with_cache, branch in (("ci.yml", 4, "main"), ("publish.yml", 1, 
 ASKS = {"publish.yml": ('publish-manifests.sh --revision "$GITHUB_SHA" ',
                         {"publish": "name-${{ matrix.variant }}", "publish-demo-shell": "name-demo-shell"}),
         "publish-models.yml": ('/latest-stays.sh "$repo:latest" "$GITHUB_SHA")',
-                               {"publish-models": "publish-models"})}
+                               {"publish-models": "name-models"})}
+with open("CMakeLists.txt", encoding="utf-8") as text:
+    VERSION = next(line for line in text if line.startswith("project(")).partition("VERSION ")[2].split()[0]
 for name, (asks, jobs) in ASKS.items():
     path = ".github/workflows/" + name
     naming = [job for job, lines in jobs_of(path).items() if any(asks in line for line in lines)]
     check(f"{path}: {naming} ask before they name an image, not {list(jobs)}", naming == list(jobs))
     for job, group in jobs.items():
-        line = under(jobs_of(path)[job], "concurrency", 4) or under(lines_of(path), "concurrency", 0)
         check(f"{path} {job}: another run can name an image between its question and its push",
-              [part.strip() for part in line] == ["group: " + group, "cancel-in-progress: false"])
+              under(jobs_of(path)[job], "concurrency", 4) == [
+                  "      group: " + group, "      cancel-in-progress: false"])
         check(f"{path} {job}: cannot tell an older commit from a later one",
               "          fetch-depth: 0" in jobs_of(path)[job])
-    check(f"{path}: an image does not say from which commit it is",
-          "org.opencontainers.image.revision=${{ github.sha }}" in "\n".join(lines_of(path)))
+    pushes = [(job, step["text"]) for job, lines in jobs_of(path).items() for step in steps_of(lines)
+              if "docker/build-push-action" in step["text"]
+              and ("push=true" in step["text"] or "push: true" in step["text"])]
+    check(f"{path}: {len(pushes)} steps push an image, not {len(jobs)}", len(pushes) == len(jobs))
+    for job, text in pushes:
+        check(f"{path} {job}: the image does not say from which commit it is",
+              "org.opencontainers.image.revision=${{ github.sha }}\n" in text)
+    # Main opens an issue when an image did not get its name, also when the job
+    # was cancelled while it waited.
+    condition = condition_of(jobs_of(path).get("report-failure", [])).replace("needs.*.result", "results")
+    check(f"{path}: a job that did not succeed keeps the report from starting", condition.startswith("always() && "))
+    for ref, server, results, want in (("refs/heads/main", "https://github.com", ["success"], False),
+                                       ("refs/heads/main", "https://github.com", ["cancelled"], True),
+                                       ("refs/heads/main", "https://github.com", ["failure", "success"], True),
+                                       ("refs/heads/main", FORGEJO, ["failure", "cancelled"], False),
+                                       ("refs/tags/v" + VERSION, "https://github.com", ["failure"], False)):
+        got = holds(condition, github=Context(ref=ref, server_url=server), results=results,
+                    failure=lambda: "failure" in results)
+        check(f"{path}: {results} on {ref} of {server} opens an issue is {got}", got == want)
+    # Runs of main wait for each other, and those of a tag on their own: the
+    # next push to main would take the place of one that waits.
+    check(f"{path}: main and the tags share a line", under(lines_of(path), "concurrency", 0) == [
+        "  group: " + name.removesuffix(".yml") + "-${{ github.ref }}", "  cancel-in-progress: false"])
+    check(f"{path}: a release tag starts no run", "    tags: ['v*']" in under(under(lines_of(path), "on", 0), "push", 2)
+          and not any("github.ref" in condition_of(jobs_of(path)[job]) for job in jobs))
     # The step that takes the version refuses a branch, whose image would
     # take `latest` from main's. Run as the runner runs it.
     step = next(s for job in jobs_of(path).values() for s in steps_of(job) if "GITHUB_REF" in s["text"])
-    with open("CMakeLists.txt", encoding="utf-8") as text:
-        version = next(line for line in text if line.startswith("project(")).partition("VERSION ")[2].split()[0]
-    for ref, good in (("refs/heads/main", True), ("refs/tags/v" + version, True), ("refs/heads/develop", False),
+    for ref, good in (("refs/heads/main", True), ("refs/tags/v" + VERSION, True), ("refs/heads/develop", False),
                       ("refs/heads/main-2", False), ("refs/tags/nightly", False)):
         ran = subprocess.run(["bash", "-e", "-c", step["text"].partition("        run: |\n")[2]], capture_output=True,
                              text=True, env={**os.environ, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.split("/", 2)[2],
                                              "GITHUB_OUTPUT": os.devnull, "INPUT_VERSION": ""})
         check(f"{path}: publishes for {ref} is {ran.returncode == 0}: {ran.stderr}", (ran.returncode == 0) == good)
+
+# The step that chooses the names of the models image, run as the runner runs
+# it, with a stand-in for the script that asks.
+path = ".github/workflows/publish-models.yml"
+steps = steps_of(jobs_of(path)["publish-models"])
+step = next(s for s in steps if s.get("id") == "tags")
+check(f"{path}: the push does not take the names that were chosen", any(
+    s.get("if") == "${{ steps.tags.outputs.tags != '' }}" and value(s, "tags") == "${{ steps.tags.outputs.tags }}"
+    and value(s, "push") == "true" for s in steps))
+HUB, FORGE = "docker.io/pipestreamai/grparse-models:", "git.rokkon.com/ai-pipestream/grparse-models:"
+for stays, version, token, want in (
+        ("", "", "t", [HUB + "latest", FORGE + "latest"]), ("", "1.2.3", "", [HUB + "latest", HUB + "1.2.3"]),
+        (HUB + "latest", "1.2.3", "t", [HUB + "1.2.3", FORGE + "latest", FORGE + "1.2.3"]),
+        (HUB + "latest", "", "", []), ("an error", "1.2.3", "t", "a failure")):
+    with tempfile.TemporaryDirectory() as work:
+        os.mkdir(work + "/scripts")
+        with open(work + "/scripts/latest-stays.sh", "w", encoding="utf-8") as text:
+            text.write('#!/bin/sh\n[ "$2" = a-commit ] && [ "$STAYS" != "an error" ] || exit 1\n'
+                       '[ "$1" != "$STAYS" ] || echo a reason\n')
+        os.chmod(work + "/scripts/latest-stays.sh", 0o755)
+        ran = subprocess.run(["bash", "-e", "-c", step["text"].partition("        run: |\n")[2]], cwd=work,
+                             capture_output=True, text=True, env={
+                                 **os.environ, "STAYS": stays, "VERSION": version, "CICD_TOKEN": token,
+                                 "GITHUB_SHA": "a-commit", "GITHUB_OUTPUT": work + "/output"})
+        said = [name for line in lines_of(work + "/output") for name in line.removeprefix("tags=").split(",") if name] \
+            if ran.returncode == 0 else "a failure"
+    check(f"{path}: '{stays}' stays, version '{version}': {said}, not {want}: {ran.stderr}", said == want)
 
 # ---- The seeds: legs of a kind wait for each other, none is stopped half
 # way, and a push builds what its branch needs now, whichever run it belongs

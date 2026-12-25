@@ -13,7 +13,8 @@ script="$here/publish-manifests.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/bin"
+mkdir -p "$work/bin" "$work/tmp"
+export TMPDIR="$work/tmp"
 cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE_DOCKER_LOG"
@@ -33,16 +34,19 @@ export FAKE_DOCKER_LOG="$work/docker.log"
 export FAKE_INDEX_JSON="$work/index.json"
 export FAKE_IMAGE_JSON="$work/image.json"
 
-# Two commits on main, and one on a branch that starts at the first.
-git init -q "$work/repo"
+# Three commits on main, and one on a branch that starts at the second.
+git init -q --bare "$work/origin.git"
+git init -q -b main "$work/repo"
 cd "$work/repo"
 commit() {
   git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m "$1"
   git rev-parse HEAD
 }
+first=$(commit first)
 older=$(commit older)
 newer=$(commit newer)
-git update-ref refs/remotes/origin/main HEAD
+git remote add origin "$work/origin.git"
+git push -q origin main
 git checkout -q -b branch "$older"
 beside=$(commit beside)
 
@@ -162,14 +166,44 @@ case_older_commit_leaves_latest() {
   done
 }
 
+case_older_commit_takes_latest_from_one_before() {
+  # Main has moved on while the run built its image.
+  local now
+  for now in "$first" "$older" "$first $older"; do
+    # shellcheck disable=SC2086
+    published $now
+    publish_commit "$older" '' >/dev/null && created latest-cpu || return 1
+  done
+}
+
 case_old_run_of_main_leaves_latest() {
-  # An old run started again: checkout has set origin's main to its commit.
-  local result=0
-  published "$newer"
-  git update-ref refs/remotes/origin/main "$older"
-  publish_commit "$older" '' >/dev/null && created || result=1
-  git update-ref refs/remotes/origin/main "$newer"
-  return "$result"
+  # Checkout has set origin's main to the run's own commit. One is on main
+  # still, and a forced push took the other off it. Neither may take the name,
+  # also not when nobody can tell from which commit its image is.
+  local own now
+  for own in "$older" "$beside"; do
+    for now in "$newer" 0000000000000000000000000000000000000000 ''; do
+      published "$now"
+      git update-ref refs/remotes/origin/main "$own"
+      publish_commit "$own" '' >/dev/null && created || return 1
+      published "$own" "$now"
+      publish_commit "$own" '' >/dev/null && created || return 1
+    done
+  done
+  published "$beside"
+  publish_commit "$older" '' >/dev/null && created || return 1
+  # Nor is an answer without a whole commit an older one, for one platform or
+  # all.
+  local nothing answer known
+  known=$(image_of "$first")
+  for nothing in '{}' null "${known/$first/}" "${known/$first/\\n}" "${known/$first/${first:0:12}}" \
+                 "${known/$first/$first\\n$first}" "${known/$first/$first\\u0000}"; do
+    for answer in "$nothing" "{\"linux/amd64\":$known,\"linux/arm64\":$nothing}" \
+                  "{\"linux/amd64\":$nothing,\"linux/arm64\":$known}"; do
+      echo "$answer" >"$FAKE_IMAGE_JSON"
+      publish_commit "$older" '' >/dev/null && created || return 1
+    done
+  done
 }
 
 case_commit_beside_main_leaves_latest() {
@@ -189,17 +223,23 @@ case_older_commit_still_gets_its_version() {
 }
 
 case_main_names_latest() {
-  # Main's commit takes the name from an earlier one, itself, a branch, a
+  # Main's head takes the name from an earlier commit, itself, a branch, a
   # commit this clone does not have, and an image that names none.
   local now
   for now in "$older" "$newer" "$beside" 0000000000000000000000000000000000000000 ''; do
     published "$now"
     publish_commit "$newer" '' >/dev/null && created latest-cpu || return 1
   done
+  # A branch that is ahead of main too.
+  published "$(git commit-tree -p "$newer" -m ahead "$newer^{tree}")"
+  publish_commit "$newer" '' >/dev/null && created latest-cpu
 }
 
 case_first_publish_names_latest() {
-  FAKE_INSPECT_ERROR='not found' publish_commit "$newer" '' >/dev/null && created latest-cpu
+  local own
+  for own in "$older" "$newer"; do
+    FAKE_INSPECT_ERROR='not found' publish_commit "$own" '' >/dev/null && created latest-cpu || return 1
+  done
 }
 
 case_each_registry_is_asked() {
@@ -220,26 +260,33 @@ case_each_registry_is_asked() {
 }
 
 case_unreadable_registry_fails() {
-  ! FAKE_INSPECT_ERROR='429 Too Many Requests' publish_commit "$newer" '' >/dev/null 2>&1 && created || return 1
+  ! FAKE_INSPECT_ERROR='429 Too Many Requests' publish_commit "$older" '' >/dev/null 2>&1 && created || return 1
+  # An image the registry has only in part is no free name either.
+  ! FAKE_INSPECT_ERROR="content at $arm64: not found" publish_commit "$older" '' >/dev/null 2>&1 && created || return 1
   echo 'no json' >"$FAKE_IMAGE_JSON"
-  ! publish_commit "$newer" '' >/dev/null 2>&1 && created
+  ! publish_commit "$older" '' >/dev/null 2>&1 && created
 }
 
 case_unknown_own_revision_fails() {
   ! FAKE_INSPECT_ERROR='not found' publish_commit ffffffffffffffffffffffffffffffffffffffff '' >/dev/null 2>&1 && created
 }
 
+case_annotated_tag_is_its_commit() {
+  git -c user.name=test -c user.email=test@example.com tag -a -m release v0.2.0 "$newer"
+  published "$beside"
+  publish_commit v0.2.0 '' >/dev/null && created latest-cpu
+}
+
 case_shallow_clone_fails() {
   published "$newer"
   git clone -q --depth 1 "file://$work/repo" "$work/shallow" &&
-  git -C "$work/shallow" update-ref refs/remotes/origin/main HEAD &&
   ! (cd "$work/shallow" && publish_commit HEAD '') >/dev/null 2>&1 && created
 }
 
-case_clone_without_main_fails() {
-  published "$newer"
-  git init -q "$work/bare" && git -C "$work/bare" fetch -q "$work/repo" "$newer" &&
-  ! (cd "$work/bare" && publish_commit "$newer" '') >/dev/null 2>&1 && created
+case_origin_that_does_not_answer_fails() {
+  published "$older"
+  git clone -q "$work/repo" "$work/alone" && git -C "$work/alone" remote set-url origin "$work/nowhere" &&
+  ! (cd "$work/alone" && publish_commit "$newer" '') >/dev/null 2>&1 && created
 }
 
 case_damaged_clone_fails() {
@@ -247,10 +294,30 @@ case_damaged_clone_fails() {
   local middle last
   git clone -q "$work/repo" "$work/damaged" && git -C "$work/damaged" checkout -q "$newer" || return 1
   middle=$(cd "$work/damaged" && commit middle) && last=$(cd "$work/damaged" && commit last) || return 1
-  git -C "$work/damaged" update-ref refs/remotes/origin/main "$newer"
   rm -f "$work/damaged/.git/objects/${middle:0:2}/${middle:2}"
   published "$last"
   ! (cd "$work/damaged" && publish_commit "$older" '') >/dev/null 2>&1 && created
+}
+
+case_git_that_fails_fails_the_run() {
+  # Whatever git is asked, a failure is no answer, also when it gives the right
+  # one before it fails.
+  local real asked
+  real=$(command -v git)
+  mkdir -p "$work/broken"
+  published "$first"
+  for asked in 'rev-parse --quiet --verify' 'rev-parse --is-shallow-repository' fetch \
+               'rev-parse refs/remotes/origin/main' merge-base cat-file; do
+    printf '#!/bin/sh\n"%s" "$@" || exit\ncase "$*" in "%s"*) exit 128 ;; esac\n' \
+      "$real" "$asked" >"$work/broken/git"
+    chmod +x "$work/broken/git"
+    ! PATH="$work/broken:$PATH" publish_commit "$older" '' >/dev/null 2>&1 && created || return 1
+  done
+}
+
+case_nothing_is_left_behind() {
+  # The cases before this one succeeded and failed in every way there is.
+  [[ -z "$(ls -A "$TMPDIR")" ]]
 }
 
 check "two platforms, two repos, version and latest tags" case_two_platforms_two_repos
@@ -261,16 +328,20 @@ check "an index without attestations fails the gate" case_missing_attestation_fa
 check "a malformed digest is refused" case_bad_digest_refused
 check "an older commit leaves latest alone" case_older_commit_leaves_latest
 check "an older commit still gets its version tag" case_older_commit_still_gets_its_version
-check "main's commit names latest" case_main_names_latest
+check "an older commit takes latest from one before it" case_older_commit_takes_latest_from_one_before
+check "main's head names latest" case_main_names_latest
 check "an old run of main leaves latest alone" case_old_run_of_main_leaves_latest
 check "a commit beside main leaves latest alone" case_commit_beside_main_leaves_latest
 check "the first publish of a name works" case_first_publish_names_latest
 check "each registry is asked for itself" case_each_registry_is_asked
 check "a registry that does not answer, or not in JSON, fails the run" case_unreadable_registry_fails
 check "a revision git does not know fails the run" case_unknown_own_revision_fails
+check "an annotated tag stands for its commit" case_annotated_tag_is_its_commit
 check "a clone without history fails the run" case_shallow_clone_fails
-check "a clone without main fails the run" case_clone_without_main_fails
+check "an origin that does not answer fails the run" case_origin_that_does_not_answer_fails
 check "a clone that misses a commit fails the run" case_damaged_clone_fails
+check "a git that fails fails the run" case_git_that_fails_fails_the_run
+check "no temporary file is left behind" case_nothing_is_left_behind
 
 [[ $failures -eq 0 ]] || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "test-publish-manifests: OK"

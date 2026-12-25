@@ -82,11 +82,9 @@ jobs:
     if: ${{ vars.NIGHTLY_RUNS_ON != '' }}
     runs-on: ${{ vars.NIGHTLY_RUNS_ON }}
     timeout-minutes: 130
-    env:
-      LSAN_OPTIONS: suppressions=tests/lsan.supp
     steps:
       - uses: actions/checkout@v7
-      - name: Build the fuzzers with clang (the runner needs clang, libclang-rt-dev, libopencv-dev, libprotobuf-dev and protobuf-compiler)
+      - name: Build the fuzzers with clang (the runner needs clang, libclang-rt-dev, libopencv-core-dev, libopencv-imgproc-dev, libopencv-imgcodecs-dev, libprotobuf-dev and protobuf-compiler)
         id: build
         run: |
           cmake -S fuzz -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++

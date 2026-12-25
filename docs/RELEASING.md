@@ -168,14 +168,26 @@ A tag is never created or pushed by automation; a human cuts it.
 | `workflow_dispatch` without it | the same as a `main` push |
 
 Images are published from main and from `v*` tags; a run started by hand on
-another branch is refused. A `latest` name, the models image's too, never goes
-back to an earlier commit: when the image it holds was built from a commit that
-comes after the run's own, a release that took longer than the next push to
-main, or a rerun of an old run, leaves it and gives out its version tags only.
-So does the run of a tag on a commit that is not on main.
+another branch is refused. Tags up to `v0.3.0`, the branches of that time, and
+every run of main from before `scripts/latest-stays.sh` was there have a
+workflow that asks nothing: do not start or repeat a run there.
+
+A `latest` name, the models image's too, never goes back to an earlier commit.
+The run of main's newest commit takes it. A release that took longer than the
+next push to main, or a rerun of an old run, takes it only when the image it
+holds is known to come from its own commit or an earlier one, and otherwise
+gives out its version tags only. So does the run of a tag on a commit that is
+not on main.
+
 Runs name their images one at a time. When several wait, GitHub keeps the last
-and cancels the others: a tag's `Publish Image` or `Publish Models Image` run
-that ends as cancelled has to be run again.
+and cancels the others. A `Publish Image` or `Publish Models Image` run that
+ends as cancelled has to be run again, unless a later push to main has
+published. One of a release tag, or one started by hand with a version, has to
+be run again in any case, or the version is missing. For a job of main's an
+issue is opened. A run of main that never got a job, because another one took
+its place in the line, opens none, and neither may a run that a person stopped.
+So do not repeat an old run of main while a newer one waits: it takes the newer
+one's place.
 
 `latest` / `<version>` is the CUDA image (`Dockerfile`), a manifest list of
 linux/amd64 and linux/arm64 (Jetson with JetPack 7).

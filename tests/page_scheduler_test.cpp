@@ -23,6 +23,7 @@
 #include "ai/pipestream/parse/v1/parse_stream.pb.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
+#include "support/stage_meeting.h"
 #include "../src/targets/sha256.h"
 
 namespace {
@@ -2174,26 +2175,10 @@ class IncompleteDigitalSource final : public grparse::PageSource {
   cv::Mat render_page(int) const override { return cv::Mat(32, 32, CV_8UC3, cv::Scalar(200)); }
 };
 
-class SleepingRecognizer final : public grparse::PageRecognizer {
- public:
-  grparse::OcrPage extract_page(const cv::Mat& image) override {
-    std::this_thread::sleep_for(100ms);
-    return grparse::OcrPage{image.cols, image.rows,
-                            {{"ocr", {{0, 0}, {8, 0}, {8, 8}, {0, 8}}}}};
-  }
-};
-
-class SleepingDetector final : public grparse::RegionDetector {
- public:
-  std::vector<grparse::LayoutRegion> detect_regions(const cv::Mat&) override {
-    std::this_thread::sleep_for(100ms);
-    return {grparse::LayoutRegion{"title", 0.9F, 0, 0, 16, 8}};
-  }
-};
-
 void verify_digital_layer_overlaps_layout_with_ocr() {
-  SleepingRecognizer recognizer;
-  SleepingDetector detector;
+  grparse_test::StageMeeting meeting;
+  grparse_test::MeetingRecognizer recognizer(&meeting);
+  grparse_test::MeetingDetector detector(&meeting);
   grparse::PageScheduler scheduler(
       recognizer, {2, 2, 2, 2, 1, 1, 1},
       [](std::shared_ptr<const std::string>, bool, double, const std::string&) {
@@ -2201,13 +2186,11 @@ void verify_digital_layer_overlaps_layout_with_ocr() {
       },
       &detector);
   Result result;
-  const auto started = std::chrono::steady_clock::now();
   scheduler.submit(std::make_shared<const std::string>("memory"), true, callbacks_for(&result));
   wait_until_finished(&result);
-  const auto elapsed = std::chrono::steady_clock::now() - started;
   require(!result.failure, "overlapped digital-layer page failed");
   require(result.completed_pages.size() == 1, "the overlapped page is delivered");
-  require(elapsed < 150ms, "layout and OCR overlap on a digital-layer page");
+  require(meeting.met(), "layout and OCR overlap on a digital-layer page");
 }
 
 class SharedRasterSource final : public grparse::PageSource {

@@ -24,6 +24,14 @@
 namespace grparse {
 namespace {
 
+// ONNX Runtime's release builds for Linux send usage events to Microsoft for
+// as long as the process runs, and keep a device id in the user's cache
+// directory. This switch is read when the process makes its first Ort::Env,
+// so it is set before main. Env::DisableTelemetryEvents is no substitute: by
+// then the sender runs, and it keeps running.
+[[maybe_unused]] const bool ort_telemetry_off =
+    ::setenv("ORT_DISABLE_TELEMETRY", "1", 1) == 0;
+
 std::mutex selection_mutex;
 OrtEpSelection current_selection;
 bool explicitly_selected = false;

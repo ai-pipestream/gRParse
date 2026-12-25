@@ -35,7 +35,9 @@ and `gh workflow run sanitize.yml --ref <branch>`. A push to main builds each
 image once: on GitHub `publish.yml` is the
 main gate (it builds, tests and smoke-tests every leg before any tag) and
 `ci.yml` runs only its non-image jobs there, while Forgejo, which skips
-`publish.yml`, builds all three in `ci.yml`.
+`publish.yml`, builds all three in `ci.yml`. A run there that main has
+overtaken by the time it starts builds the CPU image only and leaves the other
+two to the run of the newest commit (`scripts/ci-superseded.sh`).
 
 CI builds the images (CUDA, CPU and OpenVINO) and then boot-proofs each runtime
 stage with `scripts/smoke-test.sh`: library closure of the shipped binaries
@@ -52,11 +54,11 @@ CPU provider and streams a fixture through the bundled client.
 
 ## Fuzzing and sanitizers
 
-Every push to main and every pull request to main also runs a short libFuzzer
-window over each in-process door that reads request bytes (OpenCV raster
-decode, the compound-file walker, the content sniff, the wiki storage parser,
-the base64 codec; PDFs parse in the backend service), and the nightly tier
-runs them for longer.
+Every push to main and every pull request to main that is no draft also runs a
+short libFuzzer window over each in-process door that reads request bytes
+(OpenCV raster decode, the compound-file walker, the content sniff, the wiki
+storage parser, the base64 codec; PDFs parse in the backend service), and the
+nightly tier runs them for longer.
 See [fuzz/README.md](../fuzz/README.md) for the standalone fuzz project. The
 `sanitize.yml` workflow runs every night on main, on the pull request from
 `develop` to main and on demand, not on the pull requests that go into
@@ -65,9 +67,8 @@ an issue. It
 builds the whole test battery with `-DGRPARSE_SANITIZE=address,undefined` in
 the image toolchain (the `deps` stage of `Dockerfile.cpu`) under
 `docker run --cap-add SYS_PTRACE`, not inside `docker build`, whose seccomp
-profile breaks LeakSanitizer, and runs it leak-checked under the
-`tests/lsan.supp` suppressions. The `cpu-image` CI job also fetches the
-pinned models (the `grparse-models` fetch stage) and builds with
-`GRPARSE_TEST_REQUIRE_MODELS=1`, so the layout, table-structure,
+profile breaks LeakSanitizer, and runs it leak-checked. The `cpu-image` CI
+job also fetches the pinned models (the `grparse-models` fetch stage) and
+builds with `GRPARSE_TEST_REQUIRE_MODELS=1`, so the layout, table-structure,
 figure-classifier and hf/1 tokenizer goldens run for every pull request to main instead of
 skipping.
