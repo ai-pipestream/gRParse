@@ -224,6 +224,31 @@ const std::vector<Misfit>& misfits() {
       {"more than six dimensions",
        {4, 1, 1, 2, 1, 1, 4},
        {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 5}}},
+      {"axis 1 of [33]", {33}, {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 5}}},
+      {"a start, an end, an axis and a step for each cut", {2, 4},
+       {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 7}}},
+      {"axes [5] of [2,4]", {2, 4}, {.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .ints = {5}}},
+      {"axes [-3] of [1,4]", {1, 4}, {.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .ints = {-3}}},
+      {"axes [0] of [2,4]", {2, 4}, {.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .ints = {0}}},
+      {"axes [4] of [2,4]", {2, 4}, {.op = IrOp::kHost, .onnx_op = "Unsqueeze", .inputs = {0}, .ints = {4}}},
+      {"a transpose of [2,4] in the order [0,2]", {2, 4}, {.op = IrOp::kTranspose, .inputs = {0}, .ints = {0, 2}}},
+      {"a transpose of [2,4] in the order [1,1]", {2, 4}, {.op = IrOp::kTranspose, .inputs = {0}, .ints = {1, 1}}},
+      {"an Expand of [2,1] to [-1]", {2, 1}, {.op = IrOp::kHost, .onnx_op = "Expand", .inputs = {0, 7}}},
+      {"a Tile of [1] by [-1]", {1}, {.op = IrOp::kHost, .onnx_op = "Tile", .inputs = {0, 7}}},
+      {"a Concat of [1,2,3] and [1,4,4]", {1, 2, 3}, {.op = IrOp::kHost, .onnx_op = "Concat", .inputs = {0, 6}}},
+      {"a Concat of device values got host integers", {2}, {.op = IrOp::kHost, .onnx_op = "Concat", .inputs = {0, 4}}},
+      {"an addend of [1,1,4,4] x1 for [2,1,4,4]", {2, 1, 4, 4},
+       {.op = IrOp::kScaleMerge, .inputs = {0, -1, 8}, .ints = {1, 1}}},
+      {"an input of 1 channels, got [1,2,2,4]", {1, 2, 2, 4},
+       {.op = IrOp::kConv, .inputs = {0}, .out_channels = 1, .k = 1}},
+      {"an input of 4 channels, got [1,2,2,4]", {1, 2, 2, 4},
+       {.op = IrOp::kConv, .inputs = {0}, .groups = 2, .out_channels = 2, .k = 2}},
+      {"an input of 3 channels, got [1,2,2,4]", {1, 2, 2, 4},
+       {.op = IrOp::kConvTranspose, .inputs = {0}, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
+        .out_channels = 1, .k = 12}},
+      {"a layer norm over the last axis", {1, 4, 2}, {.op = IrOp::kLayerNorm, .inputs = {0}, .n = 2, .ints = {1}}},
+      {"a ReduceMean over the last axis", {1, 4, 2}, {.op = IrOp::kReduceMean, .inputs = {0}, .ints = {1}}},
+      {"a softmax over the last axis", {1, 4, 2}, {.op = IrOp::kSoftmax, .inputs = {0}, .axis = 1}},
       {"a scale of 1 for rows of 4", {2, 4}, {.op = IrOp::kLayerNorm, .inputs = {0}, .n = 1}},
       {"a scale of 8 for rows of 4", {2, 4}, {.op = IrOp::kLayerNorm, .inputs = {0}, .n = 8}},
       {"axis 1 of []", {1, 1}, {.op = IrOp::kView, .onnx_op = "Flatten", .inputs = {1}, .axis = 1}, true},
@@ -238,6 +263,8 @@ const std::vector<Misfit>& misfits() {
        {.op = IrOp::kMaxPool, .inputs = {0}, .kernel_h = 4, .stride_h = 2, .ceil_mode = true}},
       {"a window of 5 over 4", {1, 1, 2, 4},
        {.op = IrOp::kConv, .inputs = {0}, .kernel_w = 5, .out_channels = 1, .k = 5}},
+      {"a window of 2 over nothing but padding", {1, 1, 0, 4},
+       {.op = IrOp::kMaxPool, .inputs = {0}, .kernel_h = 2, .pad_h = 1, .pad_h_end = 1}},
   };
   return all;
 }
@@ -248,13 +275,16 @@ int refuse_misfits(lz::Device& device) {
   int failures = 0;
   for (const Misfit& misfit : misfits()) {
     lz::graph::IrGraph graph;
-    // The input, a single number, constant scales, the output, two starts, two ends or sizes, a constant matrix.
-    graph.values.resize(7);
+    // The input, a single number, constant scales, the output, two starts, two ends or sizes, a constant matrix, a
+    // size of -1, a constant feature map.
+    graph.values.resize(9);
     graph.values[2] = {.constant = true, .shape = {4}};
     graph.values[3].name = "last";
     graph.values[4] = {.constant = true, .host = true, .shape = {2}, .ints = {0, 0}};
     graph.values[5] = {.constant = true, .host = true, .shape = {2}, .ints = {1, 1}};
     graph.values[6] = {.constant = true, .shape = {1, 4, 4}};
+    graph.values[7] = {.constant = true, .host = true, .shape = {1}, .ints = {-1}};
+    graph.values[8] = {.constant = true, .shape = {1, 1, 4, 4}};
     graph.weights.assign(16, 1.0F);
     graph.input = 0;
     if (misfit.number) {
@@ -323,17 +353,28 @@ const std::vector<Rare>& rare_shapes() {
        {{.op = IrOp::kMaxPool, .inputs = {0}, .output = 2, .kernel_h = 3, .kernel_w = 3, .stride_h = 2, .stride_w = 2,
          .ceil_mode = true}},
        {2}, {{1, 1, 1, 1}}, {{4}}},
+      {"no window behind the input", {1, 1, 3, 3},
+       {{.op = IrOp::kMaxPool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
+         .pad_h = 1, .pad_w = 1, .pad_h_end = 1, .pad_w_end = 1, .ceil_mode = true},
+        {.op = IrOp::kAveragePool, .inputs = {0}, .output = 3, .stride_h = 4, .stride_w = 4, .ceil_mode = true}},
+       {2, 3}, {{1, 1, 2, 2}, {1, 1, 1, 1}}, {{1, 3, 7, 9}, {1}}},
       {"a window as wide as the input", {1, 1, 2, 2},
        {{.op = IrOp::kAveragePool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2}},
        {2}, {{1, 1, 1, 1}}, {{2.5F}}},
       {"every second row of none", {1, 2, 0, 4},
        {{.op = IrOp::kAveragePool, .inputs = {0}, .output = 2, .stride_h = 2, .stride_w = 2}},
        {2}, {{1, 2, 0, 2}}, {{}}},
+      {"a window of three over none", {1, 2, 0, 4},
+       {{.op = IrOp::kMaxPool, .inputs = {0}, .output = 2, .kernel_h = 3, .kernel_w = 3},
+        {.op = IrOp::kAveragePool, .inputs = {0}, .output = 3, .kernel_h = 3, .kernel_w = 3, .stride_h = 2,
+         .stride_w = 2, .ceil_mode = true},
+        {.op = IrOp::kConv, .inputs = {0}, .output = 4, .kernel_h = 3, .kernel_w = 3, .out_channels = 1, .k = 18}},
+       {2, 3, 4}, {{1, 2, 0, 2}, {1, 2, 0, 2}, {1, 1, 0, 2}}, {{}, {}, {}}},
       // Mean 0 and variance 1, so the rows are only scaled by 1, 2, 3 and 4 and moved by 5, 6, 7 and 8.
       {"a scale for each column", {1, 4},
        {binary({0, 7}, 2, BinaryOp::kAdd),
         {.op = IrOp::kUnary, .inputs = {2}, .output = 3, .unary = UnaryOp::kSign},
-        {.op = IrOp::kLayerNorm, .inputs = {3}, .output = 4, .weights = 16, .bias = 20, .n = 4}},
+        {.op = IrOp::kLayerNorm, .inputs = {3}, .output = 4, .weights = 16, .bias = 20, .n = 4, .ints = {-1}}},
        {4}, {{1, 4}}, {{6, 4, 10, 4}}},
       // Nothing is placed where the next value goes too. Both ends of that place are counted: value 4 is still
       // read after value 2, which has no elements, and value 3, which it is a view of, are done.
