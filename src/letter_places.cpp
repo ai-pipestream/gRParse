@@ -25,6 +25,8 @@ constexpr double kLettersInHeight = 2.4;
 // askew.
 constexpr double kLineOfWord = 1.25;
 constexpr double kLineOfWords = 1.44;
+// In how many places along a line of its box a word by itself is looked for.
+constexpr int kPlacesOnLine = 17;
 
 // An own letter is one of a script that puts no spaces between its words.
 enum class Kind { kSpace, kSign, kDigit, kLetter, kOwnLetter };
@@ -245,23 +247,23 @@ class LetterPlaces {
   }
 
   // Adds a unit over lines of this height: at the end of the first and at the
-  // start of the last. The lines of a word by itself are not equally long, and a
-  // cell can be wider than its words, so those are in the middle of both as well.
+  // start of the last. A cell can be wider than its words, so those are in the
+  // middle of both as well. A word by itself has no other beside it, and each of
+  // its lines can be of any length and at any place, so it is all along both.
   void add_lines(TextUnit unit, UnitKind kind, const TextPiece& piece, double line_height) {
-    const TopDownBox& box = piece.box;
-    const bool in_the_middle = piece.is_cell || kind == UnitKind::kWordOverLines;
-    const auto add = [&](double end) {
-      unit.x = end;
-      units_.push_back(unit);
-      if (!in_the_middle) return;
-      unit.x = (box.left + box.right) / 2;
-      units_.push_back(unit);
-    };
+    const double left = piece.box.left + kInside;
+    const double right = piece.box.right - kInside;
+    const int places = kind == UnitKind::kWordOverLines ? kPlacesOnLine : piece.is_cell ? 2 : 1;
     unit.kind = kind;
-    unit.y = box.top + line_height / 2;
-    add(box.right - kInside);
-    unit.y = box.bottom - line_height / 2;
-    add(box.left + kInside);
+    const auto add = [&](double y, double from, double to) {
+      unit.y = y;
+      for (int at = 0; at < places; ++at) {
+        unit.x = from + (to - from) * at / std::max(2, places - 1);
+        units_.push_back(unit);
+      }
+    };
+    add(piece.box.top + line_height / 2, right, left);
+    add(piece.box.bottom - line_height / 2, left, right);
   }
 
   int end_of_unit(int start) const {

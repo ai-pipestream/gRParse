@@ -311,6 +311,11 @@ void the_lines_of_an_address_are_not_equally_long() {
       {{0.9, 1}, {0, 1}, {0, 0.3}},
       {{0, 1}, {0.3, 0.7}},
       {{0.2, 0.8}, {0, 1}, {0.4, 0.6}},
+      {{0, 0.2}, {0, 1}},
+      {{0.55, 0.9}, {0, 1}},
+      {{0, 1}, {0.7, 0.9}},
+      {{0.1, 0.4}, {0.3, 0.9}, {0, 1}},
+      {{0, 0.35}, {0, 1}, {0.1, 0.2}},
   };
   for (const auto& lines : broken) {
     const double high = static_cast<double>(lines.size()) * kLine;
