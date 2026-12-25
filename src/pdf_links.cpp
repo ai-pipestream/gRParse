@@ -94,17 +94,7 @@ struct LinkedUnit : TextUnit {
   // Links can lie side by side on a row. The smallest come first.
   std::vector<const PlacedLink*> on_row = {};
 
-  // Whether it can take a link, when a row takes `most_on_row` of them.
-  bool has_room(size_t most_on_row) const {
-    return kind == UnitKind::kWordOverLines ? on_row.size() < most_on_row : link == nullptr;
-  }
-  void take(const PlacedLink& next) {
-    if (kind == UnitKind::kWordOverLines) {
-      on_row.push_back(&next);
-    } else {
-      link = &next;
-    }
-  }
+  bool is_row() const { return kind == UnitKind::kWordOverLines; }
 };
 
 // The middle of a box from its top to its bottom.
@@ -122,10 +112,9 @@ class UnitsOnPage {
 
   void take(const std::vector<PlacedLink>& links) {
     if (units_.empty()) return;
-    most_on_row_ = std::clamp(kMostOnRows / units_.size(), kFewOnRow, kManyOnRow);
-    nodes_.clear();
-    split(0, units_.size());
+    sort_in();
     for (const PlacedLink& link : links) {
+      if (on_rows_ > kMostOnRows + kOneOnRows * links.size()) give_up_rows();
       const auto [left, top, right, bottom] = link.box;
       if (take(0, {left, top - kMargin, right, bottom + kMargin}, link) > 0) continue;
       // A raised number makes the box of its line higher, and then its link can
@@ -142,11 +131,23 @@ class UnitsOnPage {
   // So few units are looked at one by one.
   static constexpr size_t kFew = 8;
 
-  // A row takes no more links than kManyOnRow. On a page with very many rows it is
-  // fewer, down to kFewOnRow, so that they do not take millions of them together.
-  static constexpr size_t kManyOnRow = 64;
-  static constexpr size_t kFewOnRow = 8;
+  // The rows of a page take this many links together, and some more for each link it
+  // has. A page with more on them has links over very many rows, and is made to be
+  // slow. A row that lacks some of its links can tell a wrong one, so they have none.
   static constexpr size_t kMostOnRows = 1'000'000;
+  static constexpr size_t kOneOnRows = 8;
+
+  // From now on the rows have no links and take none.
+  void give_up_rows() {
+    for (LinkedUnit* unit : units_) unit->on_row = {};
+    on_rows_ = 0;
+    rows_are_given_up_ = true;
+    sort_in();
+  }
+
+  bool has_room(const LinkedUnit& unit) const {
+    return unit.is_row() ? !rows_are_given_up_ : unit.link == nullptr;
+  }
 
   // The units from `first` to `last`: the box around their middles and rows, the
   // highest of their lines, how many of them have room for a link, and where the
@@ -161,13 +162,20 @@ class UnitsOnPage {
     size_t other_half = 0;
   };
 
+  void sort_in() {
+    nodes_.clear();
+    split(0, units_.size());
+  }
+
   size_t split(size_t first, size_t last) {
     const auto at = [this](size_t index) {
       return units_.begin() + static_cast<std::ptrdiff_t>(index);
     };
     TopDownBox around{(*at(first))->x, (*at(first))->y, (*at(first))->x, (*at(first))->y};
     double line_height = 0;
-    std::for_each(at(first), at(last), [&around, &line_height](const LinkedUnit* unit) {
+    size_t with_room = 0;
+    std::for_each(at(first), at(last), [&](const LinkedUnit* unit) {
+      if (has_room(*unit)) ++with_room;
       line_height = std::max(line_height, unit->line_height);
       around.left = std::min(around.left, unit->x - unit->reach);
       around.top = std::min(around.top, unit->y);
@@ -179,7 +187,7 @@ class UnitsOnPage {
                       .line_height = line_height,
                       .first = first,
                       .last = last,
-                      .with_room = last - first});
+                      .with_room = with_room});
     if (last - first <= kFew) return node;
     const size_t middle = first + (last - first) / 2;
     const bool across = around.width() > around.height();
@@ -209,13 +217,18 @@ class UnitsOnPage {
     }
     for (size_t at = node.first; at < node.last; ++at) {
       LinkedUnit& unit = *units_[at];
-      if (!unit.has_room(most_on_row_) || unit.x + unit.reach < box.left ||
-          unit.x - unit.reach > box.right || unit.y < box.top || unit.y > box.bottom) {
+      if (!has_room(unit) || unit.x + unit.reach < box.left || unit.x - unit.reach > box.right ||
+          unit.y < box.top || unit.y > box.bottom) {
         continue;
       }
-      unit.take(link);
       ++taken;
-      if (!unit.has_room(most_on_row_)) --node.with_room;
+      if (unit.is_row()) {
+        unit.on_row.push_back(&link);
+        ++on_rows_;
+      } else {
+        unit.link = &link;
+        --node.with_room;
+      }
     }
     return taken;
   }
@@ -251,7 +264,8 @@ class UnitsOnPage {
 
   std::vector<LinkedUnit*> units_;
   std::vector<Node> nodes_;
-  size_t most_on_row_ = 0;
+  size_t on_rows_ = 0;
+  bool rows_are_given_up_ = false;
 };
 
 // A page with links on it: the size that what was read there is measured
@@ -314,6 +328,37 @@ const PlacedLink* link_on_lines(std::span<const LinkedUnit> places) {
   return nullptr;
 }
 
+// What of a row no link has yet.
+class OpenParts {
+ public:
+  OpenParts(double left, double right) : parts_{{left, right}} {}
+
+  // Takes what is open between two places, and says how wide it is.
+  double take(double left, double right) {
+    double width = 0;
+    auto part = parts_.upper_bound(left);
+    if (part != parts_.begin()) --part;
+    while (part != parts_.end() && part->first < right) {
+      const auto [from, to] = *part;
+      const double start = std::max(from, left);
+      const double end = std::min(to, right);
+      if (start >= end) {
+        ++part;
+        continue;
+      }
+      width += end - start;
+      part = parts_.erase(part);
+      if (from < start) parts_.emplace(from, start);
+      if (end < to) parts_.emplace(end, to);
+    }
+    return width;
+  }
+
+ private:
+  // Where each part ends, by where it begins.
+  std::map<double, double> parts_;
+};
+
 // A word by itself that goes over lines, and the links on its rows. What is beside
 // it can reach into its box, so not every one of them has to be its own.
 class WordOverLines {
@@ -371,22 +416,11 @@ class WordOverLines {
   std::vector<Share> shares(bool with_all_over) const {
     std::vector<Share> all;
     for (size_t row = 0; row < rows_.size(); ++row) {
-      using Parts = std::vector<std::pair<double, double>>;
-      Parts open = {{left_, right_}};
+      OpenParts open(left_, right_);
       for (const PlacedLink* link : rows_[row].on_row) {
         const TopDownBox& box = link->box;
         if (!is_on_word(box) || (!with_all_over && goes_across(box) && goes_down(box))) continue;
-        Share share{link, row, 0};
-        Parts still_open;
-        for (const auto& [from, to] : open) {
-          const double start = std::clamp(box.left, from, to);
-          const double end = std::clamp(box.right, start, to);
-          share.width += end - start;
-          if (from < start) still_open.emplace_back(from, start);
-          if (end < to) still_open.emplace_back(end, to);
-        }
-        open = std::move(still_open);
-        all.push_back(share);
+        all.push_back({link, row, open.take(box.left, box.right)});
       }
     }
     return all;

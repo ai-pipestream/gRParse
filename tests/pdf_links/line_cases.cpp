@@ -486,26 +486,98 @@ void links_around_an_address_are_not_on_it() {
 }
 
 // A writer can cut the link of an address in pieces, one for each letter, and
-// there can be slivers of other links on its lines.
+// there can be slivers of other links on its lines. However many they are, what
+// they cover together counts.
 void the_link_of_an_address_can_come_in_pieces() {
+  constexpr double kWide = 120;
   for (int lines = 2; lines <= 5; ++lines) {
-    const Piece read{address_of((lines - 0.4) * 120),
-                     {kLeft, kTop, kLeft + 120, kTop + lines * kLine}};
+    const Piece read{address_of((lines - 0.4) * kWide),
+                     {kLeft, kTop, kLeft + kWide, kTop + lines * kLine}};
     const std::vector<std::string> whole = {read.text + " -> " + kFirst};
-    const std::string over = " over " + std::to_string(lines) + " lines";
-    std::vector<Link> pieces;
-    std::vector<Link> with_slivers;
-    for (const Place& line : lines_of(read.place, lines)) {
-      with_slivers.push_back({line});
-      for (int at = 0; at < 48; ++at) {
-        const double left = kLeft + 2.5 * at;
-        pieces.push_back({{left, line.top, left + 2.5, line.bottom}});
-        if (at % 6 != 0) continue;
-        with_slivers.push_back({{left, line.top, left + 0.4, line.bottom}, kSecond});
+    const std::string on_each = " on each of " + std::to_string(lines) + " lines";
+    const std::vector<Place> printed = lines_of(read.place, lines);
+    const auto in_parts = [&printed](int parts, double wide, const std::string& to) {
+      std::vector<Link> links;
+      for (const Place& line : printed) {
+        for (int at = 0; at < parts; ++at) {
+          const double left = kLeft + kWide * at / parts;
+          links.push_back({{left, line.top, left + wide, line.bottom}, to});
+        }
+      }
+      return links;
+    };
+    for (const int parts : {48, 300}) {
+      require_in_both(read, in_parts(parts, kWide / parts, kFirst), whole,
+                      std::to_string(parts) + " pieces of its link" + on_each);
+    }
+    const auto with_slivers = [&](int slivers, double wide) {
+      std::vector<Link> links = in_parts(slivers, wide, kSecond);
+      for (const Place& line : printed) links.push_back({line});
+      return links;
+    };
+    for (const auto& [slivers, wide] : {std::pair{8, 0.4}, {64, 0.1}, {64, 0.2}, {300, 0.04}}) {
+      require_in_both(read, with_slivers(slivers, wide), whole,
+                      std::to_string(slivers) + " slivers of another link" + on_each);
+    }
+    require_in_both(read, with_slivers(64, 0.4), {}, "slivers that have a fifth" + on_each);
+    // The smaller of two links lies on top. A fifth of the word has to be left of the
+    // other, and here it is 26 or 21 points of 120.
+    for (const auto& [right, expected] : {std::pair{80, whole}, {75, {}}}) {
+      std::vector<Link> links;
+      for (const Place& line : printed) {
+        links.push_back({{kLeft + 40, line.top, kLeft + 54, line.bottom}, kSecond});
+        links.push_back({{kLeft + 45, line.top, kLeft + right, line.bottom}});
+      }
+      require_in_both(read, links, expected,
+                      "a link up to " + std::to_string(right) + " under another" + on_each);
+    }
+  }
+}
+
+// The addresses of a page count every link on their lines. Only links that lie on very
+// many lines, a million times in all, make a page slow. Its addresses have no link
+// then, and no wrong one. The words of the page have theirs.
+void a_page_with_a_million_links_on_its_addresses_gives_them_none() {
+  constexpr double kWide = 120;
+  constexpr int kLines = 5;
+  const std::string address = address_of((kLines - 0.4) * kWide);
+  // How many slivers of other links are on each line, and how many links on all.
+  struct Case {
+    int slivers;
+    int over_all;
+    bool has_link;
+  };
+  for (const auto& [slivers, over_all, has_link] :
+       {Case{0, 2'000, true}, Case{0, 5'000, false}, Case{2'500, 0, true}}) {
+    docv1::Document document = page_as_read();
+    const Piece word{"Contents", {kLeft, 40, kLeft + 45, 40 + kLine}};
+    const docv1::TextItemBase* words = add_read(&document, {word});
+    std::vector<const docv1::TextItemBase*> addresses;
+    std::vector<Link> links = {{word.place}};
+    for (int at = 0; at < 40; ++at) {
+      const double left = kLeft + 125.0 * (at % 4);
+      const double top = kTop + 65.0 * (at / 4);
+      const Piece read{address, {left, top, left + kWide, top + kLines * kLine}};
+      addresses.push_back(add_read(&document, {read}));
+      for (const Place& line : lines_of(read.place, kLines)) {
+        links.push_back({line});
+        for (int sliver = 0; sliver < slivers; ++sliver) {
+          const double from = left + kWide * sliver / slivers;
+          const double to = from + 0.004;
+          links.push_back({{from, line.top - kLine / 2, to, line.bottom + kLine / 2}, kSecond});
+        }
       }
     }
-    require_in_both(read, pieces, whole, "many pieces of a link on each line" + over);
-    require_in_both(read, with_slivers, whole, "eight slivers of another on each line" + over);
+    links.insert(links.end(), over_all, {{1, 1, 611, 791}, kSecond});
+    lend(links, &document);
+    const std::string under = ", with " + std::to_string(slivers) + " slivers on each line and " +
+                              std::to_string(over_all) + " links over all";
+    require_links(*words, {word.text + " -> " + kFirst}, "a word" + under);
+    std::vector<std::string> expected;
+    if (has_link) expected.push_back(address + " -> " + kFirst);
+    for (const docv1::TextItemBase* read : addresses) {
+      require_links(*read, expected, "one of 40 addresses" + under);
+    }
   }
 }
 
