@@ -295,6 +295,11 @@ const std::vector<Misfit>& misfits() {
        {.op = IrOp::kConv, .inputs = {0}, .stride_h = 4, .same_pad = true, .out_channels = 1, .k = 1}},
       {"an auto_pad that pads or cuts [1,1,2,3]", {1, 1, 2, 3},
        {.op = IrOp::kAveragePool, .inputs = {0}, .stride_w = 3, .same_pad = true}},
+      // One row, and one column: ONNX Runtime refuses a pool that is to be cut.
+      {"an auto_pad that pads or cuts [1,1,2,4]", {1, 1, 2, 4},
+       {.op = IrOp::kMaxPool, .inputs = {0}, .stride_h = 3, .stride_w = 3, .same_pad = true}},
+      {"an auto_pad that pads or cuts [1,1,2,4]", {1, 1, 2, 4},
+       {.op = IrOp::kAveragePool, .inputs = {0}, .stride_w = 2, .same_pad = true}},
       {"a window of 2 over nothing but padding", {1, 1, 0, 4},
        {.op = IrOp::kMaxPool, .inputs = {0}, .kernel_h = 2, .pad_h = 1, .pad_h_end = 1}},
   };
@@ -405,10 +410,15 @@ const std::vector<Rare>& rare_shapes() {
       {"padding that is to be the same, where that is none", {1, 1, 2, 4},
        {{.op = IrOp::kMaxPool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
          .same_pad = true},
-        {.op = IrOp::kMaxPool, .inputs = {0}, .output = 3, .stride_h = 3, .stride_w = 3, .same_pad = true},
-        // One row and column are left behind the last window, and half of one is none.
-        {.op = IrOp::kAveragePool, .inputs = {0}, .output = 4, .stride_h = 2, .stride_w = 2, .same_pad = true}},
-       {2, 3, 4}, {{1, 1, 1, 2}, {1, 1, 1, 2}, {1, 1, 1, 2}}, {{6, 8}, {1, 4}, {1, 3}}},
+        {.op = IrOp::kAveragePool, .inputs = {0}, .output = 3, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
+         .same_pad = true},
+        {.op = IrOp::kMaxPool, .inputs = {0}, .output = 4, .stride_w = 3, .same_pad = true}},
+       {2, 3, 4}, {{1, 1, 1, 2}, {1, 1, 1, 2}, {1, 1, 2, 2}}, {{6, 8}, {3.5F, 5.5F}, {1, 4, 5, 8}}},
+      // Half of one is none, so ONNX Runtime starts at the first row and column too.
+      {"one row and column behind the last window", {1, 2, 2, 4},
+       {{.op = IrOp::kConv, .inputs = {0}, .output = 2, .stride_h = 2, .stride_w = 2, .groups = 2, .same_pad = true,
+         .out_channels = 4, .weights = 16, .bias = 32, .k = 1}},
+       {2}, {{1, 4, 1, 2}}, {{1, 3, 2, 6, 27, 33, 36, 44}}},
       {"the means of planes added to a map", {1, 2, 1, 2},
        {{.op = IrOp::kGlobalAveragePool, .inputs = {0}, .output = 2},
         {.op = IrOp::kScaleMerge, .inputs = {2, -1, 0}, .output = 3, .ints = {1, 2}},
