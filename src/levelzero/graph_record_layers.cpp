@@ -44,20 +44,25 @@ std::function<void(char*)> GraphModel::record_convolution(Recording& r, size_t i
   c.beta = node.beta;
   const bool pool = node.op == IrOp::kAveragePool || node.op == IrOp::kMaxPool;
   c.co = pool ? c.ci : node.out_channels;
+  if (const int takes = node.k / (c.kh * c.kw) * c.groups; !pool && takes != c.ci) {
+    refuse(node, std::format("an input of {} channels, got {}", takes, shown(a.shape)));
+  }
   if (node.op == IrOp::kConvTranspose) {
     c.oh = c.ih * c.sh;
     c.ow = c.iw * c.sw;
   } else {
-    // How many windows of k fit, s apart; with ceil_mode the last one may reach over the edge.  None is an empty
-    // output for an empty input, and an error for any other.
-    const auto extent = [&](int size, int k, int s, int pads) {
-      const int reach = size + pads - k + s + (node.ceil_mode ? s - 1 : 0);
-      const int windows = reach < 0 ? -1 : reach / s;
-      if (windows < (size == 0 ? 0 : 1)) refuse(node, std::format("a window of {} over {}", k, size + pads));
+    // How many windows of k fit, s apart; with ceil_mode the last one may reach over the edge, but not start behind
+    // the input.  None is an empty output for an empty input, and an error for any other.
+    const auto extent = [&](int size, int k, int s, int before, int after) {
+      const int pads = before + after;
+      int windows = std::max(size + pads - k + s + (node.ceil_mode ? s - 1 : 0), 0) / s;
+      if (node.ceil_mode && windows > 0 && (windows - 1) * s >= size + before) --windows;
+      if (size == 0 && windows > 0) refuse(node, std::format("a window of {} over nothing but padding", k));
+      if (size != 0 && windows == 0) refuse(node, std::format("a window of {} over {}", k, size + pads));
       return windows;
     };
-    c.oh = extent(c.ih, c.kh, c.sh, c.ph + node.pad_h_end);
-    c.ow = extent(c.iw, c.kw, c.sw, c.pw + node.pad_w_end);
+    c.oh = extent(c.ih, c.kh, c.sh, c.ph, node.pad_h_end);
+    c.ow = extent(c.iw, c.kw, c.sw, c.pw, node.pad_w_end);
   }
   out.shape = {c.n, c.co, c.oh, c.ow};
   r.place(out);

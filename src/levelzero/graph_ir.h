@@ -88,14 +88,15 @@ struct IrNode {
   // convolution, [Ci][Co][kh][kw] for a transposed one, [K][N] for MatMulConst.
   size_t weights = 0, bias = 0;
   bool has_bias = false;
-  int k = 0, n = 0;                  // MatMulConst [K][N]; a convolution's k is its terms per output; TopK's k and output
+  int k = 0, n = 0;                  // MatMulConst [K][N]; TopK's k and output; a convolution's k is the size of its
+                                     // kernel times the input channels of a group: its terms per output
   Activation activation = Activation::kNone;
   float alpha = 0.0F, beta = 0.0F;   // HardSigmoid, Clip bounds, LayerNorm epsilon (alpha)
   BinaryOp binary = BinaryOp::kAdd;
   UnaryOp unary = UnaryOp::kRelu;
   ReduceOp reduce = ReduceOp::kMean;
   bool keepdims = true;              // Reduce, Slice
-  std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce axes, Resize scales x1000
+  std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce/LayerNorm axes, Resize scales x1000
   int axis = 0;                      // Concat, Softmax
   std::string name = {};                  // the ONNX output, for errors
 };

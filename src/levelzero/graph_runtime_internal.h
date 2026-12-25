@@ -24,10 +24,9 @@
 #include <vector>
 
 #include "levelzero/graph_runtime.h"
+#include "levelzero/graph_shapes.h"
 
 namespace grparse::levelzero::graph {
-
-using Shape = std::vector<int64_t>;
 
 inline size_t numel(const Shape& shape) {
   return std::accumulate(shape.begin(), shape.end(), size_t{1}, [](size_t a, int64_t d) { return a * size_t(d); });
@@ -38,10 +37,6 @@ inline std::string shown(const Shape& shape) {
   for (size_t i = 0; i < shape.size(); ++i) out += (i ? "," : "") + std::to_string(shape[i]);
   return out + "]";
 }
-
-// The size of an axis over which one of two shapes repeats its one element, or both have the same: an empty axis
-// stays empty beside a 1.
-inline int64_t repeated(int64_t a, int64_t b) { return a == 1 ? b : a; }
 
 // Whether the shape is rows along a last axis: not a single number, and the axis is not empty.
 inline bool has_rows(const Shape& shape) { return !shape.empty() && shape.back() != 0; }
