@@ -35,7 +35,11 @@ void GraphModel::record_host(Recording& r, size_t index) {
   } else if (op == "Gather") {
     const auto& idx = host_ints(1);
     out.host = true;
-    for (int64_t i : idx) out.ints.push_back(a.ints.at(size_t(i < 0 ? i + int64_t(a.ints.size()) : i)));
+    for (const int64_t i : idx) {
+      const auto at = axis_in(i, a.ints.size());
+      if (!at) refuse(node, std::format("elements {} of {}", shown(idx), a.ints.size()));
+      out.ints.push_back(a.ints[*at]);
+    }
     out.shape = r.operand(node, 1).shape;
   } else if (op == "Squeeze" || op == "Unsqueeze") {
     std::vector<int64_t> axes = node.ints;
@@ -45,20 +49,9 @@ void GraphModel::record_host(Recording& r, size_t index) {
     r.view(out, a, *shape);
   } else if (op == "Reshape") {
     const auto& target = host_ints(1);
-    Shape shape(target.begin(), target.end());
-    int infer = -1;
-    size_t known = 1;
-    for (size_t d = 0; d < shape.size(); ++d) {
-      if (shape[d] == 0) shape[d] = a.shape.at(d);
-      if (shape[d] == -1) {
-        infer = int(d);
-      } else {
-        known *= size_t(shape[d]);
-      }
-    }
-    if (infer >= 0) shape[size_t(infer)] = int64_t(numel(a.shape) / std::max<size_t>(known, 1));
-    if (numel(shape) != numel(a.shape)) refuse(node, "reshape of " + shown(a.shape) + " to " + shown(shape));
-    r.view(out, a, shape);
+    const auto shape = reshaped(a.shape, target, node.n != 0);
+    if (!shape) refuse(node, "reshape of " + shown(a.shape) + " to " + shown(target));
+    r.view(out, a, *shape);
   } else if (op == "Slice") {
     const auto& starts = host_ints(1);
     const auto& ends = host_ints(2);

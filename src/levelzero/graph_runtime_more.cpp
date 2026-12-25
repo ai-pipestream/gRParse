@@ -95,7 +95,11 @@ void GraphModel::record_more(Recording& r, size_t index) {
   };
 
   if (node.op == IrOp::kSlice) {
-    slice(axis_of(node.ints.at(0)), node.ints.at(1), node.ints.at(2), node.keepdims);
+    const size_t axis = axis_of(node.ints.at(0));
+    if (node.ints.at(3) != a.shape[axis]) {
+      fail(std::format("parts of {} elements in all for axis {} of {}", node.ints[3], axis, shown(a.shape)));
+    }
+    slice(axis, node.ints[1], node.ints[2], true);
   } else if (node.op == IrOp::kHost && node.onnx_op == "Gather") {
     const auto& indices = host_ints(1);
     if (indices.size() != 1) fail("a Gather of one index from device values");

@@ -147,6 +147,52 @@ void folds_constants_of_any_shape() {
   }
 }
 
+// A Reshape keeps an axis where its target says 0 and gives one axis what the others leave.  With allowzero a 0 is an
+// axis without elements.
+void reshapes_constants() {
+  struct Case {
+    std::vector<int64_t> from, target;
+    bool allowzero;
+    std::vector<int64_t> shape;  // of the result, when it is not refused
+    bool refused = false;
+  };
+  const std::vector<Case> cases = {
+      {{2, 2}, {4}, false, {4}},
+      {{2, 2}, {-1}, false, {4}},
+      {{2, 2}, {0, -1}, false, {2, 2}},
+      {{2, 2}, {1, 0, -1}, false, {1, 2, 2}},
+      {{4}, {1, -1, 2}, true, {1, 2, 2}},
+      {{2, 0}, {0, -1}, false, {2, 0}},
+      {{2, 0}, {0, 3}, true, {0, 3}},
+      {{2, 0}, {0, 3}, false, {}, true},
+      {{2, 2}, {-2, -2}, false, {}, true},
+      {{2, 2}, {-4, -1}, false, {}, true},
+      {{2, 2}, {-1, -1}, false, {}, true},
+      {{2, 2}, {-1, 3}, false, {}, true},
+      {{2, 2}, {5}, false, {}, true},
+      {{4}, {4, 0}, false, {}, true},
+      {{4}, {0, 4}, true, {}, true},
+  };
+  for (const Case& one : cases) {
+    std::vector<int64_t> values;
+    for (int64_t i = 0; i < (one.from.back() == 0 ? 0 : 4); ++i) values.push_back(i + 1);
+    const std::string what = std::format("{} to {}, allowzero {}", one.from, one.target, one.allowzero);
+    try {
+      const IrGraph graph = lower({node("Reshape", {"a", "to"}, "c", {int_attribute("allowzero", one.allowzero)}),
+                                   node("Mul", {"x", "c"}, "y")},
+                                  {int64_tensor("a", one.from, values),
+                                   int64_tensor("to", {int64_t(one.target.size())}, one.target)});
+      require(!one.refused, what + " is refused");
+      const auto& folded = graph.values[size_t(producer(graph, "y").inputs.at(1))];
+      require(folded.constant && folded.shape == one.shape, what + ": the shape");
+    } catch (const std::runtime_error& error) {
+      if (!one.refused) throw;
+      require_equal(std::string(error.what()),
+                    "test graph: constant node c (Reshape): a target that does not hold the tensor", what);
+    }
+  }
+}
+
 // A constant node that asks for something its tensor does not have is refused by name when the graph is lowered.
 void refuses_what_a_constant_does_not_have() {
   struct Case {
@@ -261,7 +307,17 @@ void lowers_a_split_of_data_to_slices() {
       {node_of("Split", {"x", "sizes"}, {"a", "b"}, {int_attribute("axis", 2)}), node("Add", {"a", "b"}, "y")},
       {int64_tensor("sizes", {2}, {6, 2})});
   const IrNode& second = producer(graph, "b");
-  require(second.op == IrOp::kSlice && second.ints == std::vector<int64_t>({2, 6, 2}), "the second part: axis 2, from 6, 2 long");
+  require(second.op == IrOp::kSlice && second.ints == std::vector<int64_t>({2, 6, 2, 8}),
+          "the second part: axis 2, from 6, 2 long, of 8");
+  std::string said = "nothing";
+  try {
+    (void)lower({node_of("Split", {"x", "sizes"}, {"a", "b", "c"}, {int_attribute("axis", 2)}),
+                 node("Add", {"a", "c"}, "y")},
+                {int64_tensor("sizes", {3}, {3, -1, 6})});
+  } catch (const std::runtime_error& error) {
+    said = error.what();
+  }
+  require_equal(said, "test graph: a is not a Split with the size of each part given", "a part of less than nothing");
 }
 
 }  // namespace
@@ -270,6 +326,7 @@ int main() {
   return grparse_test::run_test_main(
       "graph-fold-test", "constant folding and the detector's operators ok",
       {folds_split_and_transposed_weights, folds_what_a_bound_input_determines, folds_constants_of_any_shape,
+       reshapes_constants,
        refuses_what_a_constant_does_not_have, folds_a_frozen_batch_norm_and_a_direct_swish,
        lowers_gemm_to_a_matmul_by_a_constant, tracks_integers_computed_on_the_data, lowers_a_split_of_data_to_slices});
 }

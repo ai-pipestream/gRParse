@@ -297,34 +297,52 @@ void Lowering::emit(IrNode n, const std::string& output) {
   ir_.nodes.push_back(std::move(n));
 }
 
+void Lowering::read_window(const OnnxNode& n, const std::vector<int64_t>& kernel, IrNode* out) const {
+  const auto strides = attr_ints(n, "strides", {1, 1});
+  const auto pads = attr_ints(n, "pads", {0, 0, 0, 0});
+  const auto each = [](const std::vector<int64_t>& list, size_t count, int64_t least) {
+    return list.size() == count && std::ranges::min(list) >= least;
+  };
+  if (!each(kernel, 2, 1) || !each(strides, 2, 1) || !each(pads, 4, 0)) {
+    fail(n.outputs[0], "a 2-D window: a kernel, strides and a padding for each side");
+  }
+  const OnnxAttribute* automatic = n.attribute("auto_pad");
+  const bool written_out = automatic == nullptr || automatic->s == "NOTSET" ||
+                           (automatic->s == "VALID" && std::ranges::max(pads) == 0);
+  if (!written_out || attr_ints(n, "dilations", {1, 1}) != std::vector<int64_t>{1, 1}) {
+    fail(n.outputs[0], "an undilated window with its padding written out");
+  }
+  out->kernel_h = int(kernel[0]);
+  out->kernel_w = int(kernel[1]);
+  out->stride_h = int(strides[0]);
+  out->stride_w = int(strides[1]);
+  out->pad_h = int(pads[0]);
+  out->pad_w = int(pads[1]);
+  out->pad_h_end = int(pads[2]);
+  out->pad_w_end = int(pads[3]);
+}
+
 void Lowering::lower_conv(const OnnxNode& n, bool transposed) {
   const OnnxTensor* w = constant(n.inputs[1]);
   if (w == nullptr || w->dims.size() != 4) fail(n.outputs[0], "a 2-D convolution with constant weights");
-  const auto kernel = attr_ints(n, "kernel_shape", {w->dims[2], w->dims[3]});
-  const auto strides = attr_ints(n, "strides", {1, 1});
-  const auto pads = attr_ints(n, "pads", {0, 0, 0, 0});
-  const auto dilations = attr_ints(n, "dilations", {1, 1});
+  const std::vector<int64_t> size{w->dims[2], w->dims[3]};
+  const auto kernel = attr_ints(n, "kernel_shape", size);
   IrNode out{.op = transposed ? IrOp::kConvTranspose : IrOp::kConv, .onnx_op = n.op_type};
   out.inputs = {value_of(n.inputs[0])};
-  out.kernel_h = int(kernel[0]);
-  out.kernel_w = int(kernel[1]);
-  out.stride_h = int(strides[0]);
-  out.stride_w = int(strides[1]);
-  out.pad_h = int(pads[0]);
-  out.pad_w = int(pads[1]);
-  out.pad_h_end = int(pads[2]);
-  out.pad_w_end = int(pads[3]);
-  out.groups = int(attr_int(n, "group", 1));
   // The padding after the last row and column may differ from the padding
   // before the first (TensorFlow's SAME at a stride of 2): it only moves
   // where the output ends.
-  if (dilations != std::vector<int64_t>{1, 1} || (transposed && (pads[2] != pads[0] || pads[3] != pads[1]))) {
-    fail(n.outputs[0], "an undilated convolution");
+  read_window(n, kernel, &out);
+  if (kernel != size) fail(n.outputs[0], "a convolution whose kernel_shape is its weights'");
+  out.groups = int(attr_int(n, "group", 1));
+  const bool padded = out.pad_h != 0 || out.pad_w != 0 || out.pad_h_end != 0 || out.pad_w_end != 0 ||
+                      attr_ints(n, "output_padding", {0, 0}) != std::vector<int64_t>{0, 0} ||
+                      n.attribute("output_shape") != nullptr;
+  if (transposed && (out.groups != 1 || padded || out.stride_h != out.kernel_h || out.stride_w != out.kernel_w)) {
+    fail(n.outputs[0], "a groups-1, unpadded transposed convolution, its stride as wide as its kernel");
   }
-  const int channels = transposed ? int(w->dims[1]) * out.groups : int(w->dims[0]);
-  if (transposed && (out.groups != 1 || out.pad_h != 0 || out.pad_w != 0)) {
-    fail(n.outputs[0], "a groups-1, unpadded transposed convolution");
-  }
+  const int channels = int(w->dims[transposed ? 1 : 0]);
+  if (out.groups < 1 || channels % out.groups != 0) fail(n.outputs[0], "a convolution of whole groups");
   out.out_channels = channels;
   out.k = int(w->dims[transposed ? 0 : 1]) * out.kernel_h * out.kernel_w;
   std::vector<double> weights(w->values.begin(), w->values.end());

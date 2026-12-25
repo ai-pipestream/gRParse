@@ -44,8 +44,9 @@ std::function<void(char*)> GraphModel::record_convolution(Recording& r, size_t i
   c.beta = node.beta;
   const bool pool = node.op == IrOp::kAveragePool || node.op == IrOp::kMaxPool;
   c.co = pool ? c.ci : node.out_channels;
-  if (const int takes = node.k / (c.kh * c.kw) * c.groups; !pool && takes != c.ci) {
-    refuse(node, std::format("an input of {} channels, got {}", takes, shown(a.shape)));
+  if (!pool) {
+    const int takes = node.k / (c.kh * c.kw) * c.groups;
+    if (takes != c.ci) refuse(node, std::format("an input of {} channels, got {}", takes, shown(a.shape)));
   }
   if (node.op == IrOp::kConvTranspose) {
     c.oh = c.ih * c.sh;
