@@ -21,19 +21,22 @@ struct TextPiece {
 };
 
 // What a unit is. The first two have one place, their middle. The others go over
-// lines, and half of their places are on the first of these, half on the last.
+// lines and have several, those on the first line before those on the last.
 enum class UnitKind {
   // A word, a number or a sign, or a letter of a script that has no spaces.
   // Hebrew and Latin letters side by side are two words.
   kInLine,
   // The same in a table cell. Its place is right if the cell has one line.
   kInCell,
-  // A word that is much higher than the other pieces of the text.
+  // A word that is much higher than the other pieces of the text. Half of its
+  // places are on its first line, half on its last.
   kBrokenWord,
   // A word that does not fit in one line of its box. No other pieces are there
-  // to say how high a line is.
+  // to say how high a line is. Its places are rows from side to side of the box,
+  // half a line apart, from the middle of its first line to the middle of its last.
   kWordOverLines,
-  // Some words that do not fit in one line of their box.
+  // Some words that do not fit in one line of their box, with places like those
+  // of a broken word.
   kWordsOnLines,
 };
 
@@ -48,6 +51,8 @@ struct TextUnit {
   UnitKind kind = UnitKind::kInLine;
   // How high the line around it is, or 0 when its box may have more lines.
   double line_height = 0;
+  // How far a row goes to both sides of `x`.
+  double reach = 0;
 };
 
 // The units of a text in the order they stand.

@@ -673,6 +673,28 @@ void a_page_of_many_links_is_done_soon() {
   }
 }
 
+// An address over some lines, and on its first line one link beside the other,
+// each on less than a letter. Parting the line at every one of them would be 20
+// billion looks.
+void an_address_under_many_links_is_done_soon() {
+  constexpr int kLinks = 200'000;
+  const std::string address = "https://example.invalid/reports/of-the-members/and-of-all-others";
+  const Piece read{address, {kLeft, kTop, kLeft + 0.4 * width_of(address), kTop + 3 * kLine}};
+  const double wide = (read.place.right - read.place.left) / kLinks;
+  std::vector<Link> links;
+  for (int link = 0; link < kLinks; ++link) {
+    const double left = kLeft + link * wide;
+    links.push_back({{left, kTop, left + wide, kTop + kLine}, "#" + std::to_string(link)});
+  }
+  docv1::Document document = page_as_read();
+  const docv1::TextItemBase* text = add_read(&document, {read});
+  const auto started = std::chrono::steady_clock::now();
+  lend(links, &document);
+  require(std::chrono::steady_clock::now() - started < std::chrono::seconds(10),
+          "the address is done soon");
+  require_links(*text, {}, "none of them is its own");
+}
+
 // A paragraph that goes on over all pages of a book, each with a link. Going
 // through all of it for each page would be 8 billion letters.
 void a_text_over_many_pages_is_done_soon() {
@@ -721,7 +743,8 @@ int main() {
        a_lone_word_that_does_not_fit_in_a_line_is_broken,
        a_paragraph_in_one_box_is_linked_as_a_whole, some_lines_of_a_box_are_not_all_of_it,
        a_text_of_a_line_and_a_bit_may_have_two, the_lines_of_an_address_are_not_equally_long,
-       a_line_is_as_high_on_a_page_of_any_shape,
+       links_around_an_address_are_not_on_it, an_address_with_two_targets_has_no_link,
+       a_word_in_a_narrow_column_is_on_all_its_lines, a_line_is_as_high_on_a_page_of_any_shape,
        letters_without_a_place_stand_between_their_neighbours,
        a_list_marker_does_not_shift_the_links, a_list_marker_has_its_room_in_the_line,
        the_places_of_a_text_come_in_any_order, letters_without_spaces_are_linked_one_by_one,
@@ -737,5 +760,6 @@ int main() {
        a_rejoined_hyphen_does_not_shift_the_links, links_turn_with_their_page,
        a_page_read_off_the_file_is_not_turned, a_page_without_a_size_is_measured_like_the_other,
        what_nobody_can_place_gets_no_link,
-       a_page_of_many_links_is_done_soon, a_text_over_many_pages_is_done_soon});
+       a_page_of_many_links_is_done_soon, an_address_under_many_links_is_done_soon,
+       a_text_over_many_pages_is_done_soon});
 }

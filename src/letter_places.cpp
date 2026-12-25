@@ -25,8 +25,6 @@ constexpr double kLettersInHeight = 2.4;
 // askew.
 constexpr double kLineOfWord = 1.25;
 constexpr double kLineOfWords = 1.44;
-// In how many places along a line of its box a word by itself is looked for.
-constexpr int kPlacesOnLine = 17;
 
 // An own letter is one of a script that puts no spaces between its words.
 enum class Kind { kSpace, kSign, kDigit, kLetter, kOwnLetter };
@@ -144,19 +142,19 @@ class LetterPlaces {
     before_ = &piece;
     const double height = piece.box.height();
     const double lines = lines_of(piece);
-    const double one_of_them = height / std::max(2.0, std::round(lines));
     const TextUnit all = without_ends(piece);
     if (is_word(all)) {
       if (height > kTwoLines * line_height.value_or(height)) {
         return add_lines(all, UnitKind::kBrokenWord, piece, *line_height);
       }
       if (!line_height.has_value() && lines > kLineOfWord) {
-        return add_lines(all, UnitKind::kWordOverLines, piece, one_of_them);
+        return add_rows(all, piece, lines);
       }
       return spread(piece, UnitKind::kInLine);
     }
     if (all.start < all.end && lines > kLineOfWords) {
-      return add_lines(all, UnitKind::kWordsOnLines, piece, one_of_them);
+      return add_lines(all, UnitKind::kWordsOnLines, piece,
+                       height / std::max(2.0, std::round(lines)));
     }
     spread(piece, piece.is_cell ? UnitKind::kInCell : UnitKind::kInLine);
   }
@@ -248,22 +246,37 @@ class LetterPlaces {
 
   // Adds a unit over lines of this height: at the end of the first and at the
   // start of the last. A cell can be wider than its words, so those are in the
-  // middle of both as well. A word by itself has no other beside it, and each of
-  // its lines can be of any length and at any place, so it is all along both.
+  // middle of both as well.
   void add_lines(TextUnit unit, UnitKind kind, const TextPiece& piece, double line_height) {
-    const double left = piece.box.left + kInside;
-    const double right = piece.box.right - kInside;
-    const int places = kind == UnitKind::kWordOverLines ? kPlacesOnLine : piece.is_cell ? 2 : 1;
+    const double middle = (piece.box.left + piece.box.right) / 2;
     unit.kind = kind;
-    const auto add = [&](double y, double from, double to) {
+    const auto add = [&](double x, double y) {
+      unit.x = x;
       unit.y = y;
-      for (int at = 0; at < places; ++at) {
-        unit.x = from + (to - from) * at / std::max(2, places - 1);
-        units_.push_back(unit);
-      }
+      units_.push_back(unit);
     };
-    add(piece.box.top + line_height / 2, right, left);
-    add(piece.box.bottom - line_height / 2, left, right);
+    const double first = piece.box.top + line_height / 2;
+    const double last = piece.box.bottom - line_height / 2;
+    add(piece.box.right - kInside, first);
+    if (piece.is_cell) add(middle, first);
+    add(piece.box.left + kInside, last);
+    if (piece.is_cell) add(middle, last);
+  }
+
+  // Adds a word by itself over about so many lines, but not more than half as many
+  // as it has letters. Each line can be of any length and at any place, so its
+  // rows go from side to side.
+  void add_rows(TextUnit unit, const TextPiece& piece, double about) {
+    const double most = (unit.end - unit.start) / 2;
+    const int lines = static_cast<int>(std::max(2.0, std::min(most, std::round(about))));
+    const double half_line = piece.box.height() / lines / 2;
+    unit.kind = UnitKind::kWordOverLines;
+    unit.x = (piece.box.left + piece.box.right) / 2;
+    unit.reach = piece.box.width() / 2;
+    for (int row = 1; row < 2 * lines; ++row) {
+      unit.y = piece.box.top + row * half_line;
+      units_.push_back(unit);
+    }
   }
 
   int end_of_unit(int start) const {

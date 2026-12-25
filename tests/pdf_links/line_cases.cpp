@@ -37,6 +37,42 @@ Place narrow(Place place) {
   return place;
 }
 
+// The first letters of a long address, so many that they take this room.
+std::string address_of(double width) {
+  const std::string address =
+      "https://example.invalid/reports/2024/the-state-of-our-rivers-and-lakes-in-the-north-and-"
+      "in-the-south/tables-and-maps-of-all-the-places-that-were-visited-in-the-last-ten-years.html";
+  std::string start;
+  while (width_of(start) < width) start = address.substr(0, start.size() + 1);
+  return start;
+}
+
+// The lines of a box, all of one height.
+std::vector<Place> lines_of(const Place& box, int count) {
+  const double high = (box.bottom - box.top) / count;
+  std::vector<Place> lines;
+  for (int at = 0; at < count; ++at) {
+    lines.push_back({box.left, box.top + at * high, box.right, box.top + (at + 1) * high});
+  }
+  return lines;
+}
+
+std::vector<Link> links_to(const std::string& target, const std::vector<Place>& places) {
+  std::vector<Link> links;
+  for (const Place& place : places) links.push_back({place, target});
+  return links;
+}
+
+// Checks a text by itself and a table cell that says the same.
+void require_in_both(const Piece& read, const std::vector<Link>& links,
+                     const std::vector<std::string>& expected, const std::string& what) {
+  require_lent(std::vector{read}, links, expected, what + ", in a text");
+  docv1::Document document = page_as_read();
+  const docv1::TableCell& cell = add_one_cell(&document, read)->table_cells(0);
+  lend(links, &document);
+  require_links(cell, expected, what + ", in a cell");
+}
+
 }  // namespace
 
 // An address broken over two lines comes as one word, in a box around both.
@@ -298,9 +334,6 @@ void a_text_of_a_line_and_a_bit_may_have_two() {
 // is on its first line and on its last has all of it.
 void the_lines_of_an_address_are_not_equally_long() {
   constexpr double kColumn = 240;
-  const std::string address =
-      "https://example.invalid/reports/2024/the-state-of-our-rivers-and-lakes-in-the-north-and-"
-      "in-the-south/tables-and-maps-of-all-the-places-that-were-visited-in-the-last-ten-years.html";
   // From where to where each line goes, in shares of the column.
   const std::vector<std::vector<std::pair<double, double>>> broken = {
       {{0, 1}, {0, 0.1}},
@@ -316,6 +349,10 @@ void the_lines_of_an_address_are_not_equally_long() {
       {{0, 1}, {0.7, 0.9}},
       {{0.1, 0.4}, {0.3, 0.9}, {0, 1}},
       {{0, 0.35}, {0, 1}, {0.1, 0.2}},
+      // A single narrow letter is left for the last line, or for the first.
+      {{0, 1}, {0, 0.012}},
+      {{0, 1}, {0.4, 0.412}},
+      {{0.988, 1}, {0, 1}, {0, 0.5}},
   };
   for (const auto& lines : broken) {
     const double high = static_cast<double>(lines.size()) * kLine;
@@ -327,7 +364,7 @@ void the_lines_of_an_address_are_not_equally_long() {
       links.push_back({{kLeft + from * kColumn, top, kLeft + to * kColumn, top + kLine}});
       width += (to - from) * kColumn;
     }
-    while (width_of(read.text) < width) read.text = address.substr(0, read.text.size() + 1);
+    read.text = address_of(width);
     const std::vector<std::string> whole = {read.text + " -> " + kFirst};
     const std::string what = " on an address over " + std::to_string(lines.size()) + " lines";
     require_lent(std::vector{read}, links, whole, "a link on each line" + what);
@@ -338,6 +375,13 @@ void the_lines_of_an_address_are_not_equally_long() {
       link.place.bottom -= 0.2 * kLine;
     }
     require_lent(std::vector{read}, low, whole, "a low link on each line" + what);
+    // Some go on to the margin of the page, whatever the line has.
+    std::vector<Link> to_the_margin = links;
+    for (Link& link : to_the_margin) {
+      link.place.left = kLeft - 10;
+      link.place.right = kPointsWide - 10;
+    }
+    require_lent(std::vector{read}, to_the_margin, whole, "a wide link on each line" + what);
     for (const Link& alone : links) {
       require_lent(std::vector{read}, {alone}, {}, "a link on one line" + what);
     }
@@ -351,6 +395,134 @@ void the_lines_of_an_address_are_not_equally_long() {
     if (lines.front() == std::pair{0.0, 1.0}) {
       require_lent(std::vector{read}, with_a_note, whole, "a link of a note beside those" + what);
     }
+  }
+}
+
+// What stands around an address can reach into its box, which is often read a
+// little too wide. The links there are not on the address, whether that has some
+// of its own or none.
+void links_around_an_address_are_not_on_it() {
+  constexpr double kRight = kLeft + 120;
+  for (int lines = 2; lines <= 5; ++lines) {
+    const double bottom = kTop + lines * kLine;
+    const Place print{kLeft, kTop, kRight, bottom};
+    std::vector<Place> printed = lines_of(print, lines);
+    const double end = kRight - 48;
+    printed.back().right = end;
+    const std::string address = address_of((lines - 0.4) * (kRight - kLeft));
+    const std::vector<std::string> whole = {address + " -> " + kFirst};
+
+    // A link is often drawn a little wider than its words.
+    const Place to_its_right{kRight - 2, kTop, kRight + 120, bottom};
+    const Place to_its_left{kLeft - 60, kTop, kLeft + 2, bottom};
+    // As high as the lines above and below it, and six tenths of a line into it.
+    const auto above_and_below = [bottom](double left, double right) {
+      return std::vector<Place>{{left, kTop - 1.6 * kLine, right, kTop + 0.6 * kLine},
+                                {left, bottom - 0.6 * kLine, right, bottom + 1.6 * kLine}};
+    };
+    std::vector<std::pair<std::string, std::vector<Place>>> around = {
+        {"the text to its right", {to_its_right}},
+        {"the lines of the text to its right", lines_of(to_its_right, lines)},
+        {"the text to its left", {to_its_left}},
+        {"the lines of the text to its left", lines_of(to_its_left, lines)},
+        {"the lines above and below it", above_and_below(kLeft, kRight)},
+        {"a word of each of those", above_and_below(kLeft + 50, kLeft + 80)},
+        {"a picture under its left third", {{kLeft - 40, kTop - 30, kLeft + 40, bottom + 30}}},
+        {"a picture under its right third", {{kRight - 40, kTop - 30, kRight + 90, bottom + 30}}}};
+    std::vector<Place> all;
+    for (const auto& [what, places] : around) all.insert(all.end(), places.begin(), places.end());
+    around.push_back({"all of these", all});
+    around.push_back({"the number of one note behind two of its lines",
+                      {{kRight - 6, kTop, kRight + 2, kTop + 0.6 * kLine},
+                       {end, bottom - kLine, end + 8, bottom - 0.4 * kLine}}});
+    around.push_back({"the number of one note in front of two of its lines",
+                      {{kLeft - 2, kTop, kLeft + 6, kTop + 0.6 * kLine},
+                       {kLeft - 2, bottom - kLine, kLeft + 6, bottom - 0.4 * kLine}}});
+    for (const double too_wide : {0.0, 1.5, 5.0}) {
+      const Piece read{address, {kLeft - too_wide, kTop, kRight + too_wide, bottom}};
+      const std::string of = " of " + std::to_string(lines) + " lines";
+      for (const auto& [what, places] : around) {
+        const std::vector<Link> others = links_to(kSecond, places);
+        require_in_both(read, others, {}, "only " + what + of);
+        for (std::vector<Link> links : {links_to(kFirst, {print}), links_to(kFirst, printed)}) {
+          links.insert(links.begin(), others.begin(), others.end());
+          require_in_both(read, links, whole, "links of its own and " + what + of);
+        }
+      }
+      const double middle = (kLeft + kRight) / 2;
+      require_in_both(read, {{{middle - 6, kTop - 30, middle + 6, bottom + 30}}}, {},
+                      "a narrow link over all" + of);
+      require_in_both(read,
+                      {{{kRight - 18, kTop, kRight + 3, kTop + 0.6 * kLine}},
+                       {{end, bottom - kLine, end + 18, bottom - 0.4 * kLine}}},
+                      {}, "only a list of notes behind two" + of);
+      std::vector<Link> on_a_wide_one = links_to(kFirst, lines_of(print, lines));
+      on_a_wide_one.push_back(
+          {{kLeft - 9, bottom - 1.3 * kLine, kRight + 9, bottom + 0.3 * kLine}, kSecond});
+      require_in_both(read, on_a_wide_one, whole, "a wider link behind the last" + of);
+
+      // One around it and more is behind its own, and is its link when it has none.
+      const Link larger{{kLeft - 40, kTop - 30, kRight + 90, bottom + 30}, kSecond};
+      require_in_both(read, {larger}, {address + " -> " + kSecond}, "a larger link" + of);
+      for (std::vector<Link> links : {links_to(kFirst, {print}), links_to(kFirst, printed)}) {
+        links.insert(links.begin(), larger);
+        require_in_both(read, links, whole, "links of its own in front of a larger one" + of);
+      }
+    }
+  }
+}
+
+// Links that lead to two places are on an address, and nobody says which of its
+// letters have which.
+void an_address_with_two_targets_has_no_link() {
+  constexpr double kRight = kLeft + 180;
+  constexpr double kMiddle = kLeft + 90;
+  for (int lines = 2; lines <= 4; ++lines) {
+    const Piece read{address_of((lines - 0.4) * (kRight - kLeft)),
+                     {kLeft, kTop, kRight, kTop + lines * kLine}};
+    const std::vector<Link> on_each = links_to(kFirst, lines_of(read.place, lines));
+    const std::string over = " over " + std::to_string(lines) + " lines";
+
+    // The second is on a word or two, which is more than the number of a note.
+    for (const int part : {70, 36}) {
+      const double behind = kRight - part;
+      const std::string how = over + ", the second " + std::to_string(part) + " wide";
+      std::vector<Link> links = on_each;
+      links.front().place.right = behind;
+      links.push_back({{behind, kTop, kRight, kTop + kLine}, kSecond});
+      require_in_both(read, links, {}, "two links on the first line" + how);
+      links = on_each;
+      links.back().place.right = behind;
+      links.push_back({{behind, read.place.bottom - kLine, kRight, read.place.bottom}, kSecond});
+      require_in_both(read, links, {}, "two links on the last line" + how);
+    }
+    require_in_both(read,
+                    {{{kLeft, kTop, kMiddle, read.place.bottom}},
+                     {{kMiddle, kTop, kRight, read.place.bottom}, kSecond}},
+                    {}, "two links side by side" + over);
+    for (size_t other = 0; other < on_each.size(); ++other) {
+      std::vector<Link> links = on_each;
+      links[other].to = kSecond;
+      require_in_both(read, links, {}, "one line that leads elsewhere" + over);
+    }
+  }
+}
+
+// A narrow column leaves two letters of a word to a line, and a box can be read
+// without a width. The word does not have more lines for it than letters.
+void a_word_in_a_narrow_column_is_on_all_its_lines() {
+  constexpr double kBottom = kTop + 4 * kLine;
+  const std::string word = "rainfall";
+  const std::vector<std::string> whole = {word + " -> " + kFirst};
+  const Piece read{word, {kLeft, kTop, kLeft + 10, kBottom}};
+  const std::vector<Place> lines = lines_of(read.place, 4);
+  require_in_both(read, links_to(kFirst, lines), whole, "a link on each line of a word");
+  require_in_both(read, links_to(kFirst, {lines[1], lines[2]}), {},
+                  "a link on the lines between the first and the last");
+  for (const double wide : {0.0, 1e-12}) {
+    require_in_both({word, {kLeft, kTop, kLeft + wide, kBottom}},
+                    {{{kLeft - 5, kTop, kLeft + 5, kBottom}}}, whole,
+                    "a link around a box without a width");
   }
 }
 

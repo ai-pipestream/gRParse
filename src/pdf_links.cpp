@@ -81,22 +81,40 @@ struct PlacedLink {
 };
 
 bool same_target(const PlacedLink& one, const PlacedLink& other) {
-  return one.leads_to->uri == other.leads_to->uri &&
-         one.leads_to->dest_page_no == other.leads_to->dest_page_no;
+  return one.leads_to == other.leads_to ||
+         (one.leads_to->uri == other.leads_to->uri &&
+          one.leads_to->dest_page_no == other.leads_to->dest_page_no);
 }
 
 // A unit of a text and the link it is under. A picture is a unit as well, one
 // without letters.
 struct LinkedUnit : TextUnit {
   const PlacedLink* link = nullptr;
+  // Links can lie side by side on a row. The smallest come first.
+  std::vector<const PlacedLink*> on_row = {};
+
+  // A row with so many links on it takes no more of them.
+  static constexpr size_t kMostOnRow = 8;
+
+  bool has_room() const {
+    return kind == UnitKind::kWordOverLines ? on_row.size() < kMostOnRow : link == nullptr;
+  }
+  void take(const PlacedLink& next) {
+    if (kind == UnitKind::kWordOverLines) {
+      on_row.push_back(&next);
+    } else {
+      link = &next;
+    }
+  }
 };
 
 // The middle of a box from its top to its bottom.
 double middle_of(const TopDownBox& box) { return (box.top + box.bottom) / 2; }
 
-// The middles of the units on a page. A link takes those inside its rectangle,
-// and what one link has taken the next does not get. Besides the units it
-// takes, a link looks at about the square root of all there are.
+// The middles and the rows of the units on a page. A link takes those inside its
+// rectangle, a row also in part. A middle that one link has taken the next does
+// not get. Besides the units it takes, a link looks at about the square root of
+// all there are.
 class UnitsOnPage {
  public:
   void add(LinkedUnit* unit) {
@@ -124,15 +142,15 @@ class UnitsOnPage {
   // So few units are looked at one by one.
   static constexpr size_t kFew = 8;
 
-  // The units from `first` to `last`: the box around their middles, the highest
-  // of their lines, how many of them no link has taken yet, and where the two
-  // halves of them are, if they are not few.
+  // The units from `first` to `last`: the box around their middles and rows, the
+  // highest of their lines, how many of them have room for a link, and where the
+  // two halves of them are, if they are not few.
   struct Node {
     TopDownBox around;
     double line_height = 0;
     size_t first = 0;
     size_t last = 0;
-    size_t left_over = 0;
+    size_t with_room = 0;
     size_t half = 0;
     size_t other_half = 0;
   };
@@ -145,9 +163,9 @@ class UnitsOnPage {
     double line_height = 0;
     std::for_each(at(first), at(last), [&around, &line_height](const LinkedUnit* unit) {
       line_height = std::max(line_height, unit->line_height);
-      around.left = std::min(around.left, unit->x);
+      around.left = std::min(around.left, unit->x - unit->reach);
       around.top = std::min(around.top, unit->y);
-      around.right = std::max(around.right, unit->x);
+      around.right = std::max(around.right, unit->x + unit->reach);
       around.bottom = std::max(around.bottom, unit->y);
     });
     const size_t node = nodes_.size();
@@ -155,7 +173,7 @@ class UnitsOnPage {
                       .line_height = line_height,
                       .first = first,
                       .last = last,
-                      .left_over = last - first});
+                      .with_room = last - first});
     if (last - first <= kFew) return node;
     const size_t middle = first + (last - first) / 2;
     const bool across = around.width() > around.height();
@@ -173,25 +191,26 @@ class UnitsOnPage {
   // Gives the link the units of a node inside `box`, and says how many.
   size_t take(size_t index, const TopDownBox& box, const PlacedLink& link) {
     Node& node = nodes_[index];
-    if (node.left_over == 0 || node.around.left > box.right || node.around.right < box.left ||
+    if (node.with_room == 0 || node.around.left > box.right || node.around.right < box.left ||
         node.around.top > box.bottom || node.around.bottom < box.top) {
       return 0;
     }
     size_t taken = 0;
     if (node.half != 0) {
       taken = take(node.half, box, link) + take(node.other_half, box, link);
-    } else {
-      for (size_t at = node.first; at < node.last; ++at) {
-        LinkedUnit& unit = *units_[at];
-        if (unit.link != nullptr || unit.x < box.left || unit.x > box.right ||
-            unit.y < box.top || unit.y > box.bottom) {
-          continue;
-        }
-        unit.link = &link;
-        ++taken;
-      }
+      node.with_room = nodes_[node.half].with_room + nodes_[node.other_half].with_room;
+      return taken;
     }
-    node.left_over -= taken;
+    for (size_t at = node.first; at < node.last; ++at) {
+      LinkedUnit& unit = *units_[at];
+      if (!unit.has_room() || unit.x + unit.reach < box.left || unit.x - unit.reach > box.right ||
+          unit.y < box.top || unit.y > box.bottom) {
+        continue;
+      }
+      unit.take(link);
+      ++taken;
+      if (!unit.has_room()) --node.with_room;
+    }
     return taken;
   }
 
@@ -264,30 +283,147 @@ std::vector<LinkedUnit> not_linked_yet(const std::vector<TextUnit>& found) {
   return units;
 }
 
-// The link of a unit that goes over lines. Half of its places are on its first
-// line, the others on its last.
-const PlacedLink* link_over_lines(std::span<const LinkedUnit> places) {
+// The link of a broken word or of some words on lines. Half of its places are on
+// its first line, the others on its last.
+const PlacedLink* link_on_lines(std::span<const LinkedUnit> places) {
   const size_t half = places.size() / 2;
-  const UnitKind kind = places.front().kind;
+  const bool is_word = places.front().kind == UnitKind::kBrokenWord;
   for (const LinkedUnit& first : places.first(half)) {
     for (const LinkedUnit& last : places.subspan(half)) {
       if (first.link == nullptr || last.link == nullptr) {
         // A link on one line of a broken word is on the whole word. But one on
         // what may be a single line can be on a raised number there.
-        if (kind != UnitKind::kBrokenWord) continue;
+        if (!is_word) continue;
         return first.link == nullptr ? last.link : first.link;
       }
       // One that is on both lines is around all of them. Two are on both lines of
       // a word, if they lead to the same place, but only on some of several words,
       // and on which, nobody says.
-      if (first.link == last.link ||
-          (kind != UnitKind::kWordsOnLines && same_target(*first.link, *last.link))) {
+      if (first.link == last.link || (is_word && same_target(*first.link, *last.link))) {
         return first.link;
       }
     }
   }
   return nullptr;
 }
+
+// A word by itself that goes over lines, and the links on its rows. What is beside
+// it can reach into its box, so not every one of them has to be its own.
+class WordOverLines {
+ public:
+  explicit WordOverLines(std::span<const LinkedUnit> rows)
+      : rows_(rows),
+        left_(rows[0].x - rows[0].reach),
+        right_(rows[0].x + rows[0].reach),
+        first_line_(rows.front().y),
+        last_line_(rows.back().y),
+        half_line_(rows[1].y - rows[0].y) {}
+
+  // A link all over the word lies behind those on its lines.
+  const PlacedLink* link() const {
+    const PlacedLink* in_front = link_of_most(shares(false));
+    return in_front != nullptr ? in_front : link_of_most(shares(true));
+  }
+
+ private:
+  // Links with one target are those of the word when they are on its first line
+  // and on its last and have at least this part of all rows. Others may have no
+  // more than this part of one row, as the number of a note does.
+  static constexpr double kLeastOfAll = 0.2;
+  static constexpr double kMostOfRow = 0.25;
+
+  // How much of a row a link has. Where two lie, the first has it.
+  struct Share {
+    const PlacedLink* link = nullptr;
+    double row = 0;
+    double width = 0;
+  };
+
+  bool goes_across(const TopDownBox& link) const {
+    return link.left <= left_ && link.right >= right_;
+  }
+  bool goes_down(const TopDownBox& link) const {
+    return link.top <= first_line_ && link.bottom >= last_line_;
+  }
+
+  // Whether a link is on the word and not on what stands beside it, above it or
+  // below it. One on all of its lines is around them, so it is on their middle.
+  // Any other has its own middle in the word, or goes from side to side of it.
+  bool is_on_word(const TopDownBox& link) const {
+    if (goes_down(link)) return link.left <= rows_[0].x && link.right >= rows_[0].x;
+    const double across = (link.left + link.right) / 2;
+    const double down = middle_of(link);
+    return ((across >= left_ && across <= right_) || goes_across(link)) &&
+           down >= first_line_ - half_line_ && down <= last_line_ + half_line_;
+  }
+
+  // What the links on the word have of its rows, with or without those that are
+  // all over it.
+  std::vector<Share> shares(bool with_all_over) const {
+    std::vector<Share> all;
+    for (const LinkedUnit& row : rows_) {
+      using Parts = std::vector<std::pair<double, double>>;
+      Parts open = {{left_, right_}};
+      for (const PlacedLink* link : row.on_row) {
+        const TopDownBox& box = link->box;
+        if (!is_on_word(box) || (!with_all_over && goes_across(box) && goes_down(box))) continue;
+        Share share{link, row.y, 0};
+        Parts still_open;
+        for (const auto& [from, to] : open) {
+          const double start = std::clamp(box.left, from, to);
+          const double end = std::clamp(box.right, start, to);
+          share.width += end - start;
+          if (from < start) still_open.emplace_back(from, start);
+          if (end < to) still_open.emplace_back(end, to);
+        }
+        open = std::move(still_open);
+        all.push_back(share);
+      }
+    }
+    return all;
+  }
+
+  const PlacedLink* link_of_most(const std::vector<Share>& shares) const {
+    // What another target has is taken away from what this one has. If one target
+    // has more than half of it all, it is the one that is left. So the targets are
+    // not all compared with each other.
+    const PlacedLink* most = nullptr;
+    double more = 0;
+    for (const Share& share : shares) {
+      if (most == nullptr) most = share.link;
+      more += same_target(*share.link, *most) ? share.width : -share.width;
+      if (more >= 0) continue;
+      most = share.link;
+      more = -more;
+    }
+    if (most == nullptr) return nullptr;
+    double with_it = 0;
+    double with_others = 0;
+    bool on_first = false;
+    bool on_last = false;
+    for (const Share& share : shares) {
+      if (!same_target(*share.link, *most)) {
+        with_others += share.width;
+        continue;
+      }
+      with_it += share.width;
+      on_first = on_first || share.row == first_line_;
+      on_last = on_last || share.row == last_line_;
+    }
+    const double row = right_ - left_;
+    const double all = static_cast<double>(rows_.size()) * row;
+    const bool is_its_own = on_first && on_last && with_it >= kLeastOfAll * all &&
+                            with_others <= kMostOfRow * row;
+    return is_its_own ? most : nullptr;
+  }
+
+  std::span<const LinkedUnit> rows_;
+  double left_;
+  double right_;
+  double first_line_;
+  double last_line_;
+  double half_line_;
+};
 
 // Decides which link the units have that go over lines.
 void choose_links_over_lines(std::vector<LinkedUnit>* units) {
@@ -296,7 +432,10 @@ void choose_links_over_lines(std::vector<LinkedUnit>* units) {
       return unit.start != first->start;
     });
     if (next - first > 1) {
-      const PlacedLink* link = link_over_lines({first, next});
+      const std::span<const LinkedUnit> places{first, next};
+      const PlacedLink* link = first->kind == UnitKind::kWordOverLines
+                                   ? WordOverLines(places).link()
+                                   : link_on_lines(places);
       std::for_each(first, next, [link](LinkedUnit& unit) { unit.link = link; });
     }
     first = next;
