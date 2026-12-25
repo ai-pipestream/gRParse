@@ -81,12 +81,14 @@ inline constexpr size_t kEpubInlineTotalCap = 64 * 1024 * 1024;
 //
 // A chapter whose group is missing lands at the body's end rather than
 // being dropped; a resource that never arrived keeps its reference. Both
-// are reported through `warnings`. Document-level identity in a chapter
+// are reported through `warnings`. With `more_warnings`, the epub service had
+// warnings it could only count, and the report of a resource that never arrived
+// says that one of them may name the reason. Document-level identity in a chapter
 // Document (origin, source metadata, claims, media, email, page styles) is
 // discarded: a chapter's <title> is not the book's title.
 void fold_epub_book(std::vector<ParsedChapter> chapters,
                     const std::vector<EpubResource>& resources,
                     ai::pipestream::document::v1::Document* book,
-                    std::vector<Warning>* warnings);
+                    std::vector<Warning>* warnings, bool more_warnings = false);
 
 }  // namespace grparse

@@ -62,6 +62,8 @@ struct EpubStream {
   CollectorOutcome outcome;
   std::vector<EpubChapter> chapters;
   std::vector<EpubResource> images;
+  // Whether the service had more warnings than it could list.
+  bool more_warnings = false;
 };
 
 using ChapterSink = std::function<void(EpubChapter)>;
@@ -132,6 +134,12 @@ EpubStream read_epub_stream(const std::shared_ptr<grpc::Channel>& channel,
             epubv1::ParseWarningCode_Name(warning.code()) + ": " + warning.message();
         if (!warning.href().empty()) text += " (" + warning.href() + ")";
         result.outcome.warnings.push_back(std::move(text));
+      }
+      if (const uint64_t dropped = event.status().warnings_dropped(); dropped > 0) {
+        result.more_warnings = true;
+        result.outcome.warnings.push_back(
+            std::to_string(dropped) +
+            " more warnings of the epub service are only counted: its list was full");
       }
       trailer_seen = true;
     }
@@ -415,7 +423,8 @@ CollectorOutcome collect_epub_book(const std::shared_ptr<grpc::Channel>& epub,
     }
     chapters.push_back(ParsedChapter{chapter.href, std::move(slot.parsed.document)});
   }
-  fold_epub_book(std::move(chapters), stream.images, &outcome.document, &outcome.warnings);
+  fold_epub_book(std::move(chapters), stream.images, &outcome.document, &outcome.warnings,
+                 stream.more_warnings);
   return std::move(outcome);
 }
 }  // namespace grparse
