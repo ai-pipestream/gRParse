@@ -413,6 +413,7 @@ directory mounted, then `run.py --target localhost:<port>`.
   once. A branch cut from `develop` at the reviewed commit runs the same and
   lets `develop` go on meanwhile: open its pull request to main as a draft, add
   the `ci:full` label, then make it ready. A label added later starts nothing.
+  A batch that changes nothing the images are built from needs no label.
 - **Every pull request shows its receipts:** the tests its author wrote for the
   change, and the run where they passed.
 - **The gate to main:** each review has a `PASS` at the head it is merged at,

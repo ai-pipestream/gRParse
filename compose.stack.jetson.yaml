@@ -141,9 +141,9 @@ services:
     mem_limit: 1g
 
   # The web page holds an upload and its answer up to ten times over: 0.4 GB
-  # for a scan of 41 MB, and this whole limit for one of 98 MB. Large tables
-  # take far more: a workbook of 6 MB with 600,000 cells fills it. More than
-  # this does not help: gRParse then waits for the memory the page holds.
+  # for a scan of 41 MB, and this whole limit for one of 98 MB. More than this
+  # does not help the scan: gRParse then waits for the memory the page holds.
+  # Large tables take far more: a workbook of 6 MB with 600,000 cells fills it.
   shell:
     mem_limit: 1g
 

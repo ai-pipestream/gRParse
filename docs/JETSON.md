@@ -59,11 +59,12 @@ other parsers together 0.1 GB.
 | The web page and the page of each parser | proxy, shell, the `-ui` services | 0.02 to 0.06 GB each. While a file is converted, the Document page takes about ten times its size, far more when it holds very large tables, and the LibreOffice page six times |
 
 Give the Document page one file of up to about 40 MB at a time; a scan of 41 MB
-took 80 seconds. It takes much less when the file holds very large tables: a
-workbook of 6 MB with 600,000 cells is too much for its limit of 1 GB. With a
-scan of 98 MB the page itself needs 1 GB. That worked once; in the next run the
-page was stopped at its limit, and a higher limit did not help. Send all of
-these over gRPC, where the same scan took 2 minutes.
+took 80 seconds. Give it much less when the file holds very large tables: a
+workbook of 6 MB with 600,000 cells is too much for its limit of 1 GB (tried on
+a PC, with a stand-in for gRParse). With a scan of 98 MB the page itself needs
+1 GB. That worked once; in the next run the page was stopped at its limit, and
+a higher limit did not help. Send all of these over gRPC, where the same scan
+took 2 minutes.
 
 The page converts every file twice, once to show the progress. A deck of 130
 slides took 3 minutes there and left 0.2 GB of memory. An office file that takes
