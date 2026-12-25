@@ -1,5 +1,6 @@
-# Keeps the ONNX Runtime archives cmake/Dependencies.cmake pins served from this
-# repository's `ort-archives-1` release (scripts/mirror-ort-archives.sh).
+# Keeps the ONNX Runtime archives cmake/Dependencies.cmake pins, and the OpenCV
+# source archive the Dockerfiles pin, served from this repository's
+# `ort-archives-1` release (scripts/mirror-ort-archives.sh).
 #
 # github.com/microsoft/onnxruntime went offline on 2026-11-17 and its release
 # downloads answer 404, so cmake/Dependencies.cmake now fetches each archive from the
@@ -14,13 +15,21 @@ on:
   pull_request:
     paths:
       - cmake/Dependencies.cmake
+      - Dockerfile
+      - Dockerfile.cpu
+      - Dockerfile.openvino
       - scripts/mirror-ort-archives.sh
+      - scripts/test/mirror-archives-test.sh
       - .github/workflows/ort-mirror.yml
   push:
     branches: [main]
     paths:
       - cmake/Dependencies.cmake
+      - Dockerfile
+      - Dockerfile.cpu
+      - Dockerfile.openvino
       - scripts/mirror-ort-archives.sh
+      - scripts/test/mirror-archives-test.sh
       - .github/workflows/ort-mirror.yml
   schedule:
     - cron: "17 3 * * 1"
@@ -43,6 +52,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      - name: The mirror script and the downloads of the Dockerfiles
+        run: sh scripts/test/mirror-archives-test.sh
       - name: Mirror and verify the pinned archives
         env:
           GH_TOKEN: ${{ github.token }}
