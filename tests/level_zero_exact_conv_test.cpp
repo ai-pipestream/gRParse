@@ -411,8 +411,9 @@ const std::vector<Rare>& rare_shapes() {
        {{.op = IrOp::kMaxPool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
          .same_pad = true},
         {.op = IrOp::kAveragePool, .inputs = {0}, .output = 3, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
-         .same_pad = true}},
-       {2, 3}, {{1, 1, 1, 2}, {1, 1, 1, 2}}, {{6, 8}, {3.5F, 5.5F}}},
+         .same_pad = true},
+        {.op = IrOp::kMaxPool, .inputs = {0}, .output = 4, .stride_w = 3, .same_pad = true}},
+       {2, 3, 4}, {{1, 1, 1, 2}, {1, 1, 1, 2}, {1, 1, 2, 2}}, {{6, 8}, {3.5F, 5.5F}, {1, 4, 5, 8}}},
       // Half of one is none, so ONNX Runtime starts at the first row and column too.
       {"one row and column behind the last window", {1, 2, 2, 4},
        {{.op = IrOp::kConv, .inputs = {0}, .output = 2, .stride_h = 2, .stride_w = 2, .groups = 2, .same_pad = true,
