@@ -204,7 +204,7 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-asan-amd64-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # Nothing waits for the nightly run, and it is what checks an urgent fix
+  # Nothing waits for the nightly run, and it is what checks a pull request
   # that went straight to main. A run stopped at the time limit is
   # `cancelled`, not `failure`, as is one that somebody stops: neither has
   # checked main. Whoever starts a run by hand looks at it.
