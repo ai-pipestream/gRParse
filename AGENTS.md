@@ -383,8 +383,10 @@ Non-trivial work happens in a worktree, never in the sibling checkout:
 
 ```bash
 git -C gRParse fetch origin
-git -C gRParse worktree add ../worktrees/gRParse-<feature> -b <feature> origin/develop
+git -C gRParse worktree add ../worktrees/gRParse-<feature> -b <feature> origin/main
 ```
+
+A branch that will go into `develop` starts from `origin/develop`.
 
 Commit inside the worktree; merge and push from the main checkout. Remove the
 worktree and the local branch when the feature lands. A private instance of a
@@ -395,20 +397,32 @@ directory mounted, then `run.py --target localhost:<port>`.
 
 ## Reviews and merges
 
-- **Pull requests go into `develop`, not into main.** `develop` starts from
-  main, and one pull request takes it to main for everything in it. A draft
-  gets a compile check at most. Make it ready when the work is done; a ready
-  one with a green compile check is merged into `develop`. `docs/CI.md`
+- **A pull request that stands on its own goes straight to main**, once it
+  passes the gate below. It needs no new run when the last one at its head is
+  recent and main has hardly changed since.
+- **Changes that need testing together go into `develop`.** `develop` starts
+  from main, and one pull request takes it to main for everything in it. A
+  draft gets a compile check at most. Make it ready when the work is done; a
+  ready one with a green compile check is merged into `develop`. `docs/CI.md`
   lists what runs when, with two exceptions for drafts.
-- **The long checks and the reviews are for the merged version.** Every image
-  with its tests (the arm64 CPU one only after the merge) and the sanitizer
-  battery run for the pull request from `develop` to main, and its reviews are
-  posted there: two passes, three when the change is a complex one. That pull
-  request stays a draft while others still come in, so all of it runs once.
+- **For `develop` the long checks and the reviews are for the merged version.**
+  Every image with its tests (the arm64 CPU one only after the merge) and the
+  sanitizer battery run for the pull request from `develop` to main, and its
+  reviews are posted there: two passes, three when the change is a complex one.
+  That pull request stays a draft while others still come in, so all of it runs
+  once. A branch cut from `develop` at the reviewed commit runs the same and
+  lets `develop` go on meanwhile: open its pull request to main as a draft, add
+  the `ci:full` label, then make it ready. A label added later starts nothing.
+  A batch that changes nothing the images are built from needs no label.
+- **Every pull request shows its receipts:** the tests its author wrote for the
+  change, and the run where they passed.
 - **The gate to main:** each review has a `PASS` at the head it is merged at,
   from at least two reviewers who did not write it, no `BLOCK` is unresolved,
-  and the checks are green: every one that `docs/CI.md` lists for this kind of
-  pull request has run and passed. No script checks this gate in this
+  every other finding is fixed or answered, and the checks are green: every one
+  that `docs/CI.md` lists for this kind of pull request has run and passed. A
+  `PASS` says that the reviewer checked the author's tests: they call the
+  function that changed, reach its edge cases, and fail without the change
+  where it changes what the code does. No script checks this gate in this
   repository yet.
 - A `BLOCK` means a problem in the code, and the reviewer names it: the file
   and the behaviour that is wrong. CI that has not finished, a reviewer
@@ -419,13 +433,13 @@ directory mounted, then `run.py --target localhost:<port>`.
   its merge there (`git revert -m 1 <merge>`). It comes back as a new pull
   request whose branch first reverts that revert: git takes its old commits
   for merged.
-- **An urgent fix** has main as its base and passes the same gate. Merge main
-  back into `develop` right after it, and after anything else that reached
-  main another way: the version bump of `docs/RELEASING.md`, a dependency
-  bump, the merge of `develop` itself.
+- **Merge main back into `develop`** after anything that reached main another
+  way: a pull request of its own, the version bump of `docs/RELEASING.md`, a
+  dependency bump, the merge of `develop` itself. At the latest this is done
+  before the reviews of the merged version start.
 - Whoever merges a pull request into `develop` closes the issues it settles;
-  GitHub does so by itself only for main. What a review finds is fixed in
-  `develop`, not put off to a new issue.
+  GitHub does so by itself only for main. What a review finds is fixed in the
+  pull request or in `develop`, not put off to a new issue.
 - A reviewer may fix a draft, and comments on it first, so that two do not
   work on the same thing.
 - `[ci skip]` is for a pull request that changes documents only. Leave it out

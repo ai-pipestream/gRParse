@@ -1,14 +1,16 @@
 # What CI runs
 
-Pull requests go into `develop`, and one pull request takes `develop` to main
-for all of them ([AGENTS.md](../AGENTS.md), "Reviews and merges"). What runs when:
+A pull request that stands on its own goes straight to main. Those that need
+testing together go into `develop`, and one pull request takes `develop` to
+main for all of them ([AGENTS.md](../AGENTS.md), "Reviews and merges"). What
+runs when:
 
 | Event | Runs |
 |---|---|
 | Pull request into `develop`, draft or not | `compile.yml`: the server and every test are compiled and linked on the CPU toolchain, nothing is tested |
 | Push to `develop` | the same compile, whose cache the next pull requests start from, and the deps seeds `develop` lacks |
 | Pull request from `develop` to main | nothing while it is a draft. Once it is ready, and on each later push: every image with its tests but the arm64 CPU one, which only `publish.yml` builds, the sanitizer battery and the other jobs of `ci.yml` |
-| Another pull request to main (an urgent fix) | nothing while it is a draft, then `cpu-image` and the other short jobs of `ci.yml` |
+| Any other pull request to main | nothing while it is a draft, then `cpu-image` and the other short jobs of `ci.yml` |
 | Push to main | `publish.yml` and the short jobs of `ci.yml` |
 
 A pull request to main that changes the release files also runs `release.yml`
@@ -23,21 +25,21 @@ event for a draft that is made ready, so does a draft to main.
 
 ## The image builds
 
-For an urgent fix `cpu-image` is the required gate: it always runs, with the
-models, and its ctest is the same suite the other images run. The `cuda-image`
-and `openvino-image` legs run only when the PR changes what they add, the
-execution-provider code and their image plumbing (`scripts/ci-changes.sh`
-lists the paths; `scripts/test/ci-changes-test.sh` pins them), or when the PR
-carries the `ci:full` label (it takes effect on the next run, so add it before
-the push you want fully built), which runs the sanitizer battery too. Any
-branch can be tested in full by hand: `gh workflow run ci.yml --ref <branch>`
-and `gh workflow run sanitize.yml --ref <branch>`. A push to main builds each
-image once: on GitHub `publish.yml` is the
-main gate (it builds, tests and smoke-tests every leg before any tag) and
-`ci.yml` runs only its non-image jobs there, while Forgejo, which skips
-`publish.yml`, builds all three in `ci.yml`. A run there that main has
-overtaken by the time it starts builds the CPU image only and leaves the other
-two to the run of the newest commit (`scripts/ci-superseded.sh`).
+For a pull request that goes straight to main `cpu-image` is the required gate:
+it always runs, with the models, and its ctest is the same suite the other
+images run. The `cuda-image` and `openvino-image` legs run only when the PR
+changes what they add, the execution-provider code and their image plumbing
+(`scripts/ci-changes.sh` lists the paths; `scripts/test/ci-changes-test.sh`
+pins them), or when the PR carries the `ci:full` label (it takes effect on the
+next run, so add it before the push you want fully built), which runs the
+sanitizer battery too. Any branch can be tested in full by hand: `gh workflow
+run ci.yml --ref <branch>` and `gh workflow run sanitize.yml --ref <branch>`. A
+push to main builds each image once: on GitHub `publish.yml` is the main gate
+(it builds, tests and smoke-tests every leg before any tag) and `ci.yml` runs
+only its non-image jobs there, while Forgejo, which skips `publish.yml`, builds
+all three in `ci.yml`. A run there that main has overtaken by the time it
+starts builds the CPU image only and leaves the other two to the run of the
+newest commit (`scripts/ci-superseded.sh`).
 
 CI builds the images (CUDA, CPU and OpenVINO) and then boot-proofs each runtime
 stage with `scripts/smoke-test.sh`: library closure of the shipped binaries
