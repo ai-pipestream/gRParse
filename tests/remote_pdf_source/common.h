@@ -3,6 +3,7 @@
 // What the remote PDF source cases share: the page size of the stand-in
 // backends, one with a cache, and how a stand-in is served.
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -184,6 +185,15 @@ std::string serve(Service& backend, std::unique_ptr<grpc::Server>& server) {
     backend.serve_stream_on(*server);
   }
   return "127.0.0.1:" + std::to_string(port);
+}
+
+// Stops a stand-in once the sources on it are closed. A closed source has
+// ended its stream, so there is no call left to wait for; the bound is only
+// reached when a stream outlives its source.
+inline void stop(grpc::Server& server) {
+  const auto bound = std::chrono::system_clock::now() + std::chrono::seconds(10);
+  server.Shutdown(bound);
+  require(std::chrono::system_clock::now() < bound, "no stream outlives its source");
 }
 
 // Expects the block to raise InvalidDocument naming the load status.

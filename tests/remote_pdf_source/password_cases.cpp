@@ -1,4 +1,3 @@
-#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -171,16 +170,17 @@ void verify_passwords_are_tried_in_order() {
     CachingFakeBackend plain;
     std::unique_ptr<grpc::Server> plain_server;
     const std::string plain_target = serve(plain, plain_server);
-    const auto source = grparse::open_remote_pdf_document(
+    auto source = grparse::open_remote_pdf_document(
         doc, plain_target, kDpi, grparse::SourceOpening::kOnFirstUse);
     grparse::DocumentPasswords passwords;
     passwords.candidates = {"not-needed"};
     source->set_passwords(passwords);
     require(source->page_count() == 2, "an unencrypted document opens as before");
     require(plain.probe.calls == 1, "candidates cost no second open on a document that opens");
-    plain_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+    source.reset();
+    stop(*plain_server);
   }
-  locked_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  stop(*locked_server);
 }
 
 }  // namespace remote_pdf_source_test
