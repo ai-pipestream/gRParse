@@ -19,15 +19,18 @@ from published images and runs this plus analyze.py.
 
 Exit codes: 0 every check passed on every evaluated document; 1 any failure
 (or a skip under EVAL_REQUIRE / --require); 77 when configuration is missing,
-the corpus directory is missing or empty, or gRParse is unreachable.
+the corpus directory is missing or empty, gRParse is unreachable, or another
+run is writing to the same --out and --label.
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -50,6 +53,28 @@ from corpus.resume import load_resume_journal  # noqa: E402
 from corpus.run_manifest import Headline, RunManifest, Stack  # noqa: E402
 
 SKIP = 77
+
+
+class RunInProgress(RuntimeError):
+    """Another run is writing its journal and reports to the same directory."""
+
+
+@contextlib.contextmanager
+def only_run_in(run_out: Path) -> Iterator[None]:
+    """Hold the run's directory until the run is over, or raise RunInProgress.
+
+    A second run would delete the journal of the first one or, with --resume,
+    cut the line it is writing. The lock ends with the process at the latest."""
+    run_out.mkdir(parents=True, exist_ok=True)
+    held = os.open(run_out, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RunInProgress(f"another run is writing to {run_out}") from error
+        yield
+    finally:
+        os.close(held)
 
 
 def start_manifest(
@@ -158,10 +183,26 @@ def main(
         from scorecard.client import GrparseClient
 
         client_factory = GrparseClient
+
+    run_out = config.out / "corpus" / config.label
+    try:
+        with only_run_in(run_out):
+            return evaluate(config, run_out, client_factory, on_start, docker_runner)
+    except RunInProgress as error:
+        return skip(str(error), config.require)
+
+
+def evaluate(
+    config: CorpusConfig,
+    run_out: Path,
+    client_factory: Callable[[str], Any],
+    on_start: Callable[[str | None], None] | None,
+    docker_runner: provenance.Runner | None,
+) -> int:
+    """One run in a directory of its own: the documents, the reports and the manifest. Returns the exit code."""
     from scorecard.client import Unreachable
 
     started = time.monotonic()
-    run_out = config.out / "corpus" / config.label
 
     try:
         manifest = start_manifest(config, run_out, docker_runner)
