@@ -295,7 +295,7 @@ const std::vector<Misfit>& misfits() {
        {.op = IrOp::kConv, .inputs = {0}, .stride_h = 4, .same_pad = true, .out_channels = 1, .k = 1}},
       {"an auto_pad that pads or cuts [1,1,2,3]", {1, 1, 2, 3},
        {.op = IrOp::kAveragePool, .inputs = {0}, .stride_w = 3, .same_pad = true}},
-      // One row, and one column: ONNX Runtime refuses a pool that is to be cut.
+      // One row, and one column: ONNX Runtime refuses this maximum, and this mean before version 19 of the operator.
       {"an auto_pad that pads or cuts [1,1,2,4]", {1, 1, 2, 4},
        {.op = IrOp::kMaxPool, .inputs = {0}, .stride_h = 3, .stride_w = 3, .same_pad = true}},
       {"an auto_pad that pads or cuts [1,1,2,4]", {1, 1, 2, 4},

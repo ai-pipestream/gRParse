@@ -57,9 +57,9 @@ std::function<void(char*)> GraphModel::record_convolution(Recording& r, size_t i
     }
   } else {
     // SAME gives a window to each s elements of the input, begun ones too, and pads where the last one reaches over
-    // the edge.  Where that one leaves elements behind it, ONNX Runtime refuses a pool, and may take half of them off
-    // before the first window of a convolution; half of one is none.  A transposed convolution as wide as its stride
-    // has no padding.
+    // the edge.  Where that one leaves elements behind it, ONNX Runtime refuses a maximum, and a mean before version 19
+    // of the operator, which is not kept here.  Of a convolution it may take half of them off before the first window;
+    // half of one is none.  A transposed convolution as wide as its stride has no padding.
     const auto moves = [least = pool ? 0 : -1](int size, int k, int s) {
       const int over = (size + s - 1) / s * s - s + k - size;
       return over > 0 || over < least;
