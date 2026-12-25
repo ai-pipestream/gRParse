@@ -53,20 +53,14 @@ class Fuser {
 
   void drop(const IrNode* node) { dropped_.insert(size_t(node - g_.nodes.data())); }
 
-  // The global average pool that `value` is, or is convolutions over: such a
-  // value is [n, c, 1, 1] whatever the size of what is pooled.
-  const IrNode* pool_under(int value) {
-    const IrNode* node = producer(value);
+  // Whether `scale` is a squeeze-excite gate of `x`: convolutions over the
+  // global average pool of x, so it is [n, c, 1, 1] whatever x's size.
+  bool gate_of(int scale, int x) {
+    const IrNode* node = producer(scale);
     for (int depth = 0; depth < 3 && node != nullptr && node->op == IrOp::kConv; ++depth) {
       node = producer(node->inputs[0]);
     }
-    return node != nullptr && node->op == IrOp::kGlobalAveragePool ? node : nullptr;
-  }
-
-  // Whether `scale` is a squeeze-excite gate of `x`.
-  bool gate_of(int scale, int x) {
-    const IrNode* pool = pool_under(scale);
-    return pool != nullptr && pool->inputs[0] == x;
+    return node != nullptr && node->op == IrOp::kGlobalAveragePool && node->inputs[0] == x;
   }
 
   // Add(x, Mul(x, gate)) -> x * (1 + gate).
@@ -109,8 +103,7 @@ class Fuser {
       const auto f = factor(*resize);
       if (!f) continue;
       int x = add.inputs[size_t(1 - side)], gate = -1;
-      // A constant and the means of planes may be repeated over the map, which a merge does not do.
-      if (x >= 0 && (g_.values[size_t(x)].constant || pool_under(x) != nullptr)) continue;
+      if (x >= 0 && g_.values[size_t(x)].constant) continue;  // of any rank; a merge takes 4-D
       IrNode* base = producer(x);
       if (base != nullptr && base->op == IrOp::kScaleMerge && base->inputs[2] < 0 && base->ints[0] == 1 &&
           sole_reader(base->output)) {
