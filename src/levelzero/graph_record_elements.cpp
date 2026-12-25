@@ -27,18 +27,14 @@ std::function<void(char*)> GraphModel::record_rows(Recording& r, size_t index) {
     refuse(node, std::format("a scale of {} for rows of {}", node.n, cols));
   }
   const int rows = int(numel(a.shape) / size_t(cols));
-  if (node.op == IrOp::kReduceMean) {
-    if (node.ints.size() != 1 || (node.ints[0] != -1 && node.ints[0] != int64_t(a.shape.size()) - 1)) {
-      refuse(node, "a ReduceMean over the last axis");
-    }
-    out.shape = a.shape;
-    out.shape.back() = 1;
-  } else {
-    if (node.op == IrOp::kSoftmax && node.axis != -1 && node.axis != int(a.shape.size()) - 1) {
-      refuse(node, "a softmax over the last axis");
-    }
-    out.shape = a.shape;
+  const auto last = [&](int64_t axis) { return axis_in(axis, a.shape.size()) == a.shape.size() - 1; };
+  if (node.op == IrOp::kSoftmax) {
+    if (!last(node.axis)) refuse(node, "a softmax over the last axis");
+  } else if (node.ints.size() != 1 || !last(node.ints[0])) {
+    refuse(node, node.op == IrOp::kLayerNorm ? "a layer norm over the last axis" : "a ReduceMean over the last axis");
   }
+  out.shape = a.shape;
+  if (node.op == IrOp::kReduceMean) out.shape.back() = 1;
   r.place(out);
   const IrOp op = node.op;
   const size_t w = node.weights, b = node.bias;
@@ -70,28 +66,24 @@ std::function<void(char*)> GraphModel::record_binary(Recording& r, size_t index)
   const Value& bv = r.operand(node, 1);
   const size_t rank = std::max(a.shape.size(), bv.shape.size());
   if (rank > 6) refuse(node, "more than six dimensions");
-  Shape shape(rank, 1);
+  const auto shape = broadcast_shape(a.shape, bv.shape);
+  if (!shape) refuse(node, "broadcast of " + shown(a.shape) + " with " + shown(bv.shape));
   NdArgs nd{.rank = int(rank)};
   const auto aligned = [&](const Shape& s, size_t d) {
     return d + s.size() >= rank ? s[d + s.size() - rank] : int64_t{1};
   };
-  for (size_t d = 0; d < rank; ++d) {
-    const int64_t x = aligned(a.shape, d), y = aligned(bv.shape, d);
-    if (x != y && x != 1 && y != 1) refuse(node, "broadcast of " + shown(a.shape) + " with " + shown(bv.shape));
-    shape[d] = repeated(x, y);
-  }
   int64_t sa = 1, sb = 1;
   for (int d = int(rank) - 1; d >= 0; --d) {
-    nd.dims[d] = int(shape[size_t(d)]);
+    nd.dims[d] = int((*shape)[size_t(d)]);
     const int64_t x = aligned(a.shape, size_t(d)), y = aligned(bv.shape, size_t(d));
     nd.a[d] = x == 1 ? 0 : int(sa);
     nd.b[d] = y == 1 ? 0 : int(sb);
     sa *= x;
     sb *= y;
   }
-  out.shape = shape;
+  out.shape = *shape;
   r.place(out);
-  const int count = int(numel(shape)), op = int(node.binary);
+  const int count = int(numel(*shape)), op = int(node.binary);
   // The two shapes the mobile blocks are made of get their own
   // kernels: a residual add, and a per-channel gate on a feature map.
   const bool add_or_mul = node.binary == BinaryOp::kAdd || node.binary == BinaryOp::kMul;
@@ -244,7 +236,8 @@ std::function<void(char*)> GraphModel::record_scale_merge(Recording& r, size_t i
       q.yw = int(addend->shape.at(3));
       q.fy = int(node.ints[1]);
       q.has_y = 1;
-      if (addend->shape[1] != x.shape[1] || q.yh * q.fy != m.oh || q.yw * q.fy != m.ow) {
+      if (addend->shape[0] != x.shape[0] || addend->shape[1] != x.shape[1] || q.yh * q.fy != m.oh ||
+          q.yw * q.fy != m.ow) {
         refuse(node, "an addend of " + shown(addend->shape) + " x" + std::to_string(q.fy) + " for " + shown(out.shape));
       }
     }
@@ -274,7 +267,9 @@ std::function<void(char*)> GraphModel::record_transpose(Recording& r, size_t ind
   if (perm.empty()) {
     for (size_t d = dims.size(); d-- > 0;) perm.push_back(int64_t(d));
   }
-  if (perm.size() != dims.size() || dims.size() > 6) refuse(node, "a transpose of " + shown(dims));
+  if (!orders_axes(perm, dims.size()) || dims.size() > 6) {
+    refuse(node, "a transpose of " + shown(dims) + " in the order " + shown(perm));
+  }
   Shape in_strides(dims.size(), 1);
   for (int d = int(dims.size()) - 2; d >= 0; --d)
     in_strides[size_t(d)] = in_strides[size_t(d) + 1] * dims[size_t(d) + 1];

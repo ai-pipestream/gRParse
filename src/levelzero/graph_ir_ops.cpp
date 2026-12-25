@@ -110,7 +110,7 @@ void Lowering::lower(size_t index) {
     if (attr_int(n, "axis", -1) != -1 || !gamma || !beta || beta->size() != gamma->size() || !fits(1) || !fits(2)) {
       fail(out, "a LayerNormalization over the last axis with a constant scale and bias");
     }
-    IrNode node_ir{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(n.inputs[0])}};
+    IrNode node_ir{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(n.inputs[0])}, .ints = {-1}};
     node_ir.alpha = attr_float(n, "epsilon", 1e-5F);
     node_ir.n = int(gamma->size());
     node_ir.weights = add_weights(*gamma);

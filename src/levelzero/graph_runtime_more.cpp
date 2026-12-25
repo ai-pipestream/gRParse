@@ -32,9 +32,9 @@ void GraphModel::record_more(Recording& r, size_t index) {
   const size_t rank = a.shape.size();
   if (rank == 0 || rank > 6) fail("one to six dimensions, got " + shown(a.shape));
   const auto axis_of = [&](int64_t axis) {
-    const int64_t wrapped = axis < 0 ? axis + int64_t(rank) : axis;
-    if (wrapped < 0 || wrapped >= int64_t(rank)) fail(std::format("axis {} of {}", axis, shown(a.shape)));
-    return size_t(wrapped);
+    const auto at = axis_in(axis, rank);
+    if (!at) refuse(node, std::format("axis {} of {}", axis, shown(a.shape)));
+    return *at;
   };
   Shape strides(rank, 1);
   for (size_t d = rank; d-- > 1;) strides[d - 1] = strides[d] * a.shape[d];
@@ -102,15 +102,9 @@ void GraphModel::record_more(Recording& r, size_t index) {
     slice(axis_of(node.axis), indices[0], 1, !operand(1).shape.empty());
   } else if (node.op == IrOp::kHost && node.onnx_op == "Expand") {
     const auto& target = host_ints(1);
-    const size_t out_rank = std::max(rank, target.size());
-    Shape shape(out_rank);
-    for (size_t d = 0; d < out_rank; ++d) {
-      const int64_t have = d + rank < out_rank ? 1 : a.shape[d + rank - out_rank];
-      const int64_t want = d + target.size() < out_rank ? 1 : target[d + target.size() - out_rank];
-      if (have != want && have != 1 && want != 1) fail("an Expand of " + shown(a.shape) + " to " + shown(target));
-      shape[d] = repeated(have, want);
-    }
-    broadcast(shape);
+    const auto shape = broadcast_shape(a.shape, target);
+    if (!shape) refuse(node, "an Expand of " + shown(a.shape) + " to " + shown(target));
+    broadcast(*shape);
   } else if (node.op == IrOp::kHost && node.onnx_op == "Tile") {
     const auto& repeats = host_ints(1);
     if (repeats.size() != rank) fail("a repeat count for each axis of " + shown(a.shape));
@@ -118,6 +112,7 @@ void GraphModel::record_more(Recording& r, size_t index) {
     for (size_t d = 0; d < rank; ++d) {
       // Repeating an axis of one element is a broadcast; a longer one would need a modulus.
       if (repeats[d] != 1 && a.shape[d] != 1) fail("a Tile along an axis of one element, got " + shown(a.shape));
+      if (repeats[d] < 0) fail("a Tile of " + shown(a.shape) + " by " + shown(repeats));
       shape[d] *= repeats[d];
     }
     broadcast(shape);

@@ -40,17 +40,9 @@ void GraphModel::record_host(Recording& r, size_t index) {
   } else if (op == "Squeeze" || op == "Unsqueeze") {
     std::vector<int64_t> axes = node.ints;
     if (node.inputs.size() > 1) axes = host_ints(1);
-    Shape shape = a.shape;
-    const int64_t rank = int64_t(shape.size()) + (op == "Unsqueeze" ? int64_t(axes.size()) : 0);
-    for (int64_t& axis : axes) axis = axis < 0 ? axis + rank : axis;
-    std::sort(axes.begin(), axes.end());
-    if (op == "Squeeze") {
-      if (axes.empty()) std::erase(shape, 1);
-      for (auto it = axes.rbegin(); it != axes.rend(); ++it) shape.erase(shape.begin() + *it);
-    } else {
-      for (int64_t axis : axes) shape.insert(shape.begin() + axis, 1);
-    }
-    r.view(out, a, shape);
+    const auto shape = op == "Squeeze" ? squeezed(a.shape, axes) : unsqueezed(a.shape, axes);
+    if (!shape) refuse(node, "axes " + shown(axes) + " of " + shown(a.shape));
+    r.view(out, a, *shape);
   } else if (op == "Reshape") {
     const auto& target = host_ints(1);
     Shape shape(target.begin(), target.end());
@@ -77,10 +69,15 @@ void GraphModel::record_host(Recording& r, size_t index) {
       for (size_t i = 0; i < starts.size(); ++i) axes.push_back(int64_t(i));
     }
     if (steps.empty()) steps.assign(starts.size(), 1);
+    if (ends.size() != starts.size() || axes.size() != starts.size() || steps.size() != starts.size()) {
+      refuse(node, "a start, an end, an axis and a step for each cut");
+    }
     const Shape& dims = a.host ? Shape{int64_t(a.ints.size())} : a.shape;
     Shape begin(dims.size(), 0), step(dims.size(), 1), shape = dims;
     for (size_t i = 0; i < axes.size(); ++i) {
-      const size_t axis = size_t(axes[i] < 0 ? axes[i] + int64_t(dims.size()) : axes[i]);
+      const auto at = axis_in(axes[i], dims.size());
+      if (!at) refuse(node, std::format("axis {} of {}", axes[i], shown(dims)));
+      const size_t axis = *at;
       const int64_t n = dims[axis];
       if (steps[i] != 1) refuse(node, "a slice step other than 1");
       const auto clamp = [n](int64_t at) { return std::clamp(at < 0 ? at + n : at, int64_t{0}, n); };
@@ -125,10 +122,18 @@ void GraphModel::record_host(Recording& r, size_t index) {
       return;
     }
     Shape shape = a.shape;
-    const size_t axis = size_t(node.axis < 0 ? node.axis + int(shape.size()) : node.axis);
-    if (axis >= shape.size()) refuse(node, "a Concat along an axis of " + shown(shape));
+    const auto along = axis_in(node.axis, shape.size());
+    if (!along) refuse(node, "a Concat along an axis of " + shown(shape));
+    const size_t axis = *along;
     shape[axis] = 0;
-    for (int id : node.inputs) shape[axis] += r.values[size_t(id)].shape.at(axis);
+    for (int id : node.inputs) {
+      const Value& part = r.values[size_t(id)];
+      if (part.host) refuse(node, "a Concat of device values got host integers");
+      Shape beside = part.shape;
+      if (beside.size() == shape.size()) beside[axis] = a.shape[axis];
+      if (beside != a.shape) refuse(node, "a Concat of " + shown(a.shape) + " and " + shown(part.shape));
+      shape[axis] += part.shape[axis];
+    }
     out.shape = shape;
     r.place(out);
     const size_t outer = numel(Shape(shape.begin(), shape.begin() + int64_t(axis)));

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -117,7 +119,11 @@ bool Lowering::lies_along(const std::string& name, size_t count, size_t behind) 
   const auto cut = producer_of(from.inputs.at(1));
   if (behind != 0 || !cut || node(*cut).op_type != "Slice") return false;
   const auto starts = int_list(node(*cut), "starts", 1), ends = int_list(node(*cut), "ends", 2);
-  return starts && ends && starts->size() == 1 && ends->size() == 1 && ends->front() - starts->front() == 1;
+  if (!starts || !ends || starts->size() != 1 || ends->size() != 1) return false;
+  // The last axis is also written as -1 to the largest number, of 32 bits or of 64.
+  const int64_t start = starts->front(), end = ends->front();
+  if (start == -1) return end >= std::numeric_limits<int32_t>::max();
+  return uint64_t(end) - uint64_t(start) == 1;
 }
 
 std::optional<float> Lowering::scalar(const std::string& name) const {
@@ -320,7 +326,7 @@ void Lowering::lower_conv(const OnnxNode& n, bool transposed) {
     fail(n.outputs[0], "a groups-1, unpadded transposed convolution");
   }
   out.out_channels = channels;
-  out.k = int(w->dims[1]) * out.kernel_h * out.kernel_w;  // terms per output of a forward convolution
+  out.k = int(w->dims[transposed ? 0 : 1]) * out.kernel_h * out.kernel_w;
   std::vector<double> weights(w->values.begin(), w->values.end());
   std::vector<double> bias(size_t(channels), 0.0);
   if (n.inputs.size() > 2 && !n.inputs[2].empty()) {
@@ -412,6 +418,12 @@ bool Lowering::lower_layer_norm(size_t index) {
   if (!pow || !div) return false;
   const auto variance = sole(node(*pow).outputs[0], "ReduceMean");
   if (!variance) return false;
+  // Both means over one axis.  The runtime knows whether it is the last one.
+  const auto axis = int_list(mean, "axes", 1);
+  if (!axis || axis->size() != 1 || int_list(node(*variance), "axes", 1) != axis ||
+      attr_int(mean, "keepdims", 1) == 0 || attr_int(node(*variance), "keepdims", 1) == 0) {
+    return false;
+  }
   const auto add_eps = sole(node(*variance).outputs[0], "Add");
   if (!add_eps) return false;
   const auto eps = scalar(node(*add_eps).inputs[1]);
@@ -428,7 +440,7 @@ bool Lowering::lower_layer_norm(size_t index) {
       !lies_along(node(*mul).inputs[1], gamma->size(), 0) || !lies_along(node(*add).inputs[1], beta->size(), 0)) {
     return false;
   }
-  IrNode out{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(x)}};
+  IrNode out{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(x)}, .ints = *axis};
   out.alpha = *eps;
   out.n = int(gamma->size());
   out.weights = add_weights(*gamma);

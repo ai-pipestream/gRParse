@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from s3.tests.fixtures import FakeClient, ebcdic_document, result, scan_document, word_document
 
@@ -176,6 +177,35 @@ def test_a_run_killed_in_the_middle_of_a_line_is_resumed() -> None:
         assert report["resumed"] == 2 and report["totals"]["evaluated"] == 4
         assert json.loads((run_out / "run.json").read_text(encoding="utf-8"))["corpus"]["files"] == 4
         assert sorted(json.loads(line)["relpath"] for line in journal.read_bytes().splitlines()) == names
+
+
+def test_a_second_run_in_the_same_place_is_refused() -> None:
+    """It would drop or cut the journal that the first one is writing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        corpus_dir = base / "corpus"
+        names = ["a.docx", "b.docx", "c.docx"]
+        _write_files(corpus_dir, {name: name.encode() for name in names})
+        args = ["--corpus-dir", str(corpus_dir), "--out", str(base / "out"), "--workers", "1", "--no-save-outputs"]
+        second = FakeClient("second", {"docx": result(word_document())})
+        codes: list[int] = []
+
+        class Overlapped(FakeClient):
+            def convert_bytes(self, data: bytes, filename: str, **options: Any) -> Any:
+                if len(self.calls) == 1:
+                    for more in ([], ["--resume"]):
+                        codes.append(main([*args, "--label", "same", *more], env={}, client_factory=lambda _: second))
+                    assert not second.calls
+                    codes.append(main([*args, "--label", "other"], env={}, client_factory=lambda _: second))
+                return super().convert_bytes(data, filename, **options)
+
+        first = Overlapped("first", {"docx": result(word_document())})
+        assert main([*args, "--label", "same"], env={}, client_factory=lambda _: first) == 0
+        assert codes == [SKIP, SKIP, 0]
+        journal = base / "out" / "corpus" / "same" / "results.jsonl"
+        assert sorted(json.loads(line)["relpath"] for line in journal.read_bytes().splitlines()) == names
+        # The place is free again once the first run is over.
+        assert main([*args, "--label", "same", "--resume"], env={}, client_factory=lambda _: first) == 0
 
 
 def test_bounded_in_flight_execution_respects_two_times_workers() -> None:

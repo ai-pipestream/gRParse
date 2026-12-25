@@ -275,16 +275,15 @@ for name, reported in REPORTS.items():
                                          "        run: sh scripts/report-workflow-failure.sh"])
 # A seed or a mirror that failed is reported on main. One that was cancelled
 # is not: another push took its place. A job that runs into its time limit is
-# cancelled too, a step that does fails it. So the step that takes the time
-# has a limit of its own, ten minutes or more before the job's, which leaves
-# the short steps before it their time.
-for name, long_job, does in (("publish-deps.yml", "seed", "uses: docker/build-push-action@"),
-                             ("ort-mirror.yml", "mirror", "run: sh scripts/mirror-ort-archives.sh ")):
-    job = jobs_of(".github/workflows/" + name)[long_job]
+# cancelled too, a step that does fails it. So every step has a limit of its
+# own, and the job has five minutes more than all of them together.
+for name, job in (("publish-deps.yml", "seed"), ("ort-mirror.yml", "mirror")):
+    job = jobs_of(".github/workflows/" + name)[job]
     limits = [line.partition(":")[2].strip() for line in job if line.startswith("    timeout-minutes: ")]
-    own = [step.get("timeout-minutes", "no limit") for step in steps_of(job) if does in step["text"]]
+    own = [step.get("timeout-minutes", "no limit") for step in steps_of(job)]
     check(f"{name}: a run stopped at its time limit opens no issue: {own} in {limits}",
-          len(limits) == len(own) == 1 and own[0].isdigit() and 0 < int(own[0]) <= int(limits[0]) - 10)
+          len(limits) == 1 and all(limit.isdigit() and int(limit) > 0 for limit in own)
+          and sum(map(int, own)) + 5 <= int(limits[0]))
 for name in ("publish-deps.yml", "ort-mirror.yml"):
     for event in ("push", "schedule", "workflow_dispatch"):
         for branch, result, want in (("main", "failure", True), ("main", "cancelled", False),
