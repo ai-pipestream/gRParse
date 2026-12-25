@@ -334,6 +334,7 @@ void refuses_a_window_the_kernels_do_not_compute() {
       {"ConvTranspose", {by_two, list("output_padding", {0, 0})}, ""},
       {"ConvTranspose", {}, transposed},
       {"ConvTranspose", {list("strides", {2, 1})}, transposed},
+      {"ConvTranspose", {list("strides", {1, 2})}, transposed},
       {"ConvTranspose", {by_two, list("pads", {0, 0, 0, 1})}, transposed},
       {"ConvTranspose", {by_two, list("output_padding", {0, 1})}, transposed},
       {"ConvTranspose", {by_two, list("output_shape", {9, 9})}, transposed},
