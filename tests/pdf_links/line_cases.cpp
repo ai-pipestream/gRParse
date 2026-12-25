@@ -534,13 +534,57 @@ void the_link_of_an_address_can_come_in_pieces() {
   }
 }
 
-// The addresses of a page count every link on their lines. Only links that lie on very
-// many lines, a million times in all, make a page slow. Its addresses have no link
-// then, and no wrong one. The words of the page have theirs.
-void a_page_with_a_million_links_on_its_addresses_gives_them_none() {
-  constexpr double kWide = 120;
-  constexpr int kLines = 5;
+namespace {
+
+// A page with addresses in four columns, a link on each of their lines, and a word that
+// has one as well.
+struct PageOfAddresses {
+  static constexpr double kWide = 120;
+  static constexpr int kLines = 5;
+
+  explicit PageOfAddresses(int count) : document(page_as_read()) {
+    links = {{word.place}};
+    words = add_read(&document, {word});
+    for (int at = 0; at < count; ++at) {
+      const double left = kLeft + 125.0 * (at % 4);
+      const double top = kTop + 65.0 * (at / 4);
+      const Piece read{address, {left, top, left + kWide, top + kLines * kLine}};
+      addresses.push_back(add_read(&document, {read}));
+      for (const Place& line : lines_of(read.place, kLines)) {
+        lines.push_back(line);
+        links.push_back({line});
+      }
+    }
+  }
+
+  // Lends the links, and checks that the word has its own and the addresses have
+  // theirs or none.
+  void lend_and_check(bool has_link, const std::string& under) {
+    lend(links, &document);
+    require_links(*words, {word.text + " -> " + kFirst}, "a word" + under);
+    std::vector<std::string> expected;
+    if (has_link) expected.push_back(address + " -> " + kFirst);
+    for (const docv1::TextItemBase* read : addresses) {
+      require_links(*read, expected, "one of the addresses" + under);
+    }
+  }
+
   const std::string address = address_of((kLines - 0.4) * kWide);
+  const Piece word{"Contents", {kLeft, 40, kLeft + 45, 40 + kLine}};
+  docv1::Document document;
+  const docv1::TextItemBase* words = nullptr;
+  std::vector<const docv1::TextItemBase*> addresses;
+  std::vector<Place> lines;
+  std::vector<Link> links;
+};
+
+}  // namespace
+
+// The addresses of a page count every link on their lines. Only links that lie on very
+// many lines make that slow: more than a million in all, and eight more for each link of
+// the page. The addresses have no link then, and no wrong one. The words of the page have
+// theirs.
+void a_page_with_a_million_links_on_its_addresses_gives_them_none() {
   // How many slivers of other links are on each line, and how many links on all.
   struct Case {
     int slivers;
@@ -549,35 +593,47 @@ void a_page_with_a_million_links_on_its_addresses_gives_them_none() {
   };
   for (const auto& [slivers, over_all, has_link] :
        {Case{0, 2'000, true}, Case{0, 5'000, false}, Case{2'500, 0, true}}) {
-    docv1::Document document = page_as_read();
-    const Piece word{"Contents", {kLeft, 40, kLeft + 45, 40 + kLine}};
-    const docv1::TextItemBase* words = add_read(&document, {word});
-    std::vector<const docv1::TextItemBase*> addresses;
-    std::vector<Link> links = {{word.place}};
-    for (int at = 0; at < 40; ++at) {
-      const double left = kLeft + 125.0 * (at % 4);
-      const double top = kTop + 65.0 * (at / 4);
-      const Piece read{address, {left, top, left + kWide, top + kLines * kLine}};
-      addresses.push_back(add_read(&document, {read}));
-      for (const Place& line : lines_of(read.place, kLines)) {
-        links.push_back({line});
-        for (int sliver = 0; sliver < slivers; ++sliver) {
-          const double from = left + kWide * sliver / slivers;
-          const double to = from + 0.004;
-          links.push_back({{from, line.top - kLine / 2, to, line.bottom + kLine / 2}, kSecond});
-        }
+    PageOfAddresses page(40);
+    for (const Place& line : page.lines) {
+      for (int sliver = 0; sliver < slivers; ++sliver) {
+        const double from = line.left + (line.right - line.left) * sliver / slivers;
+        const double to = from + 0.004;
+        page.links.push_back(
+            {{from, line.top - kLine / 2, to, line.bottom + kLine / 2}, kSecond});
       }
     }
-    links.insert(links.end(), over_all, {{1, 1, 611, 791}, kSecond});
-    lend(links, &document);
-    const std::string under = ", with " + std::to_string(slivers) + " slivers on each line and " +
-                              std::to_string(over_all) + " links over all";
-    require_links(*words, {word.text + " -> " + kFirst}, "a word" + under);
-    std::vector<std::string> expected;
-    if (has_link) expected.push_back(address + " -> " + kFirst);
-    for (const docv1::TextItemBase* read : addresses) {
-      require_links(*read, expected, "one of 40 addresses" + under);
-    }
+    page.links.insert(page.links.end(), over_all, {{1, 1, 611, 791}, kSecond});
+    page.lend_and_check(has_link, ", with " + std::to_string(slivers) +
+                                      " slivers on each line and " + std::to_string(over_all) +
+                                      " links over all");
+  }
+}
+
+// The largest link of a page comes last and counts like those before it. So where it is
+// the one too many, it makes no difference that a still larger one follows, on a part of
+// the page without addresses.
+void the_last_link_of_a_page_counts_like_the_others() {
+  const auto have_links = [](int over_all, bool one_follows) {
+    PageOfAddresses page(20);
+    page.links.insert(page.links.end(), over_all, {{1, 90, 611, 430}, kSecond});
+    if (one_follows) page.links.push_back({{1, 431, 611, 791}, kSecond});
+    lend(page.links, &page.document);
+    return !links_of(*page.addresses.front()).empty();
+  };
+  constexpr int kFew = 7'500;
+  constexpr int kMany = 7'600;
+  require(have_links(kFew, false), "few links leave an address its own");
+  require(!have_links(kMany, false), "many links leave an address none");
+  // The first number of links that is too many.
+  int most = kMany;
+  for (int less = kFew; most - less > 1;) {
+    const int middle = less + (most - less) / 2;
+    (have_links(middle, false) ? less : most) = middle;
+  }
+  for (const int over_all : {most - 1, most}) {
+    require(have_links(over_all, true) == have_links(over_all, false),
+            "one more link beside the addresses changes nothing for them at " +
+                std::to_string(over_all));
   }
 }
 

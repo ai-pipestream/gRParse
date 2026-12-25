@@ -114,16 +114,8 @@ class UnitsOnPage {
     if (units_.empty()) return;
     sort_in();
     for (const PlacedLink& link : links) {
+      take(link);
       if (on_rows_ > kMostOnRows + kOneOnRows * links.size()) give_up_rows();
-      const auto [left, top, right, bottom] = link.box;
-      if (take(0, {left, top - kMargin, right, bottom + kMargin}, link) > 0) continue;
-      // A raised number makes the box of its line higher, and then its link can
-      // be all above the middle of the line. Its own middle is in the upper half
-      // of that box then, where it is in the lower half of the box above.
-      const LinkedUnit* line = nullptr;
-      double off = std::numeric_limits<double>::infinity();
-      find_line(0, link.box, &off, &line);
-      if (line != nullptr) take(0, {left, line->y - kMargin, right, line->y + kMargin}, link);
     }
   }
 
@@ -147,6 +139,20 @@ class UnitsOnPage {
 
   bool has_room(const LinkedUnit& unit) const {
     return unit.is_row() ? !rows_are_given_up_ : unit.link == nullptr;
+  }
+
+  // Gives a link the units inside its rectangle, or else those of a line it is in
+  // the upper half of.
+  void take(const PlacedLink& link) {
+    const auto [left, top, right, bottom] = link.box;
+    if (take(0, {left, top - kMargin, right, bottom + kMargin}, link) > 0) return;
+    // A raised number makes the box of its line higher, and then its link can
+    // be all above the middle of the line. Its own middle is in the upper half
+    // of that box then, where it is in the lower half of the box above.
+    const LinkedUnit* line = nullptr;
+    double off = std::numeric_limits<double>::infinity();
+    find_line(0, link.box, &off, &line);
+    if (line != nullptr) take(0, {left, line->y - kMargin, right, line->y + kMargin}, link);
   }
 
   // The units from `first` to `last`: the box around their middles and rows, the

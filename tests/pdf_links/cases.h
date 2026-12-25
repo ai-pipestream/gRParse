@@ -17,6 +17,7 @@ void the_lines_of_an_address_are_not_equally_long();
 void links_around_an_address_are_not_on_it();
 void the_link_of_an_address_can_come_in_pieces();
 void a_page_with_a_million_links_on_its_addresses_gives_them_none();
+void the_last_link_of_a_page_counts_like_the_others();
 void an_address_with_two_targets_has_no_link();
 void a_word_in_a_narrow_column_is_on_all_its_lines();
 void a_line_is_as_high_on_a_page_of_any_shape();
@@ -27,6 +28,7 @@ void a_high_link_on_one_line_of_a_cell_is_not_on_the_others();
 void a_cell_may_be_wider_than_its_words();
 void a_raised_number_behind_a_lone_word_has_its_own_link();
 void a_raised_number_may_be_above_the_middle_of_its_line();
+void a_link_on_a_line_is_not_on_the_large_letters_under_it();
 void a_raised_number_is_in_the_nearest_line_under_it();
 void every_copy_of_a_cell_has_its_links();
 

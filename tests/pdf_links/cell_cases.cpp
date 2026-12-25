@@ -211,6 +211,19 @@ void a_raised_number_may_be_above_the_middle_of_its_line() {
   }
 }
 
+// A link that has the middle of a line inside is on that line alone. It can reach into
+// the box of large letters under it as far as the link of a raised number does.
+void a_link_on_a_line_is_not_on_the_large_letters_under_it() {
+  docv1::Document document = page_as_read();
+  const std::string words = "seeds of oats and wheat";
+  const docv1::TextItemBase* small = add_read(&document, {line(words)});
+  const Piece large{"SEEDS", {kLeft, kTop + 10, kLeft + width_of(words), kTop + 40}};
+  const docv1::TextItemBase* under_it = add_read(&document, {large});
+  lend({{{kLeft, kTop + 4, kLeft + width_of(words), kTop + 20}}}, &document);
+  require_links(*small, {words + " -> " + kFirst}, "the line of the link");
+  require_links(*under_it, {}, "the large letters under it");
+}
+
 // The box of the line above can go down as far as the number does. Another column
 // has a line there, and large letters can lie behind it all. What is below says
 // nothing about the line of the number.
