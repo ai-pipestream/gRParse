@@ -195,7 +195,10 @@ run "${python[@]}" "${run_args[@]}"
 run_status=$?
 set -e
 if [ "$dry_run" = 1 ]; then run_status=0; fi
-if [ "$run_status" = 3 ]; then started=0; fi  # the stack is the other run's too
+if [ "$run_status" = 3 ]; then  # the stack can be the other run's too
+  if [ "$started" = 1 ]; then echo "[eval-corpus] project $project is left running" >&2; fi
+  started=0
+fi
 if [ "$run_status" != 0 ] && [ "$run_status" != 1 ]; then
   echo "[eval-corpus] run.py exit code $run_status; no analysis" >&2
   exit "$run_status"

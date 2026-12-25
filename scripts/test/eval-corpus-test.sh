@@ -54,6 +54,7 @@ for code in 3 77; do
   downs=$(grep -c -- ' down --remove-orphans' "$work/docker.log" || true)
   if [ "$code" = 3 ]; then
     [ "$downs" = 0 ] || fail "the stack another run is using was stopped"
+    grep -q 'project grparse-eval is left running' "$work/log" || fail "nothing said of the stack: $(cat "$work/log")"
   else
     [ "$downs" = 1 ] || fail "the stack was not stopped after exit code $code"
   fi
