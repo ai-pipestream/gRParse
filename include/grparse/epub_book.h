@@ -31,6 +31,9 @@ struct EpubResource {
   std::string href;
   std::string media_type;
   std::string content;
+  // The collector left the bytes out because they pass kEpubInlineImageCap,
+  // and its own warning says so.
+  bool left_out = false;
 };
 
 // One chapter's parse, ready to fold: the chapter it came from and the
@@ -50,8 +53,9 @@ std::string resolve_epub_href(const std::string& chapter_href,
                               const std::string& reference);
 
 // The largest image whose bytes a picture holds; a resource above this
-// keeps its `epub:` reference and the fold says so in a warning, because a
-// Document that carries a 60 MB TIFF inline serves nobody.
+// keeps its `epub:` reference and a warning says so, because a Document that
+// carries a 60 MB TIFF inline serves nobody. The epub collector is asked not
+// to send such an image; one that sends it anyway is older than that option.
 inline constexpr size_t kEpubInlineImageCap = 16 * 1024 * 1024;
 
 // The most image bytes one book inlines in total; past it, images keep
