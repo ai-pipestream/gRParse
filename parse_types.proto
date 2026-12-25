@@ -2982,7 +2982,7 @@ message HybridChunkerOptions {
   //   "wordish/1"  the built-in deterministic rule set; the default
   //   "hf/1"       a HuggingFace tokenizer.json loaded by the server
   //   a model      such as "sentence-transformers/all-MiniLM-L6-v2", from its
-  //                <organization>--<model> folder in the tokenizer directory
+  //                <organization>--<model> or <model> folder in the tokenizer directory
   optional string tokenizer = 4;
   optional bool merge_peers = 5;
   // The tokenizer.json of "hf/1", for no other tokenizer. When unset it is

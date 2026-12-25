@@ -279,9 +279,12 @@ picture says so in a typed
 
 - `sentence-transformers--all-MiniLM-L6-v2/` holds the same two files once more,
   for requests that name the model: `tokenizer` may be
-  `sentence-transformers/all-MiniLM-L6-v2`. Any other model gets a folder of its
-  own the same way, `<organization>--<model>/` with its `tokenizer.json` and one
-  of the two files that state its limit. With a `tokenizer_config.json` put the
-  model's `config.json` there too: some tokenizers read more than their model
-  has positions for, and the smaller number counts. `$GRPARSE_TOKENIZER_DIR`
-  puts these folders somewhere else than the models directory.
+  `sentence-transformers/all-MiniLM-L6-v2`. Any other model is read the same way
+  from `<organization>--<model>/` or, for a name without an organization, from
+  `<model>/`, which holds its `tokenizer.json` and one of the two files that
+  state its limit. With a `tokenizer_config.json` put the model's `config.json`
+  there too: some tokenizers read more than their model has positions for, and
+  the smaller number counts. `$GRPARSE_TOKENIZER_DIR` puts these folders
+  somewhere else than the models directory. A model with the name of a folder
+  that is here already, such as `chunk`, needs that: in the models directory the
+  name `chunk` reads the file that is there for `hf/1`.
