@@ -143,6 +143,14 @@ void a_cell_may_be_wider_than_its_words() {
     lend({{words}}, &document);
     require_links(cell, {text + " -> " + kFirst}, "one link around two lines");
   }
+
+  // Another link is on a word in the middle of its first line. At the ends of the
+  // lines there is only the one around both.
+  docv1::Document document = page_as_read();
+  const docv1::TableCell& cell = add_one_cell(&document, Piece{text, words})->table_cells(0);
+  const double middle = (words.left + words.right) / 2;
+  lend({{words}, {{middle - 15, kTop, middle + 15, kTop + kLine}, kSecond}}, &document);
+  require_links(cell, {text + " -> " + kFirst}, "a link in the middle of the one around both");
 }
 
 // The number of a note stands raised behind a word, in smaller print, and has a
