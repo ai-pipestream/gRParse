@@ -47,7 +47,9 @@ jobs:
     name: ONNX Runtime archive mirror
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Ten minutes more than the mirroring has: a step that runs into its limit
+    # fails the job, which is reported below, and a job that does is cancelled.
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
@@ -55,6 +57,7 @@ jobs:
       - name: The mirror script and the downloads of the Dockerfiles
         run: sh scripts/test/mirror-archives-test.sh
       - name: Mirror and verify the pinned archives
+        timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'check' || 'mirror' }}

@@ -69,7 +69,9 @@ jobs:
     name: Seed ${{ matrix.flavor }} ${{ matrix.arch }}
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    # Ten minutes more than the build has: report-failure sees a build that
+    # runs into its own limit, not a job that runs into this one.
+    timeout-minutes: 190
     # The leg of a later push waits for the one before it and then finds its
     # seed published. Of several waiting ones GitHub keeps the one that came
     # last, which can be a rerun of an old run. So the leg of a push checks out
@@ -163,6 +165,7 @@ jobs:
         run: echo "n=$(scripts/build-jobs.sh)" >> "$GITHUB_OUTPUT"
       - name: Build the seed stage and push it
         if: ${{ steps.exists.outputs.skip != 'true' }}
+        timeout-minutes: 180
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -177,7 +180,8 @@ jobs:
           push: true
 
   # A red seed build on main used to go unnoticed: nothing waits on this
-  # workflow, and ci.yml skips the image legs on main pushes (#240).
+  # workflow, and ci.yml skips the image legs on main pushes (#240). A leg
+  # that was cancelled is not reported: the leg of a later push took its place.
   report-failure:
     name: Open an issue when main fails to publish seeds
     needs: [seed]
