@@ -19,6 +19,7 @@ on:
       - Dockerfile.cpu
       - Dockerfile.openvino
       - scripts/mirror-ort-archives.sh
+      - scripts/test/mirror-archives-test.sh
       - .github/workflows/ort-mirror.yml
   push:
     branches: [main]
@@ -28,6 +29,7 @@ on:
       - Dockerfile.cpu
       - Dockerfile.openvino
       - scripts/mirror-ort-archives.sh
+      - scripts/test/mirror-archives-test.sh
       - .github/workflows/ort-mirror.yml
   schedule:
     - cron: "17 3 * * 1"
@@ -50,6 +52,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      - name: The mirror script and the downloads of the Dockerfiles
+        run: sh scripts/test/mirror-archives-test.sh
       - name: Mirror and verify the pinned archives
         env:
           GH_TOKEN: ${{ github.token }}
