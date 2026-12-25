@@ -48,9 +48,13 @@ std::function<void(char*)> GraphModel::record_convolution(Recording& r, size_t i
     c.oh = c.ih * c.sh;
     c.ow = c.iw * c.sw;
   } else {
+    // How many windows of k fit, s apart; with ceil_mode the last one may reach over the edge.  None is an empty
+    // output for an empty input, and an error for any other.
     const auto extent = [&](int size, int k, int s, int pads) {
-      const int span = size + pads - k;
-      return (node.ceil_mode ? (span + s - 1) / s : span / s) + 1;
+      const int reach = size + pads - k + s + (node.ceil_mode ? s - 1 : 0);
+      const int windows = reach < 0 ? -1 : reach / s;
+      if (windows < (size == 0 ? 0 : 1)) refuse(node, std::format("a window of {} over {}", k, size + pads));
+      return windows;
     };
     c.oh = extent(c.ih, c.kh, c.sh, c.ph + node.pad_h_end);
     c.ow = extent(c.iw, c.kw, c.sw, c.pw + node.pad_w_end);

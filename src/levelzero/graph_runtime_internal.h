@@ -39,6 +39,10 @@ inline std::string shown(const Shape& shape) {
   return out + "]";
 }
 
+// The size of an axis over which one of two shapes repeats its one element, or both have the same: an empty axis
+// stays empty beside a 1.
+inline int64_t repeated(int64_t a, int64_t b) { return a == 1 ? b : a; }
+
 // Whether the shape is rows along a last axis: not a single number, and the axis is not empty.
 inline bool has_rows(const Shape& shape) { return !shape.empty() && shape.back() != 0; }
 
