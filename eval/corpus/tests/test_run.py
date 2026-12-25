@@ -149,6 +149,35 @@ def test_resume_skips_already_journaled_documents() -> None:
         assert all(r.artifact_md is None and r.artifact_json is None for r in records)
 
 
+def test_a_run_killed_in_the_middle_of_a_line_is_resumed() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        corpus_dir = base / "corpus"
+        out_dir = base / "out"
+        names = ["a.docx", "b.docx", "c.docx", "d.docx"]
+        _write_files(corpus_dir, {name: name.encode() for name in names})
+        clients: list[FakeClient] = []
+
+        def client_factory(target: str) -> FakeClient:
+            clients.append(FakeClient(target, {"docx": result(word_document())}))
+            return clients[-1]
+
+        args = ["--corpus-dir", str(corpus_dir), "--out", str(out_dir), "--label", "cut", "--no-save-outputs"]
+        assert main(args, env={}, client_factory=client_factory) == 0
+        run_out = out_dir / "corpus" / "cut"
+        journal = run_out / "results.jsonl"
+        lines = journal.read_bytes().splitlines(keepends=True)
+        lost = [json.loads(line)["relpath"] for line in lines[2:]]
+        journal.write_bytes(b"".join(lines[:2]) + lines[2][:40])
+
+        assert main([*args, "--resume"], env={}, client_factory=client_factory) == 0
+        assert sorted(call[0] for call in clients[1].calls) == sorted(lost)
+        report = json.loads((run_out / "report.json").read_text(encoding="utf-8"))
+        assert report["resumed"] == 2 and report["totals"]["evaluated"] == 4
+        assert json.loads((run_out / "run.json").read_text(encoding="utf-8"))["corpus"]["files"] == 4
+        assert sorted(json.loads(line)["relpath"] for line in journal.read_bytes().splitlines()) == names
+
+
 def test_bounded_in_flight_execution_respects_two_times_workers() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
