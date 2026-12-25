@@ -212,9 +212,15 @@ std::function<void(char*)> GraphModel::record_scale_merge(Recording& r, size_t i
       refuse(node, "a 4-D input, got " + shown(r.values[size_t(id)].shape));
     }
   }
+  // One value for each plane is repeated over the other term, as if made larger by a factor beyond every size.
+  constexpr int kRepeat = 1 << 30;
+  const auto single = [](const Value& v, int64_t factor) { return v.shape[2] * factor == 1 && v.shape[3] * factor == 1; };
+  const bool over_addend = addend != nullptr && single(a, node.ints[0]);
+  const Value& map = over_addend ? *addend : a;
+  const int64_t up = node.ints[over_addend ? 1 : 0];
   MergeArgs m{};
-  m.oh = int(a.shape[2] * node.ints[0]);
-  m.ow = int(a.shape[3] * node.ints[0]);
+  m.oh = int(map.shape[2] * up);
+  m.ow = int(map.shape[3] * up);
   for (size_t part = 0; part < parts; ++part) m.c_total += int(r.operand(node, 2 * part).shape.at(1));
   out.shape = {a.shape[0], m.c_total, m.oh, m.ow};
   r.place(out);
@@ -226,8 +232,8 @@ std::function<void(char*)> GraphModel::record_scale_merge(Recording& r, size_t i
     q.c = int(x.shape.at(1));
     q.xh = int(x.shape[2]);
     q.xw = int(x.shape[3]);
-    q.fx = int(node.ints[part]);
-    if (x.shape[0] != a.shape[0] || q.xh * q.fx != m.oh || q.xw * q.fx != m.ow) {
+    q.fx = over_addend ? kRepeat : int(node.ints[part]);
+    if (x.shape[0] != a.shape[0] || (!over_addend && (q.xh * q.fx != m.oh || q.xw * q.fx != m.ow))) {
       refuse(node,
              "parts of one size, got " + shown(x.shape) + " x" + std::to_string(q.fx) + " in " + shown(out.shape));
     }
@@ -238,11 +244,12 @@ std::function<void(char*)> GraphModel::record_scale_merge(Recording& r, size_t i
     if (addend != nullptr) {
       q.yh = int(addend->shape.at(2));
       q.yw = int(addend->shape.at(3));
-      q.fy = int(node.ints[1]);
+      q.fy = single(*addend, node.ints[1]) ? kRepeat : int(node.ints[1]);
       q.has_y = 1;
-      if (addend->shape[0] != x.shape[0] || addend->shape[1] != x.shape[1] || q.yh * q.fy != m.oh ||
-          q.yw * q.fy != m.ow) {
-        refuse(node, "an addend of " + shown(addend->shape) + " x" + std::to_string(q.fy) + " for " + shown(out.shape));
+      if (addend->shape[0] != x.shape[0] || addend->shape[1] != x.shape[1] ||
+          (q.fy != kRepeat && (q.yh * q.fy != m.oh || q.yw * q.fy != m.ow))) {
+        refuse(node, "an addend of " + shown(addend->shape) + " x" + std::to_string(node.ints[1]) + " for " +
+                         shown(out.shape));
       }
     }
     const uint32_t planes = uint32_t(x.shape[0] * q.c);

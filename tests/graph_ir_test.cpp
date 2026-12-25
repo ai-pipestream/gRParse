@@ -545,7 +545,7 @@ void fuses_upsampled_adds_and_concats() {
   require(concat.ints == std::vector<int64_t>{2, 1}, "the first part is upsampled by 2");
 }
 
-// A constant beside an upsampled term may be one number, or one for each channel, which a ScaleMerge does not repeat.
+// A constant beside an upsampled term may be one number, or one for each channel, and a ScaleMerge takes only 4-D ones.
 void leaves_an_add_of_a_constant_to_a_resize_alone() {
   for (const std::string& constant : {float_tensor("a", {}, {5}), float_tensor("a", {2, 1, 1}, {5, 6})}) {
     for (const Names& order : {Names{"up", "a"}, Names{"a", "up"}}) {
@@ -560,20 +560,20 @@ void leaves_an_add_of_a_constant_to_a_resize_alone() {
   }
 }
 
-// Neither does it repeat one value for each channel that the graph computes: the mean of each plane, or convolutions
-// over it.
-void leaves_an_add_of_plane_means_to_a_resize_alone() {
-  const std::string pool = node("GlobalAveragePool", {"x"}, "p"), conv = node("Conv", {"p", "wa"}, "a");
-  for (const std::string mean : {"p", "a"}) {
-    Names nodes{pool};
-    if (mean == "a") nodes.push_back(conv);
-    nodes.insert(nodes.end(), {node("Conv", {"x", "wb"}, "b"),
-                               node("Resize", {"b", "", "scales"}, "up", nearest_resize_attributes()),
-                               node("Add", {mean, "up"}, "y")});
-    const IrGraph graph = lower(nodes, {float_tensor("wa", {1, 1, 1, 1}, {1}), float_tensor("wb", {1, 1, 1, 1}, {1}),
-                                        float_tensor("scales", {4}, {1, 1, 2, 2})});
-    require_equal(graph.nodes.size(), nodes.size(), "nothing is absorbed");
-    require(graph.nodes.back().op == IrOp::kBinary, "the Add stays");
+// The mean of each plane beside an upsampled term is repeated over it by the merge, with the gate it may have.
+void fuses_an_add_of_plane_means_to_a_resize() {
+  const Names means{node("GlobalAveragePool", {"x"}, "p"), node("GlobalAveragePool", {"p"}, "q"),
+                    node("Conv", {"q", "w"}, "g"), node("Mul", {"p", "g"}, "m"), node("Add", {"p", "m"}, "e"),
+                    node("Resize", {"x", "", "scales"}, "up", nearest_resize_attributes())};
+  for (const std::string mean : {"p", "e"}) {
+    Names nodes = means;
+    nodes.push_back(node("Add", {mean, "up"}, "y"));
+    const IrGraph graph = lower(nodes, {float_tensor("w", {1, 1, 1, 1}, {1}), float_tensor("scales", {4}, {1, 1, 2, 2})});
+    const IrNode& merge = graph.nodes.back();
+    require(merge.op == IrOp::kScaleMerge, "the Add became a ScaleMerge");
+    require_equal(graph.values[size_t(merge.inputs[0])].name, "p", "of the means");
+    require_equal(merge.inputs[1] >= 0, mean == "e", "with the gate they have");
+    require_equal(merge.inputs[2], graph.input, "and the map that is made larger");
   }
 }
 
@@ -603,6 +603,6 @@ int main() {
        refuses_a_dilated_convolution, fuses_an_excite_into_one_merge, keeps_an_excite_by_another_map,
        fuses_upsampled_adds_and_concats,
        leaves_a_fractional_resize_alone, leaves_an_add_of_a_constant_to_a_resize_alone,
-       leaves_an_add_of_plane_means_to_a_resize_alone,
+       fuses_an_add_of_plane_means_to_a_resize,
        refuses_a_window_the_kernels_do_not_compute});
 }
