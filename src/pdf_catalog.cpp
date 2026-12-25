@@ -5,8 +5,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
-#include <ranges>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include <grpcpp/grpcpp.h>
@@ -14,10 +14,10 @@
 #include "ai/protomolt/parse/pdf/v1/pdf_backend_service.grpc.pb.h"
 #include "collectors/collector_support.h"
 #include "grparse/consensus_page_source.h"
-#include "grparse/document_assembly.h"
 #include "grparse/document_geometry.h"
 #include "grparse/pdf_page_frame.h"
 #include "grparse/remote_page_source.h"
+#include "pdf_links.h"
 #include "targets/sha256.h"
 
 namespace grparse {
@@ -97,168 +97,13 @@ void fill_meta_field_strings(const docv1::DocumentMeta& from, docv1::DocumentMet
   if (from.has_trapped() && !to->has_trapped()) to->set_trapped(from.trapped());
 }
 
-bool centre_inside(const docv1::BoundingBox& run, const docv1::BoundingBox& link) {
-  const double cx = (run.l() + run.r()) / 2.0;
-  const double cy = (run.t() + run.b()) / 2.0;
-  const double left = std::min(link.l(), link.r());
-  const double right = std::max(link.l(), link.r());
-  const double top = std::min(link.t(), link.b());
-  const double bottom = std::max(link.t(), link.b());
-  return cx >= left && cx <= right && cy >= top && cy <= bottom;
-}
-
-docv1::BoundingBox scale_box(const docv1::BoundingBox& box, double sx, double sy) {
-  docv1::BoundingBox out = box;
-  out.set_l(box.l() * sx);
-  out.set_r(box.r() * sx);
-  out.set_t(box.t() * sy);
-  out.set_b(box.b() * sy);
-  return out;
-}
-
-void page_scale(const docv1::Document& document, const PdfCatalog& catalog, int page_no,
-                double* sx, double* sy) {
-  *sx = 1.0;
-  *sy = 1.0;
-  const auto page = document.pages().find(page_no);
-  const auto cat = catalog.pages.find(page_no);
-  if (page == document.pages().end() || cat == catalog.pages.end()) return;
-  if (!page->second.has_size() || !cat->second.size.has_value()) return;
-  if (cat->second.size->width() > 0) {
-    *sx = page->second.size().width() / cat->second.size->width();
-  }
-  if (cat->second.size->height() > 0) {
-    *sy = page->second.size().height() / cat->second.size->height();
-  }
-}
-
-void page_scale_page_data(const parsev1::PageData& page, const PdfCatalog& catalog, double* sx,
-                          double* sy) {
-  *sx = 1.0;
-  *sy = 1.0;
-  const auto cat = catalog.pages.find(page.page_number());
-  if (cat == catalog.pages.end() || !page.page_meta().has_size() ||
-      !cat->second.size.has_value()) {
-    return;
-  }
-  if (cat->second.size->width() > 0) {
-    *sx = page.page_meta().size().width() / cat->second.size->width();
-  }
-  if (cat->second.size->height() > 0) {
-    *sy = page.page_meta().size().height() / cat->second.size->height();
-  }
-}
-
-bool span_already(const docv1::TextItemBase& base, int start, int end,
-                  const PdfHyperlinkRegion& link) {
-  for (const auto& span : base.spans()) {
-    if (!span.has_range() || span.range().start() != start || span.range().end() != end) {
-      continue;
-    }
-    if (!link.uri.empty() && span.hyperlink() == link.uri) return true;
-    if (link.dest_page_no > 0 && span.has_target() &&
-        span.target().ref() == page_ref(link.dest_page_no)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void add_link_span(docv1::TextItemBase* base, int start, int end, const PdfHyperlinkRegion& link) {
-  if (start >= end) return;
-  if (span_already(*base, start, end, link)) return;
-  auto* span = base->add_spans();
-  span->mutable_range()->set_start(start);
-  span->mutable_range()->set_end(end);
-  if (!link.uri.empty()) {
-    span->set_hyperlink(link.uri);
-  } else if (link.dest_page_no > 0) {
-    span->mutable_target()->set_ref(page_ref(link.dest_page_no));
-  }
-}
-
-void join_text(docv1::TextItemBase* base, const std::vector<PdfHyperlinkRegion>& links, double sx,
-               double sy) {
-  if (base == nullptr) return;
-  const int whole = static_cast<int>(utf8_codepoint_count(base->text()));
-  for (const auto& prov : base->prov()) {
-    if (!prov.has_bbox()) continue;
-    for (const auto& link : links) {
-      if (link.page_no != prov.page_no()) continue;
-      if (!centre_inside(prov.bbox(), scale_box(link.bbox, sx, sy))) continue;
-      const int start = prov.has_charspan() ? prov.charspan().start() : 0;
-      const int end = prov.has_charspan() ? prov.charspan().end() : whole;
-      add_link_span(base, start, end, link);
-    }
-  }
-}
-
-void join_picture(docv1::PictureItem* picture, const std::vector<PdfHyperlinkRegion>& links,
-                  double sx, double sy) {
-  if (picture == nullptr || picture->prov().empty() || !picture->prov(0).has_bbox()) return;
-  if (picture->has_hyperlink() || picture->has_target()) return;
-  const auto& prov = picture->prov(0);
-  for (const auto& link : links) {
-    if (link.page_no != prov.page_no()) continue;
-    if (!centre_inside(prov.bbox(), scale_box(link.bbox, sx, sy))) continue;
-    if (!link.uri.empty()) {
-      picture->set_hyperlink(link.uri);
-    } else if (link.dest_page_no > 0) {
-      picture->mutable_target()->set_ref(page_ref(link.dest_page_no));
-    }
-    return;
-  }
-}
-
 void apply_page_fields(const PdfPageCatalog& from, docv1::PageItem* to) {
   if (from.page_label.has_value() && !to->has_page_label()) to->set_page_label(*from.page_label);
-  if (from.media_size.has_value() && !to->has_media_size()) *to->mutable_media_size() = *from.media_size;
+  if (from.media_size.has_value() && !to->has_media_size()) {
+    *to->mutable_media_size() =
+        turned_size(from.media_size->width(), from.media_size->height(), turn_of(*to));
+  }
   if (from.user_unit.has_value() && !to->has_user_unit()) to->set_user_unit(*from.user_unit);
-}
-
-void collect_inspector_links(const docv1::Document& inspector, PdfCatalog* catalog) {
-  for (const auto& item : inspector.texts()) {
-    const auto* base = text_base_of(item);
-    if (base == nullptr) continue;
-    std::string uri = base->has_hyperlink() ? base->hyperlink() : std::string();
-    int dest = 0;
-    for (const auto& span : base->spans()) {
-      if (uri.empty() && span.has_hyperlink()) uri = span.hyperlink();
-      if (dest == 0 && span.has_target()) {
-        const std::string& ref = span.target().ref();
-        constexpr std::string_view prefix = "#/pages/";
-        if (ref.starts_with(prefix)) dest = std::atoi(ref.c_str() + prefix.size());
-      }
-    }
-    if (uri.empty() && dest == 0) continue;
-    for (const auto& prov : base->prov()) {
-      if (!prov.has_bbox()) continue;
-      PdfHyperlinkRegion region;
-      region.page_no = prov.page_no();
-      region.bbox = prov.bbox();
-      region.uri = uri;
-      region.dest_page_no = dest;
-      catalog->hyperlinks.push_back(std::move(region));
-    }
-  }
-  for (const auto& picture : inspector.pictures()) {
-    if (!picture.has_hyperlink() && !picture.has_target()) continue;
-    int dest = 0;
-    if (picture.has_target()) {
-      const std::string& ref = picture.target().ref();
-      constexpr std::string_view prefix = "#/pages/";
-      if (ref.starts_with(prefix)) dest = std::atoi(ref.c_str() + prefix.size());
-    }
-    for (const auto& prov : picture.prov()) {
-      if (!prov.has_bbox()) continue;
-      PdfHyperlinkRegion region;
-      region.page_no = prov.page_no();
-      region.bbox = prov.bbox();
-      if (picture.has_hyperlink()) region.uri = picture.hyperlink();
-      region.dest_page_no = dest;
-      catalog->hyperlinks.push_back(std::move(region));
-    }
-  }
 }
 
 void flatten_outline(const google::protobuf::RepeatedPtrField<pdfv1::OutlineNode>& nodes,
@@ -278,17 +123,7 @@ void flatten_outline(const google::protobuf::RepeatedPtrField<pdfv1::OutlineNode
 }
 
 docv1::Size rotated_box_size(const pdfv1::BoundingBox& box, int rotation) {
-  docv1::Size size;
-  const double width = std::abs(box.x1() - box.x0());
-  const double height = std::abs(box.y1() - box.y0());
-  if (rotation % 180 != 0) {
-    size.set_width(height);
-    size.set_height(width);
-  } else {
-    size.set_width(width);
-    size.set_height(height);
-  }
-  return size;
+  return turned_size(std::abs(box.x1() - box.x0()), std::abs(box.y1() - box.y0()), rotation);
 }
 
 bool boxes_differ(const pdfv1::BoundingBox& a, const pdfv1::BoundingBox& b) {
@@ -380,7 +215,8 @@ PdfCatalogFetch fetch_pdf_catalog_with_sha256(
 
 }  // namespace
 
-PdfCatalog catalog_from_inspector_document(const docv1::Document& inspector) {
+PdfCatalog catalog_from_inspector_document(const docv1::Document& inspector,
+                                           std::vector<PdfHyperlinkRegion> links) {
   PdfCatalog catalog;
   if (inspector.has_source_meta()) catalog.source_meta = inspector.source_meta();
   catalog.outline.assign(inspector.outline().begin(), inspector.outline().end());
@@ -395,7 +231,7 @@ PdfCatalog catalog_from_inspector_document(const docv1::Document& inspector) {
     if (page.has_size()) item.size = page.size();
     catalog.pages[page_no] = std::move(item);
   }
-  collect_inspector_links(inspector, &catalog);
+  catalog.hyperlinks = std::move(links);
   return catalog;
 }
 
@@ -532,49 +368,12 @@ void apply_pdf_catalog(const PdfCatalog& catalog, docv1::Document* document) {
     if (it == document->mutable_pages()->end()) continue;
     apply_page_fields(page, &it->second);
   }
-  if (catalog.hyperlinks.empty()) return;
-  for (auto& item : *document->mutable_texts()) {
-    auto* base = mutable_text_base_of(&item);
-    if (base == nullptr || base->prov().empty()) continue;
-    double sx = 1.0;
-    double sy = 1.0;
-    page_scale(*document, catalog, base->prov(0).page_no(), &sx, &sy);
-    join_text(base, catalog.hyperlinks, sx, sy);
-  }
-  for (auto& picture : *document->mutable_pictures()) {
-    if (picture.prov().empty()) continue;
-    double sx = 1.0;
-    double sy = 1.0;
-    page_scale(*document, catalog, picture.prov(0).page_no(), &sx, &sy);
-    join_picture(&picture, catalog.hyperlinks, sx, sy);
-  }
+  put_links(catalog, document);
 }
 
-void lend_pdf_catalog(const docv1::Document& from, docv1::Document* to) {
-  apply_pdf_catalog(catalog_from_inspector_document(from), to);
-}
-
-void join_pdf_hyperlinks(const std::vector<PdfHyperlinkRegion>& links, docv1::Document* document) {
-  if (document == nullptr || links.empty()) return;
-  PdfCatalog catalog;
-  catalog.hyperlinks = links;
-  for (auto& item : *document->mutable_texts()) {
-    auto* base = mutable_text_base_of(&item);
-    if (base == nullptr || base->prov().empty()) continue;
-    double sx = 1.0;
-    double sy = 1.0;
-    page_scale(*document, catalog, base->prov(0).page_no(), &sx, &sy);
-    // Scale uses catalog page size when present; inspector links already
-    // sit in inspector page space, so a missing catalog size leaves 1.
-    join_text(base, links, sx, sy);
-  }
-  for (auto& picture : *document->mutable_pictures()) {
-    if (picture.prov().empty()) continue;
-    double sx = 1.0;
-    double sy = 1.0;
-    page_scale(*document, catalog, picture.prov(0).page_no(), &sx, &sy);
-    join_picture(&picture, links, sx, sy);
-  }
+void lend_pdf_catalog(const docv1::Document& from, std::vector<PdfHyperlinkRegion> links,
+                      docv1::Document* to) {
+  apply_pdf_catalog(catalog_from_inspector_document(from, std::move(links)), to);
 }
 
 void apply_pdf_catalog_to_page(const PdfCatalog& catalog, parsev1::PageData* page) {
@@ -582,28 +381,31 @@ void apply_pdf_catalog_to_page(const PdfCatalog& catalog, parsev1::PageData* pag
   if (const auto it = catalog.pages.find(page->page_number()); it != catalog.pages.end()) {
     apply_page_fields(it->second, page->mutable_page_meta());
   }
-  double sx = 1.0;
-  double sy = 1.0;
-  page_scale_page_data(*page, catalog, &sx, &sy);
-  for (auto& item : *page->mutable_texts()) {
-    join_text(mutable_text_base_of(&item), catalog.hyperlinks, sx, sy);
-  }
-  for (auto& picture : *page->mutable_pictures()) {
-    join_picture(&picture, catalog.hyperlinks, sx, sy);
-  }
+  put_links(catalog, page);
 }
 
-bool describes_any_of(const PdfCatalog& catalog, const std::vector<int>& page_nos) {
-  const auto among_them = [&](int page_no) {
-    return std::ranges::binary_search(page_nos, page_no);
+bool adds_to_pages(const PdfCatalog& catalog, const PdfCatalog& known, int first, int last) {
+  const PdfPageCatalog nothing;
+  for (const auto& [page_no, page] : catalog.pages) {
+    if (page_no < first || page_no > last) continue;
+    const auto listed = known.pages.find(page_no);
+    const PdfPageCatalog& known_of_it = listed == known.pages.end() ? nothing : listed->second;
+    if ((page.page_label.has_value() && !known_of_it.page_label.has_value()) ||
+        (page.media_size.has_value() && !known_of_it.media_size.has_value()) ||
+        (page.user_unit.has_value() && !known_of_it.user_unit.has_value())) {
+      return true;
+    }
+  }
+  const auto leads = [first, last](const PdfCatalog& from) {
+    std::vector<std::tuple<int, std::string_view, int>> all;
+    for (const PdfHyperlinkRegion& link : from.hyperlinks) {
+      if (link.page_no < first || link.page_no > last || !can_be_put(link)) continue;
+      all.emplace_back(link.page_no, link.uri, link.dest_page_no);
+    }
+    std::ranges::sort(all);
+    return all;
   };
-  const auto says_something = [&](const PdfPageCatalog& page) {
-    return (page.page_label.has_value() || page.media_size.has_value() ||
-            page.user_unit.has_value()) &&
-           among_them(page.page_no);
-  };
-  return std::ranges::any_of(catalog.pages | std::views::values, says_something) ||
-         std::ranges::any_of(catalog.hyperlinks, among_them, &PdfHyperlinkRegion::page_no);
+  return !std::ranges::includes(leads(known), leads(catalog));
 }
 
 PdfCatalogFetch fetch_pdf_catalog(const std::string& bytes, const std::string& target,

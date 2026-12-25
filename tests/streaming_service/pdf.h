@@ -116,9 +116,18 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   // Holds the folded document and the status trailer back this long after
   // the info event: an inspector still reading a long document.
   void set_trailer_delay(std::chrono::milliseconds delay) { trailer_delay_ = delay; }
-  // Page labels the fold writes onto Document.pages, the catalog field the
-  // CV path cannot read from pixels.
+  // Page labels i, ii and iii, in the metadata event and on Document.pages, the
+  // catalog field the CV path cannot read from pixels.
   void set_page_labels(bool labels) { page_labels_ = labels; }
+  // Lists a link to `uri` in the metadata event, over the one word that page
+  // `page_no` of RoutableDigitalSource has. The pages are sheets of 1000 by 500
+  // points, cropped to 800 by 400 and turned.
+  void link_page(int page_no, std::string uri) {
+    linked_page_ = page_no;
+    linked_to_ = std::move(uri);
+  }
+  // An inspector that cannot read the file's dictionaries sends no metadata.
+  void withhold_metadata() { withhold_metadata_ = true; }
   // Adds one picture the fold labels a chart and holds the pixels of: what
   // the enrichment leg sends for its data table.
   void set_chart_picture(std::string png) { chart_png_ = std::move(png); }
@@ -138,10 +147,12 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
     dials_.fetch_add(1);
     pdfv1::ParsePdfRequest request;
     bool emit_document = false;
+    bool emit_metadata = false;
     std::string bytes;
     while (stream->Read(&request)) {
       if (request.has_options()) {
         emit_document = request.options().emit_document();
+        emit_metadata = request.options().emit_metadata();
       } else {
         bytes += request.chunk();
       }
@@ -159,6 +170,30 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
     for (const uint32_t page : pages_needing_ocr_) info->add_pages_needing_ocr(page);
     stream->Write(event);
     event.Clear();
+    if (emit_metadata && !withhold_metadata_) {
+      const auto set_box = [](double x, double y, double width, double height, pdfv1::Rect* box) {
+        box->set_x(x);
+        box->set_y(y);
+        box->set_width(width);
+        box->set_height(height);
+      };
+      for (const uint32_t page_no : {1U, 2U, 3U}) {
+        pdfv1::PageGeometry* page = event.mutable_metadata()->add_pages();
+        page->set_page_no(page_no);
+        if (page_labels_) page->set_label(std::string(page_no, 'i'));
+        page->set_rotation(90);
+        set_box(0, 0, 1000, 500, page->mutable_media_box());
+        set_box(100, 50, 800, 400, page->mutable_crop_box());
+      }
+      if (linked_page_ > 0) {
+        pdfv1::LinkTarget* link = event.mutable_metadata()->add_links();
+        link->set_page_no(static_cast<uint32_t>(linked_page_));
+        set_box(4, 752, 76, 40, link->mutable_rect());
+        link->set_uri(linked_to_);
+      }
+      stream->Write(event);
+      event.Clear();
+    }
     if (searchable_scan_) {
       for (const uint32_t page_no : {1U, 2U, 3U}) {
         event.mutable_page()->set_page_no(page_no);
@@ -188,6 +223,15 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
         auto& page = (*document.mutable_pages())[page_no];
         page.set_page_no(page_no);
         page.set_page_label(page_no == 1 ? "i" : page_no == 2 ? "ii" : "iii");
+      }
+    }
+    if (linked_page_ > 0) {
+      // The size of the pages as a reader sees them.
+      for (const int page_no : {1, 2, 3}) {
+        auto& page = (*document.mutable_pages())[page_no];
+        page.set_page_no(page_no);
+        page.mutable_size()->set_width(400);
+        page.mutable_size()->set_height(800);
       }
     }
     if (paged_document_) {
@@ -268,6 +312,9 @@ class FakePdfInspector final : public pdfv1::PdfParseService::Service {
   std::string chart_png_;
   bool fail_after_info_ = false;
   bool page_labels_ = false;
+  int linked_page_ = 0;
+  std::string linked_to_;
+  bool withhold_metadata_ = false;
   mutable std::mutex trailer_mutex_;
   std::chrono::steady_clock::time_point trailer_sent_at_{};
 };

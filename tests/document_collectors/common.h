@@ -17,6 +17,7 @@ namespace document_collectors_test {
 namespace docv1 = ai::pipestream::document::v1;
 
 using grparse_test::require;
+using grparse_test::require_equal;
 
 // The one-item Document every fake serves; the clients must carry it across
 // unchanged, because the fold already happened in the collector.

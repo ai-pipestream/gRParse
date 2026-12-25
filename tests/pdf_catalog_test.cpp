@@ -1,9 +1,11 @@
-// PDF catalog on the CV path: inspector Document fields lent onto a CV
-// Document, backend families mapped when the inspector is absent, and
-// Hyperlink.bbox joined onto InlineSpan. The fetch runs against an
+// PDF catalog on the CV path: inspector Document fields and links lent onto a
+// CV Document, and backend families mapped when the inspector is absent. Which
+// words get a link is tested in pdf_links_test.cpp. The fetch runs against an
 // in-process fake backend.
 
+#include <algorithm>
 #include <chrono>
+#include <limits>
 #include <map>
 #include <string>
 #include <utility>
@@ -106,24 +108,13 @@ docv1::Document inspector_document() {
   page.mutable_media_size()->set_height(810);
   page.set_user_unit(2.0);
 
-  auto* text = document.add_texts()->mutable_text()->mutable_base();
-  text->set_self_ref("#/texts/0");
-  text->set_text("Click here for details");
-  auto* span = text->add_spans();
-  span->mutable_range()->set_start(0);
-  span->mutable_range()->set_end(10);
-  span->set_hyperlink("https://example.invalid/doc");
-  auto* prov = text->add_prov();
-  prov->set_page_no(1);
-  *prov->mutable_bbox() = box(72, 80, 160, 96);
   return document;
 }
 
 void inspector_lend_keeps_cv_page_geometry() {
   docv1::Document cv = cv_document();
   cv.mutable_pages()->at(1).mutable_image()->set_mimetype("image/png");
-  const docv1::Document inspector = inspector_document();
-  grparse::lend_pdf_catalog(inspector, &cv);
+  grparse::lend_pdf_catalog(inspector_document(), {}, &cv);
 
   require_equal(cv.outline_size(), 1, "outline lent");
   require_equal(cv.outline(0).title(), std::string("Chapter 1"), "outline title");
@@ -153,27 +144,43 @@ void inspector_lend_keeps_cv_page_geometry() {
   require_equal(page.page_no(), 1, "CV page_no kept");
 }
 
+void a_sheet_turns_with_its_page() {
+  docv1::Document shown = cv_document();
+  shown.mutable_pages()->at(1).mutable_quality()->set_rotation_degrees(270);
+  docv1::Document cv = shown;
+  cv.mutable_pages()->at(1).clear_unit();
+  grparse::lend_pdf_catalog(inspector_document(), {}, &cv);
+  require_equal(cv.pages().at(1).media_size().width(), 810.0, "the sheet's height is its width");
+  require_equal(cv.pages().at(1).media_size().height(), 630.0, "and its width its height");
+
+  // A page in points was read as the file shows it. The rotation it states is the
+  // one the file shows it with, and the sheet has that already.
+  grparse::lend_pdf_catalog(inspector_document(), {}, &shown);
+  require_equal(shown.pages().at(1).media_size().width(), 630.0, "the sheet as it is shown");
+  require_equal(shown.pages().at(1).media_size().height(), 810.0, "and its height");
+}
+
 void inspector_lend_does_not_clobber_cv_meta() {
   docv1::Document cv = cv_document();
   cv.mutable_source_meta()->set_title("CV title");
-  const docv1::Document inspector = inspector_document();
-  grparse::lend_pdf_catalog(inspector, &cv);
+  grparse::lend_pdf_catalog(inspector_document(), {}, &cv);
   require_equal(cv.source_meta().title(), std::string("CV title"), "CV title kept");
   require_equal(cv.source_meta().format_version(), std::string("1.7"),
                 "unset format_version filled");
 }
 
-void inspector_hyperlink_join_sets_span() {
+void inspector_links_are_lent_with_the_rest() {
   docv1::Document cv = cv_document();
-  grparse::lend_pdf_catalog(inspector_document(), &cv);
+  grparse::PdfHyperlinkRegion link;
+  link.page_no = 1;
+  link.bbox = box(70, 78, 140, 100);
+  link.uri = "https://example.invalid/doc";
+  grparse::lend_pdf_catalog(inspector_document(), {link}, &cv);
   const auto* base = grparse::text_base_of(cv.texts(0));
-  require(base != nullptr, "text base");
-  require(base->spans_size() >= 1, "hyperlink span joined");
-  bool found = false;
-  for (const auto& span : base->spans()) {
-    if (span.hyperlink() == "https://example.invalid/doc") found = true;
-  }
-  require(found, "InlineSpan.hyperlink from inspector bbox join");
+  require(base != nullptr && base->spans_size() == 1, "one hyperlink span");
+  require_equal(base->spans(0).hyperlink(), link.uri, "InlineSpan.hyperlink");
+  require_equal(base->spans(0).range().start(), 0, "the span starts at \"Click here\"");
+  require_equal(base->spans(0).range().end(), 10, "and ends with it");
 }
 
 void backend_families_map_onto_typed_fields() {
@@ -213,7 +220,10 @@ void backend_families_map_onto_typed_fields() {
   info.mutable_media_box()->set_y1(810);
   info.mutable_crop_box()->set_x1(kWidth);
   info.mutable_crop_box()->set_y1(kHeight);
-  std::map<uint32_t, pdfv1::PageInfo> pages{{0, info}};
+  pdfv1::PageInfo turned = info;
+  turned.set_page_index(1);
+  turned.set_rotation_degrees(90);
+  std::map<uint32_t, pdfv1::PageInfo> pages{{0, info}, {1, turned}};
 
   pdfv1::Hyperlink external;
   external.mutable_bbox()->set_x0(72);
@@ -252,6 +262,9 @@ void backend_families_map_onto_typed_fields() {
                 "attachment id");
   require(catalog.pages.contains(1), "page catalog");
   require(catalog.pages.at(1).media_size.has_value(), "media_size when media != crop");
+  require_equal(catalog.pages.at(1).media_size->width(), 630.0, "the width of the sheet");
+  require_equal(catalog.pages.at(2).media_size->width(), 810.0, "a turned sheet on its side");
+  require_equal(catalog.pages.at(2).media_size->height(), 630.0, "and as high as it was wide");
   require_equal(catalog.hyperlinks.size(), size_t{2}, "hyperlinks mapped");
 
   docv1::Document cv = cv_document();
@@ -365,12 +378,22 @@ void page_data_takes_label_and_links() {
                 "stream InlineSpan.hyperlink");
 }
 
-// The size of a page places its links and says nothing the page lacks.
-void a_catalog_describes_the_pages_it_has_something_for() {
+// What pages lack that went out with one catalog, when another comes: each
+// thing it states of them that the first did not. The size of a page places its
+// links and is nothing the page lacks.
+void a_catalog_adds_what_another_leaves_open() {
   using State = void (*)(grparse::PdfCatalog*);
+  static const docv1::BoundingBox kPlace = box(10, 10, 30, 20);
   const std::vector<std::pair<std::string, State>> states = {
       {"a link",
-       [](grparse::PdfCatalog* catalog) { catalog->hyperlinks.emplace_back().page_no = 2; }},
+       [](grparse::PdfCatalog* catalog) {
+         catalog->hyperlinks.push_back({.page_no = 2, .bbox = kPlace, .uri = "https://a.invalid/"});
+       }},
+      {"a link to a page",
+       [](grparse::PdfCatalog* catalog) {
+         catalog->hyperlinks.push_back(
+             {.page_no = 2, .bbox = kPlace, .uri = {}, .dest_page_no = 3});
+       }},
       {"a label", [](grparse::PdfCatalog* catalog) { catalog->pages[2].page_label = "ii"; }},
       {"a MediaBox size",
        [](grparse::PdfCatalog* catalog) { catalog->pages[2].media_size.emplace(); }},
@@ -382,13 +405,68 @@ void a_catalog_describes_the_pages_it_has_something_for() {
     plain.pages[page_no].page_no = page_no;
     plain.pages[page_no].size.emplace().set_width(kWidth);
   }
-  require(!grparse::describes_any_of(plain, {1, 2, 3}), "sizes and a title describe no page");
+  using grparse::adds_to_pages;
+  require(!adds_to_pages(plain, {}, 1, 3), "sizes and a title add nothing to a page");
   for (const auto& [what, state] : states) {
     grparse::PdfCatalog catalog = plain;
     state(&catalog);
-    require(grparse::describes_any_of(catalog, {1, 2}), what + " describes page 2");
-    require(!grparse::describes_any_of(catalog, {1, 3}), what + " describes no other page");
-    require(!grparse::describes_any_of(catalog, {}), what + " describes nothing where no page is");
+    grparse::PdfCatalog all_but_it = plain;
+    for (const auto& [other, other_state] : states) {
+      if (other != what) other_state(&all_but_it);
+    }
+    require(adds_to_pages(catalog, {}, 1, 2), what + " adds to page 2");
+    require(adds_to_pages(catalog, all_but_it, 2, 3), what + " adds to all that others state");
+    require(!adds_to_pages(catalog, catalog, 1, 3), what + " adds nothing when it is known");
+    require(!adds_to_pages(plain, catalog, 1, 3), what + " is missing, which adds nothing");
+    require(!adds_to_pages(catalog, {}, 1, 1), what + " adds nothing to the page before");
+    require(!adds_to_pages(catalog, {}, 3, 3), what + " adds nothing to the page after");
+    require(!adds_to_pages(catalog, {}, 1, 0), what + " adds nothing where no page is");
+  }
+
+  grparse::PdfCatalog one = plain;
+  states.front().second(&one);
+  grparse::PdfCatalog elsewhere = one;
+  elsewhere.hyperlinks.front().bbox.set_r(40);
+  require(!adds_to_pages(elsewhere, one, 1, 3), "a rectangle that was read in another way");
+  grparse::PdfCatalog two = one;
+  two.hyperlinks.push_back(one.hyperlinks.front());
+  require(adds_to_pages(two, one, 1, 3), "a second link to the same place adds something");
+  require(!adds_to_pages(one, two, 1, 3), "one of two adds nothing");
+  grparse::PdfCatalog on_page_3 = one;
+  on_page_3.hyperlinks.front().page_no = 3;
+  require(adds_to_pages(on_page_3, one, 1, 3), "and so does the same link on another page");
+
+  grparse::PdfCatalog other_address = one;
+  other_address.hyperlinks.front().uri = "https://b.invalid/";
+  require(adds_to_pages(other_address, one, 1, 3), "and one to another address");
+  grparse::PdfCatalog to_page_3 = plain;
+  states[1].second(&to_page_3);
+  grparse::PdfCatalog to_page_1 = to_page_3;
+  to_page_1.hyperlinks.front().dest_page_no = 1;
+  require(adds_to_pages(to_page_1, to_page_3, 1, 3), "and one to another page");
+  grparse::PdfCatalog both = one;
+  both.hyperlinks.push_back(other_address.hyperlinks.front());
+  grparse::PdfCatalog both_the_other_way = both;
+  std::ranges::reverse(both_the_other_way.hyperlinks);
+  require(!adds_to_pages(both, both_the_other_way, 1, 3) &&
+              !adds_to_pages(both_the_other_way, both, 1, 3),
+          "the same links in another order add nothing");
+
+  // No page can be told of a link that leads nowhere or that no word can be in.
+  constexpr double kNoNumber = std::numeric_limits<double>::quiet_NaN();
+  constexpr double kNoEnd = std::numeric_limits<double>::infinity();
+  std::vector<grparse::PdfHyperlinkRegion> useless(6, one.hyperlinks.front());
+  useless[0].uri.clear();
+  useless[1].bbox = box(10, 10, 10, 20);
+  useless[2].bbox = box(10, 10, 30, 10);
+  useless[3].bbox = box(10, 10, kNoNumber, 20);
+  useless[4].bbox = box(10, 10, 30, kNoEnd);
+  useless[5].bbox = box(10, 10, kNoEnd, 20);
+  for (const grparse::PdfHyperlinkRegion& link : useless) {
+    grparse::PdfCatalog with_it = plain;
+    with_it.hyperlinks.push_back(link);
+    require(!adds_to_pages(with_it, plain, 1, 3), "a link that cannot be put adds nothing");
+    require(adds_to_pages(one, with_it, 1, 3), "one that can be put adds something to it");
   }
 }
 
@@ -397,8 +475,8 @@ void a_catalog_describes_the_pages_it_has_something_for() {
 int main() {
   return grparse_test::run_test_main(
       "pdf-catalog-test", "passed",
-      {inspector_lend_keeps_cv_page_geometry, inspector_lend_does_not_clobber_cv_meta,
-       inspector_hyperlink_join_sets_span, backend_families_map_onto_typed_fields,
-       fake_backend_round_trip, page_data_takes_label_and_links,
-       a_catalog_describes_the_pages_it_has_something_for});
+      {inspector_lend_keeps_cv_page_geometry, a_sheet_turns_with_its_page,
+       inspector_lend_does_not_clobber_cv_meta, inspector_links_are_lent_with_the_rest,
+       backend_families_map_onto_typed_fields, fake_backend_round_trip,
+       page_data_takes_label_and_links, a_catalog_adds_what_another_leaves_open});
 }

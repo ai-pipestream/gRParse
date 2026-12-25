@@ -189,6 +189,19 @@ TopDownBox top_down_box(const docv1::BoundingBox& box, double page_height) {
   return {left, std::min(box.t(), box.b()), right, std::max(box.t(), box.b())};
 }
 
+int turn_of(const docv1::PageItem& page) {
+  if (page.unit() == kPointsUnit) return 0;
+  return static_cast<int>(page.quality().rotation_degrees());
+}
+
+docv1::Size turned_size(double width, double height, int degrees) {
+  const bool on_its_side = degrees % 180 != 0;
+  docv1::Size size;
+  size.set_width(on_its_side ? height : width);
+  size.set_height(on_its_side ? width : height);
+  return size;
+}
+
 std::optional<ItemPlacement> provenance_placement(
     const google::protobuf::RepeatedPtrField<docv1::ProvenanceItem>& prov,
     const std::map<int, double>& page_heights) {

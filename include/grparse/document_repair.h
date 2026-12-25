@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -254,6 +255,18 @@ int merge_continuations(ai::pipestream::document::v1::Document* document,
 // every repair that folds two items into one.
 void retire_text_items(ai::pipestream::document::v1::Document* document,
                        const std::map<std::string, std::string>& absorbed_by);
+
+// Makes one text of two, which the head has then. `join` says how the tail
+// reads on after the head; it may leave out the white space between them and a
+// hyphen before it. The places and the spans of both stay on their own letters.
+// The link of an item is about all of its text, so unless both have the same
+// one, each goes on the words of its own item as a span. Returns by how many
+// code points the letters of the tail's text have moved. Shared like
+// retire_text_items.
+int64_t join_texts(
+    ai::pipestream::document::v1::TextItemBase* head,
+    ai::pipestream::document::v1::TextItemBase* tail,
+    const std::function<std::string(std::string_view head, std::string_view tail)>& join);
 
 // The structural repairs, each usable alone. Every one is idempotent: a
 // second call on its own result returns 0 and changes nothing.

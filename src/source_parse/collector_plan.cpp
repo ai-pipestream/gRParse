@@ -41,9 +41,9 @@ std::vector<pipestream::parse::v1::Collector> requested_collectors(
 // the catalog /Lang, outline, attachments, anchors, page labels, links)
 // is the same file's account, so the CV document takes it unless it
 // already has its own.
-void lend_source_meta(const CollectorOutcome& inspector, CollectorOutcome* cv) {
+void lend_source_meta(const PdfParseResult& inspector, CollectorOutcome* cv) {
   if (!cv->success) return;
-  lend_pdf_catalog(inspector.document, &cv->document);
+  lend_pdf_catalog(inspector.outcome.document, inspector.links, &cv->document);
 }
 
 // The inspector's own extraction as the leg's result: the fast path, or
@@ -157,7 +157,7 @@ CollectorOutcome route_pdf_leg(const ParseInputs& inputs, const CvCollector& run
   record_collector_call(pipestream::parse::v1::COLLECTOR_GRPARSE_CV,
                         collector_call_status_for(outcome.success, outcome.code),
                         cv_elapsed_ns, 0);
-  lend_source_meta(parsed.outcome, &outcome);
+  lend_source_meta(parsed, &outcome);
   if (inputs.inspector_supplied_catalog) inputs.inspector_supplied_catalog->store(true);
   outcome.warnings.push_back(cv_route_warning(parsed.classification, route, forced));
   return outcome;

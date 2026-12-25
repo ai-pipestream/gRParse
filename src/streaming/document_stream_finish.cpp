@@ -136,7 +136,9 @@ void DocumentStreamReactor::finish_last_part() {
 // of a page that went out ahead of it. Each is named only when
 // ConvertSource with default options would have run it for this document on
 // this deployment, so the complete event never lets a stream pass for the
-// unary result where it is not. A step that ran and failed is not named:
+// unary result where it is not. One case goes beyond that: a page can lack
+// what an inspector said before it failed, which later pages carry and
+// ConvertSource does not use. A step that ran and failed is not named:
 // its warning on the complete event says what it could not add.
 void DocumentStreamReactor::name_omitted_steps_locked(
     pipestream::parse::v1::DocumentComplete* complete) const {
@@ -146,12 +148,7 @@ void DocumentStreamReactor::name_omitted_steps_locked(
   if (enrichment_configured() && enrichment_left_out_) {
     complete->add_omitted_steps(pipestream::parse::v1::STREAM_OMITTED_STEP_ENRICHMENT);
   }
-  // A backend that did not answer leaves a catalog that says nothing.
-  const PdfCatalog* const catalog = inspector_catalog_.has_value() ? &*inspector_catalog_
-                                    : catalog_answer_.has_value()  ? &catalog_answer_->catalog
-                                                                   : nullptr;
-  if (catalog != nullptr && describes_any_of(*catalog, pages_before_catalog_) &&
-      !repair_delta_wanted()) {
+  if (!repair_delta_wanted() && pages_miss_catalog_) {
     complete->add_omitted_steps(pipestream::parse::v1::STREAM_OMITTED_STEP_PDF_CATALOG);
   }
 }
@@ -177,18 +174,17 @@ grpc::Status DocumentStreamReactor::settle_fold_assembly(
     std::vector<Warning>* extra_warnings, std::optional<PreparedFold> prepared,
     std::optional<PdfFormWidgetAnswer> widgets, std::vector<Warning> fold_enrichment_warnings,
     bool* enrichment_left_out, bool* widgets_ran) {
-  std::optional<PdfCatalog> inspector_catalog;
-  std::optional<PdfCatalogAnswer> catalog_answer;
+  std::vector<const PdfCatalog*> catalogs;
+  std::vector<Warning> catalog_warnings;
   {
     std::lock_guard<ReactorMutex> lock(mutex_);
-    inspector_catalog = inspector_catalog_;
-    catalog_answer = catalog_answer_;
+    catalogs = catalogs_locked();
+    if (!inspector_catalog_.has_value() && catalog_answer_.has_value()) {
+      catalog_warnings = catalog_answer_->warnings;
+    }
   }
   const auto take_catalog_warnings = [&] {
-    if (inspector_catalog.has_value() || !catalog_answer.has_value()) return;
-    for (const Warning& warning : catalog_answer->warnings) {
-      extra_warnings->push_back(warning);
-    }
+    std::ranges::move(catalog_warnings, std::back_inserter(*extra_warnings));
   };
   // A client that opted out of the repair event leaves no fold, and a
   // fold already settled has nothing left to repair. Catalog warnings
@@ -248,12 +244,8 @@ grpc::Status DocumentStreamReactor::settle_fold_assembly(
       *widgets_ran = true;
       std::ranges::move(widgets->warnings, std::back_inserter(*extra_warnings));
     }
-    if (inspector_catalog.has_value()) {
-      apply_pdf_catalog(*inspector_catalog, &after);
-    } else if (catalog_answer.has_value()) {
-      if (catalog_answer->answered) apply_pdf_catalog(catalog_answer->catalog, &after);
-      take_catalog_warnings();
-    }
+    for (const PdfCatalog* catalog : catalogs) apply_pdf_catalog(*catalog, &after);
+    take_catalog_warnings();
   } catch (const std::exception& error) {
     if (validates) {
       // The document the rules were asked to check does not exist, and

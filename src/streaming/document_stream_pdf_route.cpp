@@ -90,22 +90,25 @@ void DocumentStreamReactor::run_pdf_route(const std::weak_ptr<CallbackGate>& wea
   };
   const bool ocr_requested = leg.tuning.mode == PageScheduler::OcrTuning::Mode::kForce;
   PdfPageSink page_sink;
-  PdfInfoSink info_sink;
   if (ocr_requested) {
     submit_early();
   } else {
     page_sink = stream_page;
-    info_sink = [&submit_early](const PdfClassification& info) {
-      if (pdf_info_forces_ocr(info)) submit_early();
-    };
   }
+  const auto info_sink = [&](const PdfClassification& info, PdfCatalog catalog) {
+    if (!ocr_requested && !pdf_info_forces_ocr(info)) return;
+    with_reactor(weak_gate, [&catalog](DocumentStreamReactor& reactor) {
+      reactor.take_early_catalog(std::move(catalog));
+    });
+    if (!ocr_requested) submit_early();
+  };
   const auto pdf_started = std::chrono::steady_clock::now();
   PdfParseResult parsed = collect_pdf(
       leg.endpoints == nullptr
           ? nullptr
           : leg.endpoints->channel(pipestream::parse::v1::COLLECTOR_PDF),
       *leg.bytes, leg.deadline, leg.tuning.page_range, leg_cancelled(weak_gate),
-      std::move(page_sink), std::move(info_sink));
+      std::move(page_sink), info_sink);
   const auto pdf_elapsed_ns = static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now() - pdf_started)
@@ -265,6 +268,7 @@ bool DocumentStreamReactor::on_streamed_page(PdfPageSlice slice) {
 // one document now carries both readings.
 void DocumentStreamReactor::note_streamed_prefix(int first_left) {
   std::lock_guard<ReactorMutex> lock(mutex_);
+  first_recognized_page_ = first_left;
   assembly_warnings_.push_back(
       "pages 1-" + std::to_string(first_left - 1) +
       " streamed from the pdf inspector's text layer as they were read; pages " +
@@ -288,8 +292,12 @@ void DocumentStreamReactor::note_preview_failures(std::vector<Warning> warnings)
 // both surfaces.
 void DocumentStreamReactor::note_cv_route(const PdfParseResult& parsed,
                                           const PdfRouteDecision& route, bool forced) {
+  std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
   std::lock_guard<ReactorMutex> lock(mutex_);
-  inspector_catalog_ = catalog_from_inspector_document(parsed.outcome.document);
+  PdfCatalog catalog = catalog_from_inspector_document(parsed.outcome.document, parsed.links);
+  drop_links_of_streamed_pages_locked(&catalog);
+  note_pages_ahead_of_locked(catalog);
+  inspector_catalog_ = std::move(catalog);
   catalog_bytes_.reset();
   if (parsed.outcome.document.has_source_meta()) {
     inspector_source_meta_ = parsed.outcome.document.source_meta();
@@ -300,6 +308,34 @@ void DocumentStreamReactor::note_cv_route(const PdfParseResult& parsed,
     claim_fields(&*inspector_source_meta_, claimant);
   }
   route_warnings_.push_back(cv_route_warning(parsed.classification, route, forced));
+}
+
+// The pages the inspector streamed came with its links on their words. A
+// catalog that is put on the whole document at the end has none for them.
+void DocumentStreamReactor::drop_links_of_streamed_pages_locked(PdfCatalog* catalog) const {
+  std::erase_if(catalog->hyperlinks, [this](const PdfHyperlinkRegion& link) {
+    return link.page_no < first_recognized_page_;
+  });
+}
+
+// What the file says of its pages, for those recognized while the inspector
+// still reads.
+void DocumentStreamReactor::take_early_catalog(PdfCatalog catalog) {
+  std::lock_guard<AssemblyMutex> assembly(assembly_mutex_);
+  std::lock_guard<ReactorMutex> lock(mutex_);
+  note_pages_ahead_of_locked(catalog);
+  early_catalog_ = std::move(catalog);
+}
+
+// Called with each catalog as it comes, before it is kept, and with
+// assembly_mutex_ held. The pages recognized so far went out with what was
+// known until now, which is the early catalog or nothing.
+void DocumentStreamReactor::note_pages_ahead_of_locked(const PdfCatalog& catalog) {
+  const PdfCatalog nothing;
+  if (adds_to_pages(catalog, early_catalog_.has_value() ? *early_catalog_ : nothing,
+                    first_recognized_page_, next_page_ - 1)) {
+    pages_miss_catalog_ = true;
+  }
 }
 
 // The CV run started while the inspector still streams: the terminal event

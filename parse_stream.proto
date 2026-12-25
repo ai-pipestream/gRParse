@@ -458,7 +458,8 @@ enum StreamOmittedStep {
   // before that, and then the repair event carries them. The step is named
   // here only when the PDF states one of them for a page that went out ahead
   // of it and the client turned the repair event off
-  // (DocumentChunk.repair_delta false).
+  // (DocumentChunk.repair_delta false). That includes what an inspector stated
+  // before it failed, which ConvertSource does not use.
   STREAM_OMITTED_STEP_PDF_CATALOG = 3;
 }
 

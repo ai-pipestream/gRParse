@@ -16,13 +16,6 @@ constexpr Range kLetters[] = {
 #include "form_keying/unicode_letters_table.h"
 };
 
-bool is_letter(char32_t code) {
-  const auto* found = std::upper_bound(
-      std::begin(kLetters), std::end(kLetters), code,
-      [](char32_t value, const Range& range) { return value < range.first; });
-  return found != std::begin(kLetters) && code <= std::prev(found)->last;
-}
-
 // str.isspace(): bidirectional type WS, B or S, or category Zs.
 bool is_space(char32_t code) {
   return (code >= 0x09 && code <= 0x0D) || (code >= 0x1C && code <= 0x20) || code == 0x85 ||
@@ -65,6 +58,13 @@ Decoded decode(std::string_view text, size_t at) {
 }
 
 }  // namespace
+
+bool is_letter(char32_t code) {
+  const auto* found = std::upper_bound(
+      std::begin(kLetters), std::end(kLetters), code,
+      [](char32_t value, const Range& range) { return value < range.first; });
+  return found != std::begin(kLetters) && code <= std::prev(found)->last;
+}
 
 bool lettered(std::string_view text) {
   for (size_t at = 0; at < text.size();) {

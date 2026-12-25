@@ -157,16 +157,6 @@ bool in_table(char32_t cp, const Range* first, std::size_t count) {
   return false;
 }
 
-// One code point's width, mirroring the reference cell measurement: -1 for
-// C0/C1 controls (NUL alone measures 0), 0 for zero-width, 2 for wide.
-int code_point_width(char32_t cp) {
-  if (cp == 0) return 0;
-  if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return -1;
-  if (in_table(cp, kZero.data(), kZero.size())) return 0;
-  if (in_table(cp, kWide.data(), kWide.size())) return 2;
-  return 1;
-}
-
 // Decodes the next UTF-8 scalar; malformed bytes decode as themselves so a
 // non-UTF-8 payload still measures deterministically instead of throwing.
 char32_t next_code_point(std::string_view text, std::size_t* at) {
@@ -203,6 +193,16 @@ char32_t next_code_point(std::string_view text, std::size_t* at) {
 }
 
 }  // namespace
+
+// One code point's width, mirroring the reference cell measurement: -1 for
+// C0/C1 controls (NUL alone measures 0), 0 for zero-width, 2 for wide.
+int code_point_width(char32_t cp) {
+  if (cp == 0) return 0;
+  if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return -1;
+  if (in_table(cp, kZero.data(), kZero.size())) return 0;
+  if (in_table(cp, kWide.data(), kWide.size())) return 2;
+  return 1;
+}
 
 int display_width(std::string_view text) {
   bool ascii_printable = true;
