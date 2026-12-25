@@ -542,6 +542,10 @@ class LargeImageEpubService final : public epubv1::EpubParseService::Service {
  public:
   static constexpr size_t kLargeSize = grparse::kEpubInlineImageCap + 1;
 
+  // With `list_full` the trailer only counts the warning, the way grpc-epub
+  // does once its list has no more room.
+  explicit LargeImageEpubService(bool list_full = false) : list_full_(list_full) {}
+
   uint64_t asked_for() const { return asked_for_.load(); }
 
   grpc::Status ParseEpub(
@@ -580,6 +584,10 @@ class LargeImageEpubService final : public epubv1::EpubParseService::Service {
     trailer.mutable_status()->set_chapters_emitted(2);
     for (const auto& [name, size] : images) {
       const std::string href = "OPS/" + name;
+      if (limit != 0 && size > limit && list_full_) {
+        trailer.mutable_status()->set_warnings_dropped(1);
+        continue;
+      }
       if (limit != 0 && size > limit) {
         auto* warning = trailer.mutable_status()->add_warnings();
         warning->set_code(epubv1::PARSE_WARNING_CODE_RESOURCE_TOO_LARGE);
@@ -602,6 +610,7 @@ class LargeImageEpubService final : public epubv1::EpubParseService::Service {
   }
 
  private:
+  const bool list_full_;
   std::atomic<uint64_t> asked_for_{0};
 };
 
@@ -631,6 +640,28 @@ void verify_epub_book_leaves_out_images_too_large_to_inline() {
               outcome.warnings[0] ==
                   "PARSE_WARNING_CODE_RESOURCE_TOO_LARGE: it is too large (OPS/large.tif)",
           "one warning names the image that was left out");
+}
+
+// The epub service names only so many of the things it left out and counts the
+// rest. The count is passed on, and an image without bytes then says that it
+// may be one of those, not only that it never came.
+void verify_epub_book_says_when_the_warning_list_was_full() {
+  LargeImageEpubService epub(/*list_full=*/true);
+  ServerFixture epub_server(&epub);
+  HtmlMarkupService markup;
+  ServerFixture markup_server(&markup);
+  const auto outcome = grparse::collect_epub_book(epub_server.channel(),
+                                                  markup_server.channel(), "PK\x03\x04zip");
+  require(outcome.success, "the book collects: " + outcome.error);
+  require(outcome.document.pictures(1).image().uri() == "epub:OPS/large.tif",
+          "the large image keeps its reference");
+  require(outcome.warnings.size() == 2, "the count and the image are both reported");
+  require(outcome.warnings[0] == "1 more warnings of the epub service are only counted: its list was full",
+          "the warnings that were dropped are counted: " + outcome.warnings[0].message);
+  require(outcome.warnings[1] ==
+              "image 'OPS/large.tif' is referenced but its bytes were not in the stream; one of "
+              "the warnings that are only counted may say why",
+          "the image points at the full list: " + outcome.warnings[1].message);
 }
 
 }  // namespace document_collectors_test
