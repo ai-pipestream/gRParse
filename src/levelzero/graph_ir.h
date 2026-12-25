@@ -97,7 +97,8 @@ struct IrNode {
   UnaryOp unary = UnaryOp::kRelu;
   ReduceOp reduce = ReduceOp::kMean;
   bool keepdims = true;              // Reduce
-  std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce/LayerNorm axes, Resize scales x1000
+  std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce/LayerNorm axes, Resize scales x1000,
+                                          // ConvTranspose's output_shape when it has one
   int axis = 0;                      // Concat, Softmax
   std::string name = {};                  // the ONNX output, for errors
 };

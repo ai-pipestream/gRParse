@@ -303,13 +303,19 @@ void Lowering::read_window(const OnnxNode& n, const std::vector<int64_t>& kernel
   const auto each = [](const std::vector<int64_t>& list, size_t count, int64_t least) {
     return list.size() == count && std::ranges::min(list) >= least;
   };
-  if (!each(kernel, 2, 1) || !each(strides, 2, 1) || !each(pads, 4, 0)) {
+  const auto dilations = attr_ints(n, "dilations", {1, 1});
+  if (!each(kernel, 2, 1) || !each(strides, 2, 1) || !each(pads, 4, 0) || !each(dilations, 2, 1)) {
     fail(n.outputs[0], "a 2-D window: a kernel, strides and a padding for each side");
   }
+  // VALID asks for no padding.  SAME asks for none, whatever the input, where a window has one element and where a
+  // transposed one is as wide as its stride, as lower_conv wants it.
   const OnnxAttribute* automatic = n.attribute("auto_pad");
-  const bool written_out = automatic == nullptr || automatic->s == "NOTSET" ||
-                           (automatic->s == "VALID" && std::ranges::max(pads) == 0);
-  if (!written_out || attr_ints(n, "dilations", {1, 1}) != std::vector<int64_t>{1, 1}) {
+  const std::string asked = automatic == nullptr ? "NOTSET" : automatic->s;
+  const bool none = asked == "VALID" || ((asked == "SAME_UPPER" || asked == "SAME_LOWER") &&
+                                         (std::ranges::max(kernel) == 1 || n.op_type == "ConvTranspose"));
+  const bool written_out = asked == "NOTSET" || (none && std::ranges::max(pads) == 0);
+  const bool dilated = (dilations[0] > 1 && kernel[0] > 1) || (dilations[1] > 1 && kernel[1] > 1);
+  if (!written_out || dilated) {
     fail(n.outputs[0], "an undilated window with its padding written out");
   }
   out->kernel_h = int(kernel[0]);
@@ -336,11 +342,11 @@ void Lowering::lower_conv(const OnnxNode& n, bool transposed) {
   if (kernel != size) fail(n.outputs[0], "a convolution whose kernel_shape is its weights'");
   out.groups = int(attr_int(n, "group", 1));
   const bool padded = out.pad_h != 0 || out.pad_w != 0 || out.pad_h_end != 0 || out.pad_w_end != 0 ||
-                      attr_ints(n, "output_padding", {0, 0}) != std::vector<int64_t>{0, 0} ||
-                      n.attribute("output_shape") != nullptr;
+                      attr_ints(n, "output_padding", {0, 0}) != std::vector<int64_t>{0, 0};
   if (transposed && (out.groups != 1 || padded || out.stride_h != out.kernel_h || out.stride_w != out.kernel_w)) {
     fail(n.outputs[0], "a groups-1, unpadded transposed convolution, its stride as wide as its kernel");
   }
+  if (transposed) out.ints = attr_ints(n, "output_shape", {});  // the runtime compares it, once it knows the input
   const int channels = int(w->dims[transposed ? 1 : 0]);
   if (out.groups < 1 || channels % out.groups != 0) fail(n.outputs[0], "a convolution of whole groups");
   out.out_channels = channels;

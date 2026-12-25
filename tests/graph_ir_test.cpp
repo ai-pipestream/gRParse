@@ -324,10 +324,12 @@ void refuses_a_window_the_kernels_do_not_compute() {
       {"Conv", {list("pads", {1, 1})}, window},
       {"Conv", {list("pads", {0, 0, 0, -1})}, window},
       {"Conv", {list("dilations", {1, 2})}, whole},
+      {"Conv", {list("dilations", {2, 1})}, whole},
       {"Conv", {string_attribute("auto_pad", "NOTSET"), list("pads", {1, 1, 1, 1})}, ""},
       {"Conv", {string_attribute("auto_pad", "VALID")}, ""},
       {"Conv", {string_attribute("auto_pad", "VALID"), list("pads", {1, 1, 1, 1})}, whole},
       {"Conv", {string_attribute("auto_pad", "SAME_UPPER")}, whole},
+      {"Conv", {string_attribute("auto_pad", "unheard of")}, whole},
       {"Conv", {int_attribute("group", 0)}, "a convolution of whole groups"},
       {"Conv", {int_attribute("group", 2)}, "a convolution of whole groups"},
       {"ConvTranspose", {by_two}, ""},
@@ -337,17 +339,25 @@ void refuses_a_window_the_kernels_do_not_compute() {
       {"ConvTranspose", {list("strides", {1, 2})}, transposed},
       {"ConvTranspose", {by_two, list("pads", {0, 0, 0, 1})}, transposed},
       {"ConvTranspose", {by_two, list("output_padding", {0, 1})}, transposed},
-      {"ConvTranspose", {by_two, list("output_shape", {9, 9})}, transposed},
-      {"ConvTranspose", {by_two, string_attribute("auto_pad", "SAME_LOWER")}, whole},
+      {"ConvTranspose", {by_two, list("output_shape", {4, 6})}, ""},
+      {"ConvTranspose", {by_two, string_attribute("auto_pad", "SAME_LOWER")}, ""},
+      {"ConvTranspose", {string_attribute("auto_pad", "SAME_LOWER")}, transposed},
       {"MaxPool", {two, by_two, list("pads", {1, 1, 1, 1})}, ""},
       {"MaxPool", {}, window},
       {"MaxPool", {list("kernel_shape", {0, 2})}, window},
       {"MaxPool", {two, list("strides", {2, 0})}, window},
       {"MaxPool", {two, list("pads", {-1, 0, -1, 0})}, window},
       {"MaxPool", {two, list("dilations", {2, 2})}, whole},
+      {"MaxPool", {list("kernel_shape", {1, 2}), list("dilations", {2, 1})}, ""},
+      {"MaxPool", {list("kernel_shape", {1, 2}), list("dilations", {1, 2})}, whole},
+      {"MaxPool", {two, list("dilations", {1})}, window},
       {"MaxPool", {two, list("pads", {0, 0, 1, 1})}, "a symmetric 2-D pool"},
       {"AveragePool", {two, by_two}, ""},
       {"AveragePool", {two, string_attribute("auto_pad", "SAME_UPPER")}, whole},
+      {"MaxPool", {list("kernel_shape", {1, 1}), by_two, string_attribute("auto_pad", "SAME_UPPER")}, ""},
+      {"MaxPool", {list("kernel_shape", {1, 2}), by_two, string_attribute("auto_pad", "SAME_UPPER")}, whole},
+      {"MaxPool", {list("kernel_shape", {1, 1}), string_attribute("auto_pad", "SAME_LOWER"),
+                   list("pads", {1, 1, 1, 1})}, whole},
       {"AveragePool", {list("kernel_shape", {2, 2, 2})}, window},
   };
   for (const Case& one : cases) {
@@ -363,6 +373,17 @@ void refuses_a_window_the_kernels_do_not_compute() {
     require_equal(said, one.refusal.empty() ? "" : "test graph: y is not " + one.refusal,
                   std::format("{}, case {}", one.op, at));
   }
+}
+
+// Whether a transposed convolution gives the shape asked for is known once there is an input: the runtime gets it.
+void keeps_the_output_shape_a_transposed_convolution_names() {
+  const auto named = [](const Names& attributes) {
+    const IrGraph graph = lower({node("ConvTranspose", {"x", "w"}, "y", attributes)},
+                                {float_tensor("w", {1, 1, 1, 1}, {2})});
+    return only_node(graph, "ConvTranspose").ints;
+  };
+  require(named({ints_attribute("output_shape", {4, 6})}) == std::vector<int64_t>({4, 6}), "the shape asked for");
+  require(named({}).empty(), "no shape asked for");
 }
 
 // The operator: whether a scale of one element fits is known once the rows are, and the runtime refuses it then. A
@@ -417,6 +438,10 @@ void keeps_shape_arithmetic_on_the_host_and_prunes_the_unread() {
   require(graph.values[size_t(graph.nodes[0].output)].host, "a Shape's output is host integers");
   const auto& tail = graph.values[size_t(graph.nodes[2].inputs[1])];
   require(tail.constant && tail.host && tail.ints == std::vector<int64_t>{-1}, "an int64 constant is a host value");
+  require_equal(graph.nodes[3].n, 0, "a 0 in the Reshape's target keeps the axis");
+  const IrGraph zero = lower({node("Reshape", {"x", "to"}, "y", {int_attribute("allowzero", 1)})},
+                             {int64_tensor("to", {2}, {0, 3})});
+  require_equal(only_node(zero, "Reshape").n, 1, "a 0 in the target is an empty axis with allowzero");
 }
 
 void refuses_an_unknown_op_by_name() {
@@ -433,7 +458,8 @@ void refuses_an_unknown_op_by_name() {
 void refuses_a_dilated_convolution() {
   bool threw = false;
   try {
-    (void)lower({node("Conv", {"x", "w"}, "y", {ints_attribute("dilations", {2, 2})})}, {conv_weights()});
+    (void)lower({node("Conv", {"x", "w"}, "y", {ints_attribute("dilations", {2, 2})})},
+                {float_tensor("w", {1, 1, 2, 2}, {1, 2, 3, 4})});
   } catch (const std::runtime_error& error) {
     threw = std::string(error.what()).find("y is not an undilated window") !=
             std::string::npos;
@@ -462,6 +488,16 @@ void fuses_an_excite_into_one_merge() {
   require_equal(name_of(graph, merge.inputs[1]), "g", "the gate");
   require_equal(merge.inputs[2], -1, "nothing is added");
   require(merge.ints == std::vector<int64_t>{1, 1}, "no upsampling");
+}
+
+// A gate made from another feature map stays a Mul and an Add: only a map's own mean is known to have its channels.
+void keeps_an_excite_by_another_map() {
+  const IrGraph graph = lower(
+      {node("Conv", {"x", "w"}, "f"), node("GlobalAveragePool", {"x"}, "p"), node("Conv", {"p", "w1"}, "g"),
+       node("Mul", {"f", "g"}, "m"), node("Add", {"f", "m"}, "y")},
+      {conv_weights(), float_tensor("w1", {1, 1, 1, 1}, {1})});
+  require_equal(graph.nodes.size(), size_t(5), "nothing is absorbed");
+  require(graph.nodes[4].op == IrOp::kBinary, "the Add stays");
 }
 
 Names nearest_resize_attributes() {
@@ -515,6 +551,23 @@ void leaves_an_add_of_a_constant_to_a_resize_alone() {
   }
 }
 
+// Neither does it repeat one value for each channel that the graph computes: the mean of each plane, or convolutions
+// over it.
+void leaves_an_add_of_plane_means_to_a_resize_alone() {
+  const std::string pool = node("GlobalAveragePool", {"x"}, "p"), conv = node("Conv", {"p", "wa"}, "a");
+  for (const std::string mean : {"p", "a"}) {
+    Names nodes{pool};
+    if (mean == "a") nodes.push_back(conv);
+    nodes.insert(nodes.end(), {node("Conv", {"x", "wb"}, "b"),
+                               node("Resize", {"b", "", "scales"}, "up", nearest_resize_attributes()),
+                               node("Add", {mean, "up"}, "y")});
+    const IrGraph graph = lower(nodes, {float_tensor("wa", {1, 1, 1, 1}, {1}), float_tensor("wb", {1, 1, 1, 1}, {1}),
+                                        float_tensor("scales", {4}, {1, 1, 2, 2})});
+    require_equal(graph.nodes.size(), nodes.size(), "nothing is absorbed");
+    require(graph.nodes.back().op == IrOp::kBinary, "the Add stays");
+  }
+}
+
 // A Resize by a fractional factor is no whole-pixel copy and stays a Resize.
 void leaves_a_fractional_resize_alone() {
   const IrGraph graph = lower({node("Conv", {"x", "wa"}, "a"), node("Conv", {"x", "wb"}, "b"),
@@ -532,12 +585,15 @@ int main() {
   return grparse_test::run_test_main(
       "graph-ir-test", "graph lowering ok",
       {folds_batch_norm_and_hard_swish_pattern, folds_reshaped_bias, folds_swish_pattern, folds_hard_swish_operator,
-       folds_matmul_bias, counts_the_terms_of_a_convolution, folds_layer_norm_pattern,
+       folds_matmul_bias, counts_the_terms_of_a_convolution,
+       keeps_the_output_shape_a_transposed_convolution_names, folds_layer_norm_pattern,
        keeps_a_layer_norm_pattern_whose_scale_is_repeated, keeps_a_layer_norm_pattern_over_other_axes,
        takes_a_layer_normalization_with_a_scale_for_each_column, keeps_an_add_that_is_no_bias,
        refuses_a_constant_that_does_not_fit_the_channels, keeps_a_plain_reduce_mean,
        keeps_shape_arithmetic_on_the_host_and_prunes_the_unread, refuses_an_unknown_op_by_name,
-       refuses_a_dilated_convolution, fuses_an_excite_into_one_merge, fuses_upsampled_adds_and_concats,
+       refuses_a_dilated_convolution, fuses_an_excite_into_one_merge, keeps_an_excite_by_another_map,
+       fuses_upsampled_adds_and_concats,
        leaves_a_fractional_resize_alone, leaves_an_add_of_a_constant_to_a_resize_alone,
+       leaves_an_add_of_plane_means_to_a_resize_alone,
        refuses_a_window_the_kernels_do_not_compute});
 }

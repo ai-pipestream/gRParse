@@ -51,6 +51,10 @@ std::function<void(char*)> GraphModel::record_convolution(Recording& r, size_t i
   if (node.op == IrOp::kConvTranspose) {
     c.oh = c.ih * c.sh;
     c.ow = c.iw * c.sw;
+    const Shape given{c.oh, c.ow};
+    if (!node.ints.empty() && node.ints != given) {
+      refuse(node, "an output_shape of " + shown(node.ints) + " for " + shown(given));
+    }
   } else {
     // How many windows of k fit, s apart; with ceil_mode the last one may reach over the edge, but not start behind
     // the input.  None is an empty output for an empty input, and an error for any other.
