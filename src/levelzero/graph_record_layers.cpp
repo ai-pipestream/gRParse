@@ -58,13 +58,15 @@ std::function<void(char*)> GraphModel::record_convolution(Recording& r, size_t i
   } else {
     // SAME gives a window to each s elements of the input, begun ones too, and pads where the last one reaches over
     // the edge.  Where that one leaves elements behind it, ONNX Runtime refuses a maximum, and a mean before version 19
-    // of the operator, which is not kept here.  Of a convolution it may take half of them off before the first window;
-    // half of one is none.  A transposed convolution as wide as its stride has no padding.
-    const auto moves = [least = pool ? 0 : -1](int size, int k, int s) {
+    // of the operator, which is not kept here.  It starts a convolution at the first element with up to two of them
+    // for SAME_UPPER and up to three for SAME_LOWER, and later with more.  A transposed convolution as wide as its
+    // stride has no padding.
+    const int least = pool ? 0 : node.padding == Padding::kSameUpper ? -2 : -3;
+    const auto moves = [least](int size, int k, int s) {
       const int over = (size + s - 1) / s * s - s + k - size;
       return over > 0 || over < least;
     };
-    if (node.same_pad && (moves(c.ih, c.kh, c.sh) || moves(c.iw, c.kw, c.sw))) {
+    if (node.padding != Padding::kWritten && (moves(c.ih, c.kh, c.sh) || moves(c.iw, c.kw, c.sw))) {
       refuse(node, "an auto_pad that pads or cuts " + shown(a.shape));
     }
     // How many windows of k fit, s apart; with ceil_mode the last one may reach over the edge, but not start behind

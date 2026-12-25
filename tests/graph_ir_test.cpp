@@ -375,13 +375,14 @@ void refuses_a_window_the_kernels_do_not_compute() {
 
 // Whether SAME asks for padding depends on the input, so the runtime is told of it.
 void passes_on_that_padding_is_to_be_the_same() {
-  const auto same = [](const char* padding) {
+  const auto lowered = [](const char* padding) {
     const IrGraph graph = lower({node("MaxPool", {"x"}, "y", {ints_attribute("kernel_shape", {2, 2}),
                                                               string_attribute("auto_pad", padding)})}, {});
-    return only_node(graph, padding).same_pad;
+    return only_node(graph, padding).padding;
   };
-  require(same("SAME_UPPER") && same("SAME_LOWER"), "SAME");
-  require(!same("VALID") && !same("NOTSET"), "no other");
+  using grparse::levelzero::graph::Padding;
+  require(lowered("SAME_UPPER") == Padding::kSameUpper && lowered("SAME_LOWER") == Padding::kSameLower, "SAME");
+  require(lowered("VALID") == Padding::kWritten && lowered("NOTSET") == Padding::kWritten, "no other");
 }
 
 // Whether a transposed convolution gives the shape asked for is known once there is an input: the runtime gets it.

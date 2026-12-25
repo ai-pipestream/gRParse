@@ -72,6 +72,8 @@ enum class UnaryOp {
   kNot = 9, kNonZero = 10, kTrunc = 11
 };
 enum class ReduceOp { kMean = 0, kSum = 1, kMax = 2 };
+// How a window is padded: by the numbers beside it, or as ONNX's SAME_UPPER and SAME_LOWER.
+enum class Padding { kWritten, kSameUpper, kSameLower };
 
 struct IrNode {
   IrOp op = IrOp::kView;
@@ -81,7 +83,7 @@ struct IrNode {
   // Convolutions and pools.
   int kernel_h = 1, kernel_w = 1, stride_h = 1, stride_w = 1, pad_h = 0, pad_w = 0, groups = 1;
   int pad_h_end = 0, pad_w_end = 0;  // after the last row and column; pad_h and pad_w are before the first
-  bool same_pad = false;  // auto_pad is SAME: refused for an input that it would pad or cut
+  Padding padding = Padding::kWritten;  // SAME is refused for an input that it would pad or cut
   int out_channels = 0;
   bool ceil_mode = false;
   bool count_include_pad = false;
