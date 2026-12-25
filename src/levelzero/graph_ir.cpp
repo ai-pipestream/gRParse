@@ -105,6 +105,21 @@ std::optional<std::vector<float>> Lowering::float_constant(const std::string& na
   return std::nullopt;
 }
 
+bool Lowering::lies_along(const std::string& name, size_t count, size_t behind) const {
+  if (count == 1) return true;
+  if (const OnnxTensor* c = constant(name)) {
+    return c->dims.size() > behind && size_t(c->dims[c->dims.size() - 1 - behind]) == count;
+  }
+  const OnnxNode& from = node(*producer_of(name));
+  if (from.op_type != "Reshape") return lies_along(from.inputs[0], count, behind);
+  // fold_constants has done the Reshapes to a known shape.  Paddle cuts the last axis out of the shape of the value
+  // it scales: a target of one axis.
+  const auto cut = producer_of(from.inputs.at(1));
+  if (behind != 0 || !cut || node(*cut).op_type != "Slice") return false;
+  const auto starts = int_list(node(*cut), "starts", 1), ends = int_list(node(*cut), "ends", 2);
+  return starts && ends && starts->size() == 1 && ends->size() == 1 && ends->front() - starts->front() == 1;
+}
+
 std::optional<float> Lowering::scalar(const std::string& name) const {
   const auto values = float_constant(name);
   if (!values || values->size() != 1) return std::nullopt;
@@ -205,13 +220,13 @@ std::string Lowering::fuse_activation(const std::string& name, IrNode* out) {
   return name;
 }
 
-std::string Lowering::fuse_bias(const std::string& name, int channels, std::vector<double>* bias) {
+std::string Lowering::fuse_bias(const std::string& name, int channels, size_t behind, std::vector<double>* bias) {
   const auto add = sole(name, "Add");
   if (!add) return name;
   const OnnxNode& n = node(*add);
   const std::string& other = n.inputs[0] == name ? n.inputs[1] : n.inputs[0];
   const auto values = float_constant(other);
-  if (!values || int(values->size()) != channels) return name;
+  if (!values || int(values->size()) != channels || !lies_along(other, values->size(), behind)) return name;
   for (int c = 0; c < channels; ++c) (*bias)[size_t(c)] += (*values)[size_t(c)];
   done_.insert(*add);
   return n.outputs[0];
@@ -224,7 +239,10 @@ std::string Lowering::fuse_batch_norm(const std::string& name, int channels, siz
   const OnnxNode& n = node(*bn);
   const auto gamma = float_constant(n.inputs[1]), beta = float_constant(n.inputs[2]);
   const auto mean = float_constant(n.inputs[3]), var = float_constant(n.inputs[4]);
-  if (!gamma || !beta || !mean || !var) fail(n.outputs[0], "a batch norm with constant statistics");
+  const auto one_each = [&](const auto& values) { return values && int(values->size()) == channels; };
+  if (!one_each(gamma) || !one_each(beta) || !one_each(mean) || !one_each(var)) {
+    fail(n.outputs[0], "a batch norm with constant statistics");
+  }
   const double eps = attr_float(n, "epsilon", 1e-5F);
   for (int c = 0; c < channels; ++c) {
     const double scale = (*gamma)[size_t(c)] / std::sqrt(double((*var)[size_t(c)]) + eps);
@@ -307,15 +325,15 @@ void Lowering::lower_conv(const OnnxNode& n, bool transposed) {
   std::vector<double> bias(size_t(channels), 0.0);
   if (n.inputs.size() > 2 && !n.inputs[2].empty()) {
     const auto b = float_constant(n.inputs[2]);
-    if (!b) fail(n.outputs[0], "a convolution with a constant bias");
+    if (!b || b->size() != bias.size()) fail(n.outputs[0], "a convolution with a constant bias");
     std::copy(b->begin(), b->end(), bias.begin());
   }
   const size_t per_output = size_t(out.kernel_h) * out.kernel_w * (transposed ? 1 : size_t(w->dims[1]));
   std::string name = n.outputs[0];
-  name = fuse_bias(name, channels, &bias);
+  name = fuse_bias(name, channels, 2, &bias);
   name = fuse_batch_norm(name, channels, per_output, transposed, int(w->dims[0]), &weights, &bias);
   if (!transposed) name = fuse_scale(name, channels, per_output, &weights, &bias);
-  name = fuse_bias(name, channels, &bias);
+  name = fuse_bias(name, channels, 2, &bias);
   name = fuse_activation(name, &out);
   out.weights = store(weights);
   out.bias = store(bias);
@@ -335,7 +353,7 @@ void Lowering::lower_matmul(const OnnxNode& n) {
   out.k = int(w->dims[0]);
   out.n = int(w->dims[1]);
   std::vector<double> bias(size_t(out.n), 0.0);
-  std::string name = fuse_bias(n.outputs[0], out.n, &bias);
+  std::string name = fuse_bias(n.outputs[0], out.n, 0, &bias);
   out.has_bias = true;
   name = fuse_activation(name, &out);
   out.weights = add_weights(w->values);
@@ -363,10 +381,12 @@ void Lowering::lower_gemm(const OnnxNode& n) {
   std::vector<double> bias(size_t(out.n), 0.0);
   if (n.inputs.size() > 2 && !n.inputs[2].empty()) {
     const auto c = float_constant(n.inputs[2]);
-    if (!c || c->size() != bias.size()) fail(n.outputs[0], "a Gemm with a constant bias per output");
+    if (!c || c->size() != bias.size() || !lies_along(n.inputs[2], c->size(), 0)) {
+      fail(n.outputs[0], "a Gemm with a constant bias per output");
+    }
     std::copy(c->begin(), c->end(), bias.begin());
   }
-  std::string name = fuse_bias(n.outputs[0], out.n, &bias);
+  std::string name = fuse_bias(n.outputs[0], out.n, 0, &bias);
   out.has_bias = true;
   name = fuse_activation(name, &out);
   out.weights = add_weights(weights);
@@ -403,7 +423,11 @@ bool Lowering::lower_layer_norm(size_t index) {
   const auto add = sole(node(*mul).outputs[0], "Add");
   if (!gamma || !add) return false;
   const auto beta = float_constant(node(*add).inputs[1]);
-  if (!beta || beta->size() != gamma->size()) return false;
+  // One value alone is the scale of every column, however many there are.
+  if (!beta || beta->size() != gamma->size() || gamma->size() == 1 ||
+      !lies_along(node(*mul).inputs[1], gamma->size(), 0) || !lies_along(node(*add).inputs[1], beta->size(), 0)) {
+    return false;
+  }
   IrNode out{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(x)}};
   out.alpha = *eps;
   out.n = int(gamma->size());

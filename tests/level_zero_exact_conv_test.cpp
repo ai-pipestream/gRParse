@@ -15,8 +15,9 @@
 // each kind of convolution, so every kernel's epilogue is held to the
 // activation's definition; those compare within rounding, the sums under
 // them still being exact.  Last, operations on shapes they do not take
-// have to be refused by name.  Needs an Intel GPU and no model file (skip
-// 77 without the GPU).
+// have to be refused by name, and rare ones they do take (no elements, a
+// single number, a window over the edge) to give the right shape and
+// values.  Needs an Intel GPU and no model file (skip 77 without the GPU).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -223,6 +224,20 @@ const std::vector<Misfit>& misfits() {
       {"more than six dimensions",
        {4, 1, 1, 2, 1, 1, 4},
        {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 5}}},
+      {"a scale of 1 for rows of 4", {2, 4}, {.op = IrOp::kLayerNorm, .inputs = {0}, .n = 1}},
+      {"a scale of 8 for rows of 4", {2, 4}, {.op = IrOp::kLayerNorm, .inputs = {0}, .n = 8}},
+      {"axis 1 of []", {1, 1}, {.op = IrOp::kView, .onnx_op = "Flatten", .inputs = {1}, .axis = 1}, true},
+      {"axis -1 of []", {1, 1}, {.op = IrOp::kView, .onnx_op = "Flatten", .inputs = {1}, .axis = -1}, true},
+      {"axis 3 of [2,4]", {2, 4}, {.op = IrOp::kView, .onnx_op = "Flatten", .inputs = {0}, .axis = 3}},
+      {"axis -3 of [2,4]", {2, 4}, {.op = IrOp::kView, .onnx_op = "Flatten", .inputs = {0}, .axis = -3}},
+      {"a window of 3 over 2", {1, 1, 2, 4},
+       {.op = IrOp::kMaxPool, .inputs = {0}, .kernel_h = 3, .kernel_w = 3, .stride_h = 2, .stride_w = 2}},
+      {"a window of 7 over 6", {1, 1, 2, 4},
+       {.op = IrOp::kAveragePool, .inputs = {0}, .kernel_w = 7, .pad_w = 1, .pad_w_end = 1}},
+      {"a window of 4 over 2", {1, 1, 2, 4},
+       {.op = IrOp::kMaxPool, .inputs = {0}, .kernel_h = 4, .stride_h = 2, .ceil_mode = true}},
+      {"a window of 5 over 4", {1, 1, 2, 4},
+       {.op = IrOp::kConv, .inputs = {0}, .kernel_w = 5, .out_channels = 1, .k = 5}},
   };
   return all;
 }
@@ -265,6 +280,116 @@ int refuse_misfits(lz::Device& device) {
     if (named && said.ends_with(misfit.refusal)) continue;
     ++failures;
     std::println(stderr, "FAIL operation {}, expected \"{}\", got: {}", op, misfit.refusal, said);
+  }
+  return failures;
+}
+
+// A small graph on a shape few models meet, and what each of its outputs has to be. Value 0 is the input and value 1
+// one element, 10; the nodes write value 2 and those after it.
+struct Rare {
+  std::string_view name;
+  std::vector<int64_t> input;  // filled with 1, 2, 3 and so on
+  std::vector<lz::graph::IrNode> nodes;
+  std::vector<int> outputs;
+  std::vector<std::vector<int64_t>> shapes;
+  std::vector<std::vector<float>> want;
+};
+
+const std::vector<Rare>& rare_shapes() {
+  using lz::graph::BinaryOp;
+  using lz::graph::IrOp;
+  using lz::graph::UnaryOp;
+  const auto flatten = [](std::vector<int> from, int to, int axis) {
+    return lz::graph::IrNode{.op = IrOp::kView, .onnx_op = "Flatten", .inputs = std::move(from), .output = to, .axis = axis};
+  };
+  const auto expand = [](int to, int target) {
+    return lz::graph::IrNode{.op = IrOp::kHost, .onnx_op = "Expand", .inputs = {0, target}, .output = to};
+  };
+  const auto binary = [](std::vector<int> from, int to, BinaryOp op) {
+    return lz::graph::IrNode{.op = IrOp::kBinary, .inputs = std::move(from), .output = to, .binary = op};
+  };
+  static const std::vector<Rare> all = {
+      {"no elements and one", {2, 0}, {binary({0, 1}, 2, BinaryOp::kAdd)}, {2}, {{2, 0}}, {{}}},
+      {"one and no elements", {2, 0}, {binary({1, 0}, 2, BinaryOp::kSub)}, {2}, {{2, 0}}, {{}}},
+      {"four elements and one", {2, 2}, {binary({0, 1}, 2, BinaryOp::kAdd)}, {2}, {{2, 2}}, {{11, 12, 13, 14}}},
+      {"one element expanded to none", {1}, {expand(2, 8)}, {2}, {{0}}, {{}}},
+      {"one element expanded to three", {1}, {expand(2, 9)}, {2}, {{3}}, {{1, 1, 1}}},
+      {"a single number flattened", {1, 1},
+       {{.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .output = 2, .ints = {0, 1}}, flatten({2}, 3, 0)},
+       {3}, {{1, 1}}, {{1}}},
+      {"flattened at each end and between", {2, 2}, {flatten({0}, 2, 0), flatten({0}, 3, 2), flatten({0}, 4, -1)},
+       {2, 3, 4}, {{1, 4}, {4, 1}, {2, 2}}, {{1, 2, 3, 4}, {1, 2, 3, 4}, {1, 2, 3, 4}}},
+      {"a window over the edge", {1, 1, 2, 2},
+       {{.op = IrOp::kMaxPool, .inputs = {0}, .output = 2, .kernel_h = 3, .kernel_w = 3, .stride_h = 2, .stride_w = 2,
+         .ceil_mode = true}},
+       {2}, {{1, 1, 1, 1}}, {{4}}},
+      {"a window as wide as the input", {1, 1, 2, 2},
+       {{.op = IrOp::kAveragePool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2}},
+       {2}, {{1, 1, 1, 1}}, {{2.5F}}},
+      {"every second row of none", {1, 2, 0, 4},
+       {{.op = IrOp::kAveragePool, .inputs = {0}, .output = 2, .stride_h = 2, .stride_w = 2}},
+       {2}, {{1, 2, 0, 2}}, {{}}},
+      // Mean 0 and variance 1, so the rows are only scaled by 1, 2, 3 and 4 and moved by 5, 6, 7 and 8.
+      {"a scale for each column", {1, 4},
+       {binary({0, 7}, 2, BinaryOp::kAdd),
+        {.op = IrOp::kUnary, .inputs = {2}, .output = 3, .unary = UnaryOp::kSign},
+        {.op = IrOp::kLayerNorm, .inputs = {3}, .output = 4, .weights = 16, .bias = 20, .n = 4}},
+       {4}, {{1, 4}}, {{6, 4, 10, 4}}},
+      // Nothing is placed where the next value goes too. Both ends of that place are counted: value 4 is still
+      // read after value 2, which has no elements, and value 3, which it is a view of, are done.
+      {"a value beside one of no elements", {2, 4},
+       {{.op = IrOp::kSlice, .inputs = {0}, .output = 2, .ints = {1, 0, 0}},
+        {.op = IrOp::kUnary, .inputs = {0}, .output = 3, .unary = UnaryOp::kRelu},
+        binary({2, 2}, 5, BinaryOp::kAdd),
+        {.op = IrOp::kView, .onnx_op = "Identity", .inputs = {3}, .output = 4},
+        {.op = IrOp::kUnary, .inputs = {0}, .output = 6, .unary = UnaryOp::kSign},
+        binary({4, 6}, 10, BinaryOp::kMul)},
+       {10, 5}, {{2, 4}, {2, 0}}, {{1, 2, 3, 4, 5, 6, 7, 8}, {}}},
+  };
+  return all;
+}
+
+// Each of them in float and in half, with poison_arena on: a value that nothing wrote is no number. Returns the
+// failures.
+int run_rare_shapes(lz::Device& device) {
+  int failures = 0;
+  for (const Rare& rare : rare_shapes()) {
+    for (const bool fp16 : {false, true}) {
+      std::println("{} {}", rare.name, fp16 ? "fp16" : "fp32");
+      std::fflush(stdout);
+      lz::graph::IrGraph graph;
+      graph.values.resize(11);
+      for (size_t id = 0; id < graph.values.size(); ++id) graph.values[id].name = std::to_string(id);
+      graph.values[1] = {.name = "ten", .constant = true, .weights = 0, .shape = {1}};
+      graph.values[7] = {.name = "shifts", .constant = true, .weights = 24, .shape = {4}};
+      graph.values[8] = {.name = "none", .constant = true, .host = true, .shape = {1}, .ints = {0}};
+      graph.values[9] = {.name = "three", .constant = true, .host = true, .shape = {1}, .ints = {3}};
+      graph.weights.assign(32, 0.0F);
+      graph.weights[0] = 10;
+      for (size_t i = 0; i < 8; ++i) graph.weights[16 + i] = float(i + 1);
+      graph.weights[25] = -3;
+      graph.weights[27] = -5;
+      graph.input = 0;
+      graph.nodes = rare.nodes;
+      graph.outputs = rare.outputs;
+      std::string said;
+      try {
+        std::vector<float> input(33);
+        for (size_t i = 0; i < input.size(); ++i) input[i] = float(i + 1);
+        lz::graph::GraphModel model(device, std::move(graph), "a rare shape", {.fp16 = fp16, .poison_arena = true});
+        const auto got = model.run(input.data(), rare.input);
+        for (size_t i = 0; i < rare.want.size(); ++i) {
+          const std::vector<float> values(got.at(i).floats(), got.at(i).floats() + got.at(i).count());
+          if (got.at(i).shape == rare.shapes[i] && values == rare.want[i]) continue;
+          said += std::format(" output {} is {} of shape {}", i, values, got.at(i).shape);
+        }
+      } catch (const std::exception& error) {
+        said = std::format(" {}", error.what());
+      }
+      if (said.empty()) continue;
+      ++failures;
+      std::println(stderr, "FAIL {} {}:{}", rare.name, fp16 ? "fp16" : "fp32", said);
+    }
   }
   return failures;
 }
@@ -330,6 +455,7 @@ int main() {
     for (const Activation activation : kActivations) check(c, activation);
   }
   failures += refuse_misfits(*device);
+  failures += run_rare_shapes(*device);
   if (failures != 0) {
     std::println(stderr, "level-zero-exact-conv-test: {} failures in {} runs", failures, runs);
     return EXIT_FAILURE;

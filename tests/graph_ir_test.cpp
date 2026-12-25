@@ -9,6 +9,7 @@
 #include <format>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "levelzero/graph_ir.h"
@@ -135,20 +136,131 @@ void folds_matmul_bias() {
 }
 
 // ReduceMean, Sub, Pow 2, ReduceMean, Add eps, Sqrt, Div, Mul gamma, Add beta.
+IrGraph layer_norm_pattern(const std::string& gamma, const std::string& beta, const Names& first = {},
+                           const std::string& scale = "gamma") {
+  Names nodes{node("ReduceMean", {"x"}, "mu", {ints_attribute("axes", {-1})}), node("Sub", {"x", "mu"}, "d"),
+              node("Pow", {"d", "two"}, "sq"), node("ReduceMean", {"sq"}, "v", {ints_attribute("axes", {-1})}),
+              node("Add", {"v", "eps"}, "ve"), node("Sqrt", {"ve"}, "sd"), node("Div", {"d", "sd"}, "q"),
+              node("Mul", {"q", scale}, "g"), node("Add", {"g", "beta"}, "y")};
+  nodes.insert(nodes.begin(), first.begin(), first.end());
+  return lower(nodes, {float_tensor("two", {}, {2}), float_tensor("eps", {}, {0.5F}),
+                       int64_tensor("rows", {2}, {3, 1}), int64_tensor("columns", {2}, {1, -1}),
+                       int64_tensor("zero", {1}, {0}), int64_tensor("one", {1}, {1}),
+                       int64_tensor("two axes", {1}, {2}), int64_tensor("three axes", {1}, {3}), gamma, beta});
+}
+
 void folds_layer_norm_pattern() {
-  const IrGraph graph = lower(
-      {node("ReduceMean", {"x"}, "mu", {ints_attribute("axes", {-1})}), node("Sub", {"x", "mu"}, "d"),
-       node("Pow", {"d", "two"}, "sq"), node("ReduceMean", {"sq"}, "v", {ints_attribute("axes", {-1})}),
-       node("Add", {"v", "eps"}, "ve"), node("Sqrt", {"ve"}, "sd"), node("Div", {"d", "sd"}, "q"),
-       node("Mul", {"q", "gamma"}, "g"), node("Add", {"g", "beta"}, "y")},
-      {float_tensor("two", {}, {2}), float_tensor("eps", {}, {0.5F}), float_tensor("gamma", {3}, {1, 2, 3}),
-       float_tensor("beta", {3}, {4, 5, 6})});
+  const IrGraph graph = layer_norm_pattern(float_tensor("gamma", {3}, {1, 2, 3}), float_tensor("beta", {3}, {4, 5, 6}));
   const IrNode& norm = only_node(graph, "layer norm");
   require(norm.op == IrOp::kLayerNorm, "nine nodes are one LayerNorm");
   require_equal(norm.alpha, 0.5F, "its epsilon");
   require_equal(norm.n, 3, "its width");
   require_near(floats(graph, norm.weights, 3), {1, 2, 3}, "gamma");
   require_near(floats(graph, norm.bias, 3), {4, 5, 6}, "beta");
+}
+
+// A LayerNorm has a scale and a shift for each column. One of another shape is repeated along the columns, which
+// its kernel does not do: the nine nodes stay what they are.
+void keeps_a_layer_norm_pattern_whose_scale_is_repeated() {
+  const std::string three = float_tensor("gamma", {3}, {1, 2, 3}), shift = float_tensor("beta", {3}, {4, 5, 6});
+  const auto left = [](const IrGraph& graph) { return graph.nodes.size(); };
+  require_equal(left(layer_norm_pattern(float_tensor("gamma", {}, {2}), float_tensor("beta", {}, {1}))), size_t(9),
+                "one scale for all columns");
+  require_equal(left(layer_norm_pattern(float_tensor("gamma", {1}, {2}), float_tensor("beta", {1}, {1}))), size_t(9),
+                "one scale of one dimension");
+  require_equal(left(layer_norm_pattern(float_tensor("gamma", {3, 1}, {1, 2, 3}), shift)), size_t(9),
+                "a scale for each row");
+  require_equal(left(layer_norm_pattern(three, float_tensor("beta", {3, 1}, {4, 5, 6}))), size_t(9),
+                "a shift for each row");
+  require_equal(left(layer_norm_pattern(three, shift, {node("Reshape", {"gamma", "rows"}, "gamma2")}, "gamma2")),
+                size_t(9), "a scale made one for each row");
+  require_equal(left(layer_norm_pattern(three, shift, {node("Reshape", {"gamma", "columns"}, "gamma2")}, "gamma2")),
+                size_t(1), "a scale that a Reshape keeps one for each column");
+  // Paddle's export: the target is the last axis of the input's shape, known once there is an input.
+  const auto reshaped_to = [&](const std::string& end) {
+    return left(layer_norm_pattern(three, shift,
+                                   {node("Shape", {"x"}, "s"), node("Slice", {"s", "one", end, "zero"}, "last"),
+                                    node("Reshape", {"gamma", "last"}, "gamma2")},
+                                   "gamma2"));
+  };
+  require_equal(reshaped_to("two axes"), size_t(1), "a scale reshaped to one axis of the input's shape");
+  require(reshaped_to("three axes") > 1, "a scale reshaped to two axes nobody knows yet");
+}
+
+// An Add of as many values as there are channels is the bias when it has one for each channel, and an Add of its
+// own when they are repeated over the channels.
+void keeps_an_add_that_is_no_bias() {
+  const auto after_conv = [](const std::string& added) {
+    return lower({node("Conv", {"x", "w"}, "c"), node("Add", {"c", "b"}, "y")}, {conv_weights(), added}).nodes.size();
+  };
+  require_equal(after_conv(float_tensor("b", {2, 1, 1}, {5, 6})), size_t(1), "one value a channel");
+  require_equal(after_conv(float_tensor("b", {2}, {5, 6})), size_t(2), "one value a column");
+  require_equal(after_conv(float_tensor("b", {2, 1}, {5, 6})), size_t(2), "one value a row");
+  require_equal(after_conv(float_tensor("b", {2, 1, 1, 1}, {5, 6})), size_t(2), "one value a picture");
+  const auto after_matmul = [](const std::string& added) {
+    return lower({node("MatMul", {"x", "w"}, "m"), node("Add", {"m", "b"}, "y")},
+                 {float_tensor("w", {1, 2}, {2, 3}), added}).nodes.size();
+  };
+  require_equal(after_matmul(float_tensor("b", {1, 2}, {5, 6})), size_t(1), "one value an output");
+  require_equal(after_matmul(float_tensor("b", {2, 1}, {5, 6})), size_t(2), "one value an input row");
+}
+
+// A constant with another number of values than there are channels.
+void refuses_a_constant_that_does_not_fit_the_channels() {
+  const auto refusal = [](const Names& nodes, const Names& tensors) {
+    try {
+      (void)lower(nodes, tensors);
+    } catch (const std::runtime_error& error) {
+      return std::string(error.what());
+    }
+    return std::string("nothing");
+  };
+  for (const std::string& bias : {float_tensor("b", {1}, {5}), float_tensor("b", {3}, {5, 6, 7})}) {
+    require_equal(refusal({node("Conv", {"x", "w", "b"}, "y")}, {conv_weights(), bias}),
+                  "test graph: y is not a convolution with a constant bias", "a bias for other channels");
+  }
+  const auto normalized = [&](const std::string& mean) {
+    return refusal({node("Conv", {"x", "w"}, "c"),
+                    node("BatchNormalization", {"c", "gamma", "beta", "mean", "var"}, "y")},
+                   {conv_weights(), float_tensor("gamma", {2}, {1, 2}), float_tensor("beta", {2}, {0.5F, -1}), mean,
+                    float_tensor("var", {2}, {3, 8})});
+  };
+  require_equal(normalized(float_tensor("mean", {2}, {1, 0})), "nothing", "a mean for each channel");
+  require_equal(normalized(float_tensor("mean", {1}, {1})),
+                "test graph: y is not a batch norm with constant statistics", "a mean for one of two channels");
+  const auto gemm = [&](const std::string& bias) {
+    return refusal({node("Gemm", {"x", "w", "b"}, "y")}, {float_tensor("w", {1, 2}, {2, 3}), bias});
+  };
+  require_equal(gemm(float_tensor("b", {1, 2}, {5, 6})), "nothing", "a Gemm's bias for each output");
+  require_equal(gemm(float_tensor("b", {2, 1}, {5, 6})), "test graph: y is not a Gemm with a constant bias per output",
+                "a Gemm's bias for each input row");
+}
+
+// The operator: whether a scale of one element fits is known once the rows are, and the runtime refuses it then. A
+// scale for each row never fits.
+void takes_a_layer_normalization_with_a_scale_for_each_column() {
+  const auto lowered = [](const std::string& gamma, const std::string& beta) {
+    return lower({node("LayerNormalization", {"x", "gamma", "beta"}, "y")}, {gamma, beta});
+  };
+  const IrGraph graph = lowered(float_tensor("gamma", {1, 3}, {1, 2, 3}), float_tensor("beta", {3}, {4, 5, 6}));
+  const IrNode& norm = only_node(graph, "LayerNormalization");
+  require(norm.op == IrOp::kLayerNorm, "a LayerNorm");
+  require_equal(norm.n, 3, "its width");
+  const IrGraph narrow = lowered(float_tensor("gamma", {1}, {2}), float_tensor("beta", {1}, {1}));
+  require_equal(only_node(narrow, "LayerNormalization of one scale").n, 1, "the one width it fits");
+  const std::string three = float_tensor("gamma", {3}, {1, 2, 3}), rows = float_tensor("gamma", {3, 1}, {1, 2, 3});
+  for (const auto& [gamma, beta] : {std::pair(rows, float_tensor("beta", {3}, {4, 5, 6})),
+                                    std::pair(three, float_tensor("beta", {3, 1}, {4, 5, 6}))}) {
+    std::string message = "nothing";
+    try {
+      (void)lowered(gamma, beta);
+    } catch (const std::runtime_error& error) {
+      message = error.what();
+    }
+    require_equal(message,
+                  "test graph: y is not a LayerNormalization over the last axis with a constant scale and bias",
+                  "a scale or a shift for each row is refused");
+  }
 }
 
 // A lone ReduceMean that is not a LayerNorm's first node stays itself.
@@ -275,7 +387,9 @@ int main() {
   return grparse_test::run_test_main(
       "graph-ir-test", "graph lowering ok",
       {folds_batch_norm_and_hard_swish_pattern, folds_reshaped_bias, folds_swish_pattern, folds_hard_swish_operator,
-       folds_matmul_bias, folds_layer_norm_pattern, keeps_a_plain_reduce_mean,
+       folds_matmul_bias, folds_layer_norm_pattern, keeps_a_layer_norm_pattern_whose_scale_is_repeated,
+       takes_a_layer_normalization_with_a_scale_for_each_column, keeps_an_add_that_is_no_bias,
+       refuses_a_constant_that_does_not_fit_the_channels, keeps_a_plain_reduce_mean,
        keeps_shape_arithmetic_on_the_host_and_prunes_the_unread, refuses_an_unknown_op_by_name,
        refuses_a_dilated_convolution, fuses_an_excite_into_one_merge, fuses_upsampled_adds_and_concats,
        leaves_a_fractional_resize_alone});

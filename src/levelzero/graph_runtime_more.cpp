@@ -108,7 +108,7 @@ void GraphModel::record_more(Recording& r, size_t index) {
       const int64_t have = d + rank < out_rank ? 1 : a.shape[d + rank - out_rank];
       const int64_t want = d + target.size() < out_rank ? 1 : target[d + target.size() - out_rank];
       if (have != want && have != 1 && want != 1) fail("an Expand of " + shown(a.shape) + " to " + shown(target));
-      shape[d] = std::max(have, want);
+      shape[d] = repeated(have, want);
     }
     broadcast(shape);
   } else if (node.op == IrOp::kHost && node.onnx_op == "Tile") {

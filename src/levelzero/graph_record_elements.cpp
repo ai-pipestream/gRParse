@@ -23,6 +23,9 @@ std::function<void(char*)> GraphModel::record_rows(Recording& r, size_t index) {
   Value& a = r.operand(node, 0);
   if (!has_rows(a.shape)) refuse(node, "rows of a last axis, got " + shown(a.shape));
   const int cols = int(a.shape.back());
+  if (node.op == IrOp::kLayerNorm && node.n != cols) {
+    refuse(node, std::format("a scale of {} for rows of {}", node.n, cols));
+  }
   const int rows = int(numel(a.shape) / size_t(cols));
   if (node.op == IrOp::kReduceMean) {
     if (node.ints.size() != 1 || (node.ints[0] != -1 && node.ints[0] != int64_t(a.shape.size()) - 1)) {
@@ -75,7 +78,7 @@ std::function<void(char*)> GraphModel::record_binary(Recording& r, size_t index)
   for (size_t d = 0; d < rank; ++d) {
     const int64_t x = aligned(a.shape, d), y = aligned(bv.shape, d);
     if (x != y && x != 1 && y != 1) refuse(node, "broadcast of " + shown(a.shape) + " with " + shown(bv.shape));
-    shape[d] = std::max(x, y);
+    shape[d] = repeated(x, y);
   }
   int64_t sa = 1, sb = 1;
   for (int d = int(rank) - 1; d >= 0; --d) {

@@ -105,7 +105,9 @@ void Lowering::lower(size_t index) {
   if (op == "LayerNormalization") {
     const auto gamma = float_constant(n.inputs.at(1));
     const auto beta = n.inputs.size() > 2 ? float_constant(n.inputs[2]) : std::nullopt;
-    if (attr_int(n, "axis", -1) != -1 || !gamma || !beta || beta->size() != gamma->size()) {
+    // One value alone fits rows of one column; the runtime knows the rows.
+    const auto fits = [&](size_t input) { return lies_along(n.inputs[input], gamma->size(), 0); };
+    if (attr_int(n, "axis", -1) != -1 || !gamma || !beta || beta->size() != gamma->size() || !fits(1) || !fits(2)) {
       fail(out, "a LayerNormalization over the last axis with a constant scale and bias");
     }
     IrNode node_ir{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(n.inputs[0])}};
