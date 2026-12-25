@@ -7,8 +7,9 @@
 # mirror first and Microsoft second, with the same pinned SHA-256 either way.
 #
 #   pull request or push touching the pins: uploads any archive the release
-#     lacks (recovered from our 2026-11-16 deps seeds), then downloads every
-#     asset and checks its checksum. Fork pull requests only check.
+#     lacks (ONNX Runtime's recovered from our 2026-11-16 deps seeds, OpenCV's
+#     copied from its GitHub page), then downloads every asset and checks its
+#     checksum. Fork pull requests only check.
 #   weekly schedule: the same, so a vanished or altered asset turns this red
 #     and opens an issue instead of surfacing as a 404 in the next publish.
 on:
@@ -47,14 +48,16 @@ jobs:
     name: ONNX Runtime archive mirror
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
-    # Ten minutes more than the mirroring has: a step that runs into its limit
+    # More than all its steps have together: a step that runs into its limit
     # fails the job, which is reported below, and a job that does is cancelled.
-    timeout-minutes: 40
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 5
       - name: The mirror script and the downloads of the Dockerfiles
+        timeout-minutes: 5
         run: sh scripts/test/mirror-archives-test.sh
       - name: Mirror and verify the pinned archives
         timeout-minutes: 30
