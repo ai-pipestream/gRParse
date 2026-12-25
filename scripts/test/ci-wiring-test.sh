@@ -195,12 +195,12 @@ TABLE = [
          NOTHING, COMPILE, NOTHING),
         ("develop to main, a draft, " + action, pull_request("main", "develop", action, draft=True), True,
          NOTHING, NOTHING, NOTHING),
-        ("an urgent fix, a draft, " + action, pull_request("main", "fix", action, draft=True), True,
+        ("one straight to main, a draft, " + action, pull_request("main", "fix", action, draft=True), True,
          NOTHING, NOTHING, NOTHING))
 ] + [
     row for action in (*CHANGED, "ready_for_review") for row in (
         ("develop to main, " + action, pull_request("main", "develop", action), False, ALL, NOTHING, BATTERY),
-        ("an urgent fix, " + action, pull_request("main", "fix", action), False, CPU, NOTHING, NOTHING))
+        ("one straight to main, " + action, pull_request("main", "fix", action), False, CPU, NOTHING, NOTHING))
 ] + [
     # what, event, changes device code, ci.yml, compile.yml, sanitize.yml
     ("develop to main, made a draft", pull_request("main", "develop", "converted_to_draft", draft=True), True,
@@ -209,8 +209,8 @@ TABLE = [
      NOTHING, COMPILE, NOTHING),
     ("a pull request into another branch", pull_request("feature", "fix"), True, NOTHING, COMPILE, NOTHING),
     ("a push to develop", other("push", "develop"), False, NOTHING, COMPILE, NOTHING),
-    ("an urgent fix in device code", pull_request("main", "fix"), True, ALL, NOTHING, NOTHING),
-    ("an urgent fix with ci:full", pull_request("main", "fix", labels=["ci:full"]), False, ALL, NOTHING, BATTERY),
+    ("one straight to main in device code", pull_request("main", "fix"), True, ALL, NOTHING, NOTHING),
+    ("one straight to main with ci:full", pull_request("main", "fix", labels=["ci:full"]), False, ALL, NOTHING, BATTERY),
     ("a push to main", other("push", "main"), False, SHORT, NOTHING, NOTHING),
     ("a push to main on Forgejo", other("push", "main", FORGEJO), False, ALL - {"cuda-image-arm64"}, NOTHING, NOTHING),
     ("a manual run", other("workflow_dispatch", "fix"), False, ALL, NOTHING, BATTERY),
