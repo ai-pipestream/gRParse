@@ -80,7 +80,8 @@ EpubStream read_epub_stream(const std::shared_ptr<grpc::Channel>& channel,
   epubv1::ParseEpubRequest request;
   request.mutable_options()->set_emit_document(true);
   request.mutable_options()->set_include_images(true);
-  // An image the fold would not inline is neither unpacked nor sent.
+  // An image the fold would not inline is neither unpacked nor sent, unless
+  // it is itself a spine item: the option leaves chapters alone.
   request.mutable_options()->set_max_resource_bytes(kEpubInlineImageCap);
   ConcurrentUpload upload(
       context, *stream, request, bytes, /*always_send_chunk=*/false,
