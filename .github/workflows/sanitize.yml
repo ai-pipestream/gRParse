@@ -19,11 +19,11 @@
 # seed's, because changing it would rebuild every dependency; the sanitizer
 # flags add -g. The pinned models are provided as in ci.yml's cpu-image job
 # and GRPARSE_TEST_REQUIRE_MODELS=1 makes the model-backed tests run
-# instrumented instead of skipping. Nightly on main, on demand, and once for
-# a batch: on the pull request that brings a batch together (a branch named
-# batch/..., or the `ci:full` label), not on the pull requests in it. A run is
-# 30 to 130 minutes, and one per push was a sixth of this repository's runner
-# time while its jobs waited hours for a runner. When no seed is
+# instrumented instead of skipping. Nightly on main, on demand, and on the
+# pull request that takes develop to main once it is no draft (or one to main
+# with the `ci:full` label), not on the pull requests that go into develop. A
+# run is 30 to 130 minutes, and one per push was a sixth of this repository's
+# runner time while its jobs waited hours for a runner. When no seed is
 # published for the current seed inputs (find-seed.sh prints "deps"), the
 # job builds Dockerfile.cpu's deps stage and the dependencies inline, as it
 # did before.
@@ -39,6 +39,8 @@ on:
     - cron: "17 5 * * *"
   workflow_dispatch:
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -52,9 +54,10 @@ concurrency:
 jobs:
   asan-ubsan:
     if: >-
+      !github.event.pull_request.draft && (
       github.event_name != 'pull_request' ||
-      startsWith(github.head_ref, 'batch/') ||
-      contains(github.event.pull_request.labels.*.name, 'ci:full')
+      github.head_ref == 'develop' ||
+      contains(github.event.pull_request.labels.*.name, 'ci:full'))
     runs-on: ubuntu-latest
     # A run that finds a compile cache takes about 85 minutes. One that finds
     # none had run 128 of the 236 tests after 90. The cache is often gone: the
@@ -201,8 +204,8 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-asan-amd64-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # Nothing waits for the nightly run, and it is what checks a pull request
-  # that went in without a batch. A run stopped at the time limit is
+  # Nothing waits for the nightly run, and it is what checks an urgent fix
+  # that went straight to main. A run stopped at the time limit is
   # `cancelled`, not `failure`, as is one that somebody stops: neither has
   # checked main. Whoever starts a run by hand looks at it.
   report-failure:

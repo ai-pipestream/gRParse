@@ -502,12 +502,24 @@ struct CollectorDocumentTransferObserver {
   std::function<void()> after_transfer;
 };
 
+// Where a thread of StreamProcessDocument stands: between two steps that
+// another thread must not come between.
+enum class StreamStep {
+  kPlanning,    // A worker has the stream and is about to plan it.
+  kSubmitted,   // The scheduler has the document and may deliver its pages.
+  kRecognized,  // The scheduler is done with the document.
+  kWaiting,     // It is, and the PDF backend has not said what is in the file.
+  kAnswered,    // The backend has. The pages that waited for it go out next.
+  kLetGo,       // The call is over, and a thread that still works on the stream deletes it.
+};
+
 // Test-only probe of StreamProcessDocument's reactor lock. Production leaves
 // it unset. `max_write_done_wait_ns` is the longest time OnWriteDone waited
 // to take `mutex_` while a collector or fold delta was computing.
 // `on_fold_delta_compute` runs on the finishing thread after `mutex_` is
 // released and before the repair event is committed; a test may block there
-// to cancel the stream mid-computation.
+// to cancel the stream mid-computation. `on_step` runs at each StreamStep; a
+// test holds the thread there and lets the others go on.
 struct StreamLockProbe {
   std::atomic<uint64_t> max_write_done_wait_ns{0};
   std::atomic<bool> collector_delta_computing{false};
@@ -515,6 +527,7 @@ struct StreamLockProbe {
   std::atomic<bool> cv_credit_during_collector_delta{false};
   std::function<void()> on_collector_delta_compute;
   std::function<void()> on_fold_delta_compute;
+  std::function<void(StreamStep)> on_step;
 };
 
 // StreamProcessDocument's bounds (GRPARSE_MAX_ACTIVE_STREAMS,

@@ -6,8 +6,9 @@
 // that value would have mattered, and the process prints what it had already
 // settled. Two are not read here: GRPARSE_PDF_BACKEND and
 // GRPARSE_PDF_BACKEND_HANDSHAKE are read per document by the PDF page source
-// (remote_page_source.cpp, in_memory_document.cpp), so they are neither
-// validated nor reported at startup.
+// (remote_page_source.cpp and its page_source_session.cpp,
+// in_memory_document.cpp), so they are neither validated nor reported at
+// startup.
 //
 // Nothing here is silently defaulted past a bad value: a variable that is
 // set but unusable throws std::invalid_argument naming the variable and the

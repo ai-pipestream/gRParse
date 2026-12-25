@@ -2,11 +2,17 @@
 # and the test of the hybrid chunker's packing. Their other tests are in
 # CMakeLists.txt.
 target_sources(grparse_core PRIVATE
+  src/chunking/chunk_options.cpp
+  src/chunking/chunk_proto.cpp
   src/chunking/chunker.cpp
+  src/chunking/document_walk.cpp
   src/chunking/heading_content.cpp
   src/chunking/hybrid_options.cpp
+  src/chunking/hybrid_passes.cpp
   src/chunking/pack_spans.cpp
   src/chunking/sentence_rules.cpp
+  src/chunking/table_text.cpp
+  src/chunking/text_offsets.cpp
   src/chunking/token_counter.cpp)
 
 if(BUILD_TESTING)

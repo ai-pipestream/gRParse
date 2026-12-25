@@ -15,7 +15,11 @@ name: Publish Image
 #   push of a v* tag      the same, plus :<version>, :<version>-cpu,
 #                         :<version>-openvino, <version> = the tag minus its v
 #   workflow_dispatch     the same as main, plus the version tags when the
-#                         optional version input is given
+#                         optional version input is given; refused for any
+#                         branch but main
+# A :latest name never goes back: when it already holds the image of a later
+# commit, a rerun of an old run or a release that took longer leaves it, and
+# so does the run of a tag on a commit that is not on main.
 # A version has to equal the project() version in CMakeLists.txt (which is
 # what the served GetServiceInfo string reports); the `version` job refuses
 # anything else, so a tag and its image never disagree.
@@ -61,8 +65,8 @@ on:
 permissions:
   contents: read
 
-# Two pushes to main queue instead of racing for the same tags; a publish is
-# never cancelled half way (#240).
+# Two pushes to main queue; a publish is never cancelled half way (#240). The
+# jobs that give out names queue for all of main and the tags, see `publish`.
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
@@ -93,7 +97,11 @@ jobs:
           set -euo pipefail
           case "$GITHUB_REF" in
             refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;;
-            *) version="$INPUT_VERSION" ;;
+            refs/heads/main) version="$INPUT_VERSION" ;;
+            *)
+              echo "::error::$GITHUB_REF is not main or a v* tag: its image would take the latest names" >&2
+              exit 1
+              ;;
           esac
           served=$(./scripts/cmake-version.sh --expect "$version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -340,6 +348,14 @@ jobs:
     # digests than platforms and scripts/publish-manifests.sh refuses it.
     if: ${{ !cancelled() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
+    # One at a time, for main and the tags together: between the question
+    # which commit `latest` holds and the answer to it no other run may name
+    # an image. A job takes a minute or two. Of several that wait GitHub keeps
+    # the last and cancels the others; their runs end as cancelled, and those
+    # jobs have to be run again.
+    concurrency:
+      group: name-${{ matrix.variant }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -357,6 +373,9 @@ jobs:
       CICD_TOKEN: ${{ secrets.CICD_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Which of two images is the later one is a question to the history.
+          fetch-depth: 0
       - name: Download the digests that passed their smoke gate
         uses: actions/download-artifact@v8
         with:
@@ -394,7 +413,7 @@ jobs:
           for file in "$RUNNER_TEMP"/digests/*; do
             [ -e "$file" ] && digests+=("$(basename "$file")")
           done
-          ./scripts/publish-manifests.sh --suffix "$SUFFIX" --version "$VERSION" \
+          ./scripts/publish-manifests.sh --revision "$GITHUB_SHA" --suffix "$SUFFIX" --version "$VERSION" \
             --platforms "$PLATFORMS" "${repos[@]}" "${digests[@]}"
 
   # The demo shell (examples/web-demo), the browser front end the compose
@@ -498,10 +517,17 @@ jobs:
     needs: [version, build-demo-shell]
     if: ${{ !cancelled() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
+    # One at a time, as in `publish`.
+    concurrency:
+      group: name-demo-shell
+      cancel-in-progress: false
     env:
       CICD_TOKEN: ${{ secrets.CICD_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Which of two images is the later one is a question to the history.
+          fetch-depth: 0
       - name: Download the digests that passed their gate
         uses: actions/download-artifact@v8
         with:
@@ -537,16 +563,19 @@ jobs:
           for file in "$RUNNER_TEMP"/digests/*; do
             [ -e "$file" ] && digests+=("$(basename "$file")")
           done
-          ./scripts/publish-manifests.sh --suffix '' --version "$VERSION" \
+          ./scripts/publish-manifests.sh --revision "$GITHUB_SHA" --suffix '' --version "$VERSION" \
             --platforms linux/amd64,linux/arm64 "${repos[@]}" "${digests[@]}"
 
   # A red publish on main used to be invisible: ci.yml skips the image legs
   # on main pushes (#240) and nothing else looks at this workflow. 46e84fa
-  # showed a green CI run while every production image failed to build.
+  # showed a green CI run while every production image failed to build. A
+  # naming job that was cancelled while it waited (see `publish`) counts too.
   report-failure:
     name: Open an issue when main fails to publish
     needs: [publish, publish-demo-shell]
-    if: ${{ failure() && github.ref == 'refs/heads/main' && github.server_url == 'https://github.com' }}
+    if: >-
+      always() && (failure() || contains(needs.*.result, 'cancelled')) &&
+      github.ref == 'refs/heads/main' && github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -251,7 +251,7 @@ grpc::Status parse_source(const ParseCall& call,
     if (const auto encrypted = encrypted_office_document(*bytes);
         encrypted.has_value() && passwords.empty()) {
       // The same verdict the PDF path gives for an encrypted PDF (see
-      // remote_page_source.cpp): INVALID_ARGUMENT whose message carries the
+      // page_source_session.cpp): INVALID_ARGUMENT whose message carries the
       // backend contract's load status by name, so a client branches on one
       // token whatever the format, with the evidence in parentheses after it.
       // With candidate passwords the office collector tries them, and a

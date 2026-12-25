@@ -401,6 +401,7 @@ if(BUILD_TESTING)
     unmapped-characters-test
     page-layer-route-test
     forced-recognition-test
+    stream-steps-test
     pdf-source-unmapped-test
     assembly-blocks-test
     region-geometry-test

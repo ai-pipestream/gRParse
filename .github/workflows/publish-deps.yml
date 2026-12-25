@@ -17,20 +17,25 @@ name: Publish Deps Seeds
 # falls back to the local deps stage and compiles everything, as before.
 #
 # When it runs:
-#   push to main that touches a seed input: builds each leg whose tag does
-#     not exist yet. Pull requests never publish: a seed tag is shared by
-#     every build with the same inputs, so only reviewed code may write one.
-#     A pull request that changes a seed input builds inline until it lands.
-#     One leg of a kind runs at a time, and it builds what main needs when it
-#     starts. Before, pushes close together built the same seeds side by side,
-#     or seeds main had already replaced: 9 of 15 building hours in four days.
+#   push to develop or main that touches a seed input: builds each leg whose
+#     tag does not exist yet. Main mostly finds them published from develop.
+#     Pull requests never publish: a seed tag is shared by every build with
+#     the same inputs, so only what was merged may write one. A pull request
+#     that changes a seed input builds inline until it lands.
+#     One leg of a kind runs at a time for each branch, and it builds what
+#     its branch needs when it starts. Before, pushes close together built the
+#     same seeds side by side, or seeds main had already replaced: 9 of 15
+#     building hours in four days. When main is merged back into develop
+#     while it still builds a seed, both build it, from the same inputs. In
+#     one line for both branches a leg of develop could take the place of one
+#     of main that waits, and main would stay without its seed.
 #   weekly schedule and workflow_dispatch with `rebuild`: rebuilds every leg
 #     and overwrites its tag, so the apt layers pick up security updates.
 # Docker Hub credentials come from the DOCKER_USER / DOCKER_TOKEN org secrets,
 # so the workflow runs on GitHub only.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     paths:
       - Dockerfile
       - Dockerfile.cpu
@@ -68,9 +73,9 @@ jobs:
     # The leg of a later push waits for the one before it and then finds its
     # seed published. Of several waiting ones GitHub keeps the one that came
     # last, which can be a rerun of an old run. So the leg of a push checks out
-    # main as it is when the leg starts, and any of them builds the right seed.
-    # Scheduled and manual rebuilds do not share the line, nor do manual ones
-    # of two branches.
+    # its branch as it is when the leg starts, and any of them builds the right
+    # seed. Scheduled and manual rebuilds do not share the line, nor do two
+    # branches.
     concurrency:
       group: seed-${{ matrix.flavor }}-${{ matrix.arch }}-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: false
@@ -101,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'push' && 'refs/heads/main' || github.sha }}
+          ref: ${{ github.event_name == 'push' && github.ref || github.sha }}
       - name: Name the seed
         id: seed
         env:

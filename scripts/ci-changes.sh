@@ -7,8 +7,9 @@
 # models, so what the cuda and openvino legs add on a PR is compiling the
 # execution-provider code and boot-proving their runtime closures. They run
 # when one of those inputs, or the CI plumbing they share, changes; main
-# pushes (publish.yml), a batch, the `ci:full` label and manual runs build all
-# of them regardless (the workflow's own condition).
+# pushes (publish.yml), the pull request from develop to main, the `ci:full`
+# label and manual runs build all of them regardless (the workflow's own
+# condition).
 #
 # A build file counts too, except those that list sources and tests or hold
 # what every image shares: nearly every pull request adds a line to one of
@@ -17,8 +18,8 @@
 # dependency, ask for the processor or name a test that only one image has;
 # scripts/test/ci-changes-test.sh looks for that. What they do hold can still
 # fail in one image alone, as any changed source file can: a warning flag, a
-# test limit, the order of the include() lines in CMakeLists.txt. The batch
-# and main build them all.
+# test limit, the order of the include() lines in CMakeLists.txt. The pull
+# request from develop to main builds them all, and so does main.
 #
 #   git diff --name-only "$BASE"...HEAD | sh scripts/ci-changes.sh
 set -eu

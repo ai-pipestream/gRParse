@@ -86,11 +86,12 @@ inputs the vector decoder used to accept, and `confluence-storage-test`
 carries the empty lists that used to leave an empty group
 (`verify_empty_lists_are_dropped`).
 
-CI runs every target for a 30 s smoke window on every push and PR (the
-`fuzz-smoke` job in `.github/workflows/ci.yml`), and for 20 minutes each in
-the nightly heavy tier (`fuzz-long` in `.github/workflows/nightly.yml`),
-which keeps the grown corpora as an artifact. Longer campaigns run with the
-commands above, without `-max_total_time`.
+CI runs every target for a 30 s smoke window on every push to main and every
+pull request to main (the `fuzz-smoke` job in `.github/workflows/ci.yml`),
+and for 20 minutes each in the nightly heavy tier (`fuzz-long` in
+`.github/workflows/nightly.yml`), which keeps the grown corpora as an
+artifact. Longer campaigns run with the commands above, without
+`-max_total_time`.
 
 The smoke window runs through `scripts/fuzz-smoke-run.sh`, which refuses a
 run without both `-max_total_time=N` and `-timeout=N`, kills a fuzzer that

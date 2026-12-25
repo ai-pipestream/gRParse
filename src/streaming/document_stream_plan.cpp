@@ -126,6 +126,7 @@ std::shared_ptr<const std::string> DocumentStreamReactor::take_bytes_locked() {
 // configured, exactly like the unary path.
 DocumentStreamReactor::StreamPlan DocumentStreamReactor::resolve_plan() {
   StreamPlan plan;
+  at_step(StreamStep::kPlanning);
   std::lock_guard<ReactorMutex> lock(mutex_);
   if (const grpc::Status conflict = scalar_options_conflict_locked(); !conflict.ok()) {
     request_finish_locked(conflict);
@@ -180,15 +181,15 @@ DocumentStreamReactor::StreamPlan DocumentStreamReactor::resolve_plan() {
   }
   // Candidate passwords ride the call's initial metadata, the one place a
   // streaming call has before its chunks (see document_passwords.h).
-  if (const grpc::Status read = read_document_passwords(*context_, &passwords_);
-      !read.ok()) {
+  if (!passwords_read_.ok()) {
     request_finish_locked(
-        grpc::Status(read.error_code(), "StreamProcessDocument: " + read.error_message()));
+        grpc::Status(passwords_read_.error_code(),
+                     "StreamProcessDocument: " + passwords_read_.error_message()));
     return plan;
   }
   plan.tuning = ocr_tuning_from_options(effective);
   inbound_deadline_ = deadline_with_document_timeout(
-      context_->deadline(), effective.has_document_timeout(), effective.document_timeout());
+      call_deadline_, effective.has_document_timeout(), effective.document_timeout());
   plan.tuning.deadline = inbound_deadline_;
   plan.tuning.passwords = passwords_;
   previews_ = plan.tuning.capture_page_images.value_or(scheduler_.captures_page_images());
