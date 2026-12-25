@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -105,6 +107,25 @@ std::optional<std::vector<float>> Lowering::float_constant(const std::string& na
   return std::nullopt;
 }
 
+bool Lowering::lies_along(const std::string& name, size_t count, size_t behind) const {
+  if (count == 1) return true;
+  if (const OnnxTensor* c = constant(name)) {
+    return c->dims.size() > behind && size_t(c->dims[c->dims.size() - 1 - behind]) == count;
+  }
+  const OnnxNode& from = node(*producer_of(name));
+  if (from.op_type != "Reshape") return lies_along(from.inputs[0], count, behind);
+  // fold_constants has done the Reshapes to a known shape.  Paddle cuts the last axis out of the shape of the value
+  // it scales: a target of one axis.
+  const auto cut = producer_of(from.inputs.at(1));
+  if (behind != 0 || !cut || node(*cut).op_type != "Slice") return false;
+  const auto starts = int_list(node(*cut), "starts", 1), ends = int_list(node(*cut), "ends", 2);
+  if (!starts || !ends || starts->size() != 1 || ends->size() != 1) return false;
+  // The last axis is also written as -1 to the largest number, of 32 bits or of 64.
+  const int64_t start = starts->front(), end = ends->front();
+  if (start == -1) return end >= std::numeric_limits<int32_t>::max();
+  return uint64_t(end) - uint64_t(start) == 1;
+}
+
 std::optional<float> Lowering::scalar(const std::string& name) const {
   const auto values = float_constant(name);
   if (!values || values->size() != 1) return std::nullopt;
@@ -205,13 +226,13 @@ std::string Lowering::fuse_activation(const std::string& name, IrNode* out) {
   return name;
 }
 
-std::string Lowering::fuse_bias(const std::string& name, int channels, std::vector<double>* bias) {
+std::string Lowering::fuse_bias(const std::string& name, int channels, size_t behind, std::vector<double>* bias) {
   const auto add = sole(name, "Add");
   if (!add) return name;
   const OnnxNode& n = node(*add);
   const std::string& other = n.inputs[0] == name ? n.inputs[1] : n.inputs[0];
   const auto values = float_constant(other);
-  if (!values || int(values->size()) != channels) return name;
+  if (!values || int(values->size()) != channels || !lies_along(other, values->size(), behind)) return name;
   for (int c = 0; c < channels; ++c) (*bias)[size_t(c)] += (*values)[size_t(c)];
   done_.insert(*add);
   return n.outputs[0];
@@ -224,7 +245,10 @@ std::string Lowering::fuse_batch_norm(const std::string& name, int channels, siz
   const OnnxNode& n = node(*bn);
   const auto gamma = float_constant(n.inputs[1]), beta = float_constant(n.inputs[2]);
   const auto mean = float_constant(n.inputs[3]), var = float_constant(n.inputs[4]);
-  if (!gamma || !beta || !mean || !var) fail(n.outputs[0], "a batch norm with constant statistics");
+  const auto one_each = [&](const auto& values) { return values && int(values->size()) == channels; };
+  if (!one_each(gamma) || !one_each(beta) || !one_each(mean) || !one_each(var)) {
+    fail(n.outputs[0], "a batch norm with constant statistics");
+  }
   const double eps = attr_float(n, "epsilon", 1e-5F);
   for (int c = 0; c < channels; ++c) {
     const double scale = (*gamma)[size_t(c)] / std::sqrt(double((*var)[size_t(c)]) + eps);
@@ -273,49 +297,72 @@ void Lowering::emit(IrNode n, const std::string& output) {
   ir_.nodes.push_back(std::move(n));
 }
 
+void Lowering::read_window(const OnnxNode& n, const std::vector<int64_t>& kernel, IrNode* out) const {
+  const auto strides = attr_ints(n, "strides", {1, 1});
+  const auto pads = attr_ints(n, "pads", {0, 0, 0, 0});
+  const auto each = [](const std::vector<int64_t>& list, size_t count, int64_t least) {
+    return list.size() == count && std::ranges::min(list) >= least;
+  };
+  const auto dilations = attr_ints(n, "dilations", {1, 1});
+  if (!each(kernel, 2, 1) || !each(strides, 2, 1) || !each(pads, 4, 0) || !each(dilations, 2, 1)) {
+    fail(n.outputs[0], "a 2-D window: a kernel, strides and a padding for each side");
+  }
+  const OnnxAttribute* automatic = n.attribute("auto_pad");
+  const std::string asked = automatic == nullptr ? "NOTSET" : automatic->s;
+  if (asked == "SAME_UPPER") out->padding = Padding::kSameUpper;
+  if (asked == "SAME_LOWER") out->padding = Padding::kSameLower;
+  const bool same = out->padding != Padding::kWritten;
+  const bool known = asked == "NOTSET" || ((asked == "VALID" || same) && std::ranges::max(pads) == 0);
+  const bool dilated = (dilations[0] > 1 && kernel[0] > 1) || (dilations[1] > 1 && kernel[1] > 1);
+  if (!known || dilated) {
+    fail(n.outputs[0], "an undilated window with either pads or an auto_pad of ONNX");
+  }
+  out->kernel_h = int(kernel[0]);
+  out->kernel_w = int(kernel[1]);
+  out->stride_h = int(strides[0]);
+  out->stride_w = int(strides[1]);
+  out->pad_h = int(pads[0]);
+  out->pad_w = int(pads[1]);
+  out->pad_h_end = int(pads[2]);
+  out->pad_w_end = int(pads[3]);
+}
+
 void Lowering::lower_conv(const OnnxNode& n, bool transposed) {
   const OnnxTensor* w = constant(n.inputs[1]);
   if (w == nullptr || w->dims.size() != 4) fail(n.outputs[0], "a 2-D convolution with constant weights");
-  const auto kernel = attr_ints(n, "kernel_shape", {w->dims[2], w->dims[3]});
-  const auto strides = attr_ints(n, "strides", {1, 1});
-  const auto pads = attr_ints(n, "pads", {0, 0, 0, 0});
-  const auto dilations = attr_ints(n, "dilations", {1, 1});
+  const std::vector<int64_t> size{w->dims[2], w->dims[3]};
+  const auto kernel = attr_ints(n, "kernel_shape", size);
   IrNode out{.op = transposed ? IrOp::kConvTranspose : IrOp::kConv, .onnx_op = n.op_type};
   out.inputs = {value_of(n.inputs[0])};
-  out.kernel_h = int(kernel[0]);
-  out.kernel_w = int(kernel[1]);
-  out.stride_h = int(strides[0]);
-  out.stride_w = int(strides[1]);
-  out.pad_h = int(pads[0]);
-  out.pad_w = int(pads[1]);
-  out.pad_h_end = int(pads[2]);
-  out.pad_w_end = int(pads[3]);
-  out.groups = int(attr_int(n, "group", 1));
   // The padding after the last row and column may differ from the padding
   // before the first (TensorFlow's SAME at a stride of 2): it only moves
   // where the output ends.
-  if (dilations != std::vector<int64_t>{1, 1} || (transposed && (pads[2] != pads[0] || pads[3] != pads[1]))) {
-    fail(n.outputs[0], "an undilated convolution");
+  read_window(n, kernel, &out);
+  if (kernel != size) fail(n.outputs[0], "a convolution whose kernel_shape is its weights'");
+  out.groups = int(attr_int(n, "group", 1));
+  const bool padded = out.pad_h != 0 || out.pad_w != 0 || out.pad_h_end != 0 || out.pad_w_end != 0 ||
+                      attr_ints(n, "output_padding", {0, 0}) != std::vector<int64_t>{0, 0};
+  if (transposed && (out.groups != 1 || padded || out.stride_h != out.kernel_h || out.stride_w != out.kernel_w)) {
+    fail(n.outputs[0], "a groups-1, unpadded transposed convolution, its stride as wide as its kernel");
   }
-  const int channels = transposed ? int(w->dims[1]) * out.groups : int(w->dims[0]);
-  if (transposed && (out.groups != 1 || out.pad_h != 0 || out.pad_w != 0)) {
-    fail(n.outputs[0], "a groups-1, unpadded transposed convolution");
-  }
+  if (transposed) out.ints = attr_ints(n, "output_shape", {});  // the runtime compares it, once it knows the input
+  const int channels = int(w->dims[transposed ? 1 : 0]);
+  if (out.groups < 1 || channels % out.groups != 0) fail(n.outputs[0], "a convolution of whole groups");
   out.out_channels = channels;
-  out.k = int(w->dims[1]) * out.kernel_h * out.kernel_w;  // terms per output of a forward convolution
+  out.k = int(w->dims[transposed ? 0 : 1]) * out.kernel_h * out.kernel_w;
   std::vector<double> weights(w->values.begin(), w->values.end());
   std::vector<double> bias(size_t(channels), 0.0);
   if (n.inputs.size() > 2 && !n.inputs[2].empty()) {
     const auto b = float_constant(n.inputs[2]);
-    if (!b) fail(n.outputs[0], "a convolution with a constant bias");
+    if (!b || b->size() != bias.size()) fail(n.outputs[0], "a convolution with a constant bias");
     std::copy(b->begin(), b->end(), bias.begin());
   }
   const size_t per_output = size_t(out.kernel_h) * out.kernel_w * (transposed ? 1 : size_t(w->dims[1]));
   std::string name = n.outputs[0];
-  name = fuse_bias(name, channels, &bias);
+  name = fuse_bias(name, channels, 2, &bias);
   name = fuse_batch_norm(name, channels, per_output, transposed, int(w->dims[0]), &weights, &bias);
   if (!transposed) name = fuse_scale(name, channels, per_output, &weights, &bias);
-  name = fuse_bias(name, channels, &bias);
+  name = fuse_bias(name, channels, 2, &bias);
   name = fuse_activation(name, &out);
   out.weights = store(weights);
   out.bias = store(bias);
@@ -335,7 +382,7 @@ void Lowering::lower_matmul(const OnnxNode& n) {
   out.k = int(w->dims[0]);
   out.n = int(w->dims[1]);
   std::vector<double> bias(size_t(out.n), 0.0);
-  std::string name = fuse_bias(n.outputs[0], out.n, &bias);
+  std::string name = fuse_bias(n.outputs[0], out.n, 0, &bias);
   out.has_bias = true;
   name = fuse_activation(name, &out);
   out.weights = add_weights(w->values);
@@ -363,10 +410,12 @@ void Lowering::lower_gemm(const OnnxNode& n) {
   std::vector<double> bias(size_t(out.n), 0.0);
   if (n.inputs.size() > 2 && !n.inputs[2].empty()) {
     const auto c = float_constant(n.inputs[2]);
-    if (!c || c->size() != bias.size()) fail(n.outputs[0], "a Gemm with a constant bias per output");
+    if (!c || c->size() != bias.size() || !lies_along(n.inputs[2], c->size(), 0)) {
+      fail(n.outputs[0], "a Gemm with a constant bias per output");
+    }
     std::copy(c->begin(), c->end(), bias.begin());
   }
-  std::string name = fuse_bias(n.outputs[0], out.n, &bias);
+  std::string name = fuse_bias(n.outputs[0], out.n, 0, &bias);
   out.has_bias = true;
   name = fuse_activation(name, &out);
   out.weights = add_weights(weights);
@@ -392,6 +441,12 @@ bool Lowering::lower_layer_norm(size_t index) {
   if (!pow || !div) return false;
   const auto variance = sole(node(*pow).outputs[0], "ReduceMean");
   if (!variance) return false;
+  // Both means over one axis.  The runtime knows whether it is the last one.
+  const auto axis = int_list(mean, "axes", 1);
+  if (!axis || axis->size() != 1 || int_list(node(*variance), "axes", 1) != axis ||
+      attr_int(mean, "keepdims", 1) == 0 || attr_int(node(*variance), "keepdims", 1) == 0) {
+    return false;
+  }
   const auto add_eps = sole(node(*variance).outputs[0], "Add");
   if (!add_eps) return false;
   const auto eps = scalar(node(*add_eps).inputs[1]);
@@ -403,8 +458,12 @@ bool Lowering::lower_layer_norm(size_t index) {
   const auto add = sole(node(*mul).outputs[0], "Add");
   if (!gamma || !add) return false;
   const auto beta = float_constant(node(*add).inputs[1]);
-  if (!beta || beta->size() != gamma->size()) return false;
-  IrNode out{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(x)}};
+  // One value alone is the scale of every column, however many there are.
+  if (!beta || beta->size() != gamma->size() || gamma->size() == 1 ||
+      !lies_along(node(*mul).inputs[1], gamma->size(), 0) || !lies_along(node(*add).inputs[1], beta->size(), 0)) {
+    return false;
+  }
+  IrNode out{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(x)}, .ints = *axis};
   out.alpha = *eps;
   out.n = int(gamma->size());
   out.weights = add_weights(*gamma);

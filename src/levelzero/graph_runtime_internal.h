@@ -24,10 +24,9 @@
 #include <vector>
 
 #include "levelzero/graph_runtime.h"
+#include "levelzero/graph_shapes.h"
 
 namespace grparse::levelzero::graph {
-
-using Shape = std::vector<int64_t>;
 
 inline size_t numel(const Shape& shape) {
   return std::accumulate(shape.begin(), shape.end(), size_t{1}, [](size_t a, int64_t d) { return a * size_t(d); });

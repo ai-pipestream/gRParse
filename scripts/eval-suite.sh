@@ -58,13 +58,14 @@
 #
 # Exit code: compare.py's (0 pass, 1 a rule failed, 2 not comparable); 0
 # with a notice when there is no baseline yet; 77 when the corpus is
-# missing; anything else from a step that failed.
+# missing; 3 when another run is at work in the same place, whose stack is
+# then left alone; anything else from a step that failed.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,61p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,62p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 suite=
 host=
@@ -228,6 +229,7 @@ run scripts/eval-corpus.sh "${corpus_args[@]}" ${passthrough[@]+"${passthrough[@
 status=$?
 set -e
 if [ "$dry_run" = 1 ]; then status=0; fi
+if [ "$status" = 3 ]; then trap - EXIT; fi  # the stack can be the other run's too
 if [ "$status" != 0 ] && [ "$status" != 1 ]; then
   echo "eval-suite: the parse step exited $status; nothing recorded" >&2
   exit "$status"

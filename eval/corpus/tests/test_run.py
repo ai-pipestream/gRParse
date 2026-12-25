@@ -9,11 +9,12 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from s3.tests.fixtures import FakeClient, ebcdic_document, result, scan_document, word_document
 
 from corpus.resume import load_resume_journal
-from corpus.run import SKIP, main
+from corpus.run import IN_USE, SKIP, main
 
 
 def _write_files(root: Path, files: dict[str, bytes]) -> None:
@@ -147,6 +148,64 @@ def test_resume_skips_already_journaled_documents() -> None:
         _, records = load_resume_journal(run_out / "results.jsonl")
         assert sorted(r.relpath for r in records) == ["a.docx", "b.docx", "c.docx"]
         assert all(r.artifact_md is None and r.artifact_json is None for r in records)
+
+
+def test_a_run_killed_in_the_middle_of_a_line_is_resumed() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        corpus_dir = base / "corpus"
+        out_dir = base / "out"
+        names = ["a.docx", "b.docx", "c.docx", "d.docx"]
+        _write_files(corpus_dir, {name: name.encode() for name in names})
+        clients: list[FakeClient] = []
+
+        def client_factory(target: str) -> FakeClient:
+            clients.append(FakeClient(target, {"docx": result(word_document())}))
+            return clients[-1]
+
+        args = ["--corpus-dir", str(corpus_dir), "--out", str(out_dir), "--label", "cut", "--no-save-outputs"]
+        assert main(args, env={}, client_factory=client_factory) == 0
+        run_out = out_dir / "corpus" / "cut"
+        journal = run_out / "results.jsonl"
+        lines = journal.read_bytes().splitlines(keepends=True)
+        lost = [json.loads(line)["relpath"] for line in lines[2:]]
+        journal.write_bytes(b"".join(lines[:2]) + lines[2][:40])
+
+        assert main([*args, "--resume"], env={}, client_factory=client_factory) == 0
+        assert sorted(call[0] for call in clients[1].calls) == sorted(lost)
+        report = json.loads((run_out / "report.json").read_text(encoding="utf-8"))
+        assert report["resumed"] == 2 and report["totals"]["evaluated"] == 4
+        assert json.loads((run_out / "run.json").read_text(encoding="utf-8"))["corpus"]["files"] == 4
+        assert sorted(json.loads(line)["relpath"] for line in journal.read_bytes().splitlines()) == names
+
+
+def test_a_second_run_in_the_same_place_is_refused() -> None:
+    """It would drop or cut the journal that the first one is writing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        corpus_dir = base / "corpus"
+        names = ["a.docx", "b.docx", "c.docx"]
+        _write_files(corpus_dir, {name: name.encode() for name in names})
+        args = ["--corpus-dir", str(corpus_dir), "--out", str(base / "out"), "--workers", "1", "--no-save-outputs"]
+        second = FakeClient("second", {"docx": result(word_document())})
+        codes: list[int] = []
+
+        class Overlapped(FakeClient):
+            def convert_bytes(self, data: bytes, filename: str, **options: Any) -> Any:
+                if len(self.calls) == 1:
+                    for more in ([], ["--resume"], ["--require"]):
+                        codes.append(main([*args, "--label", "same", *more], env={}, client_factory=lambda _: second))
+                    assert not second.calls
+                    codes.append(main([*args, "--label", "other"], env={}, client_factory=lambda _: second))
+                return super().convert_bytes(data, filename, **options)
+
+        first = Overlapped("first", {"docx": result(word_document())})
+        assert main([*args, "--label", "same"], env={}, client_factory=lambda _: first) == 0
+        assert codes == [IN_USE, IN_USE, IN_USE, 0]
+        journal = base / "out" / "corpus" / "same" / "results.jsonl"
+        assert sorted(json.loads(line)["relpath"] for line in journal.read_bytes().splitlines()) == names
+        # The place is free again once the first run is over.
+        assert main([*args, "--label", "same", "--resume"], env={}, client_factory=lambda _: first) == 0
 
 
 def test_bounded_in_flight_execution_respects_two_times_workers() -> None:

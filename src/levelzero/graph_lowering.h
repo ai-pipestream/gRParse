@@ -33,6 +33,9 @@ class Lowering {
   // A float constant's values, folding a Reshape of a constant (Paddle's
   // bias and LayerNorm parameters arrive that way).
   std::optional<std::vector<float>> float_constant(const std::string& name) const;
+  // Whether the `count` values float_constant gives for `name` lie along the axis with `behind` axes after it, and
+  // so are not repeated there.  One value alone is taken to: it is the same everywhere.
+  bool lies_along(const std::string& name, size_t count, size_t behind) const;
   std::optional<float> scalar(const std::string& name) const;
   // An integer list an operator takes as an attribute or, in later opsets, as a constant input.
   std::optional<std::vector<int64_t>> int_list(const OnnxNode& n, const char* attribute, size_t input) const;
@@ -51,8 +54,8 @@ class Lowering {
   // After `name`, the activation the graph applies to it alone, consumed.
   // Returns the activation's output name.
   std::string fuse_activation(const std::string& name, IrNode* out);
-  // A bias Add of a constant after `name`, folded into `bias`.
-  std::string fuse_bias(const std::string& name, int channels, std::vector<double>* bias);
+  // A bias Add of a constant after `name`, folded into `bias`.  The channels have `behind` axes after them.
+  std::string fuse_bias(const std::string& name, int channels, size_t behind, std::vector<double>* bias);
   // BatchNormalization after `name`, folded into the per-output-channel
   // scale of `weights` (blocks of `per_output` floats, output-major unless
   // `input_major`) and into `bias`.
@@ -62,6 +65,9 @@ class Lowering {
   // froze into a scale and a shift), folded the same way.
   std::string fuse_scale(const std::string& name, int channels, size_t per_output, std::vector<double>* weights,
                          std::vector<double>* bias);
+
+  // The kernel, strides and padding of a convolution or a pool, whose kernel_shape is `kernel`.
+  void read_window(const OnnxNode& n, const std::vector<int64_t>& kernel, IrNode* out) const;
 
   void lower(size_t index);
   void lower_conv(const OnnxNode& n, bool transposed);

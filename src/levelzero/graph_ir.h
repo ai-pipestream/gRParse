@@ -51,7 +51,7 @@ enum class IrOp {
   kScaleMerge,     // x * (1 + s) + nearest(y): inputs x, s, y (s, y may be -1); ints = up factors of x and y
   kConcatScaled,   // channel concat of nearest(x_i) * (1 + s_i): inputs x0, s0, x1, s1, ...; ints = up factors
   kTranspose,
-  kSlice,          // ints = axis, begin, size (a part of a Split); keepdims false drops the axis (a Gather of one)
+  kSlice,          // a part of a Split: ints = axis, begin, size, and the size of all parts together
   kConcat,
   kSoftmax,        // last axis
   kReduceMean,     // last axis, keepdims
@@ -72,6 +72,8 @@ enum class UnaryOp {
   kNot = 9, kNonZero = 10, kTrunc = 11
 };
 enum class ReduceOp { kMean = 0, kSum = 1, kMax = 2 };
+// How a window is padded: by the numbers beside it, or as ONNX's SAME_UPPER and SAME_LOWER.
+enum class Padding { kWritten, kSameUpper, kSameLower };
 
 struct IrNode {
   IrOp op = IrOp::kView;
@@ -81,6 +83,7 @@ struct IrNode {
   // Convolutions and pools.
   int kernel_h = 1, kernel_w = 1, stride_h = 1, stride_w = 1, pad_h = 0, pad_w = 0, groups = 1;
   int pad_h_end = 0, pad_w_end = 0;  // after the last row and column; pad_h and pad_w are before the first
+  Padding padding = Padding::kWritten;  // SAME is refused for an input that it would pad or cut
   int out_channels = 0;
   bool ceil_mode = false;
   bool count_include_pad = false;
@@ -88,14 +91,17 @@ struct IrNode {
   // convolution, [Ci][Co][kh][kw] for a transposed one, [K][N] for MatMulConst.
   size_t weights = 0, bias = 0;
   bool has_bias = false;
-  int k = 0, n = 0;                  // MatMulConst [K][N]; a convolution's k is its terms per output; TopK's k and output
+  int k = 0, n = 0;                  // MatMulConst [K][N]; TopK's k and output; Reshape's allowzero (n); a
+                                     // convolution's k is kh x kw times the input channels of a group, its terms per
+                                     // output, or per input pixel and output channel for a transposed one
   Activation activation = Activation::kNone;
   float alpha = 0.0F, beta = 0.0F;   // HardSigmoid, Clip bounds, LayerNorm epsilon (alpha)
   BinaryOp binary = BinaryOp::kAdd;
   UnaryOp unary = UnaryOp::kRelu;
   ReduceOp reduce = ReduceOp::kMean;
-  bool keepdims = true;              // Reduce, Slice
-  std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce axes, Resize scales x1000
+  bool keepdims = true;              // Reduce
+  std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce/LayerNorm axes, Resize scales x1000,
+                                          // ConvTranspose's output_shape when it has one
   int axis = 0;                      // Concat, Softmax
   std::string name = {};                  // the ONNX output, for errors
 };

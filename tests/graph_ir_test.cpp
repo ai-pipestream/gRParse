@@ -9,6 +9,7 @@
 #include <format>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "levelzero/graph_ir.h"
@@ -135,20 +136,292 @@ void folds_matmul_bias() {
 }
 
 // ReduceMean, Sub, Pow 2, ReduceMean, Add eps, Sqrt, Div, Mul gamma, Add beta.
+IrGraph layer_norm_pattern(const std::string& gamma, const std::string& beta, const Names& first = {},
+                           const std::string& scale = "gamma",
+                           const Names& mean = {ints_attribute("axes", {-1})},
+                           const Names& variance = {ints_attribute("axes", {-1})}) {
+  Names nodes{node("ReduceMean", {"x"}, "mu", mean), node("Sub", {"x", "mu"}, "d"),
+              node("Pow", {"d", "two"}, "sq"), node("ReduceMean", {"sq"}, "v", variance),
+              node("Add", {"v", "eps"}, "ve"), node("Sqrt", {"ve"}, "sd"), node("Div", {"d", "sd"}, "q"),
+              node("Mul", {"q", scale}, "g"), node("Add", {"g", "beta"}, "y")};
+  nodes.insert(nodes.begin(), first.begin(), first.end());
+  return lower(nodes, {float_tensor("two", {}, {2}), float_tensor("eps", {}, {0.5F}),
+                       int64_tensor("rows", {2}, {3, 1}), int64_tensor("columns", {2}, {1, -1}),
+                       int64_tensor("zero", {1}, {0}), int64_tensor("one", {1}, {1}),
+                       int64_tensor("two axes", {1}, {2}), int64_tensor("three axes", {1}, {3}),
+                       int64_tensor("last axis", {1}, {-1}), int64_tensor("no end", {1}, {INT64_MAX}),
+                       int64_tensor("no end of 32 bits", {1}, {INT32_MAX}), gamma, beta});
+}
+
 void folds_layer_norm_pattern() {
-  const IrGraph graph = lower(
-      {node("ReduceMean", {"x"}, "mu", {ints_attribute("axes", {-1})}), node("Sub", {"x", "mu"}, "d"),
-       node("Pow", {"d", "two"}, "sq"), node("ReduceMean", {"sq"}, "v", {ints_attribute("axes", {-1})}),
-       node("Add", {"v", "eps"}, "ve"), node("Sqrt", {"ve"}, "sd"), node("Div", {"d", "sd"}, "q"),
-       node("Mul", {"q", "gamma"}, "g"), node("Add", {"g", "beta"}, "y")},
-      {float_tensor("two", {}, {2}), float_tensor("eps", {}, {0.5F}), float_tensor("gamma", {3}, {1, 2, 3}),
-       float_tensor("beta", {3}, {4, 5, 6})});
+  const IrGraph graph = layer_norm_pattern(float_tensor("gamma", {3}, {1, 2, 3}), float_tensor("beta", {3}, {4, 5, 6}));
   const IrNode& norm = only_node(graph, "layer norm");
   require(norm.op == IrOp::kLayerNorm, "nine nodes are one LayerNorm");
   require_equal(norm.alpha, 0.5F, "its epsilon");
   require_equal(norm.n, 3, "its width");
   require_near(floats(graph, norm.weights, 3), {1, 2, 3}, "gamma");
   require_near(floats(graph, norm.bias, 3), {4, 5, 6}, "beta");
+}
+
+// A LayerNorm has a scale and a shift for each column. One of another shape is repeated along the columns, which
+// its kernel does not do: the nine nodes stay what they are.
+void keeps_a_layer_norm_pattern_whose_scale_is_repeated() {
+  const std::string three = float_tensor("gamma", {3}, {1, 2, 3}), shift = float_tensor("beta", {3}, {4, 5, 6});
+  const auto left = [](const IrGraph& graph) { return graph.nodes.size(); };
+  require_equal(left(layer_norm_pattern(float_tensor("gamma", {}, {2}), float_tensor("beta", {}, {1}))), size_t(9),
+                "one scale for all columns");
+  require_equal(left(layer_norm_pattern(float_tensor("gamma", {1}, {2}), float_tensor("beta", {1}, {1}))), size_t(9),
+                "one scale of one dimension");
+  require_equal(left(layer_norm_pattern(float_tensor("gamma", {3, 1}, {1, 2, 3}), shift)), size_t(9),
+                "a scale for each row");
+  require_equal(left(layer_norm_pattern(three, float_tensor("beta", {3, 1}, {4, 5, 6}))), size_t(9),
+                "a shift for each row");
+  require_equal(left(layer_norm_pattern(three, shift, {node("Reshape", {"gamma", "rows"}, "gamma2")}, "gamma2")),
+                size_t(9), "a scale made one for each row");
+  require_equal(left(layer_norm_pattern(three, shift, {node("Reshape", {"gamma", "columns"}, "gamma2")}, "gamma2")),
+                size_t(1), "a scale that a Reshape keeps one for each column");
+  // Paddle's export: the target is the last axis of the input's shape, known once there is an input.
+  const auto reshaped_to = [&](const std::string& start, const std::string& end) {
+    return left(layer_norm_pattern(three, shift,
+                                   {node("Shape", {"x"}, "s"), node("Slice", {"s", start, end, "zero"}, "last"),
+                                    node("Reshape", {"gamma", "last"}, "gamma2")},
+                                   "gamma2"));
+  };
+  require_equal(reshaped_to("one", "two axes"), size_t(1), "a scale reshaped to one axis of the input's shape");
+  require_equal(reshaped_to("last axis", "no end"), size_t(1), "a scale reshaped to the last axis");
+  require_equal(reshaped_to("last axis", "no end of 32 bits"), size_t(1), "a scale reshaped to the last axis, 32 bits");
+  require(reshaped_to("one", "three axes") > 1, "a scale reshaped to two axes nobody knows yet");
+  require(reshaped_to("one", "no end") > 1, "a scale reshaped to every axis but the first");
+}
+
+// Both means of a LayerNorm are taken over one axis and keep it.  Which axis is the last is known once there is an
+// input, so the runtime gets it.
+void keeps_a_layer_norm_pattern_over_other_axes() {
+  const auto over = [](const Names& mean, const Names& variance) {
+    return layer_norm_pattern(float_tensor("gamma", {3}, {1, 2, 3}), float_tensor("beta", {3}, {4, 5, 6}), {}, "gamma",
+                              mean, variance);
+  };
+  const std::string last = ints_attribute("axes", {-1}), second = ints_attribute("axes", {1});
+  const IrGraph graph = over({second}, {second});
+  require(only_node(graph, "layer norm").ints == std::vector<int64_t>{1}, "the axis both means are over");
+  require_equal(over({second}, {last}).nodes.size(), size_t(9), "a mean over another axis than the variance");
+  require_equal(over({ints_attribute("axes", {2, 3})}, {ints_attribute("axes", {2, 3})}).nodes.size(), size_t(9),
+                "means over the planes");
+  require_equal(over({last, int_attribute("keepdims", 0)}, {last}).nodes.size(), size_t(9), "a mean without its axis");
+  require_equal(over({last}, {last, int_attribute("keepdims", 0)}).nodes.size(), size_t(9),
+                "a variance without its axis");
+}
+
+// An Add of as many values as there are channels is the bias when it has one for each channel, and an Add of its
+// own when they are repeated over the channels.
+void keeps_an_add_that_is_no_bias() {
+  const auto after_conv = [](const std::string& added) {
+    return lower({node("Conv", {"x", "w"}, "c"), node("Add", {"c", "b"}, "y")}, {conv_weights(), added}).nodes.size();
+  };
+  require_equal(after_conv(float_tensor("b", {2, 1, 1}, {5, 6})), size_t(1), "one value a channel");
+  require_equal(after_conv(float_tensor("b", {2}, {5, 6})), size_t(2), "one value a column");
+  require_equal(after_conv(float_tensor("b", {2, 1}, {5, 6})), size_t(2), "one value a row");
+  require_equal(after_conv(float_tensor("b", {2, 1, 1, 1}, {5, 6})), size_t(2), "one value a picture");
+  require_equal(lower({node("Conv", {"x", "w"}, "c"), node("Add", {"c", "b"}, "y")},
+                      {float_tensor("w", {1, 2, 1, 1}, {1, 2}), float_tensor("b", {}, {5})}).nodes.size(),
+                size_t(1), "one number for the one channel");
+  // To double: the constant stays behind its Cast.
+  const auto behind_a_cast = [](const std::string& added) {
+    return lower({node("Cast", {"b"}, "b2", {int_attribute("to", 11)}), node("Conv", {"x", "w"}, "c"),
+                  node("Add", {"c", "b2"}, "y")}, {conv_weights(), added}).nodes.size();
+  };
+  require_equal(behind_a_cast(float_tensor("b", {2, 1, 1}, {5, 6})), size_t(1), "one value a channel behind a Cast");
+  require(behind_a_cast(float_tensor("b", {2}, {5, 6})) > 1, "one value a column behind a Cast");
+  require(lower({node("Shape", {"x"}, "s"), node("Slice", {"s", "one", "two"}, "last"),
+                 node("Reshape", {"b", "last"}, "b2"), node("Conv", {"x", "w"}, "c"), node("Add", {"c", "b2"}, "y")},
+                {conv_weights(), float_tensor("b", {2, 1, 1}, {5, 6}), int64_tensor("one", {1}, {1}),
+                 int64_tensor("two", {1}, {2})}).nodes.size() > 1,
+          "one value a channel reshaped to one a column");
+  const auto after_matmul = [](const std::string& added) {
+    return lower({node("MatMul", {"x", "w"}, "m"), node("Add", {"m", "b"}, "y")},
+                 {float_tensor("w", {1, 2}, {2, 3}), added}).nodes.size();
+  };
+  require_equal(after_matmul(float_tensor("b", {1, 2}, {5, 6})), size_t(1), "one value an output");
+  require_equal(after_matmul(float_tensor("b", {2, 1}, {5, 6})), size_t(2), "one value an input row");
+  const auto after_gemm = [](const std::string& added) {
+    return lower({node("Gemm", {"x", "w"}, "m"), node("Add", {"m", "b"}, "y")},
+                 {float_tensor("w", {1, 2}, {2, 3}), added}).nodes.size();
+  };
+  require_equal(after_gemm(float_tensor("b", {1, 2}, {5, 6})), size_t(1), "one value a Gemm's output");
+  require_equal(after_gemm(float_tensor("b", {2, 1}, {5, 6})), size_t(2), "one value a Gemm's input row");
+}
+
+// A constant with another number of values than there are channels.
+void refuses_a_constant_that_does_not_fit_the_channels() {
+  const auto refusal = [](const Names& nodes, const Names& tensors) {
+    try {
+      (void)lower(nodes, tensors);
+    } catch (const std::runtime_error& error) {
+      return std::string(error.what());
+    }
+    return std::string("nothing");
+  };
+  for (const std::string& bias : {float_tensor("b", {1}, {5}), float_tensor("b", {3}, {5, 6, 7})}) {
+    require_equal(refusal({node("Conv", {"x", "w", "b"}, "y")}, {conv_weights(), bias}),
+                  "test graph: y is not a convolution with a constant bias", "a bias for other channels");
+  }
+  const auto normalized = [&](const std::string& narrow) {
+    Names tensors{conv_weights()};
+    for (const std::string name : {"gamma", "beta", "mean", "var"}) {
+      tensors.push_back(name == narrow ? float_tensor(name, {1}, {1}) : float_tensor(name, {2}, {1, 2}));
+    }
+    return refusal({node("Conv", {"x", "w"}, "c"),
+                    node("BatchNormalization", {"c", "gamma", "beta", "mean", "var"}, "y")}, tensors);
+  };
+  require_equal(normalized("none"), "nothing", "statistics for each channel");
+  for (const std::string narrow : {"gamma", "beta", "mean", "var"}) {
+    require_equal(normalized(narrow), "test graph: y is not a batch norm with constant statistics",
+                  narrow + " for one of two channels");
+  }
+  const auto gemm = [&](const std::string& bias) {
+    return refusal({node("Gemm", {"x", "w", "b"}, "y")}, {float_tensor("w", {1, 2}, {2, 3}), bias});
+  };
+  require_equal(gemm(float_tensor("b", {1, 2}, {5, 6})), "nothing", "a Gemm's bias for each output");
+  require_equal(gemm(float_tensor("b", {2, 1}, {5, 6})), "test graph: y is not a Gemm with a constant bias per output",
+                "a Gemm's bias for each input row");
+}
+
+// What the runtime checks an input's channels by: the kernel times the input channels of a group.
+void counts_the_terms_of_a_convolution() {
+  const auto terms = [](const char* op, const std::string& weights, int64_t groups, const Names& more = {}) {
+    Names attributes{int_attribute("group", groups)};
+    attributes.insert(attributes.end(), more.begin(), more.end());
+    return only_node(lower({node(op, {"x", "w"}, "y", attributes)}, {weights}), op).k;
+  };
+  require_equal(terms("Conv", float_tensor("w", {1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}), 1), 6, "three channels");
+  require_equal(terms("Conv", float_tensor("w", {2, 1, 1, 2}, {1, 2, 3, 4}), 2), 2, "two groups of one channel");
+  require_equal(terms("ConvTranspose", float_tensor("w", {3, 1, 1, 2}, {1, 2, 3, 4, 5, 6}), 1,
+                      {ints_attribute("strides", {1, 2})}),
+                6, "three channels, transposed");
+}
+
+// The window of a convolution or a pool: one the kernels do not compute is refused when the graph is lowered, before
+// there is an input to divide by its stride.
+void refuses_a_window_the_kernels_do_not_compute() {
+  struct Case {
+    std::string op;
+    Names attributes;
+    std::string refusal;  // empty when it is computed
+  };
+  const auto list = [](const char* name, std::vector<int64_t> values) { return ints_attribute(name, values); };
+  const std::string window = "a 2-D window: a kernel, strides and a padding for each side";
+  const std::string whole = "an undilated window with either pads or an auto_pad of ONNX";
+  const std::string transposed = "a groups-1, unpadded transposed convolution, its stride as wide as its kernel";
+  const std::string two = list("kernel_shape", {2, 2}), by_two = list("strides", {2, 2});
+  const std::vector<Case> cases = {
+      {"Conv", {}, ""},
+      {"Conv", {two, by_two, list("pads", {0, 0, 1, 1}), list("dilations", {1, 1})}, ""},
+      {"Conv", {list("kernel_shape", {2, 1})}, "a convolution whose kernel_shape is its weights'"},
+      {"Conv", {list("kernel_shape", {2})}, window},
+      {"Conv", {list("strides", {0, 1})}, window},
+      {"Conv", {list("strides", {1})}, window},
+      {"Conv", {list("strides", {1, 1, 1})}, window},
+      {"Conv", {list("pads", {1, 1})}, window},
+      {"Conv", {list("pads", {0, 0, 0, -1})}, window},
+      {"Conv", {list("dilations", {1, 2})}, whole},
+      {"Conv", {list("dilations", {2, 1})}, whole},
+      {"Conv", {string_attribute("auto_pad", "NOTSET"), list("pads", {1, 1, 1, 1})}, ""},
+      {"Conv", {string_attribute("auto_pad", "VALID")}, ""},
+      {"Conv", {string_attribute("auto_pad", "VALID"), list("pads", {1, 1, 1, 1})}, whole},
+      {"Conv", {string_attribute("auto_pad", "SAME_UPPER")}, ""},
+      {"Conv", {string_attribute("auto_pad", "SAME_UPPER"), list("pads", {1, 1, 1, 1})}, whole},
+      {"Conv", {string_attribute("auto_pad", "unheard of")}, whole},
+      {"Conv", {int_attribute("group", 0)}, "a convolution of whole groups"},
+      {"Conv", {int_attribute("group", 2)}, "a convolution of whole groups"},
+      {"ConvTranspose", {by_two}, ""},
+      {"ConvTranspose", {by_two, list("output_padding", {0, 0})}, ""},
+      {"ConvTranspose", {}, transposed},
+      {"ConvTranspose", {list("strides", {2, 1})}, transposed},
+      {"ConvTranspose", {list("strides", {1, 2})}, transposed},
+      {"ConvTranspose", {by_two, list("pads", {0, 0, 0, 1})}, transposed},
+      {"ConvTranspose", {by_two, list("output_padding", {0, 1})}, transposed},
+      {"ConvTranspose", {by_two, list("output_shape", {4, 6})}, ""},
+      {"ConvTranspose", {by_two, string_attribute("auto_pad", "SAME_LOWER")}, ""},
+      {"ConvTranspose", {string_attribute("auto_pad", "SAME_LOWER")}, transposed},
+      {"MaxPool", {two, by_two, list("pads", {1, 1, 1, 1})}, ""},
+      {"MaxPool", {}, window},
+      {"MaxPool", {list("kernel_shape", {0, 2})}, window},
+      {"MaxPool", {two, list("strides", {2, 0})}, window},
+      {"MaxPool", {two, list("pads", {-1, 0, -1, 0})}, window},
+      {"MaxPool", {two, list("dilations", {2, 2})}, whole},
+      {"MaxPool", {list("kernel_shape", {1, 2}), list("dilations", {2, 1})}, ""},
+      {"MaxPool", {list("kernel_shape", {1, 2}), list("dilations", {1, 2})}, whole},
+      {"MaxPool", {two, list("dilations", {1})}, window},
+      {"MaxPool", {two, list("pads", {0, 0, 1, 1})}, "a symmetric 2-D pool"},
+      {"AveragePool", {two, by_two}, ""},
+      {"AveragePool", {two, string_attribute("auto_pad", "SAME_LOWER")}, ""},
+      {"AveragePool", {two, string_attribute("auto_pad", "SAME_LOWER"), list("pads", {1, 1, 1, 1})}, whole},
+      {"AveragePool", {list("kernel_shape", {2, 2, 2})}, window},
+  };
+  for (const Case& one : cases) {
+    std::string said;
+    const bool pool = one.op.ends_with("Pool");
+    try {
+      (void)lower({node(one.op, pool ? Names{"x"} : Names{"x", "w"}, "y", one.attributes)},
+                  {float_tensor("w", {1, 1, 2, 2}, {1, 2, 3, 4})});
+    } catch (const std::runtime_error& error) {
+      said = error.what();
+    }
+    const auto at = size_t(&one - cases.data());
+    require_equal(said, one.refusal.empty() ? "" : "test graph: y is not " + one.refusal,
+                  std::format("{}, case {}", one.op, at));
+  }
+}
+
+// Whether SAME asks for padding depends on the input, so the runtime is told of it.
+void passes_on_that_padding_is_to_be_the_same() {
+  const auto lowered = [](const char* padding) {
+    const IrGraph graph = lower({node("MaxPool", {"x"}, "y", {ints_attribute("kernel_shape", {2, 2}),
+                                                              string_attribute("auto_pad", padding)})}, {});
+    return only_node(graph, padding).padding;
+  };
+  using grparse::levelzero::graph::Padding;
+  require(lowered("SAME_UPPER") == Padding::kSameUpper && lowered("SAME_LOWER") == Padding::kSameLower, "SAME");
+  require(lowered("VALID") == Padding::kWritten && lowered("NOTSET") == Padding::kWritten, "no other");
+}
+
+// Whether a transposed convolution gives the shape asked for is known once there is an input: the runtime gets it.
+void keeps_the_output_shape_a_transposed_convolution_names() {
+  const auto named = [](const Names& attributes) {
+    const IrGraph graph = lower({node("ConvTranspose", {"x", "w"}, "y", attributes)},
+                                {float_tensor("w", {1, 1, 1, 1}, {2})});
+    return only_node(graph, "ConvTranspose").ints;
+  };
+  require(named({ints_attribute("output_shape", {4, 6})}) == std::vector<int64_t>({4, 6}), "the shape asked for");
+  require(named({}).empty(), "no shape asked for");
+}
+
+// The operator: whether a scale of one element fits is known once the rows are, and the runtime refuses it then. A
+// scale for each row never fits.
+void takes_a_layer_normalization_with_a_scale_for_each_column() {
+  const auto lowered = [](const std::string& gamma, const std::string& beta) {
+    return lower({node("LayerNormalization", {"x", "gamma", "beta"}, "y")}, {gamma, beta});
+  };
+  const IrGraph graph = lowered(float_tensor("gamma", {1, 3}, {1, 2, 3}), float_tensor("beta", {3}, {4, 5, 6}));
+  const IrNode& norm = only_node(graph, "LayerNormalization");
+  require(norm.op == IrOp::kLayerNorm, "a LayerNorm");
+  require_equal(norm.n, 3, "its width");
+  require(norm.ints == std::vector<int64_t>{-1}, "over the last axis");
+  const IrGraph narrow = lowered(float_tensor("gamma", {1}, {2}), float_tensor("beta", {1}, {1}));
+  require_equal(only_node(narrow, "LayerNormalization of one scale").n, 1, "the one width it fits");
+  const std::string three = float_tensor("gamma", {3}, {1, 2, 3}), rows = float_tensor("gamma", {3, 1}, {1, 2, 3});
+  for (const auto& [gamma, beta] : {std::pair(rows, float_tensor("beta", {3}, {4, 5, 6})),
+                                    std::pair(three, float_tensor("beta", {3, 1}, {4, 5, 6}))}) {
+    std::string message = "nothing";
+    try {
+      (void)lowered(gamma, beta);
+    } catch (const std::runtime_error& error) {
+      message = error.what();
+    }
+    require_equal(message,
+                  "test graph: y is not a LayerNormalization over the last axis with a constant scale and bias",
+                  "a scale or a shift for each row is refused");
+  }
 }
 
 // A lone ReduceMean that is not a LayerNorm's first node stays itself.
@@ -175,6 +448,10 @@ void keeps_shape_arithmetic_on_the_host_and_prunes_the_unread() {
   require(graph.values[size_t(graph.nodes[0].output)].host, "a Shape's output is host integers");
   const auto& tail = graph.values[size_t(graph.nodes[2].inputs[1])];
   require(tail.constant && tail.host && tail.ints == std::vector<int64_t>{-1}, "an int64 constant is a host value");
+  require_equal(graph.nodes[3].n, 0, "a 0 in the Reshape's target keeps the axis");
+  const IrGraph zero = lower({node("Reshape", {"x", "to"}, "y", {int_attribute("allowzero", 1)})},
+                             {int64_tensor("to", {2}, {0, 3})});
+  require_equal(only_node(zero, "Reshape").n, 1, "a 0 in the target is an empty axis with allowzero");
 }
 
 void refuses_an_unknown_op_by_name() {
@@ -191,9 +468,10 @@ void refuses_an_unknown_op_by_name() {
 void refuses_a_dilated_convolution() {
   bool threw = false;
   try {
-    (void)lower({node("Conv", {"x", "w"}, "y", {ints_attribute("dilations", {2, 2})})}, {conv_weights()});
+    (void)lower({node("Conv", {"x", "w"}, "y", {ints_attribute("dilations", {2, 2})})},
+                {float_tensor("w", {1, 1, 2, 2}, {1, 2, 3, 4})});
   } catch (const std::runtime_error& error) {
-    threw = std::string(error.what()).find("y is not an undilated convolution") !=
+    threw = std::string(error.what()).find("y is not an undilated window") !=
             std::string::npos;
   }
   require(threw, "a dilated convolution is refused by name");
@@ -220,6 +498,16 @@ void fuses_an_excite_into_one_merge() {
   require_equal(name_of(graph, merge.inputs[1]), "g", "the gate");
   require_equal(merge.inputs[2], -1, "nothing is added");
   require(merge.ints == std::vector<int64_t>{1, 1}, "no upsampling");
+}
+
+// A gate made from another feature map stays a Mul and an Add: only a map's own mean is known to have its channels.
+void keeps_an_excite_by_another_map() {
+  const IrGraph graph = lower(
+      {node("Conv", {"x", "w"}, "f"), node("GlobalAveragePool", {"x"}, "p"), node("Conv", {"p", "w1"}, "g"),
+       node("Mul", {"f", "g"}, "m"), node("Add", {"f", "m"}, "y")},
+      {conv_weights(), float_tensor("w1", {1, 1, 1, 1}, {1})});
+  require_equal(graph.nodes.size(), size_t(5), "nothing is absorbed");
+  require(graph.nodes[4].op == IrOp::kBinary, "the Add stays");
 }
 
 Names nearest_resize_attributes() {
@@ -258,6 +546,38 @@ void fuses_upsampled_adds_and_concats() {
   require(concat.ints == std::vector<int64_t>{2, 1}, "the first part is upsampled by 2");
 }
 
+// A constant beside an upsampled term may be one number, or one for each channel, and a ScaleMerge takes only 4-D ones.
+void leaves_an_add_of_a_constant_to_a_resize_alone() {
+  for (const std::string& constant : {float_tensor("a", {}, {5}), float_tensor("a", {2, 1, 1}, {5, 6})}) {
+    for (const Names& order : {Names{"up", "a"}, Names{"a", "up"}}) {
+      const IrGraph graph = lower({node("Conv", {"x", "wb"}, "b"),
+                                   node("Resize", {"b", "", "scales"}, "up", nearest_resize_attributes()),
+                                   node("Add", order, "y")},
+                                  {constant, float_tensor("wb", {2, 1, 1, 1}, {1, 1}),
+                                   float_tensor("scales", {4}, {1, 1, 2, 2})});
+      require_equal(graph.nodes.size(), size_t(3), "nothing is absorbed");
+      require(graph.nodes[1].op == IrOp::kResize && graph.nodes[2].op == IrOp::kBinary, "Resize and Add stay");
+    }
+  }
+}
+
+// The mean of each plane beside an upsampled term is repeated over it by the merge, with the gate it may have.
+void fuses_an_add_of_plane_means_to_a_resize() {
+  const Names means{node("GlobalAveragePool", {"x"}, "p"), node("GlobalAveragePool", {"p"}, "q"),
+                    node("Conv", {"q", "w"}, "g"), node("Mul", {"p", "g"}, "m"), node("Add", {"p", "m"}, "e"),
+                    node("Resize", {"x", "", "scales"}, "up", nearest_resize_attributes())};
+  for (const std::string mean : {"p", "e"}) {
+    Names nodes = means;
+    nodes.push_back(node("Add", {mean, "up"}, "y"));
+    const IrGraph graph = lower(nodes, {float_tensor("w", {1, 1, 1, 1}, {1}), float_tensor("scales", {4}, {1, 1, 2, 2})});
+    const IrNode& merge = graph.nodes.back();
+    require(merge.op == IrOp::kScaleMerge, "the Add became a ScaleMerge");
+    require_equal(graph.values[size_t(merge.inputs[0])].name, "p", "of the means");
+    require_equal(merge.inputs[1] >= 0, mean == "e", "with the gate they have");
+    require_equal(merge.inputs[2], graph.input, "and the map that is made larger");
+  }
+}
+
 // A Resize by a fractional factor is no whole-pixel copy and stays a Resize.
 void leaves_a_fractional_resize_alone() {
   const IrGraph graph = lower({node("Conv", {"x", "wa"}, "a"), node("Conv", {"x", "wb"}, "b"),
@@ -275,8 +595,15 @@ int main() {
   return grparse_test::run_test_main(
       "graph-ir-test", "graph lowering ok",
       {folds_batch_norm_and_hard_swish_pattern, folds_reshaped_bias, folds_swish_pattern, folds_hard_swish_operator,
-       folds_matmul_bias, folds_layer_norm_pattern, keeps_a_plain_reduce_mean,
+       folds_matmul_bias, counts_the_terms_of_a_convolution,
+       keeps_the_output_shape_a_transposed_convolution_names, passes_on_that_padding_is_to_be_the_same, folds_layer_norm_pattern,
+       keeps_a_layer_norm_pattern_whose_scale_is_repeated, keeps_a_layer_norm_pattern_over_other_axes,
+       takes_a_layer_normalization_with_a_scale_for_each_column, keeps_an_add_that_is_no_bias,
+       refuses_a_constant_that_does_not_fit_the_channels, keeps_a_plain_reduce_mean,
        keeps_shape_arithmetic_on_the_host_and_prunes_the_unread, refuses_an_unknown_op_by_name,
-       refuses_a_dilated_convolution, fuses_an_excite_into_one_merge, fuses_upsampled_adds_and_concats,
-       leaves_a_fractional_resize_alone});
+       refuses_a_dilated_convolution, fuses_an_excite_into_one_merge, keeps_an_excite_by_another_map,
+       fuses_upsampled_adds_and_concats,
+       leaves_a_fractional_resize_alone, leaves_an_add_of_a_constant_to_a_resize_alone,
+       fuses_an_add_of_plane_means_to_a_resize,
+       refuses_a_window_the_kernels_do_not_compute});
 }

@@ -274,7 +274,16 @@ for name, reported in REPORTS.items():
                                          "          GH_TOKEN: ${{ github.token }}",
                                          "        run: sh scripts/report-workflow-failure.sh"])
 # A seed or a mirror that failed is reported on main. One that was cancelled
-# is not, whether another push took its place or it ran into its time limit.
+# is not: another push took its place. A job that runs into its time limit is
+# cancelled too, a step that does fails it. So every step has a limit of its
+# own, and the job has five minutes more than all of them together.
+for name, job in (("publish-deps.yml", "seed"), ("ort-mirror.yml", "mirror")):
+    job = jobs_of(".github/workflows/" + name)[job]
+    limits = [line.partition(":")[2].strip() for line in job if line.startswith("    timeout-minutes: ")]
+    own = [step.get("timeout-minutes", "no limit") for step in steps_of(job)]
+    check(f"{name}: a run stopped at its time limit opens no issue: {own} in {limits}",
+          len(limits) == 1 and all(limit.isdigit() and int(limit) > 0 for limit in own)
+          and sum(map(int, own)) + 5 <= int(limits[0]))
 for name in ("publish-deps.yml", "ort-mirror.yml"):
     for event in ("push", "schedule", "workflow_dispatch"):
         for branch, result, want in (("main", "failure", True), ("main", "cancelled", False),
@@ -282,6 +291,26 @@ for name in ("publish-deps.yml", "ort-mirror.yml"):
             got = holds(condition_of(jobs_of(".github/workflows/" + name)["report-failure"]),
                         github=other(event, branch), failure=lambda: result == "failure")
             check(f"{name}: {event} on {branch}, {result}: opens an issue is {got}", got == want)
+
+# A night that fails or is stopped at its time limit is reported on GitHub.
+# Without a runner for it every job is skipped, and nobody has to know.
+path = ".github/workflows/nightly.yml"
+report = jobs_of(path)["report"]
+check(f"{path}: the report does not wait for every job",
+      "    needs: [" + ", ".join(name for name in jobs_of(path) if name != "report") + "]" in report)
+for github, results, want in ((other("schedule", "main"), ("success", "failure", "success"), True),
+                              (other("schedule", "main"), ("cancelled", "success", "success"), True),
+                              (other("schedule", "main"), ("success", "success", "success"), False),
+                              (other("schedule", "main"), ("skipped", "skipped", "skipped"), False),
+                              (other("schedule", "main", FORGEJO), ("failure", "cancelled", "failure"), False),
+                              (other("workflow_dispatch", "main"), ("failure", "cancelled", "failure"), False)):
+    condition = condition_of(report)
+    # Without a status function GitHub adds success() to a condition.
+    passed = all(result in ("success", "skipped") for result in results)
+    got = (passed or "always()" in condition or "failure()" in condition) and holds(
+        condition.replace("needs.*.result", "results"), github=github, results=results,
+        failure=lambda: "failure" in results)
+    check(f"{path}: {github.event_name} on {github.server_url}, {results}: reported is {got}, not {want}", got == want)
 
 # The step that answers whether the device images are built, run as the
 # runner runs it, for a pull request that changes nothing.

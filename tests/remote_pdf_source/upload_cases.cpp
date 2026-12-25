@@ -1,4 +1,3 @@
-#include <chrono>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -94,7 +93,7 @@ void verify_the_open_carries_the_bytes_and_their_hash() {
   std::unique_ptr<grpc::Server> caching_server;
   const std::string caching_target = serve(caching, caching_server);
 
-  const auto source = grparse::open_remote_pdf_document(doc, caching_target, kDpi);
+  auto source = grparse::open_remote_pdf_document(doc, caching_target, kDpi);
   require(source->page_count() == 2, "caching fake reports two pages");
   require(caching.probe.calls == 1 && caching.probe.with_bytes == 1 &&
               caching.probe.hash_only == 0 && caching.probe.data_bytes == doc->size(),
@@ -107,12 +106,14 @@ void verify_the_open_carries_the_bytes_and_their_hash() {
 
   setenv("GRPARSE_PDF_BACKEND_HANDSHAKE", "off", 1);
   caching.reset_counts();
-  const auto plain = grparse::open_remote_pdf_document(doc, caching_target, kDpi);
+  auto plain = grparse::open_remote_pdf_document(doc, caching_target, kDpi);
   require(plain->page_count() == 2 && caching.probe.with_bytes == 1 &&
               caching.hash_on_upload.empty(),
           "handshake off opens with the bytes and no hash");
   unsetenv("GRPARSE_PDF_BACKEND_HANDSHAKE");
-  caching_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  source.reset();
+  plain.reset();
+  stop(*caching_server);
 }
 
 // HASH_MISMATCH is a hard error on every surface: the client computed the
@@ -122,7 +123,7 @@ void verify_a_hash_mismatch_is_an_error() {
   HashMismatchBackend mismatch;
   std::unique_ptr<grpc::Server> mismatch_server;
   const std::string mismatch_target = serve(mismatch, mismatch_server);
-  const auto source = grparse::open_remote_pdf_document(doc, mismatch_target, kDpi);
+  auto source = grparse::open_remote_pdf_document(doc, mismatch_target, kDpi);
   require(throws_load_status([&] { static_cast<void>(source->extract_digital_page(1)); },
                              "HASH_MISMATCH"),
           "a Parse header HASH_MISMATCH raises the typed error");
@@ -130,7 +131,8 @@ void verify_a_hash_mismatch_is_an_error() {
   require(throws_load_status([&] { static_cast<void>(source->render_page(1)); },
                              "HASH_MISMATCH"),
           "a Render head HASH_MISMATCH raises the typed error");
-  mismatch_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  source.reset();
+  stop(*mismatch_server);
 }
 
 // A BYTES_REQUIRED for bytes the stream carried is a hard error, on a
@@ -140,7 +142,7 @@ void verify_bytes_required_is_an_error() {
   NeverCachedBackend never_cached;
   std::unique_ptr<grpc::Server> never_cached_server;
   const std::string never_cached_target = serve(never_cached, never_cached_server);
-  const auto source = grparse::open_remote_pdf_document(doc, never_cached_target, kDpi);
+  auto source = grparse::open_remote_pdf_document(doc, never_cached_target, kDpi);
   require(throws_load_status([&] { static_cast<void>(source->extract_digital_page(1)); },
                              "BYTES_REQUIRED"),
           "a BYTES_REQUIRED on a page's parse is a hard error");
@@ -151,7 +153,8 @@ void verify_bytes_required_is_an_error() {
               "BYTES_REQUIRED"),
           "a BYTES_REQUIRED on the open fails it");
   require(never_cached.probe_calls == 2, "each open is one call, not retried");
-  never_cached_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  source.reset();
+  stop(*never_cached_server);
 }
 
 }  // namespace remote_pdf_source_test

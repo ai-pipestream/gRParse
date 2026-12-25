@@ -171,8 +171,8 @@ void conv_gemm(__global const real* in, __global real* out, __global const float
   }
 }
 
-// Dense or grouped: one output pixel per work item, 8 output channels of
-// one group at once.
+// Dense or grouped: one output pixel per work item, 8 output channels at
+// once, from the input channels of every group they are in.
 #define CONV_CO 8
 __kernel void conv_direct(__global const real* in, __global real* out, __global const float* w,
                           __global const float* b, conv_t p) {
@@ -181,11 +181,12 @@ __kernel void conv_direct(__global const real* in, __global real* out, __global 
   const int n = get_global_id(2) / tiles, o0 = (get_global_id(2) % tiles) * CONV_CO;
   if (x >= p.ow || y >= p.oh) return;
   const int cig = p.ci / p.groups, cog = p.co / p.groups;
-  const int group = o0 / cog;
+  const int groups = (min(o0 + CONV_CO, p.co) - 1) / cog + 1;
   float acc[CONV_CO];
   for (int o = 0; o < CONV_CO; ++o) acc[o] = 0.0f;
-  for (int i = 0; i < cig; ++i) {
-    __global const real* plane = in + ((size_t)n * p.ci + group * cig + i) * p.ih * p.iw;
+  for (int c = o0 / cog * cig; c < groups * cig; ++c) {
+    const int group = c / cig, i = c % cig;
+    __global const real* plane = in + ((size_t)n * p.ci + c) * p.ih * p.iw;
     for (int ky = 0; ky < p.kh; ++ky) {
       const int sy = y * p.sh - p.ph + ky;
       if (sy < 0 || sy >= p.ih) continue;
@@ -222,7 +223,8 @@ __kernel void conv_transpose(__global const real* in, __global real* out, __glob
   RSTORE(out, ((size_t)nc * p.oh + y) * p.ow + x, activate(acc, p.act, p.alpha, p.beta));
 }
 
-// pool: 0 average (count_include_pad in flags bit 1), 1 max.
+// An average divides by the elements under the window, with include_pad by
+// those of the padding too, but never by places behind it (ceil_mode).
 __kernel void pool2d(__global const real* in, __global real* out, conv_t p, int max_pool, int include_pad) {
   const int x = get_global_id(0), y = get_global_id(1), nc = get_global_id(2);
   if (x >= p.ow || y >= p.oh) return;
@@ -234,7 +236,7 @@ __kernel void pool2d(__global const real* in, __global real* out, conv_t p, int 
     for (int kx = 0; kx < p.kw; ++kx) {
       const int sx = x * p.sw - p.pw + kx;
       if (sy < 0 || sy >= p.ih || sx < 0 || sx >= p.iw) {
-        if (include_pad) ++count;
+        if (include_pad && sy < p.ih + p.ph && sx < p.iw + p.pw) ++count;
         continue;
       }
       const float v = RLOAD(plane, sy * p.iw + sx);

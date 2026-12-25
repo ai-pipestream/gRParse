@@ -100,6 +100,159 @@ void folds_what_a_bound_input_determines() {
   require(refused, "binding an input the graph does not have is refused by name");
 }
 
+// Constants are repeated as ONNX broadcasts them, an axis of one element up to the other's, and an empty axis beside
+// it stays empty.  Axes are added and dropped in whatever order they are named.
+void folds_constants_of_any_shape() {
+  struct Case {
+    std::string what, op, a, b;
+    std::vector<int64_t> shape;
+    std::vector<float> values;
+  };
+  const auto a = [](std::vector<int64_t> dims, std::vector<int64_t> values) { return int64_tensor("a", dims, values); };
+  const auto b = [](std::vector<int64_t> dims, std::vector<int64_t> values) { return int64_tensor("b", dims, values); };
+  const auto lowered = [](const std::string& op, const std::string& first, const std::string& second) {
+    return lower({node(op, {"a", "b"}, "c"), node("Mul", {"x", "c"}, "y")}, {first, second});
+  };
+  const std::vector<Case> cases = {
+      {"an empty list and a list of one", "Add", a({0}, {}), b({1}, {5}), {0}, {}},
+      {"a list of one and an empty list", "Sub", a({1}, {5}), b({0}, {}), {0}, {}},
+      {"an empty list and a number", "Mul", a({0}, {}), b({}, {5}), {0}, {}},
+      {"a number and a list", "Sub", a({}, {10}), b({3}, {1, 2, 3}), {3}, {9, 8, 7}},
+      {"a number and a list of one", "Add", a({}, {1}), b({1}, {2}), {1}, {3}},
+      {"two lists", "Div", a({2}, {7, 8}), b({2}, {2, 4}), {2}, {3, 2}},
+      {"a column and a row", "Add", a({2, 1}, {10, 20}), b({1, 2}, {1, 2}), {2, 2}, {11, 12, 21, 22}},
+      {"no elements expanded to one", "Expand", a({0}, {}), b({1}, {1}), {0}, {}},
+      {"one element expanded to none", "Expand", a({1}, {5}), b({1}, {0}), {0}, {}},
+      {"three elements expanded to one", "Expand", a({3}, {1, 2, 3}), b({1}, {1}), {3}, {1, 2, 3}},
+      {"two axes added, the last one first", "Unsqueeze", a({2}, {1, 2}), b({2}, {2, 0}), {1, 2, 1}, {1, 2}},
+      {"two axes dropped, the last one first", "Squeeze", a({1, 2, 1}, {1, 2}), b({2}, {-1, 0}), {2}, {1, 2}},
+      {"every axis of one element dropped", "Squeeze", a({1, 2, 1}, {1, 2}), b({0}, {}), {2}, {1, 2}},
+      {"a column expanded to a row's width", "Expand", a({2, 1}, {1, 2}), b({1}, {3}), {2, 3}, {1, 1, 1, 2, 2, 2}},
+  };
+  for (const Case& one : cases) {
+    const IrGraph graph = lowered(one.op, one.a, one.b);
+    const auto& folded = graph.values[size_t(producer(graph, "y").inputs.at(1))];
+    require(folded.constant && folded.shape == one.shape, one.what + ": the shape");
+    require(floats(graph, folded.weights, one.values.size()) == one.values, one.what + ": the values");
+  }
+  for (const std::string op : {"Add", "Expand"}) {
+    std::string said = "nothing";
+    try {
+      (void)lowered(op, a({2}, {1, 2}), b({1}, {3}));
+      if (op == "Add") (void)lowered(op, a({2}, {1, 2}), b({3}, {1, 2, 3}));
+    } catch (const std::runtime_error& error) {
+      said = error.what();
+    }
+    require_equal(said, "test graph: constant node c (" + op + "): shapes that broadcast to one", "two beside three");
+  }
+}
+
+// A Reshape keeps an axis where its target says 0 and gives one axis what the others leave.  With allowzero a 0 is an
+// axis without elements.
+void reshapes_constants() {
+  struct Case {
+    std::vector<int64_t> from, target;
+    bool allowzero;
+    std::vector<int64_t> shape;  // of the result, when it is not refused
+    bool refused = false;
+  };
+  const std::vector<Case> cases = {
+      {{2, 2}, {4}, false, {4}},
+      {{2, 2}, {-1}, false, {4}},
+      {{2, 2}, {0, -1}, false, {2, 2}},
+      {{2, 2}, {1, 0, -1}, false, {1, 2, 2}},
+      {{4}, {1, -1, 2}, true, {1, 2, 2}},
+      {{2, 0}, {0, -1}, false, {2, 0}},
+      {{2, 0}, {0, 3}, true, {0, 3}},
+      {{2, 0}, {0, 3}, false, {}, true},
+      {{2, 0}, {2, 0, -1}, false, {}, true},
+      {{2, 0}, {0, -1}, true, {}, true},
+      {{2, 2}, {-2, -2}, false, {}, true},
+      {{2, 2}, {-4, -1}, false, {}, true},
+      {{2, 2}, {-1, -1}, false, {}, true},
+      {{2, 2}, {-1, 3}, false, {}, true},
+      {{2, 2}, {5}, false, {}, true},
+      {{4}, {4, 0}, false, {}, true},
+      {{4}, {0, 4}, true, {}, true},
+  };
+  for (const Case& one : cases) {
+    std::vector<int64_t> values;
+    for (int64_t i = 0; i < (one.from.back() == 0 ? 0 : 4); ++i) values.push_back(i + 1);
+    const std::string what = std::format("{} to {}, allowzero {}", one.from, one.target, one.allowzero);
+    try {
+      const IrGraph graph = lower({node("Reshape", {"a", "to"}, "c", {int_attribute("allowzero", one.allowzero)}),
+                                   node("Mul", {"x", "c"}, "y")},
+                                  {int64_tensor("a", one.from, values),
+                                   int64_tensor("to", {int64_t(one.target.size())}, one.target)});
+      require(!one.refused, what + " is refused");
+      const auto& folded = graph.values[size_t(producer(graph, "y").inputs.at(1))];
+      require(folded.constant && folded.shape == one.shape, what + ": the shape");
+    } catch (const std::runtime_error& error) {
+      if (!one.refused) throw;
+      require_equal(std::string(error.what()),
+                    "test graph: constant node c (Reshape): a target that does not hold the tensor", what);
+    }
+  }
+}
+
+// A constant node that asks for something its tensor does not have is refused by name when the graph is lowered.
+void refuses_what_a_constant_does_not_have() {
+  struct Case {
+    std::string what, node, tensor, refusal;
+  };
+  const std::string a = int64_tensor("a", {1, 2}, {3, 4});
+  const std::vector<Case> cases = {
+      {"a Squeeze of a third axis", node("Squeeze", {"a", "n"}, "c"), int64_tensor("n", {1}, {2}),
+       "c (Squeeze): axes that fit the tensor"},
+      {"a Squeeze of an axis before the first", node("Squeeze", {"a", "n"}, "c"), int64_tensor("n", {1}, {-3}),
+       "c (Squeeze): axes that fit the tensor"},
+      {"a Squeeze of two elements", node("Squeeze", {"a", "n"}, "c"), int64_tensor("n", {1}, {1}),
+       "c (Squeeze): axes that fit the tensor"},
+      {"an Unsqueeze behind the last axis", node("Unsqueeze", {"a", "n"}, "c"), int64_tensor("n", {1}, {3}),
+       "c (Unsqueeze): axes that fit the tensor"},
+      {"an Unsqueeze before the first axis", node("Unsqueeze", {"a", "n"}, "c"), int64_tensor("n", {1}, {-4}),
+       "c (Unsqueeze): axes that fit the tensor"},
+      {"an Unsqueeze at one place twice", node("Unsqueeze", {"a", "n"}, "c"), int64_tensor("n", {2}, {0, -4}),
+       "c (Unsqueeze): axes that fit the tensor"},
+      {"a Transpose with a third axis", node("Transpose", {"a"}, "c", {ints_attribute("perm", {0, 2})}), a,
+       "c (Transpose): an order of the tensor's axes"},
+      {"a Transpose with one axis twice", node("Transpose", {"a"}, "c", {ints_attribute("perm", {1, 1})}), a,
+       "c (Transpose): an order of the tensor's axes"},
+      {"a Transpose counting from the end", node("Transpose", {"a"}, "c", {ints_attribute("perm", {-1, 0})}), a,
+       "c (Transpose): an order of the tensor's axes"},
+      {"a Transpose of one axis of two", node("Transpose", {"a"}, "c", {ints_attribute("perm", {0})}), a,
+       "c (Transpose): an order of the tensor's axes"},
+      {"a Split of a third axis", node_of("Split", {"a", "n"}, {"c", "c2"}, {int_attribute("axis", 2)}),
+       int64_tensor("n", {2}, {1, 1}), "c (Split): an axis the tensor has"},
+      {"a Split into more than there is", node_of("Split", {"a", "n"}, {"c", "c2"}, {int_attribute("axis", 1)}),
+       int64_tensor("n", {2}, {1, 2}), "c (Split): parts that make up the axis"},
+      {"a Split into less than nothing", node_of("Split", {"a", "n"}, {"c", "c2"}, {int_attribute("axis", 1)}),
+       int64_tensor("n", {2}, {3, -1}), "c (Split): parts that make up the axis"},
+      {"a Concat along a third axis", node("Concat", {"a", "a"}, "c", {int_attribute("axis", 2)}), a,
+       "c (Concat): an axis the tensor has"},
+      {"a Concat beside one element more", node("Concat", {"a", "n"}, "c", {int_attribute("axis", 0)}),
+       int64_tensor("n", {1, 3}, {5, 6, 7}), "c (Concat): parts of one size along the other axes"},
+      {"a Concat of a row and a list", node("Concat", {"a", "n"}, "c", {int_attribute("axis", 1)}),
+       int64_tensor("n", {2}, {5, 6}), "c (Concat): parts of one size along the other axes"},
+      {"a Tile of one axis of two", node("Tile", {"a", "n"}, "c"), int64_tensor("n", {1}, {2}),
+       "c (Tile): a repeat count for each axis"},
+      {"a Tile of less than nothing", node("Tile", {"a", "n"}, "c"), int64_tensor("n", {2}, {-1, 1}),
+       "c (Tile): a repeat count for each axis"},
+      {"an Expand to less than nothing", node("Expand", {"a", "n"}, "c"), int64_tensor("n", {2}, {-1, 2}),
+       "c (Expand): shapes that broadcast to one"},
+  };
+  for (const Case& one : cases) {
+    std::string said = "nothing";
+    try {
+      const Names tensors = one.tensor == a ? Names{a} : Names{a, one.tensor};
+      (void)lower({one.node, node("Mul", {"x", "c"}, "y")}, tensors);
+    } catch (const std::runtime_error& error) {
+      said = error.what();
+    }
+    require_equal(said, "test graph: constant node " + one.refusal, one.what);
+  }
+}
+
 // Conv, Mul by a per-channel constant, Add of one, then x * sigmoid(x): one
 // convolution, the scale in its weights and bias.
 void folds_a_frozen_batch_norm_and_a_direct_swish() {
@@ -156,7 +309,17 @@ void lowers_a_split_of_data_to_slices() {
       {node_of("Split", {"x", "sizes"}, {"a", "b"}, {int_attribute("axis", 2)}), node("Add", {"a", "b"}, "y")},
       {int64_tensor("sizes", {2}, {6, 2})});
   const IrNode& second = producer(graph, "b");
-  require(second.op == IrOp::kSlice && second.ints == std::vector<int64_t>({2, 6, 2}), "the second part: axis 2, from 6, 2 long");
+  require(second.op == IrOp::kSlice && second.ints == std::vector<int64_t>({2, 6, 2, 8}),
+          "the second part: axis 2, from 6, 2 long, of 8");
+  std::string said = "nothing";
+  try {
+    (void)lower({node_of("Split", {"x", "sizes"}, {"a", "b", "c"}, {int_attribute("axis", 2)}),
+                 node("Add", {"a", "c"}, "y")},
+                {int64_tensor("sizes", {3}, {3, -1, 6})});
+  } catch (const std::runtime_error& error) {
+    said = error.what();
+  }
+  require_equal(said, "test graph: a is not a Split with the size of each part given", "a part of less than nothing");
 }
 
 }  // namespace
@@ -164,7 +327,8 @@ void lowers_a_split_of_data_to_slices() {
 int main() {
   return grparse_test::run_test_main(
       "graph-fold-test", "constant folding and the detector's operators ok",
-      {folds_split_and_transposed_weights, folds_what_a_bound_input_determines,
-       folds_a_frozen_batch_norm_and_a_direct_swish, lowers_gemm_to_a_matmul_by_a_constant,
-       tracks_integers_computed_on_the_data, lowers_a_split_of_data_to_slices});
+      {folds_split_and_transposed_weights, folds_what_a_bound_input_determines, folds_constants_of_any_shape,
+       reshapes_constants,
+       refuses_what_a_constant_does_not_have, folds_a_frozen_batch_norm_and_a_direct_swish,
+       lowers_gemm_to_a_matmul_by_a_constant, tracks_integers_computed_on_the_data, lowers_a_split_of_data_to_slices});
 }

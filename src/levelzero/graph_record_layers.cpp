@@ -44,16 +44,43 @@ std::function<void(char*)> GraphModel::record_convolution(Recording& r, size_t i
   c.beta = node.beta;
   const bool pool = node.op == IrOp::kAveragePool || node.op == IrOp::kMaxPool;
   c.co = pool ? c.ci : node.out_channels;
+  if (!pool) {
+    const int takes = node.k / (c.kh * c.kw) * c.groups;
+    if (takes != c.ci) refuse(node, std::format("an input of {} channels, got {}", takes, shown(a.shape)));
+  }
   if (node.op == IrOp::kConvTranspose) {
     c.oh = c.ih * c.sh;
     c.ow = c.iw * c.sw;
+    const Shape given{c.oh, c.ow};
+    if (!node.ints.empty() && node.ints != given) {
+      refuse(node, "an output_shape of " + shown(node.ints) + " for " + shown(given));
+    }
   } else {
-    const auto extent = [&](int size, int k, int s, int pads) {
-      const int span = size + pads - k;
-      return (node.ceil_mode ? (span + s - 1) / s : span / s) + 1;
+    // SAME gives a window to each s elements of the input, begun ones too, and pads where the last one reaches over
+    // the edge.  Where that one leaves elements behind it, ONNX Runtime refuses a maximum, and a mean before version 19
+    // of the operator, which is not kept here.  It starts a convolution at the first element with up to two of them
+    // for SAME_UPPER and up to three for SAME_LOWER, and later with more.  A transposed convolution as wide as its
+    // stride has no padding.
+    const int least = pool ? 0 : node.padding == Padding::kSameUpper ? -2 : -3;
+    const auto moves = [least](int size, int k, int s) {
+      const int over = (size + s - 1) / s * s - s + k - size;
+      return over > 0 || over < least;
     };
-    c.oh = extent(c.ih, c.kh, c.sh, c.ph + node.pad_h_end);
-    c.ow = extent(c.iw, c.kw, c.sw, c.pw + node.pad_w_end);
+    if (node.padding != Padding::kWritten && (moves(c.ih, c.kh, c.sh) || moves(c.iw, c.kw, c.sw))) {
+      refuse(node, "an auto_pad that pads or cuts " + shown(a.shape));
+    }
+    // How many windows of k fit, s apart; with ceil_mode the last one may reach over the edge, but not start behind
+    // the input.  None is an empty output for an empty input, and an error for any other.
+    const auto extent = [&](int size, int k, int s, int before, int after) {
+      const int pads = before + after;
+      int windows = std::max(size + pads - k + s + (node.ceil_mode ? s - 1 : 0), 0) / s;
+      if (node.ceil_mode && windows > 0 && (windows - 1) * s >= size + before) --windows;
+      if (size == 0 && windows > 0) refuse(node, std::format("a window of {} over nothing but padding", k));
+      if (size != 0 && windows == 0) refuse(node, std::format("a window of {} over {}", k, size + pads));
+      return windows;
+    };
+    c.oh = extent(c.ih, c.kh, c.sh, c.ph, node.pad_h_end);
+    c.ow = extent(c.iw, c.kw, c.sw, c.pw, node.pad_w_end);
   }
   out.shape = {c.n, c.co, c.oh, c.ow};
   r.place(out);
