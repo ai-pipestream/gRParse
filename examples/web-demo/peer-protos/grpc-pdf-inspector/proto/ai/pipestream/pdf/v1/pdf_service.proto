@@ -47,11 +47,12 @@ service PdfParseService {
   // which is why this is `info`-then-pages rather than one big response.
   //
   // A successful stream is exactly: one `info`, an optional `metadata`,
-  // then — per page, in requested page order, in FULL mode and for
-  // text-bearing documents only — an optional `structure` event, an
-  // optional `tables` event, an optional `spans` event, that page's
-  // `page` event, and an optional `page_document` event; then, only when
-  // `options.emit_document` was set, one `document`; then one `status`.
+  // an optional `table_pages`, then — per page, in requested page order,
+  // in FULL mode and for text-bearing documents only — an optional
+  // `structure` event, an optional `tables` event, an optional `spans`
+  // event, that page's `page` event, and an optional `page_document`
+  // event; then, only when `options.emit_document` was set, one
+  // `document`; then one `status`.
   // A failed stream ends with a gRPC status and no `status` event:
   //
   //   RESOURCE_EXHAUSTED  the upload exceeded its byte cap, or the
@@ -65,7 +66,8 @@ service PdfParseService {
   //                       that names page 0, sets both `options.pages`
   //                       and a span, runs backwards, or selects no page
   //                       the document has
-  //   DEADLINE_EXCEEDED   the call held its parse slot past
+  //   DEADLINE_EXCEEDED   the caller's own deadline passed, or the call held
+  //                       its parse slot past
   //                       `ServerLimits.max_parse_seconds`, its upload
   //                       was still arriving after the server's upload
   //                       budget (a minute by default), or its upload
@@ -157,7 +159,39 @@ message ParsePdfResponse {
     // `page` event. FULL mode only, and only when
     // `PdfOptions.emit_page_documents` was set.
     PageDocument page_document = 9;
+
+    // The pages that look like they hold a table, once, before the first
+    // page's events. FULL mode only, for text-bearing documents sent
+    // without a password, and only when `PdfOptions.report_table_pages`
+    // was set.
+    TablePages table_pages = 10;
   }
+}
+
+// TablePages names the pages that look like they hold a table.
+//
+// It is for a caller that can read a table with something heavier than the
+// detectors here and wants to send it only the pages worth it, while the
+// rest are still being rendered. It says "there is a table here", not where
+// its cells are: it names pages in whose tables `PdfOptions.emit_tables`
+// finds nothing, and now and then a page that has none. It is judged from
+// where the extraction found the text and the rules, at a fraction of a
+// millisecond a page.
+message TablePages {
+  // The pages, 1-indexed, in requested page order. Empty when no page looks
+  // like it holds one; a stream without this event is one where nobody
+  // looked.
+  repeated uint32 pages = 1;
+
+  // The pages that were given up on, 1-indexed, in requested page order.
+  // None of them is in `pages`. What judging a page may cost is bounded: one
+  // with more than a mebibyte of text is not judged, and neither is one whose
+  // runs and rules would have to be looked at millions of times before a
+  // table is found. A sheet of 50,000 cells is judged.
+  //
+  // A page without text of its own, such as a scan, has nothing to judge and
+  // is in neither list. `PdfInfo.pages_needing_ocr` is where to look for it.
+  repeated uint32 not_judged = 2;
 }
 
 // PageDocument is one page's share of the Document fold, sent right after

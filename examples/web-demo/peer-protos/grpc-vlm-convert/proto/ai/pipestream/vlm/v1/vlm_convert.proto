@@ -28,9 +28,10 @@ service VlmConvertService {
   // mapping fails or the endpoint errors) in completion order, and a
   // single ConvertComplete trailer. Pages are admitted as they fit the
   // server's buffer budgets, so a client sending faster than the model
-  // answers is held back by flow control. Those budgets count input bytes
-  // only: converted pages wait in server memory, unbounded, until the
-  // client reads them, so read responses while uploading.
+  // answers is held back by flow control. Converted pages that the client
+  // has not read fill its stream's budget too, and a stream whose budget is
+  // full admits no more pages: read responses while uploading, or the
+  // upload stops.
   //
   // Errors: no endpoint configured (and no per-request override) is
   // FAILED_PRECONDITION; an endpoint override the server does not allow
@@ -424,8 +425,8 @@ message ConvertPagesResponse {
   // Exactly one event kind per message.
   oneof event {
     // A page entered the model queue: emitted when the server admits it
-    // (its bytes fit the stream's and the server's buffer budgets), before
-    // its VLM call starts.
+    // (the stream's and the server's buffer budgets have room for it),
+    // before its VLM call starts.
     PageStarted page_started = 1;
     // A converted page: a Document fragment carrying that page's items,
     // pictures, and tables with page provenance.
@@ -611,7 +612,8 @@ enum PageErrorCode {
   // retries included.
   PAGE_ERROR_CODE_TIMEOUT = 3;
   // The endpoint answered 200 with a body that is not a chat completion
-  // carrying message content.
+  // carrying message content or tool-call arguments, or whose message is
+  // a refusal.
   PAGE_ERROR_CODE_MALFORMED_RESPONSE = 4;
   // The model answered, but not in the response format asked for, so
   // nothing could be mapped. text holds the answer verbatim.
