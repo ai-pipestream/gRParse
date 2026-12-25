@@ -81,6 +81,7 @@ struct IrNode {
   // Convolutions and pools.
   int kernel_h = 1, kernel_w = 1, stride_h = 1, stride_w = 1, pad_h = 0, pad_w = 0, groups = 1;
   int pad_h_end = 0, pad_w_end = 0;  // after the last row and column; pad_h and pad_w are before the first
+  bool same_pad = false;  // auto_pad is SAME: refused for an input that it would pad
   int out_channels = 0;
   bool ceil_mode = false;
   bool count_include_pad = false;
@@ -97,7 +98,8 @@ struct IrNode {
   UnaryOp unary = UnaryOp::kRelu;
   ReduceOp reduce = ReduceOp::kMean;
   bool keepdims = true;              // Reduce
-  std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce/LayerNorm axes, Resize scales x1000
+  std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce/LayerNorm axes, Resize scales x1000,
+                                          // ConvTranspose's output_shape when it has one
   int axis = 0;                      // Concat, Softmax
   std::string name = {};                  // the ONNX output, for errors
 };

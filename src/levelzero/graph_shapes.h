@@ -90,7 +90,8 @@ inline std::optional<Shape> reshaped(const Shape& dims, Shape target, bool allow
     named *= target[d];
   }
   if (rest) {
-    target[*rest] = held / std::max<int64_t>(named, 1);
+    if (named == 0) return std::nullopt;  // any size would do
+    target[*rest] = held / named;
     named *= target[*rest];
   }
   return named == held ? std::optional(std::move(target)) : std::nullopt;

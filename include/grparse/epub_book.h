@@ -55,7 +55,8 @@ std::string resolve_epub_href(const std::string& chapter_href,
 // The largest image whose bytes a picture holds; a resource above this
 // keeps its `epub:` reference and a warning says so, because a Document that
 // carries a 60 MB TIFF inline serves nobody. The epub collector is asked not
-// to send such an image; one that sends it anyway is older than that option.
+// to send such an image; one that is a spine item itself comes all the same,
+// and so does any from a collector older than that option.
 inline constexpr size_t kEpubInlineImageCap = 16 * 1024 * 1024;
 
 // The most image bytes one book inlines in total; past it, images keep

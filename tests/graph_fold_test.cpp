@@ -165,6 +165,8 @@ void reshapes_constants() {
       {{2, 0}, {0, -1}, false, {2, 0}},
       {{2, 0}, {0, 3}, true, {0, 3}},
       {{2, 0}, {0, 3}, false, {}, true},
+      {{2, 0}, {2, 0, -1}, false, {}, true},
+      {{2, 0}, {0, -1}, true, {}, true},
       {{2, 2}, {-2, -2}, false, {}, true},
       {{2, 2}, {-4, -1}, false, {}, true},
       {{2, 2}, {-1, -1}, false, {}, true},

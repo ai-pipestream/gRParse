@@ -223,7 +223,8 @@ __kernel void conv_transpose(__global const real* in, __global real* out, __glob
   RSTORE(out, ((size_t)nc * p.oh + y) * p.ow + x, activate(acc, p.act, p.alpha, p.beta));
 }
 
-// pool: 0 average (count_include_pad in flags bit 1), 1 max.
+// An average divides by the elements under the window, with include_pad by
+// those of the padding too, but never by places behind it (ceil_mode).
 __kernel void pool2d(__global const real* in, __global real* out, conv_t p, int max_pool, int include_pad) {
   const int x = get_global_id(0), y = get_global_id(1), nc = get_global_id(2);
   if (x >= p.ow || y >= p.oh) return;
@@ -235,7 +236,7 @@ __kernel void pool2d(__global const real* in, __global real* out, conv_t p, int 
     for (int kx = 0; kx < p.kw; ++kx) {
       const int sx = x * p.sw - p.pw + kx;
       if (sy < 0 || sy >= p.ih || sx < 0 || sx >= p.iw) {
-        if (include_pad) ++count;
+        if (include_pad && sy < p.ih + p.ph && sx < p.iw + p.pw) ++count;
         continue;
       }
       const float v = RLOAD(plane, sy * p.iw + sx);
