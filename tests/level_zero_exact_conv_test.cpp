@@ -356,8 +356,11 @@ const std::vector<Rare>& rare_shapes() {
       {"no window behind the input", {1, 1, 3, 3},
        {{.op = IrOp::kMaxPool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2,
          .pad_h = 1, .pad_w = 1, .pad_h_end = 1, .pad_w_end = 1, .ceil_mode = true},
-        {.op = IrOp::kAveragePool, .inputs = {0}, .output = 3, .stride_h = 4, .stride_w = 4, .ceil_mode = true}},
-       {2, 3}, {{1, 1, 2, 2}, {1, 1, 1, 1}}, {{1, 3, 7, 9}, {1}}},
+        {.op = IrOp::kAveragePool, .inputs = {0}, .output = 3, .stride_h = 4, .stride_w = 4, .ceil_mode = true},
+        // The last one starts at the third element, the fourth place with the padding before it.
+        {.op = IrOp::kMaxPool, .inputs = {0}, .output = 4, .kernel_h = 2, .kernel_w = 2, .stride_h = 3, .stride_w = 3,
+         .pad_h = 1, .pad_w = 1, .pad_h_end = 1, .pad_w_end = 1, .ceil_mode = true}},
+       {2, 3, 4}, {{1, 1, 2, 2}, {1, 1, 1, 1}, {1, 1, 2, 2}}, {{1, 3, 7, 9}, {1}, {1, 3, 7, 9}}},
       {"a window as wide as the input", {1, 1, 2, 2},
        {{.op = IrOp::kAveragePool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2}},
        {2}, {{1, 1, 1, 1}}, {{2.5F}}},
