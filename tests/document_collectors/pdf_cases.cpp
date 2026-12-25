@@ -3,9 +3,13 @@
 #include "cases.h"
 #include "pdf_fakes.h"
 
+#include <cstdint>
+#include <format>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <grpcpp/grpcpp.h>
 
@@ -88,6 +92,189 @@ void verify_pdf_plain_leg_returns_the_document() {
   const auto outcome = grparse::collect_pdf_document(server.channel(), "%PDF-fake");
   require(outcome.success && outcome.document.texts(0).text().base().text() == "from pdf",
           "the plain leg returns the collector's document whatever the class");
+}
+
+// The links of the file come with their rectangles, as many as lead somewhere.
+void verify_pdf_lists_the_links_of_the_file() {
+  const auto link = [](uint32_t page_no, const std::string& uri, uint32_t dest_page_no) {
+    pdfv1::LinkTarget target;
+    target.set_page_no(page_no);
+    target.mutable_rect()->set_x(72);
+    target.mutable_rect()->set_y(700);
+    target.mutable_rect()->set_width(50);
+    target.mutable_rect()->set_height(12);
+    target.set_uri(uri);
+    target.set_dest_page_no(dest_page_no);
+    return target;
+  };
+  pdfv1::LinkTarget without_place = link(1, "https://example.invalid/nowhere", 0);
+  without_place.clear_rect();
+  pdfv1::LinkTarget unresolved = link(1, "", 0);
+  unresolved.set_dest_name("lost");
+  FakePdfService service(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  ServerFixture server(&service);
+  require(grparse::collect_pdf(server.channel(), "%PDF-fake").links.empty(),
+          "an inspector that lists no links");
+
+  service.set_links({link(1, "https://example.invalid/data", 4), without_place, unresolved,
+                     link(2, "", 3)});
+  const auto result = grparse::collect_pdf(server.channel(), "%PDF-fake");
+  require(result.outcome.success, "the parse succeeds: " + result.outcome.error);
+  require_equal(result.links.size(), size_t{2}, "the links that have a place and a target");
+  require_equal(result.links[0].page_no, 1, "the page of the first");
+  require_equal(result.links[0].uri, std::string("https://example.invalid/data"), "its address");
+  require_equal(result.links[0].dest_page_no, 0, "and only that");
+  require_equal(result.links[1].page_no, 2, "the page of the second");
+  require_equal(result.links[1].dest_page_no, 3, "the page it leads to");
+  const docv1::BoundingBox& box = result.links[0].bbox;
+  require(box.coord_origin() == docv1::COORD_ORIGIN_BOTTOMLEFT && box.l() == 72 &&
+              box.r() == 122 && box.b() == 700 && box.t() == 712,
+          "the rectangle is measured up from the bottom of the page");
+}
+
+// What the file says of its pages comes before the inspector reads one, and a
+// caller that does not wait for the trailer has it then: the links with the
+// sizes that the pages are shown in, the size of the sheet when that is another,
+// the printed number and the unit.
+void verify_pdf_says_what_the_file_has_ahead_of_the_pages() {
+  struct Box {
+    double x, y, width, height;
+  };
+  struct Page {
+    std::optional<Box> media;
+    std::optional<Box> crop;
+    uint32_t rotation = 0;
+    std::string shown;
+    std::string sheet = "unknown";
+  };
+  constexpr Box kLetter{0, 0, 612, 792};
+  constexpr Box kPart{36, 40, 400, 300};
+  const std::vector<Page> pages = {
+      {kLetter, kLetter, 0, "612x792"},
+      {kLetter, std::nullopt, 0, "612x792"},
+      {kLetter, kPart, 0, "400x300", "612x792"},
+      {kLetter, kPart, 90, "300x400", "792x612"},
+      {kLetter, kPart, 180, "400x300", "612x792"},
+      {kLetter, kPart, 270, "300x400", "792x612"},
+      {kLetter, Box{0, 0, 612, 700}, 0, "612x700", "612x792"},
+      {kLetter, Box{0, 0, 500, 792}, 0, "500x792", "612x792"},
+      {kLetter, Box{-50, -50, 500, 1000}, 0, "450x792", "612x792"},
+      {kLetter, Box{700, 0, 100, 100}, 0, "612x792", "612x792"},
+      {std::nullopt, kPart, 0, "400x300"},
+      {std::nullopt, std::nullopt, 0, "unknown"},
+  };
+  std::vector<pdfv1::PageGeometry> sheets;
+  for (const Page& page : pages) {
+    pdfv1::PageGeometry& sheet = sheets.emplace_back();
+    sheet.set_page_no(static_cast<uint32_t>(sheets.size()));
+    sheet.set_rotation(page.rotation);
+    const auto set_box = [](const Box& box, pdfv1::Rect* rect) {
+      rect->set_x(box.x);
+      rect->set_y(box.y);
+      rect->set_width(box.width);
+      rect->set_height(box.height);
+    };
+    if (page.media.has_value()) set_box(*page.media, sheet.mutable_media_box());
+    if (page.crop.has_value()) set_box(*page.crop, sheet.mutable_crop_box());
+  }
+  sheets[0].set_label("iv");
+  sheets[0].set_user_unit(1);
+  sheets[1].set_user_unit(2.5);
+  pdfv1::LinkTarget link;
+  link.set_page_no(2);
+  link.set_uri("https://example.invalid/data");
+  link.mutable_rect()->set_width(50);
+
+  // What the caller hears, and how often.
+  const auto ahead = [](FakePdfService* service) {
+    ServerFixture server(service);
+    std::vector<grparse::PdfCatalog> heard;
+    const auto result = grparse::collect_pdf(
+        server.channel(), "%PDF-fake", grparse::kNoCollectorDeadline, std::nullopt, {}, {},
+        [&heard](const grparse::PdfClassification& info, grparse::PdfCatalog catalog) {
+          require(info.pdf_class == grparse::PdfClass::kTextBased, "with the classification");
+          heard.push_back(std::move(catalog));
+        });
+    require(result.outcome.success, "the parse succeeds: " + result.outcome.error);
+    require_equal(heard.size(), size_t{1}, "the caller hears it once");
+    return heard.front();
+  };
+  FakePdfService service(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  service.set_links({link});
+  service.set_pages(sheets);
+  const grparse::PdfCatalog catalog = ahead(&service);
+  require(catalog.hyperlinks.size() == 1 && catalog.hyperlinks[0].page_no == 2 &&
+              catalog.hyperlinks[0].uri == link.uri(),
+          "the link of the file");
+  require_equal(catalog.pages.size(), pages.size(), "all pages");
+  const auto words = [](const std::optional<docv1::Size>& size) {
+    return size.has_value() ? std::format("{:.0f}x{:.0f}", size->width(), size->height())
+                            : std::string("unknown");
+  };
+  for (size_t index = 0; index < pages.size(); ++index) {
+    const int page_no = static_cast<int>(index) + 1;
+    const grparse::PdfPageCatalog& listed = catalog.pages.at(page_no);
+    require_equal(listed.page_no, page_no, "a page by its number");
+    require_equal(words(listed.size), pages[index].shown,
+                  std::format("the size of page {}", page_no));
+    require_equal(words(listed.media_size), pages[index].sheet,
+                  std::format("the sheet of page {}", page_no));
+    require_equal(listed.page_label.value_or("none"), std::string(page_no == 1 ? "iv" : "none"),
+                  std::format("the printed number of page {}", page_no));
+    require_equal(listed.user_unit.value_or(-1), page_no == 2 ? 2.5 : -1.0,
+                  std::format("the unit of page {}", page_no));
+  }
+
+  FakePdfService without(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  const grparse::PdfCatalog nothing = ahead(&without);
+  require(nothing.hyperlinks.empty() && nothing.pages.empty(),
+          "an inspector without metadata has the caller told all the same");
+}
+
+namespace {
+
+// Calls a document scanned and ends the call there, well or not.
+class ShortPdfService final : public pdfv1::PdfParseService::Service {
+ public:
+  explicit ShortPdfService(grpc::Status end) : end_(std::move(end)) {}
+
+  grpc::Status ParsePdf(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<pdfv1::ParsePdfResponse, pdfv1::ParsePdfRequest>* stream)
+      override {
+    pdfv1::ParsePdfRequest request;
+    while (stream->Read(&request)) {
+    }
+    pdfv1::ParsePdfResponse event;
+    event.mutable_info()->set_pdf_type(pdfv1::PDF_TYPE_SCANNED);
+    stream->Write(event);
+    return end_;
+  }
+
+ private:
+  const grpc::Status end_;
+};
+
+}  // namespace
+
+// Recognition starts on what the inspector says first. It has to hear it also
+// when that is all it ever says.
+void verify_pdf_says_what_it_knows_when_the_inspector_ends_early() {
+  for (const grpc::Status& end :
+       {grpc::Status::OK, grpc::Status(grpc::StatusCode::INTERNAL, "lopdf panicked")}) {
+    ShortPdfService service(end);
+    ServerFixture server(&service);
+    int heard = 0;
+    const auto result = grparse::collect_pdf(
+        server.channel(), "%PDF-fake", grparse::kNoCollectorDeadline, std::nullopt, {}, {},
+        [&heard](const grparse::PdfClassification& info, const grparse::PdfCatalog& catalog) {
+          require(info.pdf_class == grparse::PdfClass::kScanned, "with the classification");
+          require(catalog.hyperlinks.empty() && catalog.pages.empty(), "and nothing else");
+          ++heard;
+        });
+    require(!result.outcome.success, "a stream without a document is none");
+    require_equal(heard, 1, "the caller hears it once");
+  }
 }
 
 // Docling page_range → PdfOptions.first_page/last_page: an inclusive

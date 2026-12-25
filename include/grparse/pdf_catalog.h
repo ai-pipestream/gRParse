@@ -14,11 +14,13 @@
 
 namespace grparse {
 
-// One link region in the document's own page space (top-left origin, the
-// frame CV provenance boxes use). Exactly one of `uri` and `dest_page_no`
-// is set: an external URI, or a one-based destination page.
+// One link annotation of a page: its rectangle and where it leads. Exactly one
+// of `uri` and `dest_page_no` is set: an external URI, or a one-based
+// destination page.
 struct PdfHyperlinkRegion {
   int page_no = 0;
+  // In the page space whose size PdfPageCatalog::size states, whichever origin
+  // the box names.
   ai::pipestream::document::v1::BoundingBox bbox;
   std::string uri;
   int dest_page_no = 0;
@@ -46,9 +48,12 @@ struct PdfCatalog {
   std::vector<PdfHyperlinkRegion> hyperlinks;
 };
 
-// The catalog a pdf-inspector Document already folded.
+// The catalog a pdf-inspector Document already folded, with the links of the
+// file as the inspector lists them (PdfParseResult::links). The Document has
+// them only on its own words.
 PdfCatalog catalog_from_inspector_document(
-    const ai::pipestream::document::v1::Document& inspector);
+    const ai::pipestream::document::v1::Document& inspector,
+    std::vector<PdfHyperlinkRegion> links);
 
 // Maps backend catalog families onto PdfCatalog. Hyperlink boxes are in
 // the contract's page space and are placed into the rendered top-left
@@ -67,11 +72,24 @@ PdfCatalog catalog_from_backend_families(
 // page size, image, page_no or quality. DocumentMeta fills unset fields
 // only. Outline, attachments and anchors copy when `to` has none.
 void lend_pdf_catalog(const ai::pipestream::document::v1::Document& from,
+                      std::vector<PdfHyperlinkRegion> links,
                       ai::pipestream::document::v1::Document* to);
 
 // Applies `catalog` onto a CV Document: fill-if-empty for outline,
 // attachments, anchors and DocumentMeta fields; page_label / media_size /
-// user_unit when unset; hyperlink bbox join onto InlineSpan and pictures.
+// user_unit when unset; hyperlinks onto InlineSpan and pictures.
+//
+// A link goes on what its rectangle is over: the words, numbers and signs of a
+// text and the pictures whose middle it covers. Under several links it is the
+// smallest that counts, and of two in one place the later one in the file.
+// Words side by side with one target have one span, and a text that leads to
+// one address as a whole says so itself. A cell of a table has a link when it is
+// one line of print, when it is one word with a link on each of its lines, or
+// when the rectangle goes around all its lines: one that is lower than the cell
+// has to lie near its middle. The copies of a cell in the grid have its links.
+// What is linked already stays as it is, and code has no place for a link.
+//
+// A page that was turned to be read has its links and its sheet turned as well.
 void apply_pdf_catalog(const PdfCatalog& catalog,
                        ai::pipestream::document::v1::Document* document);
 
@@ -79,17 +97,12 @@ void apply_pdf_catalog(const PdfCatalog& catalog,
 void apply_pdf_catalog_to_page(const PdfCatalog& catalog,
                                ai::pipestream::parse::v1::PageData* page);
 
-// Whether the catalog states anything of one of these pages, given in
-// ascending order, that recognition cannot read off it: a link, its label,
-// its MediaBox size or its user unit.
-bool describes_any_of(const PdfCatalog& catalog, const std::vector<int>& page_nos);
-
-// Joins link regions onto CV text runs: a run is covered when its box
-// centre lies inside the annotation rectangle. External URIs become
-// InlineSpan.hyperlink; internal destinations become InlineSpan.target
-// `#/pages/N`.
-void join_pdf_hyperlinks(const std::vector<PdfHyperlinkRegion>& links,
-                         ai::pipestream::document::v1::Document* document);
+// Whether `catalog` states something of the pages `first` to `last` that
+// recognition cannot read off them and `known` does not state: a page's label,
+// its MediaBox size, its user unit, or a link. Links are told apart by their
+// page and by where they lead, for two readers of a file seldom give one the
+// same rectangle; so two that lead to one place are more than one that does.
+bool adds_to_pages(const PdfCatalog& catalog, const PdfCatalog& known, int first, int last);
 
 // One Parse call for HYPERLINKS, OUTLINE, DOC_METADATA, ATTACHMENTS and
 // ENCRYPTION_INFO, with the same content-addressed handshake the form-field

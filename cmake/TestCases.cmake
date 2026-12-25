@@ -101,6 +101,10 @@ grparse_split_test(document-repair-test
   tests/document_repair/furniture_cases.cpp
   tests/document_repair/hyphenation_cases.cpp)
 
+grparse_split_test(pdf-links-test
+  tests/pdf_links/cell_cases.cpp
+  tests/pdf_links/line_cases.cpp)
+
 grparse_split_test(remote-pdf-source-test
   tests/remote_pdf_source/page_cases.cpp
   tests/remote_pdf_source/password_cases.cpp

@@ -116,6 +116,7 @@ add_library(grparse_core STATIC
   src/warning.cpp
   src/document_repair.cpp
   src/document_repair/continuations.cpp
+  src/document_repair/joined_texts.cpp
   src/document_repair/hyphenation.cpp
   src/document_repair/running_furniture.cpp
   src/document_repair/text_retirement.cpp
@@ -242,6 +243,9 @@ add_library(grparse_core STATIC
   src/pdf_page_frame.cpp
   src/pdf_form_widgets.cpp
   src/pdf_catalog.cpp
+  src/letter_places.cpp
+  src/linked_letters.cpp
+  src/pdf_links.cpp
   src/pdf_backend_trailer.cpp
   src/ocr_engine.cpp
   src/ocr_lone_glyph.cpp
@@ -727,6 +731,7 @@ if(BUILD_TESTING)
     load-normalization-test
     pdf-form-widgets-test
     pdf-catalog-test
+    pdf-links-test
     render-determinism-test
     render-map-order-test
     renderer-base-test

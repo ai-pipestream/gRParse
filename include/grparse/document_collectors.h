@@ -12,6 +12,7 @@
 
 #include "ai/pipestream/ebcdic/v1/ebcdic.pb.h"
 #include "grparse/collector_coordinator.h"
+#include "grparse/pdf_catalog.h"
 #include "lolhtml/v1/lolhtml_service.pb.h"
 
 namespace grparse {
@@ -364,10 +365,14 @@ struct PdfPageSlice {
 // streaming for the rest of the parse.
 using PdfPageSink = std::function<bool(PdfPageSlice slice)>;
 
-// Receives the classification once the info event is read, before any page
-// or the trailer, so a caller can act on what the info event already
-// decides (see pdf_info_forces_ocr) while the rest of the stream drains.
-using PdfInfoSink = std::function<void(const PdfClassification& info)>;
+// Receives the classification of the info event before any page or the
+// trailer, so a caller can act on what the info event already decides (see
+// pdf_info_forces_ocr) while the rest of the stream drains. The event after
+// it is the metadata, and `catalog` has what that says of the pages: their
+// links, their printed numbers and their sizes. It is empty when something
+// else comes there, because the inspector could not read the file's
+// dictionaries or failed.
+using PdfInfoSink = std::function<void(const PdfClassification& info, PdfCatalog catalog)>;
 
 // The pdf client's full return: the collector outcome (its Document, which
 // the server folds whenever emit_document is set) plus the classification
@@ -375,6 +380,10 @@ using PdfInfoSink = std::function<void(const PdfClassification& info)>;
 struct PdfParseResult {
   CollectorOutcome outcome;
   PdfClassification classification;
+  // The link annotations of the file, page by page, that lead to an address or
+  // to a page. An inspector that could not read the file's dictionaries lists
+  // none, and says so in a warning.
+  std::vector<PdfHyperlinkRegion> links;
   // With a page sink: the pages handed to it, a run from the first page
   // the collector extracted, in order.
   int streamed_pages = 0;
@@ -402,8 +411,9 @@ bool pdf_page_is_clean(bool needs_ocr, bool encoding_issues, const std::string& 
 // sink as it arrives. The first page that is not clean ends the run; the
 // slices after it are held for the caller to route once the trailer is in.
 // An inspector that predates page documents sends none, and the parse is
-// exactly what it was without a sink. An info sink is called once, right
-// after the info event, on the calling thread.
+// exactly what it was without a sink. An info sink is called once, on the
+// calling thread, with the event after the info event or, when there is none,
+// with the end of the stream.
 PdfParseResult collect_pdf(
     const std::shared_ptr<grpc::Channel>& channel, const std::string& bytes,
     CollectorDeadline inbound_deadline = kNoCollectorDeadline,

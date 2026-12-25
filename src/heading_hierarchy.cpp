@@ -151,35 +151,9 @@ std::vector<HeaderHeight> headers_of(const std::vector<Candidate>& found) {
   return headers;
 }
 
-int64_t codepoint_count(std::string_view text) {
-  int64_t count = 0;
-  for (const unsigned char byte : text) {
-    if ((byte & 0xC0U) != 0x80U) ++count;
-  }
-  return count;
-}
-
-// The tail's text and provenance folded into the head, spans shifted past
-// the head's text and the joining space, less the leading whitespace
-// trimmed from the tail. Span ranges count code points.
-void fold_title_line(docv1::TextItemBase* head, docv1::TextItemBase* tail) {
-  const std::string head_text(trim_right(head->text()));
-  const std::string tail_text(trim_left(tail->text()));
-  const int64_t shift = codepoint_count(head_text) + 1 -
-                        (codepoint_count(tail->text()) - codepoint_count(tail_text));
-  head->set_text(head_text + " " + tail_text);
-  if (!head->orig().empty() || !tail->orig().empty()) {
-    const std::string head_orig(trim_right(head->orig().empty() ? head_text : head->orig()));
-    const std::string tail_orig(trim_left(tail->orig().empty() ? tail_text : tail->orig()));
-    head->set_orig(head_orig + " " + tail_orig);
-  }
-  for (auto& entry : *tail->mutable_prov()) *head->add_prov() = std::move(entry);
-  for (auto& span : *tail->mutable_spans()) {
-    auto* range = span.mutable_range();
-    range->set_start(static_cast<int32_t>(range->start() + shift));
-    range->set_end(static_cast<int32_t>(range->end() + shift));
-    *head->add_spans() = std::move(span);
-  }
+// The second line of a title goes on after the first with one space.
+std::string joined_lines(std::string_view head, std::string_view tail) {
+  return std::string(trim_right(head)) + " " + std::string(trim_left(tail));
 }
 
 // Merges the title lines that are consecutive direct body children into
@@ -206,7 +180,9 @@ int merge_title_lines(docv1::Document* document, const std::vector<Candidate>& f
         position->second != expected) {
       break;
     }
-    fold_title_line(head, document->mutable_texts(index->second)->mutable_section_header()->mutable_base());
+    join_texts(head,
+               document->mutable_texts(index->second)->mutable_section_header()->mutable_base(),
+               joined_lines);
     absorbed_by[lines[line]] = lines.front();
     ++expected;
   }

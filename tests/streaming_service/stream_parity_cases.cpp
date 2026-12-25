@@ -13,6 +13,7 @@
 
 #include "ai/pipestream/parse/v1/parse_stream.grpc.pb.h"
 #include "ai/pipestream/pdf/v1/pdf_service.grpc.pb.h"
+#include "grparse/document_geometry.h"
 #include "grparse/stream_delta.h"
 #include "support/check.h"
 #include "support/fake_pdf_backend.h"
@@ -338,6 +339,100 @@ void verify_streamed_inspector_page_labels_land_on_page_events() {
     ++labelled;
   }
   require(labelled == 3, "every CV page event carried a page label");
+}
+
+namespace {
+
+// Of the texts read from a document, those of `page` lead to `address`, and no
+// others do.
+template <typename Texts>
+void require_links_on_page(const Texts& texts, int page, const std::string& address,
+                           const std::string& surface) {
+  require(!texts.empty(), surface + ": the pages have texts");
+  for (const docv1::BaseTextItem& item : texts) {
+    const docv1::TextItemBase* base = grparse::text_base_of(item);
+    require(base != nullptr && !base->prov().empty(), surface + ": the text has a place");
+    const bool linked = std::ranges::any_of(base->spans(), [&address](const auto& span) {
+      return span.hyperlink() == address && span.range().start() == 0;
+    });
+    require(linked == (base->prov(0).page_no() == page),
+            surface + ": \"" + base->text() + "\" on page " +
+                std::to_string(base->prov(0).page_no()) + (linked ? " has" : " lacks") +
+                " the link");
+  }
+}
+
+}  // namespace
+
+// The words of a page that recognition read are not the inspector's, but the
+// links the file has over them are, on both surfaces.
+void verify_links_of_the_file_are_on_the_words_read() {
+  const std::string address = "https://example.invalid/two";
+  grparse_test::ScopedPdfBackend pdf_backend;
+  pdf_backend.backend().add_document(
+      "%PDF-in-memory",
+      {grparse_test::text_page({"One"}), grparse_test::text_page({"Two"}),
+       grparse_test::text_page({"Three"})});
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_MIXED, {2});
+  inspector.link_page(2, address);
+  PdfInspectorServer inspector_server(&inspector);
+  const UnaryPdfRun unary = run_unary_pdf(inspector_server.target());
+  require(unary.status.ok(), "unary parse failed: " + unary.status.error_message());
+  require_links_on_page(unary.response.response().document().doc().texts(), 2, address, "unary");
+  const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+  require(stream.status.ok(), "stream failed: " + stream.status.error_message());
+  require_links_on_page(rebuild_streamed_pdf(stream, "links of the file").texts(), 2, address,
+                        "stream");
+}
+
+// A document that is recognized as a whole has pages out while the inspector
+// still reads its text. By then it has said what the file says of its pages, so
+// they have their links, their printed numbers and the size of their sheet.
+void verify_pages_ahead_of_the_inspector_have_what_the_file_says() {
+  const std::string address = "https://example.invalid/two";
+  FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+  inspector.set_ocr_recommended(true);
+  inspector.set_trailer_delay(1s);
+  inspector.link_page(2, address);
+  inspector.set_page_labels(true);
+  PdfInspectorServer inspector_server(&inspector);
+  std::chrono::steady_clock::time_point last_page_at;
+  const StreamPdfRun stream = run_stream_pdf(
+      inspector_server.target(), false, "%PDF-in-memory",
+      [&last_page_at](const pipestream::parse::v1::DocumentStreamEvent& event) {
+        if (event.has_page()) last_page_at = std::chrono::steady_clock::now();
+      });
+  require(stream.status.ok(), "early stream failed: " + stream.status.error_message());
+  require(last_page_at < inspector.trailer_sent_at(), "the inspector is still reading");
+  int pages = 0;
+  for (const auto& event : stream.events) {
+    if (!event.has_page()) continue;
+    ++pages;
+    require_links_on_page(event.page().texts(), 2, address, "page event");
+    const docv1::PageItem& page = event.page().page_meta();
+    require_equal(page.page_label(), std::string(event.page().page_number(), 'i'),
+                  "the printed number of the page");
+    require(page.media_size().width() == 500 && page.media_size().height() == 1000,
+            "the size of its sheet, turned like the page");
+  }
+  require_equal(pages, 3, "every page goes out");
+}
+
+// One that lists no links, because it cannot read the file's dictionaries, does
+// not keep the pages from being recognized.
+void verify_an_inspector_without_metadata_holds_no_page() {
+  for (const bool fails : {false, true}) {
+    FakePdfInspector inspector(pdfv1::PDF_TYPE_TEXT_BASED, {});
+    inspector.set_ocr_recommended(true);
+    inspector.withhold_metadata();
+    if (fails) inspector.fail_after_info();
+    PdfInspectorServer inspector_server(&inspector);
+    const StreamPdfRun stream = run_stream_pdf(inspector_server.target());
+    require(stream.status.ok(), "stream failed: " + stream.status.error_message());
+    require_equal(stream.recognizer_calls, 3, "every page is recognized");
+    require_equal(stream.events.back().complete().collector_failures_size(), fails ? 1 : 0,
+                  "the complete event names an inspector that failed");
+  }
 }
 
 // A PDF whose inspector is down is read by the CV path on both surfaces.

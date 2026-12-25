@@ -13,7 +13,6 @@ namespace {
 namespace docv1 = ai::pipestream::document::v1;
 namespace pdfv1 = ai::protomolt::parse::pdf::v1;
 
-constexpr std::string_view kPointsUnit = "pt";
 // ISO 32000-1 field flag bit 1 (table 221).
 constexpr uint32_t kFieldFlagReadOnly = 1U;
 

@@ -43,10 +43,11 @@ namespace {
 
 const std::string kPdf = "%PDF-good-text-layer";
 constexpr int kPages = 2;
+const std::string kLearnedLink = "https://example.invalid/two";
 
 // Calls a two-page document text-based, reads "text layer of page N" on each
-// page and gives page N the label "p.N". `fails` ends the call with an error
-// before it says anything.
+// page and gives page N the label "p.N". `fails` ends the call with an error,
+// before it says anything or after describe_first().
 class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
  public:
   explicit TextLayerInspector(bool fails = false) : fails_(fails) {}
@@ -56,8 +57,16 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
   void release() { held_ = false; }
   // Has nothing to say of a page but its size and its text.
   void leave_labels_out() { labels_ = false; }
-  // Whether a call has come in, whether one was answered, whether one failed.
+  // Has a metadata event before the pages, with their labels.
+  void describe_first() { describes_ = true; }
+  // Has a link there too, all over page 2.
+  void link_to(const std::string& uri) { uri_ = uri; }
+  // Keeps every call waiting until release() like hold(), but for that event.
+  void hold_after_the_metadata() { describes_ = held_after_metadata_ = held_ = true; }
+  // Whether a call has come in, whether the metadata has gone out, whether a
+  // call was answered, whether one failed.
   bool asked() const { return asked_; }
+  bool described() const { return described_; }
   bool answered() const { return answered_; }
   bool failed() const { return failed_; }
 
@@ -70,15 +79,37 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
       if (request.has_options()) page_documents = request.options().emit_page_documents();
     }
     asked_ = true;
-    while (held_ && !context->IsCancelled()) std::this_thread::sleep_for(2ms);
-    if (fails_) {
+    const auto wait = [&] {
+      while (held_ && !context->IsCancelled()) std::this_thread::sleep_for(2ms);
+    };
+    const auto fail = [this] {
       failed_ = true;
       return grpc::Status(grpc::StatusCode::INTERNAL, "the inspector broke");
-    }
+    };
+    if (!held_after_metadata_) wait();
+    if (fails_ && !describes_) return fail();
     inspectorv1::ParsePdfResponse event;
     event.mutable_info()->set_pdf_type(inspectorv1::PDF_TYPE_TEXT_BASED);
     event.mutable_info()->set_page_count(kPages);
     stream->Write(event);
+    if (describes_) {
+      for (int page_no = 1; page_no <= kPages; ++page_no) {
+        inspectorv1::PageGeometry* page = event.mutable_metadata()->add_pages();
+        page->set_page_no(static_cast<uint32_t>(page_no));
+        page->set_label("p." + std::to_string(page_no));
+      }
+      if (!uri_.empty()) {
+        inspectorv1::LinkTarget* link = event.mutable_metadata()->add_links();
+        link->set_page_no(kPages);
+        link->set_uri(uri_);
+        link->mutable_rect()->set_width(612);
+        link->mutable_rect()->set_height(792);
+      }
+      stream->Write(event);
+      described_ = true;
+      if (held_after_metadata_) wait();
+      if (fails_) return fail();
+    }
     docv1::Document whole = base_document("good.pdf");
     whole.mutable_source_meta()->set_title("what the file calls itself");
     for (int page_no = 1; page_no <= kPages; ++page_no) {
@@ -113,9 +144,13 @@ class TextLayerInspector final : public inspectorv1::PdfParseService::Service {
 
  private:
   const bool fails_;
+  std::string uri_;
   std::atomic<bool> held_ = false;
+  std::atomic<bool> describes_ = false;
+  std::atomic<bool> held_after_metadata_ = false;
   std::atomic<bool> labels_ = true;
   std::atomic<bool> asked_ = false;
+  std::atomic<bool> described_ = false;
   std::atomic<bool> answered_ = false;
   std::atomic<bool> failed_ = false;
 };
@@ -267,6 +302,13 @@ std::string said(const Warnings& warnings, docv1::WarningCode code) {
   return messages.front();
 }
 
+// Whether each page went out with its label.
+bool are_labelled(const Stream& stream) {
+  return std::ranges::all_of(stream.pages, [](const parsev1::PageData& page) {
+    return page.page_meta().has_page_label();
+  });
+}
+
 // Whether the stream says that a page lacks what the catalog has for it.
 bool leaves_the_catalog_out(const Stream& stream) {
   return std::ranges::contains(stream.complete.omitted_steps(),
@@ -334,20 +376,31 @@ void verify_a_forced_stream_outlives_the_inspector() {
                 "and the end says what failed beside them");
 }
 
+// Where a text leads that is a link as a whole.
+std::string link_of(const docv1::BaseTextItem& item) {
+  return grparse::text_base_of(item)->hyperlink();
+}
+
+// Has the backend know the file: its title and a link all over page 2, but no
+// printed numbers.
+void teach(ScopedPdfBackend* pdfs) {
+  std::vector<FakePdfPage> pages = {text_page({"one"}), text_page({"two"})};
+  auto& link = pages[1].hyperlinks.emplace_back();
+  link.set_uri(kLearnedLink);
+  link.mutable_bbox()->set_x1(612);
+  link.mutable_bbox()->set_y1(792);
+  pdfs->backend().add_document(kPdf, pages);
+  FakePdfCatalog catalog;
+  catalog.meta.emplace().set_title("what the backend reads");
+  pdfs->backend().add_catalog(kPdf, catalog);
+}
+
 // The PDF backend says what the file says of itself when the inspector cannot.
 // It is asked while the pages are read or after the last of them, and the
 // stream ends either way.
 void verify_a_backend_stands_in_for_the_inspector() {
   ScopedPdfBackend pdfs;
-  std::vector<FakePdfPage> pages = {text_page({"one"}), text_page({"two"})};
-  auto& link = pages[1].hyperlinks.emplace_back();
-  link.set_uri("https://example.invalid/two");
-  link.mutable_bbox()->set_x1(612);
-  link.mutable_bbox()->set_y1(792);
-  pdfs.backend().add_document(kPdf, pages);
-  FakePdfCatalog catalog;
-  catalog.meta.emplace().set_title("what the backend reads");
-  pdfs.backend().add_catalog(kPdf, catalog);
+  teach(&pdfs);
   for (const bool late : {false, true}) {
     for (int round = 0; round < 10; ++round) {
       Bench bench(/*inspector_fails=*/true);
@@ -461,6 +514,29 @@ void verify_what_the_inspector_says_too_late_is_repaired_or_named() {
   Bench unread(/*inspector_fails=*/true);
   require(!leaves_the_catalog_out(ask(unread, no_repair)), "nor does one whose inspector fails");
 
+  // What the inspector said before it failed is still true, also when a backend
+  // is asked in its place, whether that knows the file or not.
+  struct Backend {
+    bool is_there = false;
+    std::string title;
+  };
+  for (const Backend& backend :
+       {Backend{}, Backend{true, ""}, Backend{true, "what the backend reads"}}) {
+    std::optional<ScopedPdfBackend> pdfs;
+    if (backend.is_there) pdfs.emplace();
+    if (!backend.title.empty()) teach(&*pdfs);
+    Bench broken_off(/*inspector_fails=*/true);
+    broken_off.inspector.describe_first();
+    const Stream half_read = ask(broken_off, forced_chunk());
+    require_equal(on_pages(half_read), std::string("[][]"), "no page waits for its label");
+    require_equal(on_repair(half_read), std::string("[p.1][p.2]"),
+                  "the repair event has what was said");
+    require_equal(half_read.complete.source_meta().title(), backend.title,
+                  "the backend answers if it can");
+    require(leaves_the_catalog_out(ask(broken_off, no_repair)),
+            "and without it the end says that nothing carries it");
+  }
+
   parsev1::DocumentChunk plain;
   plain.set_repair_delta(false);
   const Stream text_layer = bench.stream(plain);
@@ -468,29 +544,111 @@ void verify_what_the_inspector_says_too_late_is_repaired_or_named() {
   require(!leaves_the_catalog_out(text_layer), "the inspector's own pages leave nothing out");
 }
 
-// Pages that go out after the inspector has answered have their labels and lack
-// nothing. How soon the stream hears of the answer is up to the machine, so the
-// pages are held back longer each time until it has.
-void verify_pages_that_have_their_labels_lack_nothing() {
+// When the pages of a stream go out.
+enum class Labels {
+  kOfTheDocument,  // After the inspector has answered.
+  kOfTheMetadata,  // While it reads, after it has said what the file says of them.
+  kOfTheMetadataAlone,  // Then, and it fails when they are out.
+};
+
+// A stream whose pages have their labels. How soon the stream hears of them is
+// up to the machine, so the pages are held back longer each time until it has.
+// `check` looks at every stream on the way there. The request asks for the pages
+// from `first` to `last`, and the file says something of all it has.
+Stream labelled_stream(Labels labels, bool repair,
+                       const std::function<void(const Stream&)>& check, int first = 1,
+                       int last = kPages) {
+  const auto asked_for = static_cast<size_t>(last - first + 1);
   for (auto patience = 50ms;; patience *= 2) {
-    std::function<bool()> answered;
-    Bench bench(/*inspector_fails=*/false, [&answered, patience] {
-      wait_until(answered, "the inspector did not answer");
+    std::function<bool()> said_so;
+    Bench bench(/*inspector_fails=*/labels == Labels::kOfTheMetadataAlone, [&said_so, patience] {
+      wait_until(said_so, "the inspector did not say so");
       std::this_thread::sleep_for(patience);
     });
-    answered = [&bench] { return bench.inspector.answered(); };
+    if (labels != Labels::kOfTheDocument) bench.inspector.hold_after_the_metadata();
+    said_so = [&bench, labels] {
+      return labels == Labels::kOfTheDocument ? bench.inspector.answered()
+                                              : bench.inspector.described();
+    };
     parsev1::DocumentChunk chunk = forced_chunk();
-    chunk.set_repair_delta(false);
-    const Stream stream = bench.stream(chunk);
+    chunk.set_repair_delta(repair);
+    chunk.mutable_options()->mutable_page_range()->set_start(first);
+    chunk.mutable_options()->mutable_page_range()->set_end(last);
+    Stream stream = bench.stream(chunk, [&bench, asked_for](size_t pages) {
+      if (pages == asked_for) bench.inspector.release();
+    });
+    require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
+    require_equal(stream.pages.size(), asked_for, "each page goes out once");
+    require_equal(stream.pages.front().page_number(), first, "from the first on");
+    check(stream);
+    if (are_labelled(stream)) return stream;
+    require(patience < 3s, "no page ever had its label");
+  }
+}
+
+// Nor do the pages nobody asked for, which never go out.
+void verify_pages_that_have_their_labels_lack_nothing() {
+  const auto check = [](const Stream& stream) {
+    require_equal(leaves_the_catalog_out(stream), !are_labelled(stream),
+                  "the end names what a page lacks, and only that");
+  };
+  for (const Labels labels :
+       {Labels::kOfTheDocument, Labels::kOfTheMetadata, Labels::kOfTheMetadataAlone}) {
+    labelled_stream(labels, /*repair=*/false, check);
+    labelled_stream(labels, /*repair=*/false, check, kPages, kPages);
+    labelled_stream(labels, /*repair=*/false, check, 1, 1);
+  }
+}
+
+// The backend that is asked in place of an inspector that broke off knows more
+// than the labels the pages went out with: a link on page 2.
+void verify_a_link_later_than_the_labels_is_repaired_or_named() {
+  ScopedPdfBackend pdfs;
+  teach(&pdfs);
+  const auto check = [](const Stream& stream) {
+    require(leaves_the_catalog_out(stream), "the end names the link that nothing carries");
+  };
+  labelled_stream(Labels::kOfTheMetadataAlone, /*repair=*/false, check);
+  const Stream repaired =
+      labelled_stream(Labels::kOfTheMetadataAlone, /*repair=*/true, [](const Stream& stream) {
+        require(!leaves_the_catalog_out(stream), "with a repair event nothing is left out");
+      });
+  int linked = 0;
+  for (const docv1::BaseTextItem& item : repaired.repair.texts()) {
+    linked += grparse::text_base_of(item)->spans_size();
+  }
+  require_equal(linked, 1, "the repair event has the link");
+}
+
+// Pages that are ready when the inspector has broken off wait for the backend.
+// They have what either said of them, and where both did it is the backend's
+// word that counts, as in ConvertSource.
+void verify_a_page_has_what_backend_and_inspector_said() {
+  ScopedPdfBackend pdfs;
+  teach(&pdfs);
+  for (auto patience = 50ms;; patience *= 2) {
+    std::function<bool()> broken_off;
+    Bench bench(/*inspector_fails=*/true, [&broken_off, patience] {
+      wait_until(broken_off, "the inspector did not fail");
+      std::this_thread::sleep_for(patience);
+    });
+    broken_off = [&bench] { return bench.inspector.failed(); };
+    bench.inspector.describe_first();
+    bench.inspector.link_to("https://example.invalid/before-it-failed");
+    const Stream stream = bench.stream(forced_chunk());
     require(stream.status.ok(), "the stream failed: " + stream.status.error_message());
     require_equal(stream.pages.size(), size_t{kPages}, "each page goes out once");
-    const bool labelled = std::ranges::all_of(stream.pages, [](const parsev1::PageData& page) {
-      return page.page_meta().has_page_label();
-    });
-    require_equal(leaves_the_catalog_out(stream), !labelled,
-                  "the end names what a page lacks, and only that");
-    if (labelled) return;
-    require(patience < 3s, "no page ever had its label");
+    // How soon the stream hears that the inspector failed is up to the machine.
+    if (link_of(stream.pages[1].texts(0)) == kLearnedLink) {
+      require(are_labelled(stream), "the pages have the inspector's labels too");
+      parsev1::ConvertDocumentResponse response;
+      const grpc::Status status = bench.convert(forced(), &response);
+      require(status.ok(), "the parse failed: " + status.error_message());
+      require_equal(link_of(response.document().doc().texts(1)), kLearnedLink,
+                    "ConvertSource takes the same link");
+      return;
+    }
+    require(patience < 3s, "no page ever had the backend's link");
   }
 }
 
@@ -560,6 +718,8 @@ int main() {
                            verify_a_forced_stream_ends_with_the_reason_of_recognition,
                            verify_what_the_inspector_says_too_late_is_repaired_or_named,
                            verify_pages_that_have_their_labels_lack_nothing,
+                           verify_a_link_later_than_the_labels_is_repaired_or_named,
+                           verify_a_page_has_what_backend_and_inspector_said,
                            verify_a_plain_request_takes_the_text_layer,
                            verify_the_model_free_pipeline_refuses_it,
                            verify_a_stream_is_judged_as_one_request,

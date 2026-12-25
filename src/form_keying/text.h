@@ -12,6 +12,8 @@
 
 namespace grparse::form_keying {
 
+// chr(code).isalpha()
+bool is_letter(char32_t code);
 // any(c.isalpha() for c in text)
 bool lettered(std::string_view text);
 // text.strip()

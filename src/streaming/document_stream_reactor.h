@@ -304,6 +304,9 @@ class DocumentStreamReactor final
   void note_streamed_prefix(int first_left);
   void note_preview_failures(std::vector<Warning> warnings);
   void note_cv_route(const PdfParseResult& parsed, const PdfRouteDecision& route, bool forced);
+  void drop_links_of_streamed_pages_locked(PdfCatalog* catalog) const;
+  void take_early_catalog(PdfCatalog catalog);
+  void note_pages_ahead_of_locked(const PdfCatalog& catalog);
   void hold_for_inspector();
   void release_inspector_hold(const CollectorOutcome& outcome, bool ocr_requested);
   void note_pdf_fallback(const CollectorOutcome& outcome);
@@ -322,6 +325,7 @@ class DocumentStreamReactor final
   void settle_cv(grpc::Status status);
   void start_backend_catalog_fetch();
   void on_catalog_done(PdfCatalogAnswer answer);
+  std::vector<const PdfCatalog*> catalogs_locked() const;
   bool catalog_awaited_locked() const;
 
   // The steps on the recognized pages (document_stream_post.cpp).
@@ -482,9 +486,15 @@ class DocumentStreamReactor final
   std::optional<pipestream::document::v1::DocumentMeta> inspector_source_meta_;
   std::optional<PdfCatalog> inspector_catalog_;
   std::optional<PdfCatalogAnswer> catalog_answer_;
-  // The CV pages that went out while neither of them was here, in order. What
-  // the catalog states of them is the repair event's to carry.
-  std::vector<int> pages_before_catalog_;
+  // What the file says of its pages when recognition runs beside the inspector:
+  // what the inspector said of them before it went on to read.
+  std::optional<PdfCatalog> early_catalog_;
+  // Whether one of the three came with something new about a page that had
+  // gone out already. That is the repair event's to carry.
+  bool pages_miss_catalog_ = false;
+  // The first page that recognition reads. Those before it the inspector
+  // streamed, or the request left them out.
+  int first_recognized_page_ = 1;
   // What the CV pages held for the table and figure passes, and the tuning
   // they ran under: together they decide which pass the deployment runs
   // without is named on the complete event (model_pass_report.h).
