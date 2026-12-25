@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 from pathlib import Path
@@ -81,6 +83,50 @@ def test_resume_drops_only_a_cut_short_final_line() -> None:
         assert keys == {("a.pdf", 10)} and len(records) == 1
         journal.write_text(line[:20] + "\n" + line + "\n", encoding="utf-8")
         assert "invalid JSON" in _raises(JournalError, lambda: load_resume_journal(journal))
+
+
+def test_a_run_goes_on_from_a_journal_cut_at_any_byte() -> None:
+    # The name is not ASCII, so some cuts are inside a character, and it holds
+    # two characters that str.splitlines() takes for line ends.
+    whole, last, after = (_record(relpath=name) for name in ("a.pdf", "\u00e4\u2028\u0085.pdf", "z.pdf"))
+    first_line, last_line, next_line = (
+        (json.dumps(record.to_json(), ensure_ascii=False) + "\n").encode() for record in (whole, last, after)
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        journal = Path(tmp) / "results.jsonl"
+        for kept in range(len(last_line) + 1):
+            journal.write_bytes(first_line + last_line[:kept])
+            # Only the line end is missing at the second to last cut.
+            survivors = [whole, last] if kept >= len(last_line) - 1 else [whole]
+            with contextlib.redirect_stderr(io.StringIO()) as report:
+                keys, records = load_resume_journal(journal)
+            assert report.getvalue().count(f"{journal}:2: dropping") == (0 < kept < len(last_line) - 1), kept
+            assert records == survivors, kept
+            assert keys == {(record.relpath, 10) for record in survivors}, kept
+            with journal.open("ab") as appended:
+                appended.write(next_line)
+            assert load_resume_journal(journal)[1] == [*survivors, after], kept
+        journal.write_bytes(first_line[:20])
+        assert load_resume_journal(journal) == (set(), [])
+        assert journal.read_bytes() == b""
+
+
+def test_a_whole_journal_is_left_as_it_is() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        journal = Path(tmp) / "results.jsonl"
+        assert load_resume_journal(journal) == (set(), [])
+        assert not journal.exists()
+        line = json.dumps(_record().to_json()).encode()
+        for content in (b"", line + b"\n", line + b"\n\n" + line + b"\n\n"):
+            journal.write_bytes(content)
+            assert len(load_resume_journal(journal)[1]) == content.count(line)
+            assert journal.read_bytes() == content
+        # A malformed line that is not the last one, or that is no journal
+        # record, is an error, and the file stays for a look at it.
+        for content in (line[:20] + b"\n" + line + b"\n", b"{}\n", b"{}"):
+            journal.write_bytes(content)
+            _raises(JournalError, lambda: load_resume_journal(journal))
+            assert journal.read_bytes() == content
 
 
 def test_manifest_round_trips_unfinished_and_finished() -> None:
