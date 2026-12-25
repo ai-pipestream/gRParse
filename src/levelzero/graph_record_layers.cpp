@@ -56,6 +56,12 @@ std::function<void(char*)> GraphModel::record_convolution(Recording& r, size_t i
       refuse(node, "an output_shape of " + shown(node.ints) + " for " + shown(given));
     }
   } else {
+    // SAME gives a window to each s elements of the input, begun ones too, and pads where the last one reaches over
+    // the edge.  A transposed convolution as wide as its stride has that without padding.
+    const auto pads = [](int size, int k, int s) { return (size + s - 1) / s * s - s + k > size; };
+    if (node.same_pad && (pads(c.ih, c.kh, c.sh) || pads(c.iw, c.kw, c.sw))) {
+      refuse(node, "an auto_pad that asks for no padding, for " + shown(a.shape));
+    }
     // How many windows of k fit, s apart; with ceil_mode the last one may reach over the edge, but not start behind
     // the input.  None is an empty output for an empty input, and an error for any other.
     const auto extent = [&](int size, int k, int s, int before, int after) {

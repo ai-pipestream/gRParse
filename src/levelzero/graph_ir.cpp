@@ -307,16 +307,13 @@ void Lowering::read_window(const OnnxNode& n, const std::vector<int64_t>& kernel
   if (!each(kernel, 2, 1) || !each(strides, 2, 1) || !each(pads, 4, 0) || !each(dilations, 2, 1)) {
     fail(n.outputs[0], "a 2-D window: a kernel, strides and a padding for each side");
   }
-  // VALID asks for no padding.  SAME asks for none, whatever the input, where a window has one element and where a
-  // transposed one is as wide as its stride, as lower_conv wants it.
   const OnnxAttribute* automatic = n.attribute("auto_pad");
   const std::string asked = automatic == nullptr ? "NOTSET" : automatic->s;
-  const bool none = asked == "VALID" || ((asked == "SAME_UPPER" || asked == "SAME_LOWER") &&
-                                         (std::ranges::max(kernel) == 1 || n.op_type == "ConvTranspose"));
-  const bool written_out = asked == "NOTSET" || (none && std::ranges::max(pads) == 0);
+  out->same_pad = asked == "SAME_UPPER" || asked == "SAME_LOWER";
+  const bool known = asked == "NOTSET" || ((asked == "VALID" || out->same_pad) && std::ranges::max(pads) == 0);
   const bool dilated = (dilations[0] > 1 && kernel[0] > 1) || (dilations[1] > 1 && kernel[1] > 1);
-  if (!written_out || dilated) {
-    fail(n.outputs[0], "an undilated window with its padding written out");
+  if (!known || dilated) {
+    fail(n.outputs[0], "an undilated window with either pads or an auto_pad of ONNX");
   }
   out->kernel_h = int(kernel[0]);
   out->kernel_w = int(kernel[1]);

@@ -310,7 +310,7 @@ void refuses_a_window_the_kernels_do_not_compute() {
   };
   const auto list = [](const char* name, std::vector<int64_t> values) { return ints_attribute(name, values); };
   const std::string window = "a 2-D window: a kernel, strides and a padding for each side";
-  const std::string whole = "an undilated window with its padding written out";
+  const std::string whole = "an undilated window with either pads or an auto_pad of ONNX";
   const std::string transposed = "a groups-1, unpadded transposed convolution, its stride as wide as its kernel";
   const std::string two = list("kernel_shape", {2, 2}), by_two = list("strides", {2, 2});
   const std::vector<Case> cases = {
@@ -328,7 +328,8 @@ void refuses_a_window_the_kernels_do_not_compute() {
       {"Conv", {string_attribute("auto_pad", "NOTSET"), list("pads", {1, 1, 1, 1})}, ""},
       {"Conv", {string_attribute("auto_pad", "VALID")}, ""},
       {"Conv", {string_attribute("auto_pad", "VALID"), list("pads", {1, 1, 1, 1})}, whole},
-      {"Conv", {string_attribute("auto_pad", "SAME_UPPER")}, whole},
+      {"Conv", {string_attribute("auto_pad", "SAME_UPPER")}, ""},
+      {"Conv", {string_attribute("auto_pad", "SAME_UPPER"), list("pads", {1, 1, 1, 1})}, whole},
       {"Conv", {string_attribute("auto_pad", "unheard of")}, whole},
       {"Conv", {int_attribute("group", 0)}, "a convolution of whole groups"},
       {"Conv", {int_attribute("group", 2)}, "a convolution of whole groups"},
@@ -353,11 +354,8 @@ void refuses_a_window_the_kernels_do_not_compute() {
       {"MaxPool", {two, list("dilations", {1})}, window},
       {"MaxPool", {two, list("pads", {0, 0, 1, 1})}, "a symmetric 2-D pool"},
       {"AveragePool", {two, by_two}, ""},
-      {"AveragePool", {two, string_attribute("auto_pad", "SAME_UPPER")}, whole},
-      {"MaxPool", {list("kernel_shape", {1, 1}), by_two, string_attribute("auto_pad", "SAME_UPPER")}, ""},
-      {"MaxPool", {list("kernel_shape", {1, 2}), by_two, string_attribute("auto_pad", "SAME_UPPER")}, whole},
-      {"MaxPool", {list("kernel_shape", {1, 1}), string_attribute("auto_pad", "SAME_LOWER"),
-                   list("pads", {1, 1, 1, 1})}, whole},
+      {"AveragePool", {two, string_attribute("auto_pad", "SAME_LOWER")}, ""},
+      {"AveragePool", {two, string_attribute("auto_pad", "SAME_LOWER"), list("pads", {1, 1, 1, 1})}, whole},
       {"AveragePool", {list("kernel_shape", {2, 2, 2})}, window},
   };
   for (const Case& one : cases) {
@@ -373,6 +371,17 @@ void refuses_a_window_the_kernels_do_not_compute() {
     require_equal(said, one.refusal.empty() ? "" : "test graph: y is not " + one.refusal,
                   std::format("{}, case {}", one.op, at));
   }
+}
+
+// Whether SAME asks for padding depends on the input, so the runtime is told of it.
+void passes_on_that_padding_is_to_be_the_same() {
+  const auto same = [](const char* padding) {
+    const IrGraph graph = lower({node("MaxPool", {"x"}, "y", {ints_attribute("kernel_shape", {2, 2}),
+                                                              string_attribute("auto_pad", padding)})}, {});
+    return only_node(graph, padding).same_pad;
+  };
+  require(same("SAME_UPPER") && same("SAME_LOWER"), "SAME");
+  require(!same("VALID") && !same("NOTSET"), "no other");
 }
 
 // Whether a transposed convolution gives the shape asked for is known once there is an input: the runtime gets it.
@@ -586,7 +595,7 @@ int main() {
       "graph-ir-test", "graph lowering ok",
       {folds_batch_norm_and_hard_swish_pattern, folds_reshaped_bias, folds_swish_pattern, folds_hard_swish_operator,
        folds_matmul_bias, counts_the_terms_of_a_convolution,
-       keeps_the_output_shape_a_transposed_convolution_names, folds_layer_norm_pattern,
+       keeps_the_output_shape_a_transposed_convolution_names, passes_on_that_padding_is_to_be_the_same, folds_layer_norm_pattern,
        keeps_a_layer_norm_pattern_whose_scale_is_repeated, keeps_a_layer_norm_pattern_over_other_axes,
        takes_a_layer_normalization_with_a_scale_for_each_column, keeps_an_add_that_is_no_bias,
        refuses_a_constant_that_does_not_fit_the_channels, keeps_a_plain_reduce_mean,
