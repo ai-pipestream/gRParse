@@ -41,7 +41,8 @@
 #   --dry-run             print the commands and run nothing
 #   -- ARGS               passed through to eval/corpus/run.py
 #
-# Environment: EVAL_PROJECT (default grparse-eval), EVAL_GRPC_PORT (50151),
+# Environment: EVAL_PROJECT (default grparse-eval), EVAL_GRPC_PORT (50151);
+# two runs at the same time need a project and a port each;
 # EVAL_SERVICES (the parsers to start), EVAL_WAIT_SECONDS (600),
 # EVAL_PYTHON (default: uv run --with grpcio --with grpcio-tools python),
 # EVAL_GATES (analyze.py gates with a baseline, default --fail-on-new-failures).
@@ -49,13 +50,14 @@
 # Exit code: with a baseline, analyze.py's (0 no gate tripped, 1 a gate
 # tripped, 2 runs not comparable); without one, run.py's (0 every check
 # passed, 1 any document failed a check); 77 when the corpus or gRParse is
-# missing. Nothing here greps output.
+# missing; 3 when another run is writing to the same --out and --label, whose
+# stack is then left alone. Nothing here greps output.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-usage() { sed -n '2,52p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 corpus=${EVAL_CORPUS_DIR:-}
 tag=${STACK_TAG:-latest}
@@ -193,6 +195,7 @@ run "${python[@]}" "${run_args[@]}"
 run_status=$?
 set -e
 if [ "$dry_run" = 1 ]; then run_status=0; fi
+if [ "$run_status" = 3 ]; then started=0; fi  # the stack is the other run's too
 if [ "$run_status" != 0 ] && [ "$run_status" != 1 ]; then
   echo "[eval-corpus] run.py exit code $run_status; no analysis" >&2
   exit "$run_status"

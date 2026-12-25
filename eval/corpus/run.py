@@ -19,8 +19,8 @@ from published images and runs this plus analyze.py.
 
 Exit codes: 0 every check passed on every evaluated document; 1 any failure
 (or a skip under EVAL_REQUIRE / --require); 77 when configuration is missing,
-the corpus directory is missing or empty, gRParse is unreachable, or another
-run is writing to the same --out and --label.
+the corpus directory is missing or empty, or gRParse is unreachable; 3 when
+another run is writing to the same --out and --label, whatever is required.
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ from corpus.resume import load_resume_journal  # noqa: E402
 from corpus.run_manifest import Headline, RunManifest, Stack  # noqa: E402
 
 SKIP = 77
+IN_USE = 3
 
 
 class RunInProgress(RuntimeError):
@@ -189,7 +190,8 @@ def main(
         with only_run_in(run_out):
             return evaluate(config, run_out, client_factory, on_start, docker_runner)
     except RunInProgress as error:
-        return skip(str(error), config.require)
+        print(f"IN USE: {error}", file=sys.stderr)
+        return IN_USE
 
 
 def evaluate(

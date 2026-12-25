@@ -71,7 +71,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     # More than all its steps have together: report-failure sees a step that
     # runs into its own limit, not a job that runs into this one.
-    timeout-minutes: 230
+    timeout-minutes: 260
     # The leg of a later push waits for the one before it and then finds its
     # seed published. Of several waiting ones GitHub keeps the one that came
     # last, which can be a rerun of an old run. So the leg of a push checks out
@@ -139,8 +139,9 @@ jobs:
           username: ${{ secrets.DOCKER_USER }}
           password: ${{ secrets.DOCKER_TOKEN }}
       - name: Set up Docker Buildx
-        # Not docker/setup-buildx-action: see the script's header.
-        timeout-minutes: 5
+        # Not docker/setup-buildx-action: see the script's header. It waits
+        # for a registry that is down, up to 32 minutes.
+        timeout-minutes: 35
         run: sh scripts/setup-buildkit.sh
       - name: Skip a seed that is already published
         id: exists
