@@ -51,7 +51,7 @@ enum class IrOp {
   kScaleMerge,     // x * (1 + s) + nearest(y): inputs x, s, y (s, y may be -1); ints = up factors of x and y
   kConcatScaled,   // channel concat of nearest(x_i) * (1 + s_i): inputs x0, s0, x1, s1, ...; ints = up factors
   kTranspose,
-  kSlice,          // ints = axis, begin, size (a part of a Split); keepdims false drops the axis (a Gather of one)
+  kSlice,          // a part of a Split: ints = axis, begin, size, and the size of all parts together
   kConcat,
   kSoftmax,        // last axis
   kReduceMean,     // last axis, keepdims
@@ -88,14 +88,15 @@ struct IrNode {
   // convolution, [Ci][Co][kh][kw] for a transposed one, [K][N] for MatMulConst.
   size_t weights = 0, bias = 0;
   bool has_bias = false;
-  int k = 0, n = 0;                  // MatMulConst [K][N]; TopK's k and output; a convolution's k is the size of its
-                                     // kernel times the input channels of a group: its terms per output
+  int k = 0, n = 0;                  // MatMulConst [K][N]; TopK's k and output; Reshape's allowzero (n); a
+                                     // convolution's k is kh x kw times the input channels of a group, its terms per
+                                     // output, or per input pixel and output channel for a transposed one
   Activation activation = Activation::kNone;
   float alpha = 0.0F, beta = 0.0F;   // HardSigmoid, Clip bounds, LayerNorm epsilon (alpha)
   BinaryOp binary = BinaryOp::kAdd;
   UnaryOp unary = UnaryOp::kRelu;
   ReduceOp reduce = ReduceOp::kMean;
-  bool keepdims = true;              // Reduce, Slice
+  bool keepdims = true;              // Reduce
   std::vector<int64_t> ints = {};         // Transpose perm, Slice/Reduce/LayerNorm axes, Resize scales x1000
   int axis = 0;                      // Concat, Softmax
   std::string name = {};                  // the ONNX output, for errors

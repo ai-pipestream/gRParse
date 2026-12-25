@@ -288,14 +288,81 @@ void refuses_a_constant_that_does_not_fit_the_channels() {
 
 // What the runtime checks an input's channels by: the kernel times the input channels of a group.
 void counts_the_terms_of_a_convolution() {
-  const auto terms = [](const char* op, const std::string& weights, int64_t groups) {
-    const IrGraph graph = lower({node(op, {"x", "w"}, "y", {int_attribute("group", groups)})}, {weights});
-    return only_node(graph, op).k;
+  const auto terms = [](const char* op, const std::string& weights, int64_t groups, const Names& more = {}) {
+    Names attributes{int_attribute("group", groups)};
+    attributes.insert(attributes.end(), more.begin(), more.end());
+    return only_node(lower({node(op, {"x", "w"}, "y", attributes)}, {weights}), op).k;
   };
   require_equal(terms("Conv", float_tensor("w", {1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}), 1), 6, "three channels");
   require_equal(terms("Conv", float_tensor("w", {2, 1, 1, 2}, {1, 2, 3, 4}), 2), 2, "two groups of one channel");
-  require_equal(terms("ConvTranspose", float_tensor("w", {3, 1, 1, 2}, {1, 2, 3, 4, 5, 6}), 1), 6,
-                "three channels, transposed");
+  require_equal(terms("ConvTranspose", float_tensor("w", {3, 1, 1, 2}, {1, 2, 3, 4, 5, 6}), 1,
+                      {ints_attribute("strides", {1, 2})}),
+                6, "three channels, transposed");
+}
+
+// The window of a convolution or a pool: one the kernels do not compute is refused when the graph is lowered, before
+// there is an input to divide by its stride.
+void refuses_a_window_the_kernels_do_not_compute() {
+  struct Case {
+    std::string op;
+    Names attributes;
+    std::string refusal;  // empty when it is computed
+  };
+  const auto list = [](const char* name, std::vector<int64_t> values) { return ints_attribute(name, values); };
+  const std::string window = "a 2-D window: a kernel, strides and a padding for each side";
+  const std::string whole = "an undilated window with its padding written out";
+  const std::string transposed = "a groups-1, unpadded transposed convolution, its stride as wide as its kernel";
+  const std::string two = list("kernel_shape", {2, 2}), by_two = list("strides", {2, 2});
+  const std::vector<Case> cases = {
+      {"Conv", {}, ""},
+      {"Conv", {two, by_two, list("pads", {0, 0, 1, 1}), list("dilations", {1, 1})}, ""},
+      {"Conv", {list("kernel_shape", {2, 1})}, "a convolution whose kernel_shape is its weights'"},
+      {"Conv", {list("kernel_shape", {2})}, window},
+      {"Conv", {list("strides", {0, 1})}, window},
+      {"Conv", {list("strides", {1})}, window},
+      {"Conv", {list("strides", {1, 1, 1})}, window},
+      {"Conv", {list("pads", {1, 1})}, window},
+      {"Conv", {list("pads", {0, 0, 0, -1})}, window},
+      {"Conv", {list("dilations", {1, 2})}, whole},
+      {"Conv", {string_attribute("auto_pad", "NOTSET"), list("pads", {1, 1, 1, 1})}, ""},
+      {"Conv", {string_attribute("auto_pad", "VALID")}, ""},
+      {"Conv", {string_attribute("auto_pad", "VALID"), list("pads", {1, 1, 1, 1})}, whole},
+      {"Conv", {string_attribute("auto_pad", "SAME_UPPER")}, whole},
+      {"Conv", {int_attribute("group", 0)}, "a convolution of whole groups"},
+      {"Conv", {int_attribute("group", 2)}, "a convolution of whole groups"},
+      {"ConvTranspose", {by_two}, ""},
+      {"ConvTranspose", {by_two, list("output_padding", {0, 0})}, ""},
+      {"ConvTranspose", {}, transposed},
+      {"ConvTranspose", {list("strides", {2, 1})}, transposed},
+      {"ConvTranspose", {list("strides", {1, 2})}, transposed},
+      {"ConvTranspose", {by_two, list("pads", {0, 0, 0, 1})}, transposed},
+      {"ConvTranspose", {by_two, list("output_padding", {0, 1})}, transposed},
+      {"ConvTranspose", {by_two, list("output_shape", {9, 9})}, transposed},
+      {"ConvTranspose", {by_two, string_attribute("auto_pad", "SAME_LOWER")}, whole},
+      {"MaxPool", {two, by_two, list("pads", {1, 1, 1, 1})}, ""},
+      {"MaxPool", {}, window},
+      {"MaxPool", {list("kernel_shape", {0, 2})}, window},
+      {"MaxPool", {two, list("strides", {2, 0})}, window},
+      {"MaxPool", {two, list("pads", {-1, 0, -1, 0})}, window},
+      {"MaxPool", {two, list("dilations", {2, 2})}, whole},
+      {"MaxPool", {two, list("pads", {0, 0, 1, 1})}, "a symmetric 2-D pool"},
+      {"AveragePool", {two, by_two}, ""},
+      {"AveragePool", {two, string_attribute("auto_pad", "SAME_UPPER")}, whole},
+      {"AveragePool", {list("kernel_shape", {2, 2, 2})}, window},
+  };
+  for (const Case& one : cases) {
+    std::string said;
+    const bool pool = one.op.ends_with("Pool");
+    try {
+      (void)lower({node(one.op, pool ? Names{"x"} : Names{"x", "w"}, "y", one.attributes)},
+                  {float_tensor("w", {1, 1, 2, 2}, {1, 2, 3, 4})});
+    } catch (const std::runtime_error& error) {
+      said = error.what();
+    }
+    const auto at = size_t(&one - cases.data());
+    require_equal(said, one.refusal.empty() ? "" : "test graph: y is not " + one.refusal,
+                  std::format("{}, case {}", one.op, at));
+  }
 }
 
 // The operator: whether a scale of one element fits is known once the rows are, and the runtime refuses it then. A
@@ -308,6 +375,7 @@ void takes_a_layer_normalization_with_a_scale_for_each_column() {
   const IrNode& norm = only_node(graph, "LayerNormalization");
   require(norm.op == IrOp::kLayerNorm, "a LayerNorm");
   require_equal(norm.n, 3, "its width");
+  require(norm.ints == std::vector<int64_t>{-1}, "over the last axis");
   const IrGraph narrow = lowered(float_tensor("gamma", {1}, {2}), float_tensor("beta", {1}, {1}));
   require_equal(only_node(narrow, "LayerNormalization of one scale").n, 1, "the one width it fits");
   const std::string three = float_tensor("gamma", {3}, {1, 2, 3}), rows = float_tensor("gamma", {3, 1}, {1, 2, 3});
@@ -367,7 +435,7 @@ void refuses_a_dilated_convolution() {
   try {
     (void)lower({node("Conv", {"x", "w"}, "y", {ints_attribute("dilations", {2, 2})})}, {conv_weights()});
   } catch (const std::runtime_error& error) {
-    threw = std::string(error.what()).find("y is not an undilated convolution") !=
+    threw = std::string(error.what()).find("y is not an undilated window") !=
             std::string::npos;
   }
   require(threw, "a dilated convolution is refused by name");
@@ -432,6 +500,21 @@ void fuses_upsampled_adds_and_concats() {
   require(concat.ints == std::vector<int64_t>{2, 1}, "the first part is upsampled by 2");
 }
 
+// A constant beside an upsampled term may be one number, or one for each channel, which a ScaleMerge does not repeat.
+void leaves_an_add_of_a_constant_to_a_resize_alone() {
+  for (const std::string& constant : {float_tensor("a", {}, {5}), float_tensor("a", {2, 1, 1}, {5, 6})}) {
+    for (const Names& order : {Names{"up", "a"}, Names{"a", "up"}}) {
+      const IrGraph graph = lower({node("Conv", {"x", "wb"}, "b"),
+                                   node("Resize", {"b", "", "scales"}, "up", nearest_resize_attributes()),
+                                   node("Add", order, "y")},
+                                  {constant, float_tensor("wb", {2, 1, 1, 1}, {1, 1}),
+                                   float_tensor("scales", {4}, {1, 1, 2, 2})});
+      require_equal(graph.nodes.size(), size_t(3), "nothing is absorbed");
+      require(graph.nodes[1].op == IrOp::kResize && graph.nodes[2].op == IrOp::kBinary, "Resize and Add stay");
+    }
+  }
+}
+
 // A Resize by a fractional factor is no whole-pixel copy and stays a Resize.
 void leaves_a_fractional_resize_alone() {
   const IrGraph graph = lower({node("Conv", {"x", "wa"}, "a"), node("Conv", {"x", "wb"}, "b"),
@@ -455,5 +538,6 @@ int main() {
        refuses_a_constant_that_does_not_fit_the_channels, keeps_a_plain_reduce_mean,
        keeps_shape_arithmetic_on_the_host_and_prunes_the_unread, refuses_an_unknown_op_by_name,
        refuses_a_dilated_convolution, fuses_an_excite_into_one_merge, fuses_upsampled_adds_and_concats,
-       leaves_a_fractional_resize_alone});
+       leaves_a_fractional_resize_alone, leaves_an_add_of_a_constant_to_a_resize_alone,
+       refuses_a_window_the_kernels_do_not_compute});
 }

@@ -190,17 +190,10 @@ class Folder {
       return {out};
     }
     if (op == "Reshape") {
+      const auto dims = reshaped(x.dims, in.at(1)->ints, attr("allowzero", 0) != 0);
+      if (!dims) fail(node, "a target that does not hold the tensor");
       OnnxTensor out = x;
-      out.dims = in.at(1)->ints;
-      size_t known = 1;
-      for (size_t d = 0; d < out.dims.size(); ++d) {
-        if (out.dims[d] == 0 && attr("allowzero", 0) == 0) out.dims[d] = x.dims.at(d);
-        if (out.dims[d] != -1) known *= size_t(out.dims[d]);
-      }
-      for (int64_t& dim : out.dims) {
-        if (dim == -1) dim = int64_t(held(x) / std::max<size_t>(known, 1));
-      }
-      if (count_of(out.dims) != held(x)) fail(node, "a target that does not hold the tensor");
+      out.dims = *dims;
       return {out};
     }
     if (op == "Transpose") {

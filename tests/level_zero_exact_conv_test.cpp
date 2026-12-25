@@ -62,6 +62,9 @@ const Case kCases[] = {
     // Depthwise, even and odd planes.
     {40, 40, 3, 61, 31, 1, 40},  {40, 40, 5, 61, 31, 2, 40}, {72, 72, 5, 31, 61, 2, 72}, {24, 24, 3, 48, 40, 2, 24},
     {96, 96, 5, 16, 30, 1, 96},  {120, 120, 3, 7, 9, 1, 120}, {16, 16, 3, 122, 122, 2, 16}, {8, 8, 5, 5, 5, 1, 8},
+    // Grouped: 2, 4, 12 and 8 outputs a group, and two for each channel.
+    {8, 4, 3, 9, 7, 1, 2}, {6, 12, 3, 18, 5, 2, 3}, {4, 24, 1, 5, 17, 1, 2}, {16, 32, 3, 10, 12, 1, 4},
+    {24, 48, 3, 11, 6, 1, 24},
 };
 
 // One of each kind of convolution the dispatch tells apart, small enough
@@ -227,6 +230,17 @@ const std::vector<Misfit>& misfits() {
       {"axis 1 of [33]", {33}, {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 5}}},
       {"a start, an end, an axis and a step for each cut", {2, 4},
        {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 7}}},
+      {"a start, an end, an axis and a step for each cut", {2, 4},
+       {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 5, 7}}},
+      {"a start, an end, an axis and a step for each cut", {2, 4},
+       {.op = IrOp::kHost, .onnx_op = "Slice", .inputs = {0, 4, 5, -1, 9}}},
+      {"reshape of [4] to [-2,-2]", {4}, {.op = IrOp::kHost, .onnx_op = "Reshape", .inputs = {0, 10}}},
+      {"reshape of [2] to [0,0]", {2}, {.op = IrOp::kHost, .onnx_op = "Reshape", .inputs = {0, 4}}},
+      {"reshape of [2,2] to [0,0]", {2, 2}, {.op = IrOp::kHost, .onnx_op = "Reshape", .inputs = {0, 4}, .n = 1}},
+      {"elements [1,1] of 1", {2}, {.op = IrOp::kHost, .onnx_op = "Gather", .inputs = {7, 5}}},
+      {"elements [-2,-2] of 1", {2}, {.op = IrOp::kHost, .onnx_op = "Gather", .inputs = {7, 10}}},
+      {"parts of 4 elements in all for axis 1 of [2,8]", {2, 8},
+       {.op = IrOp::kSlice, .inputs = {0}, .ints = {1, 2, 2, 4}}},
       {"axes [5] of [2,4]", {2, 4}, {.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .ints = {5}}},
       {"axes [-3] of [1,4]", {1, 4}, {.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .ints = {-3}}},
       {"axes [0] of [2,4]", {2, 4}, {.op = IrOp::kHost, .onnx_op = "Squeeze", .inputs = {0}, .ints = {0}}},
@@ -239,6 +253,9 @@ const std::vector<Misfit>& misfits() {
       {"a Concat of device values got host integers", {2}, {.op = IrOp::kHost, .onnx_op = "Concat", .inputs = {0, 4}}},
       {"an addend of [1,1,4,4] x1 for [2,1,4,4]", {2, 1, 4, 4},
        {.op = IrOp::kScaleMerge, .inputs = {0, -1, 8}, .ints = {1, 1}}},
+      {"a 4-D input, got [1,4,4]", {1, 4, 4, 4}, {.op = IrOp::kScaleMerge, .inputs = {0, -1, 6}, .ints = {1, 1}}},
+      {"a 4-D input, got [1,4,4]", {1, 4, 4, 4},
+       {.op = IrOp::kConcatScaled, .inputs = {0, -1, 6, -1}, .ints = {1, 1}}},
       {"an input of 1 channels, got [1,2,2,4]", {1, 2, 2, 4},
        {.op = IrOp::kConv, .inputs = {0}, .out_channels = 1, .k = 1}},
       {"an input of 4 channels, got [1,2,2,4]", {1, 2, 2, 4},
@@ -276,8 +293,8 @@ int refuse_misfits(lz::Device& device) {
   for (const Misfit& misfit : misfits()) {
     lz::graph::IrGraph graph;
     // The input, a single number, constant scales, the output, two starts, two ends or sizes, a constant matrix, a
-    // size of -1, a constant feature map.
-    graph.values.resize(9);
+    // size of -1, a constant feature map, one step, two sizes of -2.
+    graph.values.resize(11);
     graph.values[2] = {.constant = true, .shape = {4}};
     graph.values[3].name = "last";
     graph.values[4] = {.constant = true, .host = true, .shape = {2}, .ints = {0, 0}};
@@ -285,6 +302,8 @@ int refuse_misfits(lz::Device& device) {
     graph.values[6] = {.constant = true, .shape = {1, 4, 4}};
     graph.values[7] = {.constant = true, .host = true, .shape = {1}, .ints = {-1}};
     graph.values[8] = {.constant = true, .shape = {1, 1, 4, 4}};
+    graph.values[9] = {.constant = true, .host = true, .shape = {1}, .ints = {1}};
+    graph.values[10] = {.constant = true, .host = true, .shape = {2}, .ints = {-2, -2}};
     graph.weights.assign(16, 1.0F);
     graph.input = 0;
     if (misfit.number) {
@@ -364,6 +383,16 @@ const std::vector<Rare>& rare_shapes() {
       {"a window as wide as the input", {1, 1, 2, 2},
        {{.op = IrOp::kAveragePool, .inputs = {0}, .output = 2, .kernel_h = 2, .kernel_w = 2, .stride_h = 2, .stride_w = 2}},
        {2}, {{1, 1, 1, 1}}, {{2.5F}}},
+      {"a window behind the input without ceil_mode", {1, 2, 1, 1},
+       {{.op = IrOp::kConv, .inputs = {0}, .output = 2, .pad_w = 1, .groups = 2, .pad_w_end = 1, .out_channels = 4,
+         .weights = 16, .bias = 32, .k = 1}},
+       {2}, {{1, 4, 1, 3}}, {{0, 1, 0, 0, 2, 0, 0, 6, 0, 0, 8, 0}}},
+      {"transposed by a kernel that is not two by two", {1, 2, 1, 1},
+       {{.op = IrOp::kConvTranspose, .inputs = {0}, .output = 2, .kernel_w = 2, .stride_w = 2, .out_channels = 2,
+         .weights = 16, .bias = 32, .k = 4}},
+       {2}, {{1, 2, 1, 2}}, {{11, 14, 17, 20}}},
+      {"an empty axis asked for", {2, 0},
+       {{.op = IrOp::kHost, .onnx_op = "Reshape", .inputs = {0, 11}, .output = 2, .n = 1}}, {2}, {{0, 3}}, {{}}},
       {"every second row of none", {1, 2, 0, 4},
        {{.op = IrOp::kAveragePool, .inputs = {0}, .output = 2, .stride_h = 2, .stride_w = 2}},
        {2}, {{1, 2, 0, 2}}, {{}}},
@@ -382,7 +411,7 @@ const std::vector<Rare>& rare_shapes() {
       // Nothing is placed where the next value goes too. Both ends of that place are counted: value 4 is still
       // read after value 2, which has no elements, and value 3, which it is a view of, are done.
       {"a value beside one of no elements", {2, 4},
-       {{.op = IrOp::kSlice, .inputs = {0}, .output = 2, .ints = {1, 0, 0}},
+       {{.op = IrOp::kSlice, .inputs = {0}, .output = 2, .ints = {1, 0, 0, 4}},
         {.op = IrOp::kUnary, .inputs = {0}, .output = 3, .unary = UnaryOp::kRelu},
         binary({2, 2}, 5, BinaryOp::kAdd),
         {.op = IrOp::kView, .onnx_op = "Identity", .inputs = {3}, .output = 4},
@@ -402,13 +431,14 @@ int run_rare_shapes(lz::Device& device) {
       std::println("{} {}", rare.name, fp16 ? "fp16" : "fp32");
       std::fflush(stdout);
       lz::graph::IrGraph graph;
-      graph.values.resize(11);
+      graph.values.resize(12);
       for (size_t id = 0; id < graph.values.size(); ++id) graph.values[id].name = std::to_string(id);
       graph.values[1] = {.name = "ten", .constant = true, .weights = 0, .shape = {1}};
       graph.values[7] = {.name = "shifts", .constant = true, .weights = 24, .shape = {4}};
       graph.values[8] = {.name = "none", .constant = true, .host = true, .shape = {1}, .ints = {0}};
       graph.values[9] = {.name = "three", .constant = true, .host = true, .shape = {1}, .ints = {3}};
-      graph.weights.assign(32, 0.0F);
+      graph.values[11] = {.name = "none by three", .constant = true, .host = true, .shape = {2}, .ints = {0, 3}};
+      graph.weights.assign(48, 0.0F);
       graph.weights[0] = 10;
       for (size_t i = 0; i < 8; ++i) graph.weights[16 + i] = float(i + 1);
       graph.weights[25] = -3;

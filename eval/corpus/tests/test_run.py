@@ -14,7 +14,7 @@ from typing import Any
 from s3.tests.fixtures import FakeClient, ebcdic_document, result, scan_document, word_document
 
 from corpus.resume import load_resume_journal
-from corpus.run import SKIP, main
+from corpus.run import IN_USE, SKIP, main
 
 
 def _write_files(root: Path, files: dict[str, bytes]) -> None:
@@ -193,7 +193,7 @@ def test_a_second_run_in_the_same_place_is_refused() -> None:
         class Overlapped(FakeClient):
             def convert_bytes(self, data: bytes, filename: str, **options: Any) -> Any:
                 if len(self.calls) == 1:
-                    for more in ([], ["--resume"]):
+                    for more in ([], ["--resume"], ["--require"]):
                         codes.append(main([*args, "--label", "same", *more], env={}, client_factory=lambda _: second))
                     assert not second.calls
                     codes.append(main([*args, "--label", "other"], env={}, client_factory=lambda _: second))
@@ -201,7 +201,7 @@ def test_a_second_run_in_the_same_place_is_refused() -> None:
 
         first = Overlapped("first", {"docx": result(word_document())})
         assert main([*args, "--label", "same"], env={}, client_factory=lambda _: first) == 0
-        assert codes == [SKIP, SKIP, 0]
+        assert codes == [IN_USE, IN_USE, IN_USE, 0]
         journal = base / "out" / "corpus" / "same" / "results.jsonl"
         assert sorted(json.loads(line)["relpath"] for line in journal.read_bytes().splitlines()) == names
         # The place is free again once the first run is over.

@@ -66,6 +66,9 @@ class Lowering {
   std::string fuse_scale(const std::string& name, int channels, size_t per_output, std::vector<double>* weights,
                          std::vector<double>* bias);
 
+  // The kernel, strides and padding of a convolution or a pool, whose kernel_shape is `kernel`.
+  void read_window(const OnnxNode& n, const std::vector<int64_t>& kernel, IrNode* out) const;
+
   void lower(size_t index);
   void lower_conv(const OnnxNode& n, bool transposed);
   void lower_matmul(const OnnxNode& n);

@@ -103,6 +103,7 @@ class Fuser {
       const auto f = factor(*resize);
       if (!f) continue;
       int x = add.inputs[size_t(1 - side)], gate = -1;
+      if (x >= 0 && g_.values[size_t(x)].constant) continue;  // it may be repeated, which a merge does not do
       IrNode* base = producer(x);
       if (base != nullptr && base->op == IrOp::kScaleMerge && base->inputs[2] < 0 && base->ints[0] == 1 &&
           sole_reader(base->output)) {

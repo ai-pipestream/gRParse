@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace grparse::levelzero::graph {
@@ -68,6 +69,31 @@ inline std::optional<Shape> unsqueezed(Shape dims, const Shape& axes) {
   if (!named) return std::nullopt;
   for (const size_t axis : *named) dims.insert(dims.begin() + std::ptrdiff_t(axis), 1);
   return dims;
+}
+
+// `dims` under a Reshape's target: 0 keeps the axis at its place, unless `allow_zero` makes it an empty one, and one
+// -1 is what the other axes leave.  Nothing when the target does not hold the same number of elements.
+inline std::optional<Shape> reshaped(const Shape& dims, Shape target, bool allow_zero) {
+  int64_t held = 1, named = 1;
+  for (const int64_t dim : dims) held *= dim;
+  std::optional<size_t> rest;
+  for (size_t d = 0; d < target.size(); ++d) {
+    if (target[d] == -1 && !rest) {
+      rest = d;
+      continue;
+    }
+    if (target[d] == 0 && !allow_zero) {
+      if (d >= dims.size()) return std::nullopt;
+      target[d] = dims[d];
+    }
+    if (target[d] < 0) return std::nullopt;
+    named *= target[d];
+  }
+  if (rest) {
+    target[*rest] = held / std::max<int64_t>(named, 1);
+    named *= target[*rest];
+  }
+  return named == held ? std::optional(std::move(target)) : std::nullopt;
 }
 
 // Whether a Transpose's order names each axis once.

@@ -207,7 +207,11 @@ std::function<void(char*)> GraphModel::record_scale_merge(Recording& r, size_t i
   const bool merge = node.op == IrOp::kScaleMerge;
   const size_t parts = merge ? 1 : node.inputs.size() / 2;
   const Value* addend = merge && node.inputs[2] >= 0 ? &r.operand(node, 2) : nullptr;
-  if (a.shape.size() != 4) refuse(node, "a 4-D input, got " + shown(a.shape));
+  for (const int id : node.inputs) {
+    if (id >= 0 && r.values[size_t(id)].shape.size() != 4) {
+      refuse(node, "a 4-D input, got " + shown(r.values[size_t(id)].shape));
+    }
+  }
   MergeArgs m{};
   m.oh = int(a.shape[2] * node.ints[0]);
   m.ow = int(a.shape[3] * node.ints[0]);
