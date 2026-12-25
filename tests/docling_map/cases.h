@@ -35,6 +35,7 @@ void verify_unanchored_picture_still_trails_the_body();
 
 // table_cases.cpp
 void verify_table_fold_grid_and_off_grid_cells();
+void verify_a_merged_cell_keeps_its_spans_in_the_grid();
 void verify_out_of_grid_cell_offsets_do_not_write_the_grid();
 void verify_huge_grid_keeps_cells_only();
 
@@ -56,6 +57,7 @@ void verify_writer_chart_binds_on_arrival();
 void verify_every_pie_series_keeps_an_annotation();
 void verify_every_scatter_series_keeps_its_own_annotation();
 void verify_chart_tabular_projection_is_typed();
+void verify_a_chart_with_only_its_table_is_bound_to_it();
 
 // gap_cases.cpp
 void verify_every_extraction_gap_of_a_text_document_is_a_typed_warning();
