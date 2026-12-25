@@ -62,6 +62,9 @@ const Case kCases[] = {
     // Depthwise, even and odd planes.
     {40, 40, 3, 61, 31, 1, 40},  {40, 40, 5, 61, 31, 2, 40}, {72, 72, 5, 31, 61, 2, 72}, {24, 24, 3, 48, 40, 2, 24},
     {96, 96, 5, 16, 30, 1, 96},  {120, 120, 3, 7, 9, 1, 120}, {16, 16, 3, 122, 122, 2, 16}, {8, 8, 5, 5, 5, 1, 8},
+    // Grouped: 2, 4, 12 and 8 outputs a group, and two for each channel.
+    {8, 4, 3, 9, 7, 1, 2}, {6, 12, 3, 18, 5, 2, 3}, {4, 24, 1, 5, 17, 1, 2}, {16, 32, 3, 10, 12, 1, 4},
+    {24, 48, 3, 11, 6, 1, 24},
 };
 
 // One of each kind of convolution the dispatch tells apart, small enough
