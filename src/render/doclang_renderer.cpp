@@ -429,7 +429,11 @@ class DoclangRenderer : RendererBase {
   // an inline group (a text item with no text of its own over its runs,
   // DocLang's mixed content): the runs are part of the host's text, never
   // items of their own. The own text and the runs are two pieces of one
-  // flow, so one space separates them, as docling joins them.
+  // flow, so one space separates them, as docling joins them. Only that
+  // first group nests (docling-core #752). A later inline group has no host
+  // element of its own, so it stays a block: render_group wraps it as a
+  // paragraph, this dialect's text element (docling-core #1059). A text-less
+  // host whose first child is not a group already nests every child.
   HostContent host_content(const docv1::BaseTextItem& item, const std::string& own) {
     HostContent content{std::string(), {}, false};
     const auto& children = text_children(item);
