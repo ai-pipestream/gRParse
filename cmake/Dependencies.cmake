@@ -296,7 +296,7 @@ set(ZXING_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zxing
   GIT_REPOSITORY https://github.com/zxing-cpp/zxing-cpp.git
   # 3.x needs C++20 in its public headers, which the project now builds as.
-  GIT_TAG v3.2.2
+  GIT_TAG v3.2.3
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(zxing)
 
