@@ -275,3 +275,9 @@ Checked against docling `main` `21103b7c` (`f3fc4a6b..21103b7c`, unreleased back
 | `docling` #5907 (`4f5052c6`), #5916 (`ab817785`), #5905 (`d65c94bc`), #5967 (`9fab9172`): JATS figure alternative text, nested abstract sections, grouped table footnotes, explicit uri link targets | Done in `grpc-xml` | JATS is owned by `grpc-xml`, which ported these four fixes in its PR #50 (2026-12-21). |
 | `docling` #5516 (`21103b7c`): refuse a malformed XBRL reference URL instead of aborting the load | Skipped | XBRL is owned by `grpc-xml`. gRParse has no XBRL collector of its own. |
 | Wider `normalize_stop_reason` vocabulary besides `tool_calls` | Follow-up, not done | Same decision as the 2026-12-14 notes: gRParse still classifies docling's own names plus OpenAI `stop` and now `tool_calls`. |
+
+## docling-core #1059 (2026-12-22)
+
+| Upstream change | gRParse | Notes |
+|---|---|---|
+| `docling-core` #1059 (`0d3ae38`): wrap additional InlineGroup children of a TextItem in `<text>` | Already the DocLang dialect's wrap: only the first `GROUP_LABEL_INLINE` nests in its host; a later inline group stays a block and `render_group` writes it as a `<paragraph>`. A text-less host whose first child is not a group still nests every child. | Upstream's bug was bare runs at the sibling level. This dialect never emitted those: a body-level or later inline group already folds into one paragraph. Tests: `doclang-renderer-test` (`verify_later_inline_groups_of_a_text_host_are_wrapped`, `verify_inline_group_after_plain_child_of_textless_host_stays_nested`). |

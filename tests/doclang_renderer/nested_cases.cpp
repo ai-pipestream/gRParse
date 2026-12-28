@@ -34,6 +34,15 @@ std::string add_hosted_group(docv1::Document* document, const std::string& host,
   return ref;
 }
 
+// A plain text child of a host: owned by the host, linked as its child, never
+// under the body.
+std::string add_hosted_paragraph(docv1::Document* document, const std::string& host,
+                                 const std::string& text) {
+  const std::string ref = add_owned_text(document, host, docv1::DOC_ITEM_LABEL_TEXT, text);
+  text_base_at(document, host)->add_children()->set_ref(ref);
+  return ref;
+}
+
 // A field region holding one field item whose key and value are its two text
 // children, hosted by `host` (a text item).
 void add_hosted_field_region(docv1::Document* document, const std::string& host,
@@ -369,6 +378,97 @@ void verify_an_excluded_float_leaves_its_satellites_to_the_body() {
   document.mutable_tables(0)->add_footnotes()->set_ref(note);
   require_equal(body_of(document), "  <footnote>body note</footnote>\n",
                 "the excluded table is gone and its footnote stays in the body");
+}
+
+// docling-core #1059: only the first InlineGroup nests in its host. A later
+// group has no host element of its own, so this dialect wraps it as a
+// sibling <paragraph> (upstream wraps it as <text>). First-group nesting is
+// unchanged, and a plain child between or after the groups stays its own
+// paragraph.
+void verify_later_inline_groups_of_a_text_host_are_wrapped() {
+  docv1::Document document = base_document("two-inline-groups.pdf");
+  const std::string parent = add_paragraph(&document, "#/body", "Parent");
+  const std::string first = add_hosted_group(&document, parent, docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&document, first, "Hello ");
+  add_paragraph(&document, first, "world");
+  const std::string second = add_hosted_group(&document, parent, docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&document, second, "Second ");
+  add_paragraph(&document, second, "para");
+  add_hosted_paragraph(&document, parent, "Plain child");
+
+  require_equal(body_of(document),
+                "  <paragraph>Parent Hello world</paragraph>\n"
+                "  <paragraph>Second para</paragraph>\n"
+                "  <paragraph>Plain child</paragraph>\n",
+                "only the first inline group nests in the host; a later group and a "
+                "plain child each keep their own paragraph wrap");
+
+  docv1::Document mixed = base_document("mixed-inline-blocks.pdf");
+  const std::string host = add_paragraph(&mixed, "#/body", "Host");
+  const std::string lead = add_hosted_group(&mixed, host, docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&mixed, lead, "one");
+  add_hosted_paragraph(&mixed, host, "plain");
+  const std::string later = add_hosted_group(&mixed, host, docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&mixed, later, "two");
+  const std::string list = add_hosted_group(&mixed, host, docv1::GROUP_LABEL_LIST);
+  add_text(&mixed, list, docv1::BaseTextItem::kListItem, docv1::DOC_ITEM_LABEL_LIST_ITEM, "item");
+
+  require_equal(body_of(mixed),
+                "  <paragraph>Host one</paragraph>\n"
+                "  <paragraph>plain</paragraph>\n"
+                "  <paragraph>two</paragraph>\n"
+                "  <list ordered=\"false\">\n"
+                "    <list-item>item</list-item>\n"
+                "  </list>\n",
+                "mixed inline and block children keep document order, and the later "
+                "inline group stays a wrapped paragraph");
+
+  docv1::Document note = base_document("footnote-two-inline.pdf");
+  const std::string footnote = add_text(&note, "#/body", docv1::BaseTextItem::kText,
+                                        docv1::DOC_ITEM_LABEL_FOOTNOTE, "See");
+  const std::string note_first = add_hosted_group(&note, footnote, docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&note, note_first, "p. ");
+  add_paragraph(&note, note_first, "4");
+  const std::string note_later = add_hosted_group(&note, footnote, docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&note, note_later, "and ");
+  add_paragraph(&note, note_later, "5");
+
+  require_equal(body_of(note),
+                "  <footnote>See p. 4</footnote>\n"
+                "  <paragraph>and 5</paragraph>\n",
+                "a footnote nests only its first inline group; the later group wraps "
+                "as a paragraph, this dialect's text element");
+}
+
+// A text-less host whose first child is not a group already nests every
+// child (docling-core #1059 leaves that case alone). An empty paragraph
+// adds no element of its own, so the children render in its place; an empty
+// footnote keeps them inside its element.
+void verify_inline_group_after_plain_child_of_textless_host_stays_nested() {
+  docv1::Document paragraph = base_document("textless-plain-then-inline.pdf");
+  const std::string parent = add_paragraph(&paragraph, "#/body", "");
+  add_hosted_paragraph(&paragraph, parent, "Plain ");
+  const std::string group = add_hosted_group(&paragraph, parent, docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&paragraph, group, "bold");
+  require_equal(body_of(paragraph),
+                "  <paragraph>Plain </paragraph>\n"
+                "  <paragraph>bold</paragraph>\n",
+                "a text-less paragraph still renders its plain child and later inline "
+                "group as sibling paragraphs");
+
+  docv1::Document note = base_document("textless-footnote-plain-then-inline.pdf");
+  const std::string footnote = add_text(&note, "#/body", docv1::BaseTextItem::kText,
+                                        docv1::DOC_ITEM_LABEL_FOOTNOTE, "");
+  add_hosted_paragraph(&note, footnote, "Plain ");
+  const std::string runs = add_hosted_group(&note, footnote, docv1::GROUP_LABEL_INLINE);
+  add_paragraph(&note, runs, "bold");
+  require_equal(body_of(note),
+                "  <footnote>\n"
+                "    <paragraph>Plain </paragraph>\n"
+                "    <paragraph>bold</paragraph>\n"
+                "  </footnote>\n",
+                "a text-less footnote whose first child is not a group still nests "
+                "the later inline group, with no extra wrap of its own");
 }
 
 void verify_multi_provenance_text_leaves_document_unchanged() {

@@ -34,6 +34,8 @@ void verify_nested_content_is_xml_escaped();
 void verify_lists_keep_their_nested_blocks();
 void verify_a_rich_cell_keeps_hosts_and_satellites();
 void verify_an_excluded_float_leaves_its_satellites_to_the_body();
+void verify_later_inline_groups_of_a_text_host_are_wrapped();
+void verify_inline_group_after_plain_child_of_textless_host_stays_nested();
 void verify_multi_provenance_text_leaves_document_unchanged();
 
 // archive_cases.cpp

@@ -42,6 +42,8 @@ int main() {
       verify_lists_keep_their_nested_blocks,
       verify_a_rich_cell_keeps_hosts_and_satellites,
       verify_an_excluded_float_leaves_its_satellites_to_the_body,
+      verify_later_inline_groups_of_a_text_host_are_wrapped,
+      verify_inline_group_after_plain_child_of_textless_host_stays_nested,
       verify_doclang_image_modes,
       verify_doclang_namespace_switch,
       verify_images_held_as_bytes_render_the_same,

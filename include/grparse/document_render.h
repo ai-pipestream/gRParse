@@ -154,8 +154,10 @@ std::string render_doctags(const ai::pipestream::document::v1::Document& documen
 // inside the cell element. A text item whose first child is an inline group
 // (a host, e.g. a footnote with text "" over its runs) holds
 // the runs in its own element, after its own text and joined by spaces;
-// formatting is not written. Its other children follow it, or nest inside
-// it when it has neither text nor runs. A body-level inline group folds into
+// formatting is not written. Only that first group nests. A later inline
+// group wraps as its own paragraph (docling-core #1059; this dialect's
+// text element). Its other children follow it, or nest inside it when it
+// has neither text nor runs. A body-level inline group folds into
 // one paragraph. A table's or picture's captions render before it and its
 // footnotes after it, each holding everything nested under it (a field
 // region in an otherwise empty footnote) and omitted when it holds nothing;
