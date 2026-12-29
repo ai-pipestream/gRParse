@@ -137,6 +137,10 @@ check "no test executable left behind" 0 "$left"
 # suite excludes.
 check "every ctest call keeps the label filter" 0 \
   "$(grep -vc -e '-L grparse -LE stack|eval|bench' "$work/ctestcalls" || true)"
+# A failing test's own output is what names the sanitizer report or the check.
+# Listing calls (-N) do not run a test, so only the runs have to print it.
+check "every ctest run prints failing test output" 0 \
+  "$(grep -v -- ' -N' "$work/ctestcalls" | grep -vc -- '--output-on-failure' || true)"
 check "ctest was called" 1 "$([ -s "$work/ctestcalls" ] && echo 1 || echo 0)"
 grep -q "9 of 9 tests run" "$work/log" || { echo "FAIL: summary line missing" >&2; fail=1; }
 

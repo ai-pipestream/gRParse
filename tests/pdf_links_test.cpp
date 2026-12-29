@@ -39,6 +39,28 @@ using grparse::chunking::codepoint_length;
 
 namespace {
 
+// Wall-clock budgets of the "done soon" cases. AddressSanitizer makes the same
+// work several times slower, and the sanitizer battery runs two tests at once,
+// so those builds get a wider budget that still fails a walk of each word for
+// each link. The image builds keep the tight budgets.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr auto kPageOfManyLinksBudget = std::chrono::seconds(60);
+constexpr auto kAddressUnderManyLinksBudget = std::chrono::seconds(40);
+constexpr auto kTextOverManyPagesBudget = std::chrono::seconds(20);
+#else
+constexpr auto kPageOfManyLinksBudget = std::chrono::seconds(15);
+constexpr auto kAddressUnderManyLinksBudget = std::chrono::seconds(10);
+constexpr auto kTextOverManyPagesBudget = std::chrono::seconds(5);
+#endif
+
+void require_done_soon(std::chrono::steady_clock::duration elapsed,
+                       std::chrono::steady_clock::duration budget, const std::string& what) {
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+  const auto budget_ms = std::chrono::duration_cast<std::chrono::milliseconds>(budget).count();
+  require(elapsed < budget, what + ": " + std::to_string(ms) + " ms, budget " +
+                                std::to_string(budget_ms) + " ms");
+}
+
 void a_link_goes_on_the_words_under_it() {
   const Piece text = line("See the paper for more details");
   require_lent(text, {{under(text, "paper")}}, {"paper -> " + kFirst}, "one word");
@@ -661,8 +683,8 @@ void a_page_of_many_links_is_done_soon() {
   }
   const auto started = std::chrono::steady_clock::now();
   lend(links, &document);
-  require(std::chrono::steady_clock::now() - started < std::chrono::seconds(15),
-          "the page is done soon");
+  require_done_soon(std::chrono::steady_clock::now() - started, kPageOfManyLinksBudget,
+                    "the page is done soon");
   for (int row = 0; row < kRows; ++row) {
     require_equal(texts[row]->spans_size(), kColumns, "every word has a link");
     for (int column = 0; column < kColumns; column += 2) {
@@ -690,8 +712,8 @@ void an_address_under_many_links_is_done_soon() {
   const docv1::TextItemBase* text = add_read(&document, {read});
   const auto started = std::chrono::steady_clock::now();
   lend(links, &document);
-  require(std::chrono::steady_clock::now() - started < std::chrono::seconds(10),
-          "the address is done soon");
+  require_done_soon(std::chrono::steady_clock::now() - started, kAddressUnderManyLinksBudget,
+                    "the address is done soon");
   require_links(*text, {}, "none of them is its own");
 }
 
@@ -717,8 +739,8 @@ void a_text_over_many_pages_is_done_soon() {
   }
   const auto started = std::chrono::steady_clock::now();
   lend(links, &document);
-  require(std::chrono::steady_clock::now() - started < std::chrono::seconds(5),
-          "the text is done soon");
+  require_done_soon(std::chrono::steady_clock::now() - started, kTextOverManyPagesBudget,
+                    "the text is done soon");
   require_equal(base->spans_size(), kPages, "every page has a link");
   for (int page = 1; page <= kPages; ++page) {
     const docv1::InlineSpan& span = base->spans(page - 1);
