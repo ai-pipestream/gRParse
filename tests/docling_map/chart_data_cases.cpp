@@ -186,4 +186,41 @@ void verify_chart_tabular_projection_is_typed() {
           "the grid's copy of each cell is typed the same way");
 }
 
+// A chart whose object brings its table and no series is bound to that
+// table: the label row and the category column are headers and the values
+// are typed numbers, in the cell list and in the grid. What reads a table
+// by its grid sees the same headers as what reads its cells.
+void verify_a_chart_with_only_its_table_is_bound_to_it() {
+  grparse::DoclingMapper mapper;
+  mapper.consume(chart_event(officev1::EMBEDDED_CHART_KIND_COLUMN, {}, {},
+                             {{"", "2023", "2024"}, {"Q1", "1.5", "3"}, {"Q2", "2", "4"}}));
+  mapper.consume(status_event());
+  const docv1::Document& document = mapper.document();
+  require(document.pictures_size() == 1 && document.tables_size() == 1,
+          "one chart, one picture and one table");
+  const docv1::TableData& data = document.tables(0).data();
+  require(data.num_rows() == 3 && data.num_cols() == 3 && data.table_cells_size() == 9 &&
+              data.grid_size() == 3,
+          "the bound table is the chart's own");
+  const auto check = [](const docv1::TableCell& cell, const std::string& where) {
+    const int row = cell.start_row_offset_idx();
+    const int column = cell.start_col_offset_idx();
+    const std::string name =
+        where + " cell " + std::to_string(row) + "," + std::to_string(column);
+    require(cell.column_header() == (row == 0), name + ": the label row heads the columns");
+    require(cell.row_header() == (row > 0 && column == 0),
+            name + ": the category column heads the rows");
+    require(cell.value().has_number() == (row > 0 && column > 0),
+            name + ": the values are typed numbers, the headers are not");
+  };
+  for (const docv1::TableCell& cell : data.table_cells()) check(cell, "list");
+  for (const docv1::TableRow& row : data.grid()) {
+    require(row.cells_size() == 3, "the grid is three columns wide");
+    for (const docv1::TableCell& cell : row.cells()) check(cell, "grid");
+  }
+  require(cell_at(data, 1, 1)->value().number() == 1.5 &&
+              data.grid(2).cells(2).value().number() == 4.0,
+          "each number is the one its text reads as");
+}
+
 }  // namespace docling_map_test

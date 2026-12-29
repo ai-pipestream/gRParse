@@ -98,6 +98,18 @@ check_workflow() {
     check "$name: $minutes min covers a ${worst}s setup" yes \
       "$([ $((minutes * 60)) -ge $((worst + 1500)) ] && echo yes || echo no)"
   done
+
+  # A step that has a limit of its own keeps the time for the whole setup in it.
+  steps=$(awk '
+    function flush() { if (uses && limit != "") printf "%s ", limit; uses = 0; limit = "" }
+    /^      - / { flush() }
+    /^        timeout-minutes: [0-9]+$/ { limit = $2 }
+    /run: sh scripts\/setup-buildkit.sh$/ { uses = 1 }
+    END { flush() }' "$wf")
+  for minutes in $steps; do
+    check "$name: a step limit of $minutes min covers a ${worst}s setup" yes \
+      "$([ $((minutes * 60)) -ge "$worst" ] && echo yes || echo no)"
+  done
 }
 
 check_workflow .github/workflows/publish.yml \

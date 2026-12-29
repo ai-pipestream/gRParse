@@ -12,13 +12,14 @@
 #include <utility>
 
 #include "levelzero/graph_ir.h"
+#include "levelzero/graph_shapes.h"
 
 namespace grparse::levelzero::graph {
 namespace {
 
 constexpr int kFloat = 1, kInt32 = 6, kInt64 = 7, kBool = 9;
 
-using Dims = std::vector<int64_t>;
+using Dims = Shape;
 
 size_t count_of(const Dims& dims) {
   return std::accumulate(dims.begin(), dims.end(), size_t{1}, [](size_t a, int64_t d) { return a * size_t(d); });
@@ -38,8 +39,6 @@ OnnxTensor typed(Dims dims, int data_type) {
   out.data_type = data_type;
   return out;
 }
-
-int64_t wrap(int64_t axis, size_t rank) { return axis < 0 ? axis + int64_t(rank) : axis; }
 
 // A tensor of `dims` whose element at a multi-index is `source`'s element at
 // the flat index `from` gives for it.
@@ -64,6 +63,17 @@ OnnxTensor remap(const OnnxTensor& source, Dims dims, const std::function<size_t
   return out;
 }
 
+// `x` with its axes of one element repeated up to `dims`, which it broadcasts to.
+OnnxTensor repeated_to(const OnnxTensor& x, const Dims& dims) {
+  const size_t lead = dims.size() - x.dims.size();
+  const Dims strides = strides_of(x.dims);
+  return remap(x, dims, [&](const Dims& at) {
+    size_t s = 0;
+    for (size_t d = lead; d < dims.size(); ++d) s += x.dims[d - lead] == 1 ? 0 : size_t(at[d] * strides[d - lead]);
+    return s;
+  });
+}
+
 class Folder {
  public:
   Folder(OnnxGraph* graph, const std::string& what) : g_(*graph), what_(what) {}
@@ -85,6 +95,21 @@ class Folder {
   const OnnxTensor* constant(const std::string& name) const {
     const auto found = g_.constants.find(name);
     return found == g_.constants.end() ? nullptr : &found->second;
+  }
+
+  // The shape both broadcast to.
+  Dims broadcast(const OnnxNode& node, const Dims& a, const Dims& b) const {
+    const auto shape = broadcast_shape(a, b);
+    if (!shape) fail(node, "shapes that broadcast to one");
+    return *shape;
+  }
+
+  // The axis `node` names, one of `rank`.
+  size_t axis_of(const OnnxNode& node, size_t rank) const {
+    const OnnxAttribute* a = node.attribute("axis");
+    const auto axis = axis_in(a == nullptr ? 0 : a->i, rank);
+    if (!axis) fail(node, "an axis the tensor has");
+    return *axis;
   }
 
   // An axes or sizes list: the attribute, or the constant input at `input`.
@@ -135,8 +160,8 @@ class Folder {
     if (op == "Identity") return {x};
     if (op == "Shape") {
       const int64_t n = int64_t(rank);
-      const int64_t start = std::clamp(wrap(attr("start", 0), rank), int64_t{0}, n);
-      const int64_t end = std::clamp(wrap(attr("end", n), rank), int64_t{0}, n);
+      const auto clamp = [n](int64_t at) { return std::clamp(at < 0 ? at + n : at, int64_t{0}, n); };
+      const int64_t start = clamp(attr("start", 0)), end = clamp(attr("end", n));
       OnnxTensor out = typed({std::max<int64_t>(end - start, 0)}, kInt64);
       for (int64_t d = start; d < end; ++d) out.ints.push_back(x.dims[size_t(d)]);
       return {out};
@@ -157,32 +182,18 @@ class Folder {
       return {out};
     }
     if (op == "Squeeze" || op == "Unsqueeze") {
-      Dims axes = list(node, "axes", 1).value_or(Dims{});
+      const Dims axes = list(node, "axes", 1).value_or(Dims{});
+      const auto dims = op == "Squeeze" ? squeezed(x.dims, axes) : unsqueezed(x.dims, axes);
+      if (!dims) fail(node, "axes that fit the tensor");
       OnnxTensor out = x;
-      const size_t out_rank = rank + (op == "Unsqueeze" ? axes.size() : 0);
-      for (int64_t& axis : axes) axis = wrap(axis, out_rank);
-      std::ranges::sort(axes);
-      if (op == "Unsqueeze") {
-        for (const int64_t axis : axes) out.dims.insert(out.dims.begin() + axis, 1);
-      } else if (axes.empty()) {
-        std::erase(out.dims, 1);
-      } else {
-        for (auto it = axes.rbegin(); it != axes.rend(); ++it) out.dims.erase(out.dims.begin() + *it);
-      }
+      out.dims = *dims;
       return {out};
     }
     if (op == "Reshape") {
+      const auto dims = reshaped(x.dims, in.at(1)->ints, attr("allowzero", 0) != 0);
+      if (!dims) fail(node, "a target that does not hold the tensor");
       OnnxTensor out = x;
-      out.dims = in.at(1)->ints;
-      size_t known = 1;
-      for (size_t d = 0; d < out.dims.size(); ++d) {
-        if (out.dims[d] == 0 && attr("allowzero", 0) == 0) out.dims[d] = x.dims.at(d);
-        if (out.dims[d] != -1) known *= size_t(out.dims[d]);
-      }
-      for (int64_t& dim : out.dims) {
-        if (dim == -1) dim = int64_t(held(x) / std::max<size_t>(known, 1));
-      }
-      if (count_of(out.dims) != held(x)) fail(node, "a target that does not hold the tensor");
+      out.dims = *dims;
       return {out};
     }
     if (op == "Transpose") {
@@ -190,6 +201,7 @@ class Folder {
       if (perm.empty()) {
         for (size_t d = rank; d-- > 0;) perm.push_back(int64_t(d));
       }
+      if (!orders_axes(perm, rank)) fail(node, "an order of the tensor's axes");
       const Dims strides = strides_of(x.dims);
       Dims dims(rank);
       for (size_t d = 0; d < rank; ++d) dims[d] = x.dims[size_t(perm[d])];
@@ -199,34 +211,32 @@ class Folder {
         return s;
       })};
     }
-    if (op == "Expand" || op == "Tile") {
-      // Both repeat x: Expand its axes of size 1 up to a shape, Tile every axis a number of times.
-      const Dims& given = in.at(1)->ints;
-      const size_t out_rank = op == "Tile" ? rank : std::max(rank, given.size());
-      const size_t lead = out_rank - rank;
+    if (op == "Expand") return {repeated_to(x, broadcast(node, x.dims, in.at(1)->ints))};
+    if (op == "Tile") {
       const Dims strides = strides_of(x.dims);
-      Dims dims(out_rank);
-      for (size_t d = 0; d < out_rank; ++d) {
-        const int64_t have = d < lead ? 1 : x.dims[d - lead];
-        if (op == "Tile") {
-          dims[d] = given.at(d) * have;
-        } else {
-          dims[d] = std::max(have, d + given.size() < out_rank ? 1 : given[d + given.size() - out_rank]);
-        }
+      const Dims& repeats = in.at(1)->ints;
+      if (repeats.size() != rank || std::ranges::any_of(repeats, [](int64_t count) { return count < 0; })) {
+        fail(node, "a repeat count for each axis");
       }
+      Dims dims(rank);
+      for (size_t d = 0; d < rank; ++d) dims[d] = repeats[d] * x.dims[d];
       return {remap(x, dims, [&](const Dims& at) {
         size_t s = 0;
-        for (size_t d = lead; d < out_rank; ++d) s += size_t((at[d] % x.dims[d - lead]) * strides[d - lead]);
+        for (size_t d = 0; d < rank; ++d) s += size_t((at[d] % x.dims[d]) * strides[d]);
         return s;
       })};
     }
     if (op == "Split") {
-      const size_t axis = size_t(wrap(attr("axis", 0), rank));
+      const size_t axis = axis_of(node, rank);
       Dims sizes = list(node, "split", 1).value_or(Dims{});
       if (sizes.empty()) {
         const int64_t parts = int64_t(node.outputs.size());
-        const int64_t each = (x.dims.at(axis) + parts - 1) / parts;
+        const int64_t each = (x.dims[axis] + parts - 1) / parts;
         for (int64_t p = 0; p < parts; ++p) sizes.push_back(std::min(each, x.dims[axis] - p * each));
+      }
+      if (std::ranges::any_of(sizes, [](int64_t size) { return size < 0; }) ||
+          std::accumulate(sizes.begin(), sizes.end(), int64_t{0}) != x.dims[axis]) {
+        fail(node, "parts that make up the axis");
       }
       const Dims strides = strides_of(x.dims);
       std::vector<OnnxTensor> out;
@@ -244,10 +254,15 @@ class Folder {
       return out;
     }
     if (op == "Concat") {
-      const size_t axis = size_t(wrap(attr("axis", 0), rank));
+      const size_t axis = axis_of(node, rank);
       OnnxTensor out = typed(x.dims, x.data_type);
-      out.dims.at(axis) = 0;
-      for (const OnnxTensor* part : in) out.dims[axis] += part->dims.at(axis);
+      out.dims[axis] = 0;
+      for (const OnnxTensor* part : in) {
+        Dims beside = part->dims;
+        if (beside.size() == rank) beside[axis] = x.dims[axis];
+        if (beside != x.dims) fail(node, "parts of one size along the other axes");
+        out.dims[axis] += part->dims[axis];
+      }
       size_t outer = 1;
       for (size_t d = 0; d < axis; ++d) outer *= size_t(x.dims[d]);
       for (size_t o = 0; o < outer; ++o) {
@@ -267,13 +282,11 @@ class Folder {
       }
       return {out};
     }
-    // Add Sub Mul Div, on shapes: integers of one size, or one of them a single value.
-    const OnnxTensor& y = *in.at(1);
-    const size_t nx = held(x), ny = held(y);
-    if (nx != ny && nx != 1 && ny != 1) fail(node, "operands of one size, or a single value");
-    OnnxTensor out = typed(nx >= ny ? x.dims : y.dims, x.data_type);
-    for (size_t i = 0; i < std::max(nx, ny); ++i) {
-      const int64_t a = x.ints[nx == 1 ? 0 : i], b = y.ints[ny == 1 ? 0 : i];
+    // Add Sub Mul Div, on shapes: integers.
+    OnnxTensor out = typed(broadcast(node, x.dims, in.at(1)->dims), x.data_type);
+    const OnnxTensor left = repeated_to(x, out.dims), right = repeated_to(*in.at(1), out.dims);
+    for (size_t i = 0; i < left.ints.size(); ++i) {
+      const int64_t a = left.ints[i], b = right.ints[i];
       if (op == "Div" && b == 0) fail(node, "a division by a nonzero value");
       out.ints.push_back(op == "Add" ? a + b : op == "Sub" ? a - b : op == "Mul" ? a * b : a / b);
     }

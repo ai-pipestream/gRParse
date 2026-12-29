@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <grpcpp/grpcpp.h>
 
@@ -17,6 +18,7 @@
 #include "ai/pipestream/markup/v1/markup_service.grpc.pb.h"
 #include "grparse/collector_coordinator.h"
 #include "grparse/document_collectors.h"
+#include "grparse/epub_book.h"
 #include "support/check.h"
 
 namespace document_collectors_test {
@@ -529,6 +531,106 @@ void verify_epub_book_survives_a_failing_chapter() {
     if (warning.message.contains("could not be parsed by the markup collector")) reported++;
   }
   require(reported == 2, "each rejected chapter is reported");
+}
+
+namespace {
+
+// A book whose first chapter shows a picture of nine bytes and whose second
+// shows one past the cap. Like grpc-epub, it does not send a resource larger
+// than the call asked for and warns of it; without that option it sends all.
+class LargeImageEpubService final : public epubv1::EpubParseService::Service {
+ public:
+  static constexpr size_t kLargeSize = grparse::kEpubInlineImageCap + 1;
+
+  uint64_t asked_for() const { return asked_for_.load(); }
+
+  grpc::Status ParseEpub(
+      grpc::ServerContext*,
+      grpc::ServerReaderWriter<epubv1::ParseEpubResponse, epubv1::ParseEpubRequest>*
+          stream) override {
+    epubv1::ParseEpubRequest request;
+    while (stream->Read(&request)) {
+      if (request.has_options()) asked_for_.store(request.options().max_resource_bytes());
+    }
+    const uint64_t limit = asked_for_.load();
+    const std::pair<std::string, size_t> images[] = {{"small.jpg", 9}, {"large.tif", kLargeSize}};
+    epubv1::ParseEpubResponse event;
+    docv1::Document skeleton;
+    skeleton.mutable_body()->set_self_ref("#/body");
+    skeleton.mutable_furniture()->set_self_ref("#/furniture");
+    for (const auto& [name, size] : images) {
+      const int index = skeleton.groups_size();
+      const std::string href = "OPS/ch0" + std::to_string(index + 1) + ".xhtml";
+      auto* chapter = event.mutable_chapter();
+      chapter->set_href(href);
+      chapter->set_spine_index(static_cast<uint32_t>(index));
+      chapter->set_media_type("application/xhtml+xml");
+      chapter->set_content("<html><body><h1>One</h1><img src=\"" + name + "\"/></body></html>");
+      stream->Write(event);
+      event.Clear();
+      auto* group = skeleton.add_groups();
+      group->set_self_ref("#/groups/" + std::to_string(index));
+      group->mutable_parent()->set_ref("#/body");
+      group->set_label(docv1::GROUP_LABEL_CHAPTER);
+      group->set_name(href);
+      skeleton.mutable_body()->add_children()->set_ref(group->self_ref());
+    }
+
+    epubv1::ParseEpubResponse trailer;
+    trailer.mutable_status()->set_chapters_emitted(2);
+    for (const auto& [name, size] : images) {
+      const std::string href = "OPS/" + name;
+      if (limit != 0 && size > limit) {
+        auto* warning = trailer.mutable_status()->add_warnings();
+        warning->set_code(epubv1::PARSE_WARNING_CODE_RESOURCE_TOO_LARGE);
+        warning->set_message("it is too large");
+        warning->set_href(href);
+        continue;
+      }
+      auto* image = event.mutable_resource();
+      image->set_href(href);
+      image->set_media_type("image/x-test");
+      image->set_kind(epubv1::RESOURCE_KIND_IMAGE);
+      image->set_content(std::string(size, 'I'));
+      stream->Write(event);
+      event.Clear();
+    }
+    *event.mutable_document() = skeleton;
+    stream->Write(event);
+    stream->Write(trailer);
+    return grpc::Status::OK;
+  }
+
+ private:
+  std::atomic<uint64_t> asked_for_{0};
+};
+
+}  // namespace
+
+// An image that the fold would not inline is not fetched: the picture keeps
+// its reference, and one warning says why.
+void verify_epub_book_leaves_out_images_too_large_to_inline() {
+  LargeImageEpubService epub;
+  ServerFixture epub_server(&epub);
+  HtmlMarkupService markup;
+  ServerFixture markup_server(&markup);
+  const auto outcome = grparse::collect_epub_book(epub_server.channel(),
+                                                  markup_server.channel(), "PK\x03\x04zip");
+  require(outcome.success, "the book collects: " + outcome.error);
+  require(epub.asked_for() == grparse::kEpubInlineImageCap,
+          "the epub service is asked for no image past the inline cap");
+  const auto& book = outcome.document;
+  require(book.pictures_size() == 2, "both pictures are in the book");
+  require(book.pictures(0).image().data() == std::string(9, 'I') &&
+              book.pictures(0).image().uri().empty(),
+          "the small image is inlined");
+  require(book.pictures(1).image().uri() == "epub:OPS/large.tif" &&
+              !book.pictures(1).image().has_data(),
+          "the large image keeps its reference");
+  require(outcome.warnings.size() == 1 &&
+              outcome.warnings[0] ==
+                  "PARSE_WARNING_CODE_RESOURCE_TOO_LARGE: it is too large (OPS/large.tif)",
+          "one warning names the image that was left out");
 }
 
 }  // namespace document_collectors_test

@@ -1,9 +1,11 @@
 // The operators the graph lowering takes one to one (graph_lowering.h): each
 // ONNX node here becomes one operation of graph_ir.h, or one per output it
 // has.  The fusions are in graph_ir.cpp.
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
+#include <numeric>
 #include <utility>
 
 #include "levelzero/graph_lowering.h"
@@ -72,16 +74,8 @@ void Lowering::lower(size_t index) {
   }
   if (op == "AveragePool" || op == "MaxPool") {
     IrNode node_ir{.op = op == "MaxPool" ? IrOp::kMaxPool : IrOp::kAveragePool, .onnx_op = op, .inputs = inputs()};
-    const auto kernel = attr_ints(n, "kernel_shape", {});
-    const auto strides = attr_ints(n, "strides", {1, 1});
-    const auto pads = attr_ints(n, "pads", {0, 0, 0, 0});
-    if (kernel.size() != 2 || pads[2] != pads[0] || pads[3] != pads[1]) fail(out, "a symmetric 2-D pool");
-    node_ir.kernel_h = int(kernel[0]);
-    node_ir.kernel_w = int(kernel[1]);
-    node_ir.stride_h = int(strides[0]);
-    node_ir.stride_w = int(strides[1]);
-    node_ir.pad_h = node_ir.pad_h_end = int(pads[0]);
-    node_ir.pad_w = node_ir.pad_w_end = int(pads[1]);
+    read_window(n, attr_ints(n, "kernel_shape", {}), &node_ir);
+    if (node_ir.pad_h_end != node_ir.pad_h || node_ir.pad_w_end != node_ir.pad_w) fail(out, "a symmetric 2-D pool");
     node_ir.ceil_mode = attr_int(n, "ceil_mode", 0) != 0;
     node_ir.count_include_pad = attr_int(n, "count_include_pad", 0) != 0;
     emit(std::move(node_ir), out);
@@ -105,10 +99,12 @@ void Lowering::lower(size_t index) {
   if (op == "LayerNormalization") {
     const auto gamma = float_constant(n.inputs.at(1));
     const auto beta = n.inputs.size() > 2 ? float_constant(n.inputs[2]) : std::nullopt;
-    if (attr_int(n, "axis", -1) != -1 || !gamma || !beta || beta->size() != gamma->size()) {
+    // One value alone fits rows of one column; the runtime knows the rows.
+    const auto fits = [&](size_t input) { return lies_along(n.inputs[input], gamma->size(), 0); };
+    if (attr_int(n, "axis", -1) != -1 || !gamma || !beta || beta->size() != gamma->size() || !fits(1) || !fits(2)) {
       fail(out, "a LayerNormalization over the last axis with a constant scale and bias");
     }
-    IrNode node_ir{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(n.inputs[0])}};
+    IrNode node_ir{.op = IrOp::kLayerNorm, .onnx_op = "LayerNorm", .inputs = {value_of(n.inputs[0])}, .ints = {-1}};
     node_ir.alpha = attr_float(n, "epsilon", 1e-5F);
     node_ir.n = int(gamma->size());
     node_ir.weights = add_weights(*gamma);
@@ -165,6 +161,7 @@ bool Lowering::lower_indexing(const OnnxNode& n, const std::string& out) {
     node_ir.ints = attr_ints(n, "axes", {});
     node_ir.axis = int(attr_int(n, "axis", 0));
     node_ir.alpha = float(attr_int(n, "to", 0));
+    node_ir.n = int(attr_int(n, "allowzero", 0));
     if (op == "Shape") {
       ir_.values[size_t(value_of(out))].host = true;
       if (n.attribute("start") != nullptr || n.attribute("end") != nullptr) {
@@ -186,11 +183,14 @@ bool Lowering::lower_indexing(const OnnxNode& n, const std::string& out) {
   }
   if (op == "Split") {
     const auto sizes = int_list(n, "split", 1);
-    if (!sizes || sizes->size() != n.outputs.size()) fail(out, "a Split with the size of each part given");
+    if (!sizes || sizes->size() != n.outputs.size() || std::ranges::min(*sizes) < 0) {
+      fail(out, "a Split with the size of each part given");
+    }
+    const int64_t all = std::accumulate(sizes->begin(), sizes->end(), int64_t{0});
     int64_t begin = 0;
     for (size_t part = 0; part < n.outputs.size(); ++part) {
       IrNode node_ir{.op = IrOp::kSlice, .onnx_op = op, .inputs = {value_of(n.inputs[0])}};
-      node_ir.ints = {attr_int(n, "axis", 0), begin, (*sizes)[part]};
+      node_ir.ints = {attr_int(n, "axis", 0), begin, (*sizes)[part], all};
       emit(std::move(node_ir), n.outputs[part]);
       begin += (*sizes)[part];
     }

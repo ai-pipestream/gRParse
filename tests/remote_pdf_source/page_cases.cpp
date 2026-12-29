@@ -1,4 +1,3 @@
-#include <chrono>
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -149,7 +148,7 @@ void verify_a_page_and_its_raster() {
   const std::string target = serve(backend, server);
 
   const auto bytes = std::make_shared<const std::string>("%PDF-fake");
-  const auto source = grparse::open_remote_pdf_document(bytes, target, kDpi);
+  auto source = grparse::open_remote_pdf_document(bytes, target, kDpi);
   require(source->page_count() == 1, "page count from the open's header");
   require(source->page_pixels(1) == 0, "a header that lists no page gives no size");
 
@@ -208,9 +207,8 @@ void verify_a_page_and_its_raster() {
               std::getenv("GRPARSE_PDF_BACKEND") != nullptr,
           "target helper only reports when the variable is set");
 
-  // Documents opened above still hold their ParseStream sessions open, so
-  // the shutdown is bounded: past it, gRPC cancels those streams.
-  server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  source.reset();
+  stop(*server);
 }
 
 // How GRPARSE_PDF_BACKEND names its targets.
@@ -244,7 +242,7 @@ void verify_target_configuration() {
     }
     unsetenv("GRPARSE_PDF_BACKEND");
   }
-  server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  stop(*server);
 }
 
 }  // namespace remote_pdf_source_test

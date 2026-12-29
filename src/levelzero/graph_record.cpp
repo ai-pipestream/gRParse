@@ -67,8 +67,10 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
   size_t arena_end = kArenaSlack;
   // Elements past the last block that conv_planes_xmx's 32-plane reads may touch.
   size_t arena_tail = 0;
+  // A value of no elements has a block too: `holders` tells values apart by their place.
+  const auto room = [](const Value& v) { return (std::max<size_t>(numel(v.shape), 1) + kBlock - 1) / kBlock * kBlock; };
   const auto place = [&](Value& v) {
-    const size_t want = (numel(v.shape) + kBlock - 1) / kBlock * kBlock;
+    const size_t want = room(v);
     for (auto it = free_blocks.begin(); it != free_blocks.end(); ++it) {
       if (it->second < want) continue;
       v.offset = it->first;
@@ -86,7 +88,7 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
   const auto release = [&](Value& v) {
     if (!v.live) return;
     v.live = false;
-    if (--holders[v.offset] == 0) free_blocks[v.offset] = (numel(v.shape) + kBlock - 1) / kBlock * kBlock;
+    if (--holders[v.offset] == 0) free_blocks[v.offset] = room(v);
   };
   std::vector<std::pair<size_t, std::function<void(char*)>>> launches;
   const auto ptr = [this](const Value& v, char* arena) { return address(v, arena); };
@@ -130,9 +132,10 @@ void GraphModel::record(const std::vector<int64_t>& input_shape, Plan* plan) {
       case IrOp::kView: {
         Value& a = operand(0);
         if (node.onnx_op == "Flatten") {
-          const size_t axis = size_t(node.axis < 0 ? node.axis + int(a.shape.size()) : node.axis);
-          view(a, {int64_t(numel(Shape(a.shape.begin(), a.shape.begin() + int64_t(axis)))),
-                   int64_t(numel(Shape(a.shape.begin() + int64_t(axis), a.shape.end())))});
+          const int rank = int(a.shape.size()), axis = node.axis < 0 ? node.axis + rank : node.axis;
+          if (axis < 0 || axis > rank) refuse(node, std::format("axis {} of {}", node.axis, shown(a.shape)));
+          view(a, {int64_t(numel(Shape(a.shape.begin(), a.shape.begin() + axis))),
+                   int64_t(numel(Shape(a.shape.begin() + axis, a.shape.end())))});
         } else {
           view(a, a.shape);
         }

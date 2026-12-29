@@ -80,6 +80,9 @@ EpubStream read_epub_stream(const std::shared_ptr<grpc::Channel>& channel,
   epubv1::ParseEpubRequest request;
   request.mutable_options()->set_emit_document(true);
   request.mutable_options()->set_include_images(true);
+  // An image the fold would not inline is neither unpacked nor sent, unless
+  // it is itself a spine item: the option leaves chapters alone.
+  request.mutable_options()->set_max_resource_bytes(kEpubInlineImageCap);
   ConcurrentUpload upload(
       context, *stream, request, bytes, /*always_send_chunk=*/false,
       [&bytes](epubv1::ParseEpubRequest& frame, size_t offset, size_t length, bool /*last*/) {
@@ -122,6 +125,9 @@ EpubStream read_epub_stream(const std::shared_ptr<grpc::Channel>& channel,
       }
     } else if (event.has_status()) {
       for (const auto& warning : event.status().warnings()) {
+        if (warning.code() == epubv1::PARSE_WARNING_CODE_RESOURCE_TOO_LARGE) {
+          result.images.push_back(EpubResource{warning.href(), "", "", /*left_out=*/true});
+        }
         std::string text =
             epubv1::ParseWarningCode_Name(warning.code()) + ": " + warning.message();
         if (!warning.href().empty()) text += " (" + warning.href() + ")";

@@ -103,7 +103,7 @@ void verify_malformed_rasters_are_refused() {
   QuirkBackend quirk;
   std::unique_ptr<grpc::Server> quirk_server;
   const std::string quirk_target = serve(quirk, quirk_server);
-  const auto source = grparse::open_remote_pdf_document(doc, quirk_target, kDpi);
+  auto source = grparse::open_remote_pdf_document(doc, quirk_target, kDpi);
   for (const auto shape : {QuirkBackend::Raster::kShortPixels,
                            QuirkBackend::Raster::kNarrowStride,
                            QuirkBackend::Raster::kUnknownFormat,
@@ -124,7 +124,8 @@ void verify_malformed_rasters_are_refused() {
   const cv::Mat resized = source->render_page(1);
   require(resized.cols == 1224 && resized.rows == 1584,
           "a raster at half the DPI is resized to the requested one");
-  quirk_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  source.reset();
+  stop(*quirk_server);
 }
 
 // The request's deadline and cancel() each end a call in flight.
@@ -136,7 +137,7 @@ void verify_deadline_and_cancel_end_a_call() {
   const std::string quirk_target = serve(quirk, quirk_server);
 
   // The request's deadline bounds a call well inside its own budget.
-  const auto bounded = grparse::open_remote_pdf_document(doc, quirk_target, kDpi);
+  auto bounded = grparse::open_remote_pdf_document(doc, quirk_target, kDpi);
   bounded->set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(300));
   auto started = std::chrono::steady_clock::now();
   bool threw = false;
@@ -149,7 +150,7 @@ void verify_deadline_and_cancel_end_a_call() {
           "a Parse past the request deadline fails fast");
 
   // cancel() from another thread aborts a Render in flight.
-  const auto cancelled = grparse::open_remote_pdf_document(doc, quirk_target, kDpi);
+  auto cancelled = grparse::open_remote_pdf_document(doc, quirk_target, kDpi);
   const int seen_before = quirk.calls_seen.load();
   std::thread canceller([&] {
     const auto wait_until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -180,7 +181,9 @@ void verify_deadline_and_cancel_end_a_call() {
   }
   require(threw && quirk.calls_seen.load() == seen_after,
           "a cancelled source fails later calls without dialing");
-  quirk_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  bounded.reset();
+  cancelled.reset();
+  stop(*quirk_server);
 }
 
 }  // namespace remote_pdf_source_test

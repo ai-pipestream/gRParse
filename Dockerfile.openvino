@@ -48,7 +48,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # and the image codecs linked in statically.
 ARG OPENCV_VERSION=5.0.0
 ARG OPENCV_SHA256=b0528f5a1d379d59d4701cb28c36e22214cc51cf64594e5b56f2d3e6c0233095
-RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/opencv.tar.gz "https://github.com/opencv/opencv/archive/refs/tags/${OPENCV_VERSION}.tar.gz" \
+# This repository's own copy first (scripts/mirror-ort-archives.sh): GitHub
+# refuses the archives it packs on request to a busy address with a 429 for
+# minutes (#650). The checksum is the same either way.
+RUN for from in \
+      "https://github.com/ai-pipestream/gRParse/releases/download/ort-archives-1/opencv-${OPENCV_VERSION}.tar.gz" \
+      "https://github.com/opencv/opencv/archive/refs/tags/${OPENCV_VERSION}.tar.gz"; do \
+      curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/opencv.tar.gz "$from" && break; \
+    done \
  && echo "${OPENCV_SHA256}  /tmp/opencv.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/opencv.tar.gz -C /tmp \
  && cmake -S "/tmp/opencv-${OPENCV_VERSION}" -B /tmp/opencv-build -G Ninja \

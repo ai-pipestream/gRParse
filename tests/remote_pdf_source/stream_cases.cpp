@@ -25,7 +25,7 @@ void verify_one_stream_carries_the_document() {
   const std::string streaming_target = serve(streaming, streaming_server);
   const auto streamed = std::make_shared<const std::string>(streamed_bytes);
 
-  const auto source = grparse::open_remote_pdf_document(streamed, streaming_target, kDpi);
+  auto source = grparse::open_remote_pdf_document(streamed, streaming_target, kDpi);
   require(source->page_count() == 2, "the stream's header counts the pages");
   const grparse_test::FakePdfPage sized;
   require(source->page_pixels(2) == static_cast<uint64_t>(sized.width_pts * kDpi / 72.0 *
@@ -60,7 +60,7 @@ void verify_one_stream_carries_the_document() {
 
   // cancel() aborts a render in flight on the stream.
   streaming.stall_renders(std::chrono::seconds(20));
-  const auto cancelled = grparse::open_remote_pdf_document(streamed, streaming_target, kDpi);
+  auto cancelled = grparse::open_remote_pdf_document(streamed, streaming_target, kDpi);
   const int renders_before = streaming.render_calls();
   std::thread canceller([&] {
     const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -82,9 +82,9 @@ void verify_one_stream_carries_the_document() {
           "cancel aborts a render on the stream");
   streaming.stall_renders(std::chrono::milliseconds(0));
 
-  // The sources above still hold their streams open; a bounded shutdown
-  // cancels them instead of waiting for their half-close.
-  streaming_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  source.reset();
+  cancelled.reset();
+  stop(*streaming_server);
 }
 
 // A backend built before ParseStream answers it UNIMPLEMENTED. gRParse
@@ -110,7 +110,7 @@ void verify_a_backend_without_the_stream_is_refused() {
           "a backend without ParseStream is refused, by name: " + message);
   require(unary_only.opens() == 0 && unary_only.render_calls() == 0,
           "no Probe, Parse or Render goes to it instead");
-  unary_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  stop(*unary_server);
 }
 
 // A raster the engine drew around something it could not read says so on
@@ -127,7 +127,7 @@ void verify_render_warnings_stay_on_their_page() {
   drawing.add_document(*drawn, {damaged, grparse_test::text_page({"a clean page"})});
   std::unique_ptr<grpc::Server> drawing_server;
   const std::string drawing_target = serve(drawing, drawing_server);
-  const auto source = grparse::open_remote_pdf_document(drawn, drawing_target, kDpi);
+  auto source = grparse::open_remote_pdf_document(drawn, drawing_target, kDpi);
 
   static_cast<void>(source->extract_digital_page(1));
   require(source->page_warnings(1).size() == 1,
@@ -154,7 +154,8 @@ void verify_render_warnings_stay_on_their_page() {
   static_cast<void>(source->extract_digital_page(2));
   require(!source->render_page(2).empty() && source->page_warnings(2).empty(),
           wire + ": a raster drawn whole says nothing");
-  drawing_server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+  source.reset();
+  stop(*drawing_server);
 }
 
 }  // namespace remote_pdf_source_test

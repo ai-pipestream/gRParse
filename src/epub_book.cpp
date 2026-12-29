@@ -310,6 +310,7 @@ void inline_images(const std::vector<EpubResource>& resources, docv1::Document* 
       continue;
     }
     const EpubResource& resource = *found->second;
+    if (resource.left_out) continue;
     if (resource.content.size() > kEpubInlineImageCap) {
       warn_once(*href, "image '" + *href + "' (" + std::to_string(resource.content.size()) +
                            " bytes) exceeds the inline cap; kept as a reference");

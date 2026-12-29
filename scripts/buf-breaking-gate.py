@@ -40,6 +40,25 @@ ACCEPTED = [
         'from "optional with implicit presence" to "optional with explicit presence".',
         "issue": "#551",
     },
+    # grpc-epub MediaOverlayCue.start_time (field 3) and end_time (field 4)
+    # became optional so an overlay with no readable clipBegin/clipEnd stays
+    # unset instead of 0. Same tags and wire type (WIRE and WIRE_JSON pass).
+    # Vendored in #684. FILE breaking reports FIELD_SAME_CARDINALITY; the
+    # change is wire-compatible and keeps explicit presence.
+    {
+        "type": "FIELD_SAME_CARDINALITY",
+        "path": "ai/pipestream/epub/v1/types.proto",
+        "message": 'Field "3" with name "start_time" on message "MediaOverlayCue" changed cardinality '
+        'from "optional with implicit presence" to "optional with explicit presence".',
+        "issue": "#684",
+    },
+    {
+        "type": "FIELD_SAME_CARDINALITY",
+        "path": "ai/pipestream/epub/v1/types.proto",
+        "message": 'Field "4" with name "end_time" on message "MediaOverlayCue" changed cardinality '
+        'from "optional with implicit presence" to "optional with explicit presence".',
+        "issue": "#684",
+    },
 ]
 
 
@@ -96,6 +115,57 @@ def self_test() -> int:
                              "type": "FIELD_SAME_TYPE", "message": ACCEPTED[0]["message"]})
     other_file = json.dumps({"path": f"{head}/ai/pipestream/parse/v1/parse.proto", "start_line": 1,
                              "type": ACCEPTED[0]["type"], "message": ACCEPTED[0]["message"]})
+    # Pin the exemption list: TrackSource times (#551) and MediaOverlayCue
+    # times. A new accepted break has to be added here on purpose.
+    expected_accepted = [
+        {
+            "type": "FIELD_SAME_CARDINALITY",
+            "path": "ai/pipestream/document/v1/document.proto",
+            "message": 'Field "1" with name "start_time" on message "TrackSource" changed cardinality '
+            'from "optional with implicit presence" to "optional with explicit presence".',
+            "issue": "#551",
+        },
+        {
+            "type": "FIELD_SAME_CARDINALITY",
+            "path": "ai/pipestream/document/v1/document.proto",
+            "message": 'Field "2" with name "end_time" on message "TrackSource" changed cardinality '
+            'from "optional with implicit presence" to "optional with explicit presence".',
+            "issue": "#551",
+        },
+        {
+            "type": "FIELD_SAME_CARDINALITY",
+            "path": "ai/pipestream/epub/v1/types.proto",
+            "message": 'Field "3" with name "start_time" on message "MediaOverlayCue" changed cardinality '
+            'from "optional with implicit presence" to "optional with explicit presence".',
+            "issue": "#684",
+        },
+        {
+            "type": "FIELD_SAME_CARDINALITY",
+            "path": "ai/pipestream/epub/v1/types.proto",
+            "message": 'Field "4" with name "end_time" on message "MediaOverlayCue" changed cardinality '
+            'from "optional with implicit presence" to "optional with explicit presence".',
+            "issue": "#684",
+        },
+    ]
+    overlay_start = json.dumps({
+        "path": f"{head}/ai/pipestream/epub/v1/types.proto",
+        "start_line": 498,
+        "type": "FIELD_SAME_CARDINALITY",
+        "message": expected_accepted[2]["message"],
+    })
+    overlay_end = json.dumps({
+        "path": f"{head}/ai/pipestream/epub/v1/types.proto",
+        "start_line": 503,
+        "type": "FIELD_SAME_CARDINALITY",
+        "message": expected_accepted[3]["message"],
+    })
+    overlay_other_field = json.dumps({
+        "path": f"{head}/ai/pipestream/epub/v1/types.proto",
+        "start_line": 506,
+        "type": "FIELD_SAME_CARDINALITY",
+        "message": 'Field "5" with name "identifier" on message "MediaOverlayCue" changed cardinality '
+        'from "optional with implicit presence" to "optional with explicit presence".',
+    })
     checks = [
         (judge([ok], head), (1, 0), "accepted finding passes"),
         (judge([other_field], head), (0, 1), "same rule on another message fails"),
@@ -103,15 +173,23 @@ def self_test() -> int:
         (judge([other_file], head), (0, 1), "same message in another file fails"),
         (judge(["not json"], head), (0, 1), "unparsed output fails"),
         (judge([], head), (0, 0), "no findings passes"),
+        (judge([overlay_start], head), (1, 0), "MediaOverlayCue.start_time finding passes"),
+        (judge([overlay_end], head), (1, 0), "MediaOverlayCue.end_time finding passes"),
+        (judge([overlay_other_field], head), (0, 1),
+         "same rule on another MediaOverlayCue field fails"),
     ]
     failed = 0
     for (accepted, rejected), (want_ok, want_bad), name in checks:
         if (len(accepted), len(rejected)) != (want_ok, want_bad):
             print(f"buf-breaking-gate self-test FAILED: {name}", file=sys.stderr)
             failed += 1
+    if ACCEPTED != expected_accepted:
+        print("buf-breaking-gate self-test FAILED: exemption list is not the expected entries",
+              file=sys.stderr)
+        failed += 1
     if failed:
         return 1
-    print(f"buf-breaking-gate self-test: {len(checks)} checks passed")
+    print(f"buf-breaking-gate self-test: {len(checks) + 1} checks passed")
     return 0
 
 

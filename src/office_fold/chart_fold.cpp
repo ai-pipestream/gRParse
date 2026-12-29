@@ -240,17 +240,6 @@ void add_series_rows(const officev1::EmbeddedChart& chart,
   }
 }
 
-// The tabular projection of a chart bound from its own tabular arm: the
-// first row heads the columns, the first column heads the rows.
-void mark_tabular_headers(docv1::TableData* data) {
-  for (docv1::TableCell& cell : *data->mutable_table_cells()) {
-    if (cell.start_row_offset_idx() == 0) cell.set_column_header(true);
-    if (cell.start_col_offset_idx() == 0 && cell.start_row_offset_idx() > 0) {
-      cell.set_row_header(true);
-    }
-  }
-}
-
 // Types one cell of a chart's tabular projection. The label row heads the
 // series columns and the first column names the categories (or numbers the
 // points); every other cell is a value, whose text is the shortest exact
@@ -558,7 +547,7 @@ bool ChartFold::bind_chart_data(const officev1::EmbeddedObject* object,
       && object->chart().tabular().rows() > 0
       && !object->chart().tabular().cells().empty()) {
     arena_.fold_table(object->chart().tabular(), table);
-    mark_tabular_headers(table->mutable_data());
+    type_tabular_projection(table->mutable_data());
     return true;
   }
   if (sheet_chart == nullptr) return false;

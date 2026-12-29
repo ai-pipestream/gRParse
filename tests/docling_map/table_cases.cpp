@@ -3,6 +3,9 @@
 #include "cases.h"
 #include "common.h"
 
+#include <string>
+#include <utility>
+
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/office/v1/office_service.pb.h"
 #include "grparse/docling_map.h"
@@ -65,6 +68,49 @@ void verify_table_fold_grid_and_off_grid_cells() {
           "a cell name anchoring nowhere keeps its text as an unplaced cell");
   require(grparse::docling_integrity_errors(document).empty(),
           "table mapping stays well formed");
+}
+
+// A merged cell says how far it reaches in the grid as well as in the cell
+// list; the grid slots it covers stay blank, so its text is there once.
+void verify_a_merged_cell_keeps_its_spans_in_the_grid() {
+  grparse::DoclingMapper mapper;
+  officev1::StreamPagesResponse event;
+  officev1::TableData* table = event.mutable_table();
+  table->set_rows(3);
+  table->set_columns(4);
+  officev1::TableCellData* merged = table->add_cells();
+  merged->set_row(0);
+  merged->set_column(1);
+  merged->set_row_span(2);
+  merged->set_column_span(3);
+  merged->set_text("merged");
+  officev1::TableCellData* single = table->add_cells();
+  single->set_row(2);
+  single->set_column(0);
+  single->set_text("single");
+  mapper.consume(event);
+  const docv1::TableData& data = mapper.document().tables(0).data();
+  require(data.table_cells_size() == 2 && data.grid_size() == 3 &&
+              data.grid(0).cells_size() == 4,
+          "two cells in a grid of three rows and four columns");
+  const docv1::TableCell* listed = cell_at(data, 0, 1);
+  for (const docv1::TableCell* cell : {listed, &data.grid(0).cells(1)}) {
+    const std::string where = cell == listed ? "in the cell list" : "in the grid";
+    require_equal(cell->text(), std::string("merged"), "the merged cell's text " + where);
+    require_equal(cell->row_span(), 2, "its row span " + where);
+    require_equal(cell->col_span(), 3, "its column span " + where);
+    require_equal(cell->end_row_offset_idx(), 2, "the row it ends before " + where);
+    require_equal(cell->end_col_offset_idx(), 4, "the column it ends before " + where);
+  }
+  const std::pair<int, int> under[] = {{0, 2}, {0, 3}, {1, 1}, {1, 2}, {1, 3}};
+  for (const auto& [row, column] : under) {
+    const docv1::TableCell& covered = data.grid(row).cells(column);
+    require(covered.text().empty() && covered.row_span() == 1 && covered.col_span() == 1,
+            "a slot under the merged cell stays blank");
+  }
+  const docv1::TableCell& one = data.grid(2).cells(0);
+  require(one.text() == "single" && one.row_span() == 1 && one.col_span() == 1,
+          "a cell that is not merged spans one row and one column");
 }
 
 void verify_out_of_grid_cell_offsets_do_not_write_the_grid() {

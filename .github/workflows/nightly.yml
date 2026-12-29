@@ -213,12 +213,15 @@ jobs:
           if-no-files-found: ignore
 
   # One open issue labelled `nightly` carries the failures: opened on the
-  # first red night, commented on after that. GitHub only; Forgejo keeps
-  # issues off and its run list is the record there.
+  # first red night, commented on after that. A suite stopped at its time
+  # limit is `cancelled`, not `failure`, and makes a night red too. GitHub
+  # only; Forgejo keeps issues off and its run list is the record there.
   report:
     name: Report a red night
     needs: [stack, fuzz-long, bench]
-    if: ${{ failure() && github.server_url == 'https://github.com' && github.event_name == 'schedule' }}
+    if: >-
+      always() && (failure() || contains(needs.*.result, 'cancelled')) &&
+      github.server_url == 'https://github.com' && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

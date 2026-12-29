@@ -40,6 +40,7 @@ int main() {
       verify_epub_book_folds_chapters_in_spine_order,
       verify_epub_book_without_markup_keeps_the_skeleton,
       verify_epub_book_survives_a_failing_chapter,
+      verify_epub_book_leaves_out_images_too_large_to_inline,
       verify_markup_forwards_hint_and_collects,
       verify_lol_html_forwards_rules_and_folds,
       verify_lol_html_decodes_json_ld,

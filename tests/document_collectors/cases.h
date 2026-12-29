@@ -42,6 +42,7 @@ void verify_epub_book_folds_chapters_in_spine_order();
 void verify_epub_book_without_markup_keeps_the_skeleton();
 void verify_markup_forwards_hint_and_collects();
 void verify_epub_book_survives_a_failing_chapter();
+void verify_epub_book_leaves_out_images_too_large_to_inline();
 
 // lol_html_cases.cpp
 void verify_lol_html_forwards_rules_and_folds();

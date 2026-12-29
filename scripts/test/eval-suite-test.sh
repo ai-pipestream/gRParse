@@ -51,4 +51,26 @@ grep -q -- 'stack-env.yaml' <<<"$out" || fail "--env overlay not passed"
 if "$script" --suite smoke --host krick --env nonsense --dry-run >/dev/null 2>&1; then fail "bad --env passed"; fi
 out=$(EVAL_PASSWORDS_FILE=/p "$script" --suite realdata --host krick --corpus-root /c --results /r --dry-run 2>&1)
 grep -q -- '--passwords-file /p' <<<"$out" || fail "EVAL_PASSWORDS_FILE not passed"
+
+# The real thing with a stand-in for docker and for the evaluation, which ends as FAKE_EXIT says: the stack goes down,
+# but not when another run was found at work in the same place.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/corpus/smoke/v1/docs" "$work/bin"
+echo '{}' >"$work/corpus/smoke/v1/corpus.json"
+printf '#!/bin/sh\necho "$*" >>"%s/docker.log"\n' "$work" >"$work/bin/docker"
+printf '#!/bin/sh\nexit "$FAKE_EXIT"\n' >"$work/bin/evaluate"
+chmod +x "$work/bin/docker" "$work/bin/evaluate"
+for code in 3 77; do
+  : >"$work/docker.log"
+  got=0
+  FAKE_EXIT=$code EVAL_PYTHON="$work/bin/evaluate" PATH="$work/bin:$PATH" "$script" --suite smoke --host krick \
+    --flavor cpu --corpus-root "$work/corpus" --results "$work/results" --no-verify >"$work/log" 2>&1 || got=$?
+  [ "$got" = "$code" ] || fail "the evaluation's exit code $code became $got: $(cat "$work/log")"
+  grep -q -- ' up -d ' "$work/docker.log" || fail "the stack was not started: $(cat "$work/log")"
+  downs=$(grep -c -- ' down --remove-orphans' "$work/docker.log" || true)
+  want=1
+  if [ "$code" = 3 ]; then want=0; fi
+  [ "$downs" = "$want" ] || fail "exit code $code stopped the stack $downs times, not $want"
+done
 echo "eval-suite-test: OK"
