@@ -287,7 +287,7 @@ void reparent_tail(docv1::Document* book, int first_child, int group_index) {
 }
 
 void inline_images(const std::vector<EpubResource>& resources, docv1::Document* book,
-                   std::vector<Warning>* warnings) {
+                   std::vector<Warning>* warnings, bool more_warnings) {
   std::map<std::string, const EpubResource*> by_href;
   for (const auto& resource : resources) by_href.emplace(resource.href, &resource);
   std::set<std::string> reported;
@@ -306,7 +306,10 @@ void inline_images(const std::vector<EpubResource>& resources, docv1::Document* 
     if (!href.has_value()) continue;
     const auto found = by_href.find(*href);
     if (found == by_href.end()) {
-      warn_once(*href, "image '" + *href + "' is referenced but its bytes were not in the stream");
+      std::string text =
+          "image '" + *href + "' is referenced but its bytes were not in the stream";
+      if (more_warnings) text += "; one of the warnings that are only counted may say why";
+      warn_once(*href, std::move(text));
       continue;
     }
     const EpubResource& resource = *found->second;
@@ -356,7 +359,7 @@ std::string resolve_epub_href(const std::string& chapter_href, const std::string
 
 void fold_epub_book(std::vector<ParsedChapter> chapters,
                     const std::vector<EpubResource>& resources, docv1::Document* book,
-                    std::vector<Warning>* warnings) {
+                    std::vector<Warning>* warnings, bool more_warnings) {
   std::map<std::string, int> chapter_groups;
   for (int index = 0; index < book->groups_size(); ++index) {
     const auto& group = book->groups(index);
@@ -390,7 +393,7 @@ void fold_epub_book(std::vector<ParsedChapter> chapters,
   }
 
   adopt_manifest_facts(manifest_facts, book, first_chapter_picture);
-  inline_images(resources, book, warnings);
+  inline_images(resources, book, warnings, more_warnings);
 }
 
 }  // namespace grparse
