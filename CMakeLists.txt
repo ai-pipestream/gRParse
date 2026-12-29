@@ -352,6 +352,7 @@ if(BUILD_TESTING)
     table-grid-shape-test
     track-schema-112-test
     track-schema-113-test
+    media-overlay-cue-presence-test
     webvtt-parity-test
     dclx-archive-parity-test
     iwork-cell-values-test
