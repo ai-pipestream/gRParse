@@ -259,6 +259,15 @@ void verify_proto_tags_and_media_mimetypes() {
           "unknown enum value has no mime string");
   require(!grparse::parse_media_mimetype("audio/opus").has_value(),
           "unsupported mime string is rejected");
+  require(grparse::parse_media_mimetype("video/x-matroska") == docv1::MEDIA_MIME_TYPE_MKV,
+          "the canonical Matroska MIME maps to MEDIA_MIME_TYPE_MKV");
+  require(grparse::parse_media_mimetype("video/matroska") == docv1::MEDIA_MIME_TYPE_MKV,
+          "the IANA Matroska MIME maps to MEDIA_MIME_TYPE_MKV");
+  require(grparse::parse_media_mimetype("VIDEO/MATROSKA") == docv1::MEDIA_MIME_TYPE_MKV,
+          "the IANA Matroska MIME maps without regard to case");
+  require_equal(grparse::media_mimetype_string(docv1::MEDIA_MIME_TYPE_MKV).value_or(""),
+                "video/x-matroska",
+                "MEDIA_MIME_TYPE_MKV still renders the canonical MIME string");
 }
 
 void verify_track_wire_and_doclang_round_trip() {

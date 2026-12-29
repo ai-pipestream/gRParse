@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "grparse/confluence_storage.h"
@@ -107,6 +108,8 @@ void verify_every_binary_signature() {
       {"WARC/1.1\r\n", "application/warc", "the WARC record header"},
       {"{\\rtf1\\ansi", "application/rtf", "the RTF header"},
       {"%!PS-Adobe-3.0", "application/postscript", "the PostScript header"},
+      {std::string("\x1A\x45\xDF\xA3", 4), "video/x-matroska",
+       "the EBML magic of an unnamed Matroska upload"},
   };
   for (const SniffCase& one : cases) {
     require_equal(grparse::sniff_mimetype(one.bytes), one.mimetype, one.what);
@@ -259,6 +262,46 @@ void verify_the_extension_table_is_case_insensitive_and_closed() {
                 "the other wiki storage suffix does too");
 }
 
+// A one-byte EBML size VINT: the high bit is the length marker, the rest is
+// the payload length, which these fixtures keep under 127.
+std::string ebml_size(size_t payload) {
+  return std::string(1, static_cast<char>(0x80 | payload));
+}
+
+// An EBML header whose only child is DocType, the element that names
+// Matroska ("matroska") or WebM ("webm").
+std::string ebml_with_doctype(std::string_view doctype) {
+  std::string header;
+  header.append("\x1A\x45\xDF\xA3", 4);
+  const std::string doc_type_element =
+      std::string("\x42\x82", 2) + ebml_size(doctype.size()) + std::string(doctype);
+  header += ebml_size(doc_type_element.size());
+  header += doc_type_element;
+  return header;
+}
+
+void verify_ebml_doctype_selects_matroska_or_webm() {
+  require_equal(grparse::sniff_mimetype(ebml_with_doctype("matroska")), "video/x-matroska",
+                "an EBML header whose DocType is matroska sniffs as Matroska");
+  require_equal(grparse::sniff_mimetype(ebml_with_doctype("webm")), "video/webm",
+                "an EBML header whose DocType is webm sniffs as WebM, not Matroska");
+  require_equal(grparse::sniff_mimetype(std::string("\x1A\x45\xDF\xA3junk", 8)),
+                "video/x-matroska",
+                "EBML magic without a readable DocType still names Matroska");
+  const grparse::MimetypeResolution unnamed =
+      grparse::resolve_mimetype("", ebml_with_doctype("matroska"), "upload");
+  require_equal(unnamed.mimetype, "video/x-matroska",
+                "an unnamed Matroska upload with no declared type sniffs from the bytes");
+  require_equal(unnamed.evidence, "magic",
+                "the unnamed Matroska resolution rests on the magic rung");
+  const grparse::MimetypeResolution unnamed_webm =
+      grparse::resolve_mimetype("", ebml_with_doctype("webm"), "upload");
+  require_equal(unnamed_webm.mimetype, "video/webm",
+                "an unnamed WebM upload sniffs as video/webm");
+  require_equal(unnamed_webm.evidence, "magic",
+                "the unnamed WebM resolution rests on the magic rung");
+}
+
 void verify_the_evidence_names_the_rung_that_answered() {
   const struct {
     std::string declared;
@@ -300,6 +343,7 @@ int main() {
   return grparse_test::run_test_main("content-sniff-ladder-test", "ok", {
       verify_every_container_signature,
       verify_every_binary_signature,
+      verify_ebml_doctype_selects_matroska_or_webm,
       verify_the_signatures_that_deliberately_say_nothing,
       verify_every_text_signature,
       verify_a_body_that_is_not_text_falls_off_the_ladder,

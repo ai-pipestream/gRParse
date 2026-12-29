@@ -66,6 +66,8 @@ void verify_extension_less_names_route_by_bytes() {
           "raster bytes stay on the CV path");
   require(route_document("feed", "", "<?xml version=\"1.0\"?><article/>") == parsev1::COLLECTOR_XML,
           "xml bytes under a bare name reach the xml collector");
+  require(route_document("upload", "", std::string("\x1A\x45\xDF\xA3", 4)) == parsev1::COLLECTOR_ASR,
+          "unnamed EBML bytes reach the asr collector");
 }
 
 // S3 eval finding: a password-protected docx or xlsx, a legacy Word file, a

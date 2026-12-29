@@ -43,6 +43,9 @@ void verify_common_mime_mappings() {
                  "ifb extension");
   require_format("audio/mpeg", "a.mp3", parsev1::INPUT_FORMAT_AUDIO, "mp3");
   require_format("video/mp4", "a.mp4", parsev1::INPUT_FORMAT_VIDEO, "mp4");
+  require_format("video/x-matroska", "a.mkv", parsev1::INPUT_FORMAT_VIDEO, "mkv canonical mime");
+  require_format("video/matroska", "a.mkv", parsev1::INPUT_FORMAT_VIDEO, "mkv iana mime");
+  require_format("video/webm", "a.webm", parsev1::INPUT_FORMAT_VIDEO, "webm");
   require_format("application/x-afp", "a.afp", parsev1::INPUT_FORMAT_AFP, "afp");
   require_format("application/vnd.ibm.modcap", "a.afp", parsev1::INPUT_FORMAT_AFP,
                  "modcap");

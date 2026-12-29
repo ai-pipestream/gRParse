@@ -19,7 +19,9 @@ std::optional<std::string_view> media_mimetype_string(
     ai::pipestream::document::v1::MediaMimeType mimetype);
 
 // Parses a MIME string (or short extension name such as "mp3") to the closed
-// MediaMimeType enum, or nullopt when unsupported.
+// MediaMimeType enum, or nullopt when unsupported. video/matroska is accepted
+// as an alias of MEDIA_MIME_TYPE_MKV; the canonical string stays
+// video/x-matroska.
 std::optional<ai::pipestream::document::v1::MediaMimeType> parse_media_mimetype(
     std::string_view value);
 

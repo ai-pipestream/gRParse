@@ -197,10 +197,67 @@ bool riff_container(string_view bytes) { return starts_with(bytes, "RIFF"); }
 // A bitmap's file header is 14 bytes; a shorter body carrying "BM" is not one.
 bool bitmap_header_complete(string_view bytes) { return bytes.size() >= 14; }
 
+// EBML IDs keep the length marker; sizes drop it (RFC 8794). False when the
+// VINT is truncated or the leading byte is zero.
+bool read_ebml_vint(string_view bytes, size_t& at, uint64_t& value, bool keep_marker) {
+  if (at >= bytes.size()) return false;
+  const auto lead = static_cast<uint8_t>(bytes[at]);
+  if (lead == 0) return false;
+  size_t length = 1;
+  uint8_t bit = 0x80;
+  while ((lead & bit) == 0) {
+    bit = static_cast<uint8_t>(bit >> 1);
+    ++length;
+    if (length > 8) return false;
+  }
+  if (at + length > bytes.size()) return false;
+  uint64_t raw = 0;
+  for (size_t i = 0; i < length; ++i) {
+    raw = (raw << 8) | static_cast<uint8_t>(bytes[at + i]);
+  }
+  at += length;
+  if (keep_marker) {
+    value = raw;
+  } else {
+    value = raw & ((1ULL << (7 * length)) - 1);
+  }
+  return true;
+}
+
+// Matroska and WebM share the EBML magic. The DocType child of the EBML
+// header names the dialect: "webm" is video/webm, everything else including
+// a truncated header stays the canonical Matroska type video/x-matroska.
+std::string sniff_ebml(string_view bytes) {
+  constexpr uint64_t kEbmlId = 0x1A45DFA3ULL;
+  constexpr uint64_t kDocTypeId = 0x4282ULL;
+  constexpr std::string_view kMatroska = "video/x-matroska";
+  size_t at = 0;
+  uint64_t id = 0;
+  uint64_t size = 0;
+  if (!read_ebml_vint(bytes, at, id, true) || id != kEbmlId) return {};
+  if (!read_ebml_vint(bytes, at, size, false)) return std::string(kMatroska);
+  size_t header_end = bytes.size();
+  if (size < header_end - at) header_end = at + static_cast<size_t>(size);
+  while (at < header_end) {
+    uint64_t child_id = 0;
+    uint64_t child_size = 0;
+    if (!read_ebml_vint(bytes, at, child_id, true)) break;
+    if (!read_ebml_vint(bytes, at, child_size, false)) break;
+    if (child_size > header_end - at) break;
+    if (child_id == kDocTypeId) {
+      const string_view doctype = bytes.substr(at, static_cast<size_t>(child_size));
+      if (doctype == "webm") return "video/webm";
+      return std::string(kMatroska);
+    }
+    at += static_cast<size_t>(child_size);
+  }
+  return std::string(kMatroska);
+}
+
 // The ladder, in precedence order: the first row whose signature sits where
 // it must is the answer, so a row never shadows one above it. Lengths are
 // explicit where a signature carries a NUL a bare literal would cut.
-constexpr std::array<BinarySignature, 14> kBinarySignatures = {{
+constexpr std::array<BinarySignature, 15> kBinarySignatures = {{
     {string_view("PK\x03\x04", 4), 0, "application/zip", nullptr, sniff_zip},
     {"%PDF-", 0, "application/pdf"},
     {string_view("\x89PNG\r\n\x1A\n", 8), 0, "image/png"},
@@ -217,6 +274,7 @@ constexpr std::array<BinarySignature, 14> kBinarySignatures = {{
     {"WARC/", 0, "application/warc"},
     {"{\\rtf", 0, "application/rtf"},
     {"%!PS", 0, "application/postscript"},
+    {string_view("\x1A\x45\xDF\xA3", 4), 0, "video/x-matroska", nullptr, sniff_ebml},
 }};
 
 // True when `signature`'s bytes sit exactly where its row puts them.

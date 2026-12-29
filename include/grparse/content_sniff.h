@@ -12,7 +12,8 @@ namespace grparse {
 // the zip-based office families (OpenDocument and EPUB by their stored
 // "mimetype" entry, OOXML by the package part the entry names name), PDF,
 // the raster signatures (PNG, JPEG, GIF, TIFF, WebP, BMP), gzip, WARC, RTF,
-// PostScript, and for text: HTML by a leading doctype or html tag after
+// PostScript, EBML (Matroska by default, WebM when DocType is "webm"),
+// and for text: HTML by a leading doctype or html tag after
 // whitespace or a BOM, XML by its declaration (XHTML and SVG by their root
 // element behind it), mail by RFC 822 header lines, JSON by a bracketed
 // body, Markdown by its markers, comma or semicolon separated values by a
