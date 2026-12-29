@@ -26,7 +26,7 @@ ARG MODELS_TOKENIZER=0
 # The fetch Python must be a version onnxruntime ships wheels for
 # (cp311-cp314 for 1.31.1 and 1.32.0). scripts/check-models-requirements.sh
 # rejects a pin that has no wheel for this version.
-FROM --platform=$BUILDPLATFORM dhi.io/python:3.14-debian13-dev@sha256:09f6e5caa33cbe3f56085362fe1bc3dd4ecef63c1919d5603a23074d05f9cb70 AS fetch
+FROM --platform=$BUILDPLATFORM dhi.io/python:3.14-debian13-dev@sha256:2d7d46645faf564051fb39c5cdff3b190157895c284e49b6f3ebe9af031d36eb AS fetch
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # onnx rewrites the figure classifier graph; onnxruntime and numpy let the
@@ -51,7 +51,7 @@ RUN set -eu; \
     && cp models/MANIFEST /models/MANIFEST \
     && mkdir -p /target
 
-FROM dhi.io/debian-base:trixie-debian13@sha256:f25b24692a733466451dfb1a39af9bba2c665b5763d3f055d46530ca8f324ccf
+FROM dhi.io/debian-base:trixie-debian13@sha256:2992baf724ad29cd76cb26638e1d5131db8c09f48fef78dc295741fe36b62816
 LABEL org.opencontainers.image.title="grparse-models" \
       org.opencontainers.image.description="Model files for pipestreamai/grparse under /models; run to copy them into a volume" \
       org.opencontainers.image.source="https://github.com/ai-pipestream/gRParse"
