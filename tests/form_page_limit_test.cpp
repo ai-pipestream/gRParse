@@ -8,8 +8,6 @@
 
 #include <cstddef>
 #include <cstdlib>
-#include <ctime>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,12 +19,14 @@
 #include "support/document_builder.h"
 #include "support/document_outline.h"
 #include "support/form_page.h"
+#include "support/processor_time.h"
 
 namespace {
 
 using grparse_test::FormPage;
 using grparse_test::TopLeft;
 using grparse_test::outline;
+using grparse_test::processor_seconds;
 using grparse_test::require;
 using grparse_test::require_equal;
 namespace docv1 = ai::pipestream::document::v1;
@@ -88,21 +88,8 @@ class Limits {
   }
 };
 
-// The processor time the test has used so far. The clock on the wall also
-// counts the waits for a processor: pages that take 0.4 s of work took 5.4 s
-// on a build machine four times oversubscribed.
-double processor_seconds() {
-  return static_cast<double>(std::clock()) / static_cast<double>(CLOCKS_PER_SEC);
-}
-
-// What pages that cost only what they hold are well under. There is no time
-// limit under the sanitizer, whose own work on each allocation and access
-// would count too. The image builds check the time.
-#if defined(__SANITIZE_ADDRESS__)
-constexpr double kPagesSeconds = std::numeric_limits<double>::infinity();
-#else
-constexpr double kPagesSeconds = 5.0;
-#endif
+// What pages that cost only what they hold are well under.
+constexpr double kPagesSeconds = grparse_test::processor_limit(5);
 
 // One warning naming the counts, every widget a field with no key, and
 // every word left in the body; the page's words are not read.

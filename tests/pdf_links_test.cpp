@@ -3,7 +3,6 @@
 // the words, numbers, signs and pictures under it and on nothing else.
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <iterator>
 #include <limits>
@@ -28,6 +27,7 @@
 #include "support/check.h"
 #include "support/document_builder.h"
 #include "support/linked_page.h"
+#include "support/processor_time.h"
 
 namespace docv1 = ai::pipestream::document::v1;
 namespace parsev1 = ai::pipestream::parse::v1;
@@ -659,10 +659,9 @@ void a_page_of_many_links_is_done_soon() {
   for (int more = 0; more < 200'000; ++more) {
     links.push_back({{0, 0, kPointsWide, kPointsHigh}, kSecond});
   }
-  const auto started = std::chrono::steady_clock::now();
+  const double started = processor_seconds();
   lend(links, &document);
-  require(std::chrono::steady_clock::now() - started < std::chrono::seconds(15),
-          "the page is done soon");
+  require(processor_seconds() - started < processor_limit(15), "the page is done soon");
   for (int row = 0; row < kRows; ++row) {
     require_equal(texts[row]->spans_size(), kColumns, "every word has a link");
     for (int column = 0; column < kColumns; column += 2) {
@@ -688,10 +687,9 @@ void an_address_under_many_links_is_done_soon() {
   }
   docv1::Document document = page_as_read();
   const docv1::TextItemBase* text = add_read(&document, {read});
-  const auto started = std::chrono::steady_clock::now();
+  const double started = processor_seconds();
   lend(links, &document);
-  require(std::chrono::steady_clock::now() - started < std::chrono::seconds(10),
-          "the address is done soon");
+  require(processor_seconds() - started < processor_limit(10), "the address is done soon");
   require_links(*text, {}, "none of them is its own");
 }
 
@@ -715,10 +713,9 @@ void a_text_over_many_pages_is_done_soon() {
     const int start = page * (size + 1);
     add_place(base, print.place, start, start + size, page + 1);
   }
-  const auto started = std::chrono::steady_clock::now();
+  const double started = processor_seconds();
   lend(links, &document);
-  require(std::chrono::steady_clock::now() - started < std::chrono::seconds(5),
-          "the text is done soon");
+  require(processor_seconds() - started < processor_limit(5), "the text is done soon");
   require_equal(base->spans_size(), kPages, "every page has a link");
   for (int page = 1; page <= kPages; ++page) {
     const docv1::InlineSpan& span = base->spans(page - 1);
