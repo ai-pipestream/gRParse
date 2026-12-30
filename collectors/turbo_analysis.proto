@@ -1552,8 +1552,8 @@ message AnalyzePipelineRequest
 
   // Binary `ai.pipestream.document.v1.Document` protobuf payload decoded
   // and seeded into `turbo:structure`, `turbo:tables`, `turbo:layout-boxes`,
-  // `turbo:key-value-pairs`, and `turbo:boilerplate` before the pipeline
-  // runs. Exclusive with `text`, `source_bytes`, `initial_graph`, and
+  // `turbo:source-items`, `turbo:key-value-pairs`, and `turbo:boilerplate`
+  // before the pipeline runs. Exclusive with `text`, `source_bytes`, `initial_graph`, and
   // `structure_seed`. When `binding` is omitted and the payload carries a
   // non-empty `ParseIdentity`, `InputBinding` (`parse_artifact_id` and
   // 64-hex SHA-256 `parse_artifact_digest`) is derived deterministically.

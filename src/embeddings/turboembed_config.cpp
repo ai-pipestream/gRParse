@@ -54,6 +54,7 @@ TurboEmbedOptions read_turboembed_options(const std::string& backend, const std:
   }
   options.connect_timeout = seconds_setting("GRPARSE_TURBOEMBED_CONNECT_SECONDS", 60);
   options.batch_timeout = seconds_setting("GRPARSE_TURBOEMBED_BATCH_SECONDS", 120);
+  options.chunk_timeout = seconds_setting("GRPARSE_TURBOEMBED_CHUNK_SECONDS", 300);
   return options;
 }
 

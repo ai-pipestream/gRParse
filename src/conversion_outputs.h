@@ -19,6 +19,7 @@
 
 #include "ai/pipestream/document/v1/document.pb.h"
 #include "ai/pipestream/parse/v1/parse_types.pb.h"
+#include "chunking/chunk_engine.h"
 #include "chunking/chunker.h"
 #include "source_parse.h"
 
@@ -46,14 +47,18 @@ void render_exports(const ai::pipestream::parse::v1::ConvertDocumentOptions& opt
 // for. A hybrid chunker that cannot run is the returned status, which names
 // `surface`, the call, as the refusals before the parse do. What the chunker
 // left out of the document (chunking/chunker.h) lands on `omissions`, which
-// stays untouched when the chunks hold everything it serializes.
+// stays untouched when the chunks hold everything it serializes. The
+// document comes back as it was given; it is the caller's own because a
+// chunk engine may set parts of it aside while it works
+// (chunking/chunk_engine.h). `cancelled` ends a chunk engine's call early.
 grpc::Status render_chunks(
     const std::string& surface,
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
-    const ai::pipestream::document::v1::Document& document,
+    ai::pipestream::document::v1::Document* document,
     const chunking::OffsetTable& offsets, std::string_view filename,
     google::protobuf::RepeatedPtrField<ai::pipestream::parse::v1::Chunk>* chunks,
-    ai::pipestream::parse::v1::RenderOmissions* omissions);
+    ai::pipestream::parse::v1::RenderOmissions* omissions,
+    const chunking::ChunkCancelled& cancelled = {});
 
 // Writes what the conversion of `parsed` carries beside `document`, its
 // merged Document: onto `outputs` the CV read quality when a CV page was
@@ -69,19 +74,20 @@ template <typename Outputs>
 grpc::Status fill_conversion_outputs(
     const std::string& surface,
     const ai::pipestream::parse::v1::ConvertDocumentOptions& options,
-    const ai::pipestream::document::v1::Document& document, SourceParse* parsed,
-    ai::pipestream::parse::v1::DocumentExports* exports, Outputs* outputs) {
+    ai::pipestream::document::v1::Document* document, SourceParse* parsed,
+    ai::pipestream::parse::v1::DocumentExports* exports, Outputs* outputs,
+    const chunking::ChunkCancelled& cancelled = {}) {
   if (parsed->confidence.has_value()) *outputs->mutable_confidence() = *parsed->confidence;
   outputs->mutable_structure_findings()->Swap(&parsed->structure_findings);
   outputs->mutable_option_notices()->Swap(&parsed->option_notices);
   *outputs->mutable_text_offsets() = chunking::offset_rows(parsed->offsets);
   // Every requested output format renders from the same merged document;
   // TEXT keeps its arena-order line export, the rest fold the body tree.
-  render_exports(options, document, exports);
+  render_exports(options, *document, exports);
   ai::pipestream::parse::v1::RenderOmissions chunk_omissions;
   const grpc::Status chunked =
       render_chunks(surface, options, document, parsed->offsets, parsed->filename.string(),
-                    outputs->mutable_chunks(), &chunk_omissions);
+                    outputs->mutable_chunks(), &chunk_omissions, cancelled);
   if (left_something_out(chunk_omissions)) {
     *outputs->mutable_chunk_omissions() = std::move(chunk_omissions);
   }

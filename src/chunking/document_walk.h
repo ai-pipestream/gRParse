@@ -29,6 +29,10 @@ class Chunker {
   void report(parsev1::RenderOmissions* out) const;
 
  private:
+  // Describes chunks another chunker cut, item by item, as this walk
+  // describes its own (covered_items.h).
+  friend class CoveredItems;
+
   // The item fields the chunkers fold regardless of which arena an item lives
   // in: where it came from on the page and which engine produced it.
   struct ItemView {

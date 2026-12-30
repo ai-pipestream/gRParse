@@ -15,6 +15,7 @@
 #include <grpcpp/grpcpp.h>
 
 #include "grparse/collector_coordinator.h"
+#include "../chunking/chunk_engine.h"
 #include "../chunking/chunker.h"
 #include "../conversion_outputs.h"
 #include "../source_parse.h"
@@ -237,9 +238,10 @@ grpc::Status DocumentParserService::chunk_hybrid_source(
   if (!parse_status.ok()) return parse_status;
   pipestream::parse::v1::RenderOmissions omissions;
   pipestream::parse::v1::HybridChunkerOptions ran_with;
-  const grpc::Status chunk_status = chunking::chunk_hybrid(
-      parsed->result.document, parsed->offsets, chunk_request.chunking_options(),
-      parsed->filename.string(), chunks, &omissions, &ran_with);
+  const grpc::Status chunk_status = chunking::chunk_hybrid_with(
+      &parsed->result.document, parsed->offsets, chunk_request.chunking_options(),
+      parsed->filename.string(), [&call] { return call.cancelled(); }, chunks, &omissions,
+      &ran_with);
   if (!chunk_status.ok()) return chunk_status;
   const auto embedded = embedder_.embed(chunk_request.embedding_options(),
                                         [&call] { return call.cancelled(); }, chunks);

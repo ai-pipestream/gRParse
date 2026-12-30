@@ -1,5 +1,7 @@
 #include "hybrid_options.h"
 
+#include "chunk_engine.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -266,6 +268,12 @@ grpc::Status check(const parsev1::HybridChunkerOptions& options) {
 }  // namespace
 
 grpc::Status validate_hybrid_options(const parsev1::HybridChunkerOptions& options) {
+  // Another engine has its own options to refuse (chunk_engine.h).
+  std::shared_ptr<const ChunkEngine> engine;
+  if (const grpc::Status selected = select_chunk_engine(options, &engine); !selected.ok()) {
+    return selected;
+  }
+  if (engine) return engine->validate(options);
   if (const grpc::Status checked = check(options); !checked.ok()) return checked;
   if (tokenizer_of(options) == kTokenizerRules) return grpc::Status::OK;
   const ModelFile file = tokenizer_file(options);

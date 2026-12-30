@@ -23,6 +23,7 @@ constexpr const char* kVars[] = {
     "GRPARSE_TURBOEMBED_DEVICE",
     "GRPARSE_TURBOEMBED_CONNECT_SECONDS",
     "GRPARSE_TURBOEMBED_BATCH_SECONDS",
+    "GRPARSE_TURBOEMBED_CHUNK_SECONDS",
 };
 
 void clear_vars() {
@@ -51,16 +52,19 @@ void verify_defaults_and_overrides() {
   ::setenv("GRPARSE_TURBOEMBED_DEVICE", "npu", 1);
   ::setenv("GRPARSE_TURBOEMBED_CONNECT_SECONDS", "5", 1);
   ::setenv("GRPARSE_TURBOEMBED_BATCH_SECONDS", "3600", 1);
+  ::setenv("GRPARSE_TURBOEMBED_CHUNK_SECONDS", "45", 1);
   options = read_turboembed_options("turboembed", "turbo:8081");
   require_equal(options.model, "minilm-int8", "the named bundle");
   require_equal(options.device_kind, "npu", "the named device kind");
-  require(options.connect_timeout == 5s && options.batch_timeout == 3600s, "the named timeouts");
+  require(options.connect_timeout == 5s && options.batch_timeout == 3600s &&
+              options.chunk_timeout == 45s,
+          "the named timeouts");
 
   // Set and empty reads as unset, the way a compose file passes a blank through.
   for (const char* name : kVars) ::setenv(name, "", 1);
   options = read_turboembed_options("turboembed", "turbo:8081");
   require(options.model == "all-minilm-l6-v2" && options.device_kind == "gpu" &&
-              options.connect_timeout == 60s,
+              options.connect_timeout == 60s && options.chunk_timeout == 300s,
           "an empty variable takes the default");
   clear_vars();
 }
@@ -89,6 +93,11 @@ void verify_refusals_name_the_variable() {
                 .contains("GRPARSE_TURBOEMBED_BATCH_SECONDS must be"),
             std::string("batch seconds \"") + seconds + "\"");
     ::unsetenv("GRPARSE_TURBOEMBED_BATCH_SECONDS");
+    ::setenv("GRPARSE_TURBOEMBED_CHUNK_SECONDS", seconds, 1);
+    require(refusal("turboembed", "turbo:8081")
+                .contains("GRPARSE_TURBOEMBED_CHUNK_SECONDS must be"),
+            std::string("chunk seconds \"") + seconds + "\"");
+    ::unsetenv("GRPARSE_TURBOEMBED_CHUNK_SECONDS");
   }
 }
 

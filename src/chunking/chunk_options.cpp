@@ -54,12 +54,16 @@ void fill_chunker_settings(const parsev1::HybridChunkerOptions& options,
   if (out == nullptr) return;
   parsev1::HybridChunkerOptions* ran_with = out->mutable_hybrid();
   *ran_with = options;
+  // Another engine reports the options it ran with itself (chunk_engine.h);
+  // the defaults below are the built-in chunker's.
+  if (ran_with->engine() == parsev1::CHUNK_ENGINE_TURBOEMBED) return;
   if (!ran_with->has_use_markdown_images()) ran_with->set_use_markdown_images(false);
   if (!ran_with->has_image_placeholder()) ran_with->set_image_placeholder("![IMAGE]");
   // jobkit's default tokenizer is a model name; gRParse counts with
   // wordish/1 unless told otherwise.
   if (!ran_with->has_tokenizer()) ran_with->set_tokenizer("wordish/1");
   if (!ran_with->has_merge_peers()) ran_with->set_merge_peers(true);
+  ran_with->set_engine(parsev1::CHUNK_ENGINE_BUILTIN);
 }
 
 std::string hybrid_rules_digest(int max_tokens, bool merge_peers, std::string_view tokenizer) {

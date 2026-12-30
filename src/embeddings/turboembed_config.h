@@ -27,6 +27,9 @@ namespace grparse::embedding {
 //                                       server, 1 to 3600 (default 60)
 //   GRPARSE_TURBOEMBED_BATCH_SECONDS    the cap on one batch's stream, 1 to
 //                                       3600 (default 120)
+//   GRPARSE_TURBOEMBED_CHUNK_SECONDS    the cap on one Document's chunk call
+//                                       (CHUNK_ENGINE_TURBOEMBED), 1 to 3600
+//                                       (default 300)
 //
 // A value outside what a variable accepts throws too, naming the variable.
 // Nothing here dials the server or loads a model: the engine reads the

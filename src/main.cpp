@@ -28,6 +28,8 @@
 #include "grparse/remote_page_source.h"
 #include "grparse/service_health.h"
 #include "grparse_session_ep.h"
+#include "chunking/chunk_engine.h"
+#include "embeddings/turboembed_chunker.h"
 #include "server_config.h"
 #include "targets/repository_target.h"
 
@@ -342,6 +344,8 @@ int main() {
     // with the image models.
     const auto embedding_config = grparse::read_embedding_config(process.models_dir);
     const auto embedding_engine = grparse::make_embedding_engine(embedding_config);
+    grparse::chunking::install_chunk_engines(
+        grparse::embedding::build_chunk_engines(embedding_config));
     grparse::report_model_placements();
     const grparse::CallExecutor::Options executor_options = grparse::read_executor_options();
     std::println("gRParse unary executor: {} workers, queue {}", executor_options.workers,

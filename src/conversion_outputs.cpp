@@ -181,10 +181,11 @@ void render_exports(const pipestream::parse::v1::ConvertDocumentOptions& options
 
 grpc::Status render_chunks(
     const std::string& surface, const pipestream::parse::v1::ConvertDocumentOptions& options,
-    const pipestream::document::v1::Document& document, const chunking::OffsetTable& offsets,
+    pipestream::document::v1::Document* document, const chunking::OffsetTable& offsets,
     std::string_view filename,
     google::protobuf::RepeatedPtrField<pipestream::parse::v1::Chunk>* chunks,
-    pipestream::parse::v1::RenderOmissions* omissions) {
+    pipestream::parse::v1::RenderOmissions* omissions,
+    const chunking::ChunkCancelled& cancelled) {
   if (std::ranges::find(options.to_formats(), pipestream::parse::v1::OUTPUT_FORMAT_CHUNKS) ==
       options.to_formats().end()) {
     return grpc::Status::OK;
@@ -193,8 +194,8 @@ grpc::Status render_chunks(
   if (options.chunking_options_case() ==
       pipestream::parse::v1::ConvertDocumentOptions::kHybridChunking) {
     const grpc::Status chunked =
-        chunking::chunk_hybrid(document, offsets, options.hybrid_chunking(), filename, &rendered,
-                               omissions);
+        chunking::chunk_hybrid_with(document, offsets, options.hybrid_chunking(), filename,
+                                    cancelled, &rendered, omissions);
     if (!chunked.ok()) {
       return grpc::Status(chunked.error_code(), surface + ": " + chunked.error_message());
     }
@@ -207,7 +208,7 @@ grpc::Status render_chunks(
       hierarchical = options.hierarchical_chunking();
     }
     rendered = chunking::chunk_hierarchical(
-        document, offsets, chunking::chunk_options_from(hierarchical), filename, omissions);
+        *document, offsets, chunking::chunk_options_from(hierarchical), filename, omissions);
   }
   for (auto& chunk : rendered) *chunks->Add() = std::move(chunk);
   return grpc::Status::OK;
