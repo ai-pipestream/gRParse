@@ -24,6 +24,7 @@ void fill_slot(const docv1::TableCell& cell, docv1::TableCell* slot) {
   slot->set_row_section(cell.row_section());
   if (cell.has_value()) *slot->mutable_value() = cell.value();
   if (cell.has_bbox()) *slot->mutable_bbox() = cell.bbox();
+  if (cell.has_ref()) *slot->mutable_ref() = cell.ref();
   *slot->mutable_spans() = cell.spans();
 }
 

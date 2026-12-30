@@ -209,6 +209,11 @@ bool DocumentArena::link_into_item_arena(const std::string& parent_ref,
     document_.mutable_tables(index)->add_children()->set_ref(child_ref);
     return true;
   }
+  // A text item owns the inline group its text is in.
+  if (docv1::TextItemBase* text = text_by_ref(parent_ref)) {
+    text->add_children()->set_ref(child_ref);
+    return true;
+  }
   return false;
 }
 
@@ -521,52 +526,6 @@ bool DocumentArena::cell_bbox(const LineBoxes& lines,
   box->set_b(b);
   if (reduced) box->set_coord_origin(docv1::COORD_ORIGIN_TOPLEFT);
   return true;
-}
-
-void DocumentArena::fold_table(const officev1::TableData& table,
-                               docv1::TableItem* item) {
-  docv1::TableData* data = item->mutable_data();
-  data->set_num_rows(table.rows());
-  data->set_num_cols(table.columns());
-  for (const officev1::TableCellData& cell : table.cells()) {
-    // A split or merged office cell has no base-grid position of its own,
-    // but its name anchors at one; placing it there with its merge spans is
-    // what makes a merged table structurally readable. Only a name that
-    // anchors nowhere has nowhere to go.
-    int row = cell.row();
-    int column = cell.column();
-    if ((row < 0 || column < 0)
-        && !anchor_of_cell_name(cell.name(), &row, &column)) {
-      row = -1;
-      column = -1;
-    }
-    if (row < 0 || column < 0) {
-      // Kept as a cell under its own name, outside the grid, so a table
-      // consumer still sees its text.
-      docv1::TableCell* unplaced = data->add_unplaced_cells();
-      if (!cell.name().empty()) unplaced->set_source_name(cell.name());
-      unplaced->set_text(cell.text());
-      add_run_spans(cell_runs(cell), unplaced->mutable_spans(), language_, "", 0, nullptr);
-      continue;
-    }
-    int row_span = std::max(1, cell.row_span());
-    int col_span = std::max(1, cell.column_span());
-    docv1::TableCell* out = data->add_table_cells();
-    if (!cell.name().empty()) out->set_source_name(cell.name());
-    out->set_start_row_offset_idx(row);
-    out->set_end_row_offset_idx(row + row_span);
-    out->set_start_col_offset_idx(column);
-    out->set_end_col_offset_idx(column + col_span);
-    out->set_row_span(row_span);
-    out->set_col_span(col_span);
-    out->set_text(cell.text());
-    add_run_spans(cell_runs(cell), out->mutable_spans(), language_, "", 0, nullptr);
-    if (!cell.line_rects().empty()) {
-      docv1::BoundingBox box;
-      if (cell_bbox(cell.line_rects(), &box)) *out->mutable_bbox() = box;
-    }
-  }
-  fill_grid_from_cells(data);
 }
 
 }  // namespace grparse::office_fold

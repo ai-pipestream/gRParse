@@ -1,6 +1,7 @@
 #include "grparse/office_fold/run_text.h"
 
 #include <algorithm>
+#include <vector>
 
 #include "grparse/office_fold/value_convert.h"
 
@@ -201,35 +202,50 @@ google::protobuf::RepeatedPtrField<officev1::TextRun> cell_runs(const officev1::
   return runs;
 }
 
-void set_uniform_formatting(const TextRuns& runs, docv1::TextItemBase* base) {
+namespace {
+
+// The runs that have text: all but the ones that mark where an object stands.
+std::vector<const officev1::TextRun*> text_runs(const TextRuns& all) {
+  std::vector<const officev1::TextRun*> runs;
+  for (const officev1::TextRun& run : all) {
+    if (!marks_object(run)) runs.push_back(&run);
+  }
+  return runs;
+}
+
+}  // namespace
+
+void set_uniform_formatting(const TextRuns& all, docv1::TextItemBase* base) {
+  const std::vector<const officev1::TextRun*> runs = text_runs(all);
   if (runs.empty()) return;
-  bool bold = runs[0].weight() >= 150.0f;
-  docv1::Script script = script_for(runs[0].escapement());
-  for (const officev1::TextRun& run : runs) {
-    if ((run.weight() >= 150.0f) != bold || run.italic() != runs[0].italic()
-        || run.underline() != runs[0].underline()
-        || run.strikethrough() != runs[0].strikethrough()
-        || run.monospace() != runs[0].monospace()
-        || run.small_caps() != runs[0].small_caps()
-        || run.overline() != runs[0].overline()
-        || script_for(run.escapement()) != script) {
+  const officev1::TextRun& first = *runs[0];
+  bool bold = first.weight() >= 150.0f;
+  docv1::Script script = script_for(first.escapement());
+  for (const officev1::TextRun* run : runs) {
+    if ((run->weight() >= 150.0f) != bold || run->italic() != first.italic()
+        || run->underline() != first.underline()
+        || run->strikethrough() != first.strikethrough()
+        || run->monospace() != first.monospace()
+        || run->small_caps() != first.small_caps()
+        || run->overline() != first.overline()
+        || script_for(run->escapement()) != script) {
       return;
     }
   }
-  if (!bold && !runs[0].italic() && !runs[0].underline()
-      && !runs[0].strikethrough() && !runs[0].monospace()
-      && !runs[0].small_caps() && !runs[0].overline()
+  if (!bold && !first.italic() && !first.underline()
+      && !first.strikethrough() && !first.monospace()
+      && !first.small_caps() && !first.overline()
       && script == docv1::SCRIPT_UNSPECIFIED) {
     return;
   }
   docv1::Formatting* formatting = base->mutable_formatting();
   formatting->set_bold(bold);
-  formatting->set_italic(runs[0].italic());
-  formatting->set_underline(runs[0].underline());
-  formatting->set_strikethrough(runs[0].strikethrough());
-  formatting->set_monospace(runs[0].monospace());
-  formatting->set_small_caps(runs[0].small_caps());
-  formatting->set_overline(runs[0].overline());
+  formatting->set_italic(first.italic());
+  formatting->set_underline(first.underline());
+  formatting->set_strikethrough(first.strikethrough());
+  formatting->set_monospace(first.monospace());
+  formatting->set_small_caps(first.small_caps());
+  formatting->set_overline(first.overline());
   formatting->set_script(script);
 }
 
@@ -241,18 +257,19 @@ void apply_run_hyperlinks(const TextRuns& runs, docv1::TextItemBase* base) {
   }
 }
 
-void add_run_spans(const TextRuns& runs, InlineSpans* spans,
+void add_run_spans(const TextRuns& all, InlineSpans* spans,
                    const std::string& language, const std::string& owner_ref,
                    long long base_offset, AnchorIndex* anchors) {
+  const std::vector<const officev1::TextRun*> runs = text_runs(all);
   long long local = base_offset;
-  for (int index = 0; index < runs.size();) {
-    const RunKey key = run_key(runs[index]);
+  for (size_t index = 0; index < runs.size();) {
+    const RunKey key = run_key(*runs[index]);
     long long start = local;
-    int end_index = index;
+    size_t end_index = index;
     // Adjacent runs agreeing on every attribute are one span: the office
     // core splits portions for reasons a reader never sees.
-    while (end_index < runs.size() && run_key(runs[end_index]) == key) {
-      local += runs[end_index].char_length();
+    while (end_index < runs.size() && run_key(*runs[end_index]) == key) {
+      local += runs[end_index]->char_length();
       end_index++;
     }
     index = end_index;

@@ -63,6 +63,7 @@ grparse_split_test(docling-map-test
   tests/docling_map/chart_place_cases.cpp
   tests/docling_map/document_cases.cpp
   tests/docling_map/gap_cases.cpp
+  tests/docling_map/inline_formula_cases.cpp
   tests/docling_map/integrity_cases.cpp
   tests/docling_map/page_cases.cpp
   tests/docling_map/picture_cases.cpp

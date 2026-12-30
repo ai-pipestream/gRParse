@@ -4,6 +4,7 @@
 // nothing about any one part of an office document; the folds above it do.
 #pragma once
 
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -119,6 +120,15 @@ class DocumentArena {
                               const std::string& parent_ref,
                               std::string* ref_out);
 
+  // A formula object of a text document by the name the office core gives
+  // it, which is how a run says the formula stands in its line.
+  void name_formula(const std::string& name, const std::string& ref);
+  // The formula of that name while it still stands in the body by itself;
+  // empty when there is none, or it already has its place.
+  std::string loose_formula(const std::string& name);
+  // Takes a formula out of the body and puts it last under new_parent.
+  void place_formula(const std::string& ref, const std::string& new_parent);
+
   // Moves child_ref, already among parent_ref's children, to directly after
   // after_ref (to the front when after_ref is empty or absent).
   void move_child_after(const std::string& parent_ref,
@@ -174,7 +184,20 @@ class DocumentArena {
   // structurally readable; only a cell name the office core never anchored
   // falls back to a custom field. Cells carrying per-cell line rectangles
   // get a page-local bbox.
-  void fold_table(const officev1::TableData& table, docv1::TableItem* item);
+  // With `table_ref`, the item's own ref, the tables that stand in its
+  // cells become tables under it.
+  void fold_table(const officev1::TableData& table, docv1::TableItem* item,
+                  const std::string& table_ref = "");
+  // Folds the tables that stand in `cell` under the table `table_ref` and
+  // makes `out` refer to them: to the table when there is one, to a group of
+  // them when there are several.
+  void fold_held_tables(const officev1::TableCellData& cell,
+                        const std::string& table_ref, docv1::TableCell* out);
+  // The text and spans of a cell. A formula that stands in one of its lines
+  // is written where it stands, between dollar signs, and becomes the
+  // table's item; without `table_ref` it stays where it was.
+  void fill_cell_text(const officev1::TableCellData& cell,
+                      const std::string& table_ref, docv1::TableCell* out);
 
  private:
   // The arena a "#/<arena>/N" reference names, when that arena owns
@@ -193,6 +216,7 @@ class DocumentArena {
   int gaps_reported_ = 0;
   std::string document_type_;
   std::string language_;
+  std::map<std::string, std::string> formulas_by_name_;
   std::vector<officev1::PageRect> page_rects_;
   // Pages a document-absolute box was stamped against without a rectangle
   // to subtract, so the warning that its coordinates stay document-absolute
