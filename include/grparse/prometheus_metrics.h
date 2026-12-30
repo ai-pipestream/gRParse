@@ -53,8 +53,8 @@ inline constexpr std::array<std::string_view, 4> kCollectorCallStatuses = {
 
 // The embedding backends a failure is counted under: the names
 // EmbeddingModelIdentity::backend takes.
-inline constexpr std::array<std::string_view, 3> kMetricEmbeddingBackends = {
-    "cpu", "openvino", "tensorrt"};
+inline constexpr std::array<std::string_view, 4> kMetricEmbeddingBackends = {
+    "cpu", "openvino", "tensorrt", "turboembed"};
 
 // Where an embedding batch failed: turning its texts into tokens, the
 // backend's inference call, or the check and pooling of what the backend

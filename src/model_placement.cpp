@@ -58,6 +58,7 @@ std::string device_label(OrtEp ep, const OrtEpSelection& selection) {
     case OrtEp::kTensorRt: return std::to_string(selection.cuda_device);
     case OrtEp::kOpenVino:
     case OrtEp::kLevelZero: return selection.openvino_device;
+    case OrtEp::kTurboEmbed:  // a remote server's device, never this selection's
     case OrtEp::kCpu: break;
   }
   return {};
@@ -109,7 +110,7 @@ PlacementHandle record_level_zero_placement(std::string_view what,
   return record_placement(what, OrtEp::kLevelZero, {}, identity);
 }
 
-void record_embedding_placement(OrtEp backend, std::string device) {
+void record_embedding_placement(OrtEp backend, std::string device, DeviceIdentity identity) {
   // The embedding engine is chosen by its own backend setting, not the image
   // models' selection, so it is requested and run on the same backend.
   std::lock_guard<std::mutex> lock(placement_mutex);
@@ -121,7 +122,8 @@ void record_embedding_placement(OrtEp backend, std::string device) {
     }
   }
   OrtPlacement placement{.model = "embeddings", .requested = backend, .actual = backend,
-                         .device = std::move(device), .identity = {}, .pin_reason = {},
+                         .device = std::move(device), .identity = std::move(identity),
+                         .pin_reason = {},
                          .sessions = 1};
   entries.push_back(Entry{next_entry_id++, std::move(placement)});
 }
@@ -159,7 +161,12 @@ std::vector<std::pair<std::string, uint64_t>> model_runs() {
 
 std::string describe_placement(const OrtPlacement& placement) {
   std::string device = placement.device;
-  if (!placement.identity.name.empty() || !placement.identity.pci.empty()) {
+  if (placement.actual == OrtEp::kTurboEmbed) {
+    // Another process's device: the server reports its name and no address.
+    if (!placement.identity.name.empty()) {
+      device += std::format("{}{}", device.empty() ? "" : ": ", placement.identity.name);
+    }
+  } else if (!placement.identity.name.empty() || !placement.identity.pci.empty()) {
     device += std::format("{}{} at PCI {}", device.empty() ? "" : ": ", placement.identity.name,
                           placement.identity.pci.empty() ? "unknown" : placement.identity.pci);
   }

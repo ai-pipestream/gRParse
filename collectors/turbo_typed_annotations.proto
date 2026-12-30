@@ -1,0 +1,2496 @@
+// Strongly-typed document graph projection over gRPC (issue #1219).
+//
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+package turbo.result.v1;
+
+// Which model produced a result, by the bundle's own identity: the
+// manifest's model id and revision, and the manifest's sha256, the
+// contract the load was made against.
+message ModelRef
+{
+  string id = 1;
+  string revision = 2;
+  string sha256 = 3;
+}
+
+// The unit every span offset in a message is counted in. UTF-8 bytes
+// are the internal offsets; UTF-16 code units are Java's string
+// indices; code points count Unicode scalar values. Conversion uses
+// the view text's checkpoint table and refuses offsets that are out
+// of bounds, inverted, or inside a code point or UTF-16 surrogate
+// pair, with TURBO_E_INVALID_ARGUMENT: nothing is snapped or cut.
+enum OffsetMode
+{
+  OFFSET_MODE_UTF8 = 0;
+  OFFSET_MODE_UTF16 = 1;
+  OFFSET_MODE_CODE_POINT = 2;
+}
+
+// What became of one layer or view on its document. UNSPECIFIED is
+// never written: an absent status is never read as OK (issue #1908).
+enum LayerWireStatus
+{
+  LAYER_WIRE_STATUS_UNSPECIFIED = 0;
+  LAYER_WIRE_STATUS_OK = 1;
+  LAYER_WIRE_STATUS_SKIPPED = 2;
+  LAYER_WIRE_STATUS_FAILED = 3;
+}
+
+// Why a layer or view is not OK, as a kind: no free text, no values, no
+// debug formatting (issue #1908). DECLINED is an annotator declining
+// the document; UPSTREAM is a skip because a layer it reads is not
+// complete; LIMIT is an annotator refusing an input over one of its
+// limits (TURBO_E_CAPACITY); BUSY is an annotator's model with no
+// session free and no room left to wait for one (TURBO_E_BUSY): the
+// same call may be made again; the rest are the analysis error kinds.
+enum LayerErrorKind
+{
+  LAYER_ERROR_KIND_UNSPECIFIED = 0;
+  LAYER_ERROR_KIND_DECLINED = 1;
+  LAYER_ERROR_KIND_UPSTREAM = 2;
+  LAYER_ERROR_KIND_MISSING = 3;
+  LAYER_ERROR_KIND_DUPLICATE = 4;
+  LAYER_ERROR_KIND_CLASH = 5;
+  LAYER_ERROR_KIND_BOUNDS = 6;
+  LAYER_ERROR_KIND_MISALIGNED = 7;
+  LAYER_ERROR_KIND_UNALIGNED = 8;
+  LAYER_ERROR_KIND_INVALID = 9;
+  LAYER_ERROR_KIND_PIPELINE = 10;
+  LAYER_ERROR_KIND_ANNOTATOR = 11;
+  LAYER_ERROR_KIND_PANIC = 12;
+  LAYER_ERROR_KIND_OFFSET = 13;
+  LAYER_ERROR_KIND_SOURCE = 14;
+  LAYER_ERROR_KIND_LIMIT = 15;
+  LAYER_ERROR_KIND_BUSY = 16;
+  // The step needs something the server was started without, such as the
+  // exchange rates of turbo-numeric:converted-money. TURBO_E_INVALID_STATE.
+  LAYER_ERROR_KIND_UNCONFIGURED = 17;
+}
+
+// A sanitized layer error: the kind, the turbo status a client routes
+// it by, and the code names it involves. It never carries document
+// text, PII values, annotator detail strings or a debug rendering.
+message LayerError
+{
+  // What failed. UNSPECIFIED is refused.
+  LayerErrorKind kind = 1;
+  // TURBO_E_* as decimal; 0 for DECLINED and UPSTREAM, which are skips.
+  int32 turbo_code = 2;
+  // The layer instance the error names, when it names one.
+  optional LayerInstanceRef layer = 3;
+  // The annotator's registered name, for ANNOTATOR, PANIC, LIMIT, BUSY
+  // and UNCONFIGURED.
+  string annotator = 4;
+}
+
+// One text view of a document graph.
+message ViewInfo
+{
+  string instance = 1;
+  LayerWireStatus status = 2;
+  reserved 3;
+  reserved "status_detail";
+  string annotator = 4;
+  // The parent view's instance; empty for the source view.
+  string parent = 5;
+  // Why the view is not OK; absent when it is.
+  optional LayerError error = 6;
+}
+
+// Request to project a binary DocumentGraph into a strongly-typed
+// TypedDocumentResult in the caller's chosen view and OffsetMode.
+message InspectDocumentGraphRequest
+{
+  string doc_id = 1;
+  bytes graph = 2;
+  uint32 view = 3;
+  OffsetMode offsets = 4;
+  // The caller's own identity of the input, copied into the result's
+  // InputIdentity.binding as given; absent when the caller has none.
+  optional InputBinding binding = 5;
+  // The caller's operation (idempotency) key, echoed on the receipt;
+  // empty when the caller has none (issue #1908).
+  string operation_key = 6;
+
+  // What the result carries beyond PII findings; see PiiOutputOptions.
+  PiiOutputOptions pii_output = 7;
+  // The redaction policy a values request is released under (#1943):
+  // the one the graph's turbo:pii-edits were written with. Read only by a
+  // request whose pii_output.values asks for a form; see PiiReleasePolicy.
+  PiiReleasePolicy pii_policy = 8;
+}
+
+// The redaction policy a value release decides its per-kind ceilings
+// (PiiKindRule.release_ceiling) under, given as the redact step takes
+// it: inline, or by the name of a policy the server loaded with
+// `--pii-policy`. It mirrors PiiRedactionSelection of
+// turbo_pii_policy.proto, and carries an inline policy as its encoded
+// bytes because that file imports this one. The policy's digest must be
+// the one every turbo:pii-edits layer of the graph recorded, or the call
+// is refused with TURBO_E_INVALID_ARGUMENT naming field 8 and no kind or
+// value. Unset: no ceiling applies.
+message PiiReleasePolicy
+{
+  oneof policy
+  {
+    // A binary turbo.result.v1.RedactionPolicy message; the digest is
+    // over its canonical encoding, never over these bytes.
+    bytes inline = 1;
+    // The id of a policy the server loaded with `--pii-policy`.
+    string name = 2;
+  }
+}
+
+// ---- The result envelope (issue #1907) ----
+//
+// Every digest field holds the raw 32 bytes of a SHA-256, and the
+// field says exactly what the digest is computed over. A digest that
+// is not available is absent, never zero-filled or invented. No digest
+// here is keyed, so each names a short input to anyone who can guess
+// it; a result that withholds the source of a document holding PII (no
+// pii_output.full_text) therefore carries no digest of it (#2403):
+// InputIdentity's two digests, ResultIdentity's id, digest and length,
+// LayerProvenance's three digests, LayerReceipt.provenance_digest and
+// the text_digest of every view whose text may not leave are absent
+// together, and lengths, versions and the binding are kept. Offsets
+// inside the envelope's edit chain are UTF-8 bytes whatever the
+// result's OffsetMode is; OffsetMode applies to annotation spans only.
+
+// What the caller knows about where the input came from. The server
+// copies it as given and never invents repository provenance: an
+// absent binding means the caller supplied none.
+message InputBinding
+{
+  // The source repository revision the input was taken at.
+  string source_revision = 1;
+  // The parse artifact the input text is, and its digest, both opaque
+  // to the server.
+  string parse_artifact_id = 2;
+  // The parse artifact's digest, opaque bytes as the caller gave them.
+  bytes parse_artifact_digest = 3;
+}
+
+// What the result was computed from, bound to the exact bytes.
+message InputIdentity
+{
+  // The caller's binding; absent when the caller gave none.
+  optional InputBinding binding = 1;
+  // SHA-256 of the document's original bytes: the decoded file bytes
+  // for a document decoded from bytes, else the UTF-8 of the source
+  // view. raw_bytes_len is the length of those bytes. Empty, with
+  // source_text_digest, when the source is withheld for PII.
+  bytes raw_bytes_digest = 2;
+  // The length of those original bytes.
+  uint64 raw_bytes_len = 3;
+  // SHA-256 of the source view's UTF-8 text (view 0), and that text's
+  // length in UTF-8 bytes. Empty when the source is withheld for PII.
+  bytes source_text_digest = 4;
+  // The source view's length in UTF-8 bytes.
+  uint32 source_text_len = 5;
+}
+
+// The immutable identity of one result.
+message ResultIdentity
+{
+  // The lowercase hexadecimal of content_digest: two results with one
+  // id hold the same graph bytes. Empty, with content_digest, and
+  // graph_bytes_len 0, when the source is withheld for PII: the graph
+  // bytes hold the source text.
+  string result_id = 1;
+  // SHA-256 of the exact TGRF bytes DocumentGraph::to_bytes writes for
+  // this document, nothing prepended, so `sha256sum` of the graph
+  // bytes reproduces it. Protobuf bytes are not canonical across
+  // languages and are never digested.
+  bytes content_digest = 2;
+  // The length of those graph bytes.
+  uint64 graph_bytes_len = 3;
+  // The TGRF FORMAT_VERSION the digested bytes are in.
+  uint32 graph_format_version = 4;
+  // The version of this envelope's messages and rules: 1.
+  uint32 envelope_schema_version = 5;
+}
+
+// One layer or view instance, named as the graph names it.
+message LayerInstanceRef
+{
+  // The layer id, such as turbo:pii, or turbo:view for a view.
+  string layer = 1;
+  // The instance name; empty for the default instance.
+  string instance = 2;
+}
+
+// Processing provenance of one layer or view instance. model_ref names
+// the models entry carrying the annotator, its version, the model
+// bundle (weights id, revision and sha256) and the execution
+// environment; config_hash there is the local FNV cache key and never
+// an identity. The digests here are the identities.
+message LayerProvenance
+{
+  // The layer id, such as turbo:pii.
+  string layer = 1;
+  // The instance name; empty for the default instance.
+  string instance = 2;
+  // Message-local, into TypedDocumentResult.models.
+  string model_ref = 3;
+  // SHA-256 chained provenance digest, rule turbo:provenance-digest:v2,
+  // over: the annotator, its version, the config key, the model (id,
+  // revision, sha256) when there is one, the source text digest, the
+  // source bytes digest when the document was decoded from bytes,
+  // every view read (instance, text digest) sorted by instance, and
+  // every read layer (layer, instance, its own provenance digest)
+  // sorted by layer then instance. Empty, and the two digests below
+  // absent, when the source is withheld for PII: all three chain the
+  // source text digest.
+  bytes provenance_digest = 4;
+  // SHA-256 content digest of the layer's payload, rule
+  // turbo:layer-content:v2 over the layer name, instance, codec
+  // schema, length, the layer's own content hash, its text spans, its
+  // index bounds and, for a view, its text digest and edits. Absent
+  // for a layer type that provides no complete content hash.
+  optional bytes content_digest = 5;
+  // SHA-256 snapshot, rule turbo:upstream-content:v2, of the content
+  // digests of every layer this one read, sorted by layer then
+  // instance. Absent for the source view and when a read layer has no
+  // content digest.
+  optional bytes input_snapshot_digest = 6;
+  // The binary codec schema (Layer::SCHEMA) the layer's graph bytes
+  // are in.
+  uint32 codec_schema = 7;
+  // The layer instances this one read, and the anchor and index
+  // instances it is on, in the order the annotator declared them.
+  repeated LayerInstanceRef reads = 8;
+  // The anchor and index instances the layer is on.
+  repeated LayerInstanceRef on = 9;
+}
+
+// A reference to one annotation that stays meaningful outside its
+// message: the result it is in, the layer instance and item index,
+// and the native view its spans are in, by instance and text digest.
+// TypedDocumentResult.view, ViewChain.view, annotation indexes and
+// model_ref values are message-local and mean nothing elsewhere.
+message ScopedRef
+{
+  // ResultIdentity.result_id of the result the item is in.
+  string result_id = 1;
+  // The layer id.
+  string layer = 2;
+  // The layer instance; empty for the default.
+  string instance = 3;
+  // The item's index in that layer.
+  uint32 index = 4;
+  // The instance of the native view the item's spans are in.
+  string view_instance = 5;
+  // SHA-256 of that view's UTF-8 text, 32 bytes.
+  bytes view_text_digest = 6;
+}
+
+// A run of count consecutive edits of one view to its parent, each
+// replacing parent_width parent bytes with child_width child bytes,
+// the first at (parent_start, child_start) and each next one starting
+// where the one before it ends on both sides. count is 1 for a lone
+// edit; a width of 0 on one side is a deletion or an insertion, never
+// on both. Decoding a run gives exactly the native Edit list: edit k
+// is parent [parent_start + k * parent_width, + parent_width) and
+// child [child_start + k * child_width, + child_width).
+message EditRun
+{
+  // First edit's start in the parent view, UTF-8 bytes.
+  uint32 parent_start = 1;
+  // Each edit's width in the parent view, UTF-8 bytes.
+  uint32 parent_width = 2;
+  // First edit's start in this view, UTF-8 bytes.
+  uint32 child_start = 3;
+  // Each edit's width in this view, UTF-8 bytes.
+  uint32 child_width = 4;
+  // The edits in the run; at least 1.
+  uint32 count = 5;
+}
+
+// One view's place in the document's view tree and its native
+// alignment to its parent: the ordered, non-overlapping edit pairs in
+// canonical UTF-8 byte coordinates, exactly the native Alignment, in
+// runs. Outside the edits parent and child are byte for byte the
+// same. Mapping between any two views is the stepwise walk up from
+// the span's own view to their lowest common ancestor and down again,
+// one alignment at a time, a span's start widened to the start of an
+// edit it falls inside and its end to that edit's end (Side::Start
+// and Side::End); an empty span at inserted or deleted bytes stays
+// empty before them. A composed net alignment is never substituted:
+// its empty-span behaviour differs. A consumer of this chain holds
+// byte lengths, not every view's text, so it can refuse only a span
+// outside its view; the server also refuses a span that splits a
+// UTF-8 scalar, and a port need not promise that refusal.
+message ViewChain
+{
+  // Message-local ViewId; the source view is 0.
+  uint32 view = 1;
+  // The view's instance name; empty for the source view.
+  string instance = 2;
+  // The parent's view; absent for the source view, which has no edits.
+  optional uint32 parent = 3;
+  // SHA-256 of this view's UTF-8 text, and its length in UTF-8 bytes.
+  // Empty when the view's text may not leave under the result's PII
+  // disclosure.
+  bytes text_digest = 4;
+  // The view's text length in UTF-8 bytes.
+  uint32 text_len = 5;
+  // The number of native edits: the sum of the runs' counts.
+  uint32 edit_count = 6;
+  // The native edits as runs, in order; empty for the source view.
+  repeated EditRun edits = 7;
+}
+
+// The whole view tree, inline. The source view comes first and every
+// view after its parent.
+message InlineMapping
+{
+  // The version of the chain encoding and mapping rules above: 1.
+  uint32 mapping_schema_version = 1;
+  // Every view of the result, the source view first and each after its
+  // parent.
+  repeated ViewChain views = 2;
+}
+
+// The mapping payload. Inline is the only mode served; it is bounded
+// by max_mapping_edits and a document over it is refused with
+// TURBO_E_CAPACITY, never truncated. Arm 2, artifact, is reserved for
+// an immutable artifact reference and is not implemented: the server
+// keeps no artifacts.
+message MappingPayload
+{
+  oneof payload
+  {
+    // The whole view tree in this message.
+    InlineMapping inline = 1;
+  }
+  reserved 2;
+  reserved "artifact";
+}
+
+// ---- The processing receipt (issue #1908) ----
+//
+// A receipt says what one attempt at an operation did. It is kept apart
+// from the immutable result it references: a new attempt or receipt
+// never changes the result identity. The server binds and echoes the
+// caller's operation key and keeps no state for it; rejecting a reused
+// key with different input is the caller's job, and nothing here
+// promises exactly-once execution.
+
+// What became of an operation, or of one layer in it. UNSPECIFIED is
+// never written. COMPLETE with zero items is an explicit "assessed,
+// nothing found".
+enum ProcessingStatus
+{
+  PROCESSING_STATUS_UNSPECIFIED = 0;
+  PROCESSING_STATUS_COMPLETE = 1;
+  PROCESSING_STATUS_PARTIAL = 2;
+  PROCESSING_STATUS_NOT_ASSESSED = 3;
+  PROCESSING_STATUS_FAILED = 4;
+  PROCESSING_STATUS_CANCELLED = 5;
+}
+
+// Why a layer assessed less than its whole text.
+enum TruncationReason
+{
+  TRUNCATION_REASON_UNSPECIFIED = 0;
+  // The encoder's longest sequence cut the input.
+  TRUNCATION_REASON_MAX_SEQUENCE = 1;
+  // An item or byte cap stopped the annotator early.
+  TRUNCATION_REASON_MAX_ITEMS = 2;
+  TRUNCATION_REASON_MAX_BYTES = 3;
+  // The operation's deadline stopped the annotator early.
+  TRUNCATION_REASON_DEADLINE = 4;
+}
+
+// A half-open range [start, end) of source view (view 0) UTF-8 bytes.
+message ByteRange
+{
+  // First byte, inclusive.
+  uint32 start = 1;
+  // One past the last byte; at least `start`.
+  uint32 end = 2;
+}
+
+// A detector (annotator) by its registered name and version.
+message DetectorRef
+{
+  // The registered annotator name, such as turbo-pii:pii.
+  string id = 1;
+  // The annotator's version string (Annotator::VERSION).
+  string version = 2;
+}
+
+// One layer or view instance in a receipt.
+message LayerReceipt
+{
+  // The layer id, such as turbo:pii, or turbo:view for a view.
+  string layer = 1;
+  // The instance name; empty for the default instance.
+  string instance = 2;
+  // How far the layer was made. UNSPECIFIED is refused.
+  ProcessingStatus status = 3;
+  // The layer's item count: 0 on a COMPLETE layer means nothing found.
+  uint32 item_count = 4;
+  // What the layer assessed, in source view UTF-8 bytes, sorted and
+  // disjoint; empty when nothing was assessed.
+  repeated ByteRange assessed = 5;
+  // The detector asked to make the layer, and the ones that ran on the
+  // document (empty when it declined or was skipped upstream).
+  repeated DetectorRef requested = 6;
+  // The detectors that ran on the document.
+  repeated DetectorRef executed = 7;
+  // Why the layer's input was cut short, each reason once; empty when it
+  // was not. UNSPECIFIED is refused.
+  repeated TruncationReason truncations = 8;
+  // Why the layer failed or was skipped; absent on a COMPLETE layer.
+  optional LayerError error = 9;
+  // The layer's LayerProvenance provenance_digest (rule
+  // turbo:provenance-digest:v2, which chains the source text digest).
+  // Absent for a layer the graph holds no digest for, and on every
+  // layer when the source is withheld for PII.
+  optional bytes provenance_digest = 10;
+}
+
+// The receipt of one attempt at one operation.
+message ProcessingReceipt
+{
+  // The version of the receipt's messages and rules: 1.
+  uint32 receipt_schema_version = 1;
+  // The caller's key, as given; empty when the caller supplied none.
+  string operation_key = 2;
+  // This attempt, from the server: 32 lowercase hexadecimal digits,
+  // new on every attempt.
+  string attempt_id = 3;
+  // The exact input the attempt ran on.
+  InputIdentity input = 4;
+  // The result it produced; absent when it produced none (cancelled, or
+  // failed before a result existed).
+  optional ResultIdentity result = 5;
+  // The attempt's overall status. UNSPECIFIED is refused.
+  ProcessingStatus status = 6;
+  // The sum of the layers' item counts.
+  uint64 item_count = 7;
+  // One entry per layer and view instance, in document order.
+  repeated LayerReceipt layers = 8;
+  // The pipeline steps asked for and the ones that ran; both empty for
+  // an operation that runs no steps, such as InspectDocumentGraph.
+  repeated string requested_steps = 9;
+  // The steps that ran, in run order.
+  repeated string executed_steps = 10;
+  // SHA-256 of the processing configuration, independent of the input
+  // text, rule turbo.processing-config.v1: the domain tag, then the entry
+  // count and, for every view and layer entry sorted by (layer id,
+  // instance), the layer id, instance, annotator and version (each a u64
+  // little-endian length then UTF-8), the config hash as u64
+  // little-endian, the model identity (byte 0 when absent, else byte 1 and
+  // its id, revision and sha256) and the read keys sorted by (layer id,
+  // instance), their count then each layer id and instance. No text, view,
+  // source or content digest takes part, so one operation key reused under
+  // another configuration is detectable; input carries the input digests.
+  bytes config_digest = 11;
+}
+
+// Runtime execution environment for a model-backed layer.
+message ExecutionInfo
+{
+  string backend = 1;
+  string device = 2;
+  string precision = 3;
+}
+
+// Deduplicated model and annotator provenance entry referenced by
+// `model_ref` from layers and annotations.
+message ModelProvenance
+{
+  string model_ref = 1;
+  string annotator = 2;
+  string version = 3;
+  uint64 config_hash = 4;
+  optional ModelRef bundle = 5;
+  optional ExecutionInfo execution = 6;
+}
+
+// What a layer's items hang on.
+enum AnchorKind
+{
+  ANCHOR_KIND_TEXT = 0;
+  ANCHOR_KIND_ALIGNED = 1;
+  ANCHOR_KIND_DOCUMENT = 2;
+}
+
+// What projecting a span onto the result's view did to it (issue
+// #1907), straight from the native projection: never recomputed.
+enum SpanOutcome
+{
+  // Never served; a validator refuses it.
+  SPAN_OUTCOME_UNSPECIFIED = 0;
+  // Mapped back along the chain, the fragment is the native span: it
+  // covers exactly the bytes the annotation stood for. A span the
+  // result shows on its own view, and a span that is not projected at
+  // all (one the message says is in another view's bytes), is exact.
+  SPAN_OUTCOME_EXACT = 1;
+  // The fragment covers more than the native span stood for: a lossy
+  // edit on the chain widened it to the edit's bounds.
+  SPAN_OUTCOME_WIDENED = 2;
+  // A non-empty native span landed on text the result's view deleted:
+  // the fragment is empty and anchors where the text was. Only an
+  // empty fragment is deleted.
+  SPAN_OUTCOME_DELETED = 3;
+}
+
+// One native fragment that coalesced into a projected SpanFragment: its
+// index in the annotation's native fragment list and its own outcome.
+message FragmentMember
+{
+  // The native fragment's index in the annotation's native fragment list.
+  uint32 index = 1;
+  // That fragment's own outcome. UNSPECIFIED is refused.
+  SpanOutcome outcome = 2;
+}
+
+// One contiguous half-open span fragment [start, end) in the enclosing
+// message's view and OffsetMode, with what projection did to it.
+// Projected onto another view, native fragments that overlap, or an
+// empty one inside or touching another, coalesce into one fragment:
+// `members` then lists them by ascending native index, each with its
+// own outcome, and the fragment's outcome is widened when any member
+// is, else exact when any member is, else deleted. A fragment that is
+// not coalesced carries no members. A consumer holding the result's
+// mapping (InlineMapping) reproduces every outcome by mapping the
+// native span to this view and back along the chain, stepwise: it is
+// exact when the round trip gives the native span back, deleted when
+// a non-empty span lands empty, widened otherwise.
+message SpanFragment
+{
+  uint32 start = 1;
+  uint32 end = 2;
+  // What projection did to the fragment. UNSPECIFIED is refused.
+  SpanOutcome outcome = 3;
+  // The native fragments coalesced here, by ascending index; empty when
+  // none were.
+  repeated FragmentMember members = 4;
+}
+
+// A cross-layer index bound declared by a TypedLayer (`Layer::indexes`).
+message LayerIndexBound
+{
+  string layer = 1;
+  string instance = 2;
+  uint32 bound = 3;
+}
+
+// Strongly-typed projection of an entire Document in dependency order.
+message TypedDocumentResult
+{
+  string doc_id = 1;
+  string raw_text = 2;
+  // Message-local ViewId of the view raw_text and every span are in.
+  uint32 view = 3;
+  OffsetMode offsets = 4;
+  repeated ModelProvenance models = 5;
+  repeated ViewInfo views = 6;
+  repeated TypedLayer layers = 7;
+  // The envelope (issue #1907): what the result was computed from,
+  // what it is, how each layer was made, and the view edit chain.
+  InputIdentity input = 8;
+  // What the result is: its graph digest and schema versions.
+  ResultIdentity result = 9;
+  // One entry per view and layer instance, in document order.
+  repeated LayerProvenance provenance = 10;
+  // The view edit chain every span maps through.
+  MappingPayload mapping = 11;
+  // The processing receipt of the operation that produced this answer
+  // (issue #1908). It is not part of the result: the result identity is
+  // the digest of the graph bytes, so a new receipt never changes it.
+  ProcessingReceipt receipt = 12;
+
+  // Set when `raw_text` was withheld for PII (PiiOutputOptions, #1904):
+  // the target view text's length in `offsets` units, which the spans are
+  // bounded by.
+  optional uint32 withheld_text_len = 20;
+}
+
+// One typed layer instance on a TypedDocumentResult.
+message TypedLayer
+{
+  string id = 1;
+  string instance = 2;
+  LayerWireStatus status = 3;
+  reserved 4;
+  reserved "status_detail";
+  AnchorKind scope = 5;
+  repeated string model_refs = 6;
+  optional string anchor_layer = 7;
+  repeated TypedAnnotation annotations = 8;
+  repeated LayerIndexBound indexes_layer = 9;
+  // Message-local ViewId of the view the layer's native spans are in,
+  // before projection into TypedDocumentResult.view; absent for a
+  // layer without text spans.
+  optional uint32 native_view = 10;
+  // Why the layer is not OK; absent when it is.
+  optional LayerError error = 11;
+  // The custom-kind names a turbo:pii, turbo:pii-candidates or
+  // turbo:pii-risk layer's PiiKindRef.custom indexes, and for a
+  // turbo:pii-edits layer its covered pii layer's table; empty for every
+  // other layer.
+  repeated string custom_pii_kinds = 12;
+}
+
+// One recognizer vote on an EntityAnnotation, populated from
+// Evidence<Entities> when present.
+message EntityVote
+{
+  string annotator = 1;
+  optional string model_ref = 2;
+  repeated SpanFragment spans = 3;
+  optional double probability = 4;
+  optional double calibrated_probability = 5;
+  optional string abstention = 6;
+  optional string iri = 7;
+  optional string scheme = 8;
+}
+
+message SentenceAnnotation
+{
+  uint32 index = 1;
+  string text = 2;
+}
+
+message TokenAnnotation
+{
+  optional uint32 sentence_index = 1;
+  string surface = 2;
+}
+
+message WordAnnotation
+{
+  uint32 token_start = 1;
+  uint32 token_end = 2;
+  optional SpanFragment subspan = 3;
+  string form = 4;
+}
+
+message SubwordAnnotation
+{
+  int32 vocab_id = 1;
+  optional uint32 token_index = 2;
+  string surface = 3;
+}
+
+message PosTagAnnotation
+{
+  string tagset = 1;
+  string tag = 2;
+  uint32 target_index = 3;
+}
+
+message MorphFeaturesAnnotation
+{
+  uint32 target_index = 1;
+  string features = 2;
+}
+
+message LemmaAnnotation
+{
+  uint32 target_index = 1;
+  string lemma = 2;
+}
+
+message StemAnnotation
+{
+  uint32 token_index = 1;
+  string stem = 2;
+}
+
+message TermAnnotation
+{
+  uint32 token_index = 1;
+  string surface = 2;
+  string folded = 3;
+  optional string stem = 4;
+  optional string lemma = 5;
+}
+
+message ChunkTagAnnotation
+{
+  string tagset = 1;
+  string tag = 2;
+  uint32 token_index = 3;
+}
+
+message PhraseChunkAnnotation
+{
+  string tagset = 1;
+  string kind = 2;
+  uint32 token_start = 3;
+  uint32 token_end = 4;
+}
+
+message PhraseAnnotation
+{
+  string tagset = 1;
+  string kind = 2;
+  uint32 token_start = 3;
+  uint32 token_end = 4;
+  uint32 head_token = 5;
+  optional uint32 parent_index = 6;
+}
+
+message DependencyAnnotation
+{
+  string tagset = 1;
+  uint32 target_index = 2;
+  optional uint32 head_index = 3;
+  string relation = 4;
+}
+
+message EntityAnnotation
+{
+  string tagset = 1;
+  string kind = 2;
+  uint32 token_start = 3;
+  uint32 token_end = 4;
+  string canonical = 5;
+  optional string kb_id = 6;
+  repeated EntityVote votes = 7;
+  optional string iri = 8;
+  optional string scheme = 9;
+  // The ISO 3166-1 alpha-2 code of the country an entity of
+  // turbo-geo:countries names: that of a country ("Australia"), a region
+  // ("Queensland") or a nationality word ("Australian"). Unset for a city,
+  // whose country is in the turbo:locations layer.
+  optional string country_code = 10;
+}
+
+message RelationAnnotation
+{
+  string tagset = 1;
+  string kind = 2;
+  uint32 subject_entity = 3;
+  uint32 object_entity = 4;
+  optional string iri = 5;
+  optional string scheme = 6;
+}
+
+message CorefMentionAnnotation
+{
+  uint32 sentence_index = 1;
+  uint32 token_start = 2;
+  uint32 token_end = 3;
+  uint32 head_token = 4;
+  optional uint32 entity_index = 5;
+  string kind = 6;
+  string origin = 7;
+  string number = 8;
+  string gender = 9;
+  string animacy = 10;
+  string person = 11;
+}
+
+message CorefChainAnnotation
+{
+  string representative = 1;
+  repeated uint32 mention_indices = 2;
+}
+
+message SpeakerAnnotation
+{
+  string speaker = 1;
+}
+
+message WordNetSenseAnnotation
+{
+  uint32 token_index = 1;
+  uint32 synset_offset = 2;
+  string pos = 3;
+  string lexname = 4;
+  string gloss = 5;
+  repeated string lemmas = 6;
+  repeated uint32 hypernym_offsets = 7;
+  string synset_id = 8;
+  string sense_id = 9;
+  string lemma = 10;
+  uint32 sense_rank = 11;
+  string lexicon_id = 12;
+}
+
+message LexicalExpansionAnnotation
+{
+  uint32 token_index = 1;
+  repeated string synonyms = 2;
+  repeated string hypernyms = 3;
+  repeated string derivations = 4;
+  repeated string morph_roots = 5;
+  string term = 6;
+  uint32 relation = 7;
+  uint32 depth = 8;
+  uint32 sense_rank = 9;
+  double weight = 10;
+  string synset_id = 11;
+  string lexicon_id = 12;
+}
+
+message GlossaryTermAnnotation
+{
+  string canonical_id = 1;
+  string preferred_label = 2;
+  uint32 entry_index = 3;
+  uint32 token_start = 4;
+  uint32 token_end = 5;
+}
+
+message NumberAnnotation
+{
+  SpanFragment numeral_span = 1;
+  bool negative = 2;
+  string coefficient = 3;
+  uint32 scale = 4;
+  string multiplier = 5;
+  string marker = 6;
+  string notation = 7;
+  string plain_value = 8;
+}
+
+message OrdinalAnnotation
+{
+  string base = 1;
+  int64 offset = 2;
+}
+
+// What decided the currency of an amount with a sign of several currencies
+// ($50, 50 dollars), the strongest evidence first. The numbers are not in
+// this order.
+enum CurrencySource
+{
+  CURRENCY_SOURCE_UNSPECIFIED = 0;
+  // The amount says it: US$50, 50 AUD, 50 euros.
+  CURRENCY_SOURCE_WRITTEN = 1;
+  // The home country in the request.
+  CURRENCY_SOURCE_GIVEN = 3;
+  // The currency is written elsewhere in the document, and the countries it
+  // names agree: A$50 once and $20 behind it, in a text that names Australia
+  // in two sentences and shows no other country with a dollar.
+  CURRENCY_SOURCE_DOCUMENT = 2;
+  // The place in the dateline of the text. A guess: it is where a story was
+  // filed, and not whose money the story counts in.
+  CURRENCY_SOURCE_DATELINE = 4;
+  // The countries the text names. A guess, and a weaker one: a text names
+  // countries it is not from.
+  CURRENCY_SOURCE_VOTE = 5;
+  // None of these. The currency of $50 is not known. The field has USD, as
+  // turbo-numeric:money reads $, and a view must not show it as US dollars.
+  CURRENCY_SOURCE_DEFAULT = 6;
+}
+
+// Why nothing decides the currency of an amount (CURRENCY_SOURCE_DEFAULT).
+// Each such amount has one. Where more than one is true, what the amount itself
+// shows goes before what the text does.
+enum CurrencyUndecided
+{
+  CURRENCY_UNDECIDED_UNSPECIFIED = 0;
+  // The words of the amount say another money than the text or the request
+  // does, or one that is not read ($500 pesos, $20 euros), or can say a
+  // currency and do not for sure ($5 million US players).
+  CURRENCY_UNDECIDED_WORDS = 1;
+  // It is an amount again that the text has in another currency (C$50 million
+  // ($38 million), EUR 50 million ($65 million)), or the text has such a pair of
+  // two dollars, and so writes both its currency and the bare sign.
+  CURRENCY_UNDECIDED_SAID_TWICE = 2;
+  // The text has the credit of an international news agency
+  // (CountryEvidenceAnnotation.international_agency).
+  CURRENCY_UNDECIDED_AGENCY = 3;
+  // Its dateline is one for readers in another country
+  // (CountryEvidenceAnnotation.foreign_dateline).
+  CURRENCY_UNDECIDED_FOREIGN_DATELINE = 4;
+  // The home country in the request has no currency with this sign.
+  CURRENCY_UNDECIDED_HOME_COUNTRY = 5;
+  // No amount with this sign says its currency. EUR 5 says nothing of a $.
+  CURRENCY_UNDECIDED_NONE_WRITTEN = 6;
+  // Those that do say more than one. An amount in words (100 million Canadian
+  // dollars) counts, and has no annotation of its own. One that is not sure
+  // ($5 million US players) counts too.
+  CURRENCY_UNDECIDED_WRITTEN_DISAGREE = 7;
+  // They say US dollars only. A text that writes US$ has another $.
+  CURRENCY_UNDECIDED_ONLY_US_DOLLARS = 8;
+  // An amount with the bare sign comes before the first that says its
+  // currency.
+  CURRENCY_UNDECIDED_BARE_FIRST = 9;
+  // The text names, or has a sign of, another country whose currency has the
+  // sign. MoneyAnnotation.undecided_country has its code.
+  CURRENCY_UNDECIDED_OTHER_COUNTRY = 10;
+  // The text names the country of the written currency in less than two
+  // sentences, or another one as often.
+  CURRENCY_UNDECIDED_PLACES = 11;
+  // The text or the request can say a currency, by evidence weaker than
+  // MoneyCurrency.least_source. That evidence was not looked at, so a lower
+  // least_source can still leave the amount undecided, for another reason.
+  CURRENCY_UNDECIDED_LEAST_SOURCE = 12;
+}
+
+message MoneyAnnotation
+{
+  string currency = 1;
+  bool negative = 2;
+  string coefficient = 3;
+  int32 scale = 4;
+  string plain_amount = 5;
+  // For an amount of turbo-numeric:document-money, or one converted from
+  // it, what decided the currency. Unset for an amount of any other step.
+  optional CurrencySource currency_source = 6;
+  // For an amount of turbo-numeric:converted-money: the currency the text
+  // has it in, the rate it is converted at in target units for one source
+  // unit, and the day that rate was published (yyyy-MM-dd). The amount of
+  // the text is the one on the same span in the default turbo:money layer.
+  optional string source_currency = 7;
+  optional string rate = 8;
+  optional string rate_date = 9;
+  // Set with currency_source: how sure the currency is, from 0 to 1. For
+  // CURRENCY_SOURCE_VOTE the share of the country in the vote. The others
+  // have a fixed number each, which orders them and is not measured.
+  optional double currency_confidence = 10;
+  // For CURRENCY_SOURCE_VOTE how many names in the text spoke for the
+  // country.
+  optional uint32 currency_mentions = 11;
+  // For CURRENCY_SOURCE_DEFAULT why nothing decides the currency. Unset for
+  // the others.
+  optional CurrencyUndecided undecided = 12;
+  // For CURRENCY_UNDECIDED_OTHER_COUNTRY the other country the text names
+  // most, as an ISO 3166-1 alpha-2 code.
+  optional string undecided_country = 13;
+}
+
+// What turbo-numeric:converted-money did with a document
+// (turbo:money-rates).
+message MoneyRatesAnnotation
+{
+  // The currency the request asks for, as an ISO 4217 code.
+  string target_currency = 1;
+  // Where the date of the conversion is from: "publication" for
+  // MoneyConversion.publication_date, "document" for the one in the text,
+  // "request" for MoneyConversion.date_for_undated, and "none" when there
+  // is none of them and so no amount is converted.
+  string date_source = 2;
+  // That date (yyyy-MM-dd); unset for "none".
+  optional string date = 3;
+  // How many amounts are converted.
+  uint32 converted = 4;
+  // How many amounts have no rate at that date: a currency that is not in
+  // the table, or a day it does not reach.
+  uint32 without_rate = 5;
+  // How many amounts are not converted because the evidence of their
+  // currency is weaker than MoneyConversion.least_source.
+  uint32 left_out = 6;
+  // How many of the other amounts are not converted because there is no
+  // date: those with date_source "none". converted, without_rate, left_out
+  // and without_date add up to the amounts of the document.
+  uint32 without_date = 7;
+  // The least evidence the conversion took: MoneyConversion.least_source, or
+  // its default. left_out counts the amounts with a weaker one.
+  CurrencySource least_source = 8;
+  // The least evidence that could decide a currency:
+  // MoneyCurrency.least_source, or its default. For a stored graph it is that
+  // of the request that decided its currencies, and unset when its amounts
+  // came without what decided them.
+  optional CurrencySource least_deciding_source = 9;
+}
+
+// What the text of a document says of the country it is from, other than
+// the votes of the turbo:regions layer (turbo:country-evidence).
+message CountryEvidenceAnnotation
+{
+  // The country of the place in the dateline the text starts with
+  // ("SYDNEY, Jan 27 -"), as an ISO 3166-1 alpha-2 code. Unset without one.
+  optional string dateline_country = 1;
+  // Whether the text has the credit of a news agency that writes for papers
+  // of all countries (AFP, AP, Bloomberg, Dow Jones or Reuters): in the
+  // dateline ("PERTH, March 4 (Reuters) -"), in a byline, on a line of its own,
+  // in a line of copyright or in a sign-off ("(Reporting by Jane Doe; Editing
+  // by John Roe)"), among the first or, all but the dateline, the last twelve
+  // lines. Its bare $ is the US dollar in a story from any country, so the
+  // text of such a story decides no currency of one.
+  bool international_agency = 2;
+  // The countries the text names in any way, each once: all with a vote and
+  // all with another sign. A bare $ gets the currency written with another
+  // amount only when the country of that currency has sure names in two
+  // sentences or more, more of them than any other country has, and no other
+  // country with a dollar has a name here, sure or doubtful.
+  repeated CountryNameCounts names = 3;
+  // Whether the dateline gives the country with the place ("PERTH, Australia
+  // -"), which a paper does for readers in another country. The bare $ of such
+  // a text can be that of the readers, so the text decides no currency of one.
+  bool foreign_dateline = 4;
+}
+
+// How often a text names one country.
+message CountryNameCounts
+{
+  // An ISO 3166-1 alpha-2 code.
+  string country_code = 1;
+  // The names in the text that say it is about the country: those with a vote,
+  // and the place of the dateline.
+  uint32 sure = 2;
+  // The other signs of the country: the name of its currency, a part of a
+  // longer name ("U.S. Treasury"), a name that can be a person's, a short
+  // form ("NZ").
+  uint32 doubtful = 3;
+  // The names with a vote that mean something else here and are no sign of the
+  // country: a family name behind a first name ("Tony Windsor"), and a city
+  // that the country with the most names has too ("Victoria" in a text about
+  // Australia, for Canada). A row can have these only.
+  uint32 left_out = 4;
+  // How many sentences have one or more of the sure names. A dateline is a
+  // sentence, and so is a headline with an empty line behind it. One sentence
+  // can name one place twice ("Canberra, the Australian capital").
+  uint32 sentences = 5;
+}
+
+message QuantityAnnotation
+{
+  string unit = 1;
+  bool negative = 2;
+  string coefficient = 3;
+  int32 scale = 4;
+  string plain_value = 5;
+  bool is_percent = 6;
+}
+
+message TemporalAnnotation
+{
+  string granularity = 1;
+  string origin = 2;
+  string iso = 3;
+  int32 year = 4;
+  uint32 period = 5;
+  uint32 day = 6;
+}
+
+message TimeAnnotation
+{
+  string kind = 1;
+  string grain = 2;
+  string modifier = 3;
+  optional int64 start = 4;
+  optional int64 end = 5;
+  optional int64 duration_ms = 6;
+  bool ambiguous = 7;
+  string timex = 8;
+}
+
+message DocumentDateAnnotation
+{
+  int32 year = 1;
+  uint32 month = 2;
+  uint32 day = 3;
+  string iso = 4;
+}
+
+message PlaceResolution
+{
+  string source = 1;
+  string record_id = 2;
+  string canonical_name = 3;
+  string feature_class = 4;
+  string country_code = 5;
+  string admin1_code = 6;
+  string admin2_code = 7;
+  double latitude = 8;
+  double longitude = 9;
+  uint64 population = 10;
+  string timezone = 11;
+}
+
+message PlaceAncestorProto
+{
+  string id = 1;
+  string name = 2;
+  string kind = 3;
+}
+
+message ContainmentChain
+{
+  repeated PlaceAncestorProto ancestors = 1;
+}
+
+message RegionVote
+{
+  string country_code = 1;
+  double share = 2;
+  // Set for the votes of turbo-geo:document-country alone. A text names
+  // countries it is not from, so a winner is what the text is about, and a
+  // guess of where it is from. True for the country that leads the next one
+  // by 0.25 of all votes or more, and false on every vote when none does.
+  optional bool winner = 3;
+  // Set with winner: how many names in the text spoke for the country, and
+  // how many of them are different.
+  optional uint32 mentions = 4;
+  optional uint32 words = 5;
+}
+
+message LanguageAnnotation
+{
+  string code = 1;
+  double score = 2;
+}
+
+message LanguageSpanAnnotation
+{
+  string code = 1;
+  string script = 2;
+  double confidence = 3;
+}
+
+message CategoryScoreProto
+{
+  string label = 1;
+  double score = 2;
+}
+
+message CategoryAnnotation
+{
+  string tagset = 1;
+  string best_label = 2;
+  bool abstained = 3;
+  repeated string selected = 4;
+  repeated CategoryScoreProto scores = 5;
+}
+
+message SentimentAnnotation
+{
+  string polarity = 1;
+  double positive = 2;
+  double negative = 3;
+  double neutral = 4;
+}
+
+message LabelTokenSpanProto
+{
+  string label = 1;
+  uint32 token_start = 2;
+  uint32 token_end = 3;
+}
+
+message EmotionAnnotation
+{
+  string target_kind = 1;
+  uint32 target_index = 2;
+  repeated double scores = 3;
+  repeated LabelTokenSpanProto evidence = 4;
+}
+
+message AspectAnnotation
+{
+  optional uint32 token_start = 1;
+  optional uint32 token_end = 2;
+  optional uint32 sentence_index = 3;
+  optional string category = 4;
+  string polarity = 5;
+  double positive = 6;
+  double negative = 7;
+  double neutral = 8;
+  repeated uint32 opinion_indices = 9;
+}
+
+message OpinionAnnotation
+{
+  uint32 token_start = 1;
+  uint32 token_end = 2;
+  double polarity = 3;
+  double intensity = 4;
+  bool negated = 5;
+}
+
+message IncivilityAnnotation
+{
+  string target_kind = 1;
+  uint32 target_index = 2;
+  double insult = 3;
+  double profanity = 4;
+  double threat = 5;
+  double identity_attack = 6;
+  double intolerance = 7;
+  double severe_toxicity = 8;
+  repeated LabelTokenSpanProto evidence = 9;
+}
+
+message PragmaticsAnnotation
+{
+  uint32 sentence_index = 1;
+  double score = 2;
+  optional uint32 positive_token_start = 3;
+  optional uint32 positive_token_end = 4;
+  optional uint32 negative_token_start = 5;
+  optional uint32 negative_token_end = 6;
+}
+
+// Stable built-in PII kind ids. Identity only, append-only, never
+// renumbered: the same numbers as the Rust kind registry, the C
+// TURBO_PII_KIND_* constants, Java TurboPiiKind and the binary codec.
+// UNSPECIFIED is never a kind and is refused.
+enum PiiKindId
+{
+  PII_KIND_ID_UNSPECIFIED = 0;
+  PII_KIND_ID_JWT = 1;
+  PII_KIND_ID_AWS_ACCESS_KEY = 2;
+  PII_KIND_ID_GITHUB_TOKEN = 3;
+  PII_KIND_ID_URL_CREDENTIAL = 4;
+  PII_KIND_ID_EMAIL = 5;
+  PII_KIND_ID_IBAN = 6;
+  PII_KIND_ID_IMEI = 7;
+  PII_KIND_ID_CARD = 8;
+  PII_KIND_ID_BTC_ADDRESS = 9;
+  PII_KIND_ID_ETH_ADDRESS = 10;
+  PII_KIND_ID_MAC = 11;
+  PII_KIND_ID_IPV6 = 12;
+  PII_KIND_ID_IPV4 = 13;
+  PII_KIND_ID_US_SSN = 14;
+  PII_KIND_ID_US_ITIN = 15;
+  PII_KIND_ID_UK_NHS = 16;
+  PII_KIND_ID_DE_STEUER_ID = 17;
+  PII_KIND_ID_ES_DNI = 18;
+  PII_KIND_ID_ES_NIE = 19;
+  PII_KIND_ID_ES_CIF = 20;
+  PII_KIND_ID_DE_PERSONALAUSWEIS = 21;
+  PII_KIND_ID_FR_NIR = 22;
+  PII_KIND_ID_FR_SIREN = 23;
+  PII_KIND_ID_FR_SIRET = 24;
+  PII_KIND_ID_BR_CPF = 25;
+  PII_KIND_ID_BR_CNPJ = 26;
+  PII_KIND_ID_BIC = 27;
+  PII_KIND_ID_CA_SIN = 28;
+  PII_KIND_ID_ABA_ROUTING = 29;
+  PII_KIND_ID_PHONE = 30;
+  PII_KIND_ID_VIN = 31;
+  PII_KIND_ID_TRACKING_NUMBER = 32;
+  PII_KIND_ID_US_EIN = 33;
+  PII_KIND_ID_URL = 34;
+  PII_KIND_ID_US_PASSPORT = 35;
+  PII_KIND_ID_US_DRIVERS_LICENCE = 36;
+  PII_KIND_ID_US_ZIP = 37;
+  PII_KIND_ID_PHONE_EXTENSION = 38;
+  PII_KIND_ID_AGE = 39;
+  PII_KIND_ID_STREET_ADDRESS = 40;
+  PII_KIND_ID_DATE = 41;
+  PII_KIND_ID_CURRENCY = 42;
+  PII_KIND_ID_STATE = 43;
+  PII_KIND_ID_COUNTY = 44;
+  PII_KIND_ID_CITY = 45;
+  PII_KIND_ID_PASSPORT_NUMBER = 46;
+  PII_KIND_ID_PL_PESEL = 47;
+  PII_KIND_ID_SE_PERSONNUMMER = 48;
+  PII_KIND_ID_DK_CPR = 49;
+  PII_KIND_ID_NO_FODSELSNUMMER = 50;
+  PII_KIND_ID_FI_HENKILOTUNNUS = 51;
+  PII_KIND_ID_NL_BSN = 52;
+  PII_KIND_ID_IT_CODICE_FISCALE = 53;
+  PII_KIND_ID_CZ_RODNE_CISLO = 54;
+}
+
+// How much the text supports a mention's kind: the same numbers as the C
+// TURBO_PII_CONFIDENCE_* constants, Java TurboPiiConfidence and the binary
+// codec. UNSPECIFIED is never a tier and is refused.
+enum PiiConfidenceTier
+{
+  PII_CONFIDENCE_TIER_UNSPECIFIED = 0;
+  PII_CONFIDENCE_TIER_FORMAT = 1;
+  PII_CONFIDENCE_TIER_CHECKSUM = 2;
+  PII_CONFIDENCE_TIER_LABELLED_CHECKSUM = 3;
+  PII_CONFIDENCE_TIER_LABELLED = 4;
+}
+
+// A mention's kind: a built-in id, or an index into the layer's
+// TypedLayer.custom_pii_kinds.
+message PiiKindRef
+{
+  oneof kind
+  {
+    // A built-in kind. UNSPECIFIED is refused.
+    PiiKindId builtin = 1;
+    // An index into the layer's custom_pii_kinds.
+    uint32 custom = 2;
+  }
+}
+
+// Who found a mention: a detector id that is stable across releases
+// (`turbo-pii:cursor`, `turbo-pii:deny-list`, a custom extractor's id) and
+// the version of that detector.
+message PiiDetectorRef
+{
+  // The stable detector id. Non-empty.
+  string id = 1;
+  // The detector's version string; part of its identity.
+  string version = 2;
+}
+
+// The check digit algorithm a checksum fact ran. UNSPECIFIED is refused.
+enum PiiChecksumAlgorithm
+{
+  PII_CHECKSUM_ALGORITHM_UNSPECIFIED = 0;
+  PII_CHECKSUM_ALGORITHM_LUHN = 1;
+  PII_CHECKSUM_ALGORITHM_MOD97 = 2;
+  PII_CHECKSUM_ALGORITHM_MOD11 = 3;
+  PII_CHECKSUM_ALGORITHM_MOD23 = 4;
+  PII_CHECKSUM_ALGORITHM_ES_CIF = 5;
+  PII_CHECKSUM_ALGORITHM_ISO7064_MOD11_10 = 6;
+  PII_CHECKSUM_ALGORITHM_ICAO9303 = 7;
+  PII_CHECKSUM_ALGORITHM_BASE58CHECK = 8;
+  PII_CHECKSUM_ALGORITHM_BECH32 = 9;
+  PII_CHECKSUM_ALGORITHM_EIP55 = 10;
+  PII_CHECKSUM_ALGORITHM_ABA_WEIGHTS = 11;
+  PII_CHECKSUM_ALGORITHM_OTHER = 12;
+  PII_CHECKSUM_ALGORITHM_LA_POSTE_MOD5 = 13;
+  PII_CHECKSUM_ALGORITHM_VIN = 14;
+  PII_CHECKSUM_ALGORITHM_UPS_MOD10 = 15;
+  PII_CHECKSUM_ALGORITHM_FEDEX_MOD11 = 16;
+  PII_CHECKSUM_ALGORITHM_GS1_MOD10 = 17;
+}
+
+// The text has the shape of the kind and nothing more was checked.
+message PiiShapeEvidence
+{
+}
+
+// A check digit algorithm ran over the mention and passed or failed.
+message PiiChecksumEvidence
+{
+  // The algorithm that ran. UNSPECIFIED is refused.
+  PiiChecksumAlgorithm algorithm = 1;
+  // Whether the check digits matched.
+  bool passed = 2;
+}
+
+// A label phrase for the kind stands near the mention: the phrase's wire
+// span in this view, and its index in the detector's label phrase table.
+message PiiLabelEvidence
+{
+  // The label phrase's span in this view and OffsetMode.
+  SpanFragment span = 1;
+  // The phrase's index in the detector's label phrase table.
+  uint32 phrase = 2;
+}
+
+// A deny list term matched: the list's index in the detector's
+// configuration and the term's index in that list.
+message PiiDenyHitEvidence
+{
+  // The deny list's index in the detector's configuration.
+  uint32 list = 1;
+  // The term's index in that list.
+  uint32 term = 2;
+}
+
+// A custom rule matched, by its index in the detector's configuration.
+message PiiRuleEvidence
+{
+  // The custom rule's index in the detector's configuration.
+  uint32 rule = 1;
+}
+
+// One fact a detector recorded for a candidate. The confidence tier is
+// derived from these facts and never the other way round; a reader that
+// finds no fact it knows refuses the mention.
+message PiiEvidence
+{
+  oneof fact
+  {
+    // The text has the kind's shape.
+    PiiShapeEvidence shape = 1;
+    // A check digit algorithm ran.
+    PiiChecksumEvidence checksum = 2;
+    // A context label stands near the mention.
+    PiiLabelEvidence label = 3;
+    // A deny list term matched.
+    PiiDenyHitEvidence deny_hit = 4;
+    // A custom rule matched.
+    PiiRuleEvidence rule = 5;
+  }
+}
+
+// What a score's number means. UNSPECIFIED is refused.
+enum PiiScoreKind
+{
+  PII_SCORE_KIND_UNSPECIFIED = 0;
+  PII_SCORE_KIND_PROBABILITY = 1;
+  PII_SCORE_KIND_LOGIT = 2;
+  PII_SCORE_KIND_HEURISTIC = 3;
+}
+
+// An optional model score for a mention. A mention without one carries no
+// PiiScore at all, which is not a score of zero.
+message PiiScore
+{
+  // The score, finite: [0, 1] for probability and heuristic scores,
+  // unbounded for logits.
+  float value = 1;
+  // What the score is. UNSPECIFIED is refused.
+  PiiScoreKind kind = 2;
+  // The model that scored.
+  PiiDetectorRef model = 3;
+  // Whether the score was calibrated against held-out data.
+  bool calibrated = 4;
+}
+
+// A kept mention. Its detected value is not part of the finding:
+// `value` says in which form, if any, it was released (#1904). The tier is derived from
+// the evidence by PiiConfidence::derive and is carried for readers that
+// want one number; a message whose tier is not the one its evidence
+// derives to is refused.
+message PiiMention
+{
+  // Never populated; use kind_ref.
+  string kind = 1 [deprecated = true];
+  // Never populated; use confidence.
+  string confidence_tier = 2 [deprecated = true];
+  // Never populated: was the normalized value in clear; read `value`
+  // instead (#1904).
+  string normalized = 3 [deprecated = true];
+  // The value in the form released; `withheld` unless released (#1904,
+  // #1909). Required.
+  PiiValue value = 4;
+  // 8 and 9 are spare.
+  PiiDetectorRef detector = 5;
+  // The facts recorded for the mention; at least one.
+  repeated PiiEvidence evidence = 6;
+  // The model score, when the detector has one.
+  optional PiiScore score = 7;
+  // The mention's kind. Required.
+  PiiKindRef kind_ref = 10;
+  // The tier the evidence derives to. UNSPECIFIED is refused.
+  PiiConfidenceTier confidence = 11;
+}
+
+// The form a PII mention's value is released in. A finding carries
+// `withheld` unless the request asked for values, the server's policy
+// allows the form, the calling service is granted it for the mention's
+// kind (#1909) and the request's redaction policy's release ceiling for
+// the kind, when set, includes it (#1943); a caller that holds the text slices it with
+// the spans.
+message PiiValue
+{
+  oneof form
+  {
+    // The value is not in the response.
+    PiiValueWithheld withheld = 1;
+    // A keyed token standing for the value.
+    PiiValueToken token = 2;
+    // The value encrypted under a registered encryption key (#1885).
+    PiiValueCiphertext ciphertext = 3;
+    // The normalized value in clear.
+    string clear = 4;
+  }
+}
+
+// The value is not in the response, and why (#1931).
+message PiiValueWithheld
+{
+  // Why this mention's value is not in the response. Required;
+  // UNSPECIFIED is refused.
+  PiiWithheldReason reason = 1;
+}
+
+// Why one mention's value was withheld. A request that asks for no value
+// gives NOT_REQUESTED on every mention. A values request answers per
+// mention: a mention whose kind the calling service is not granted the
+// requested form for is NOT_GRANTED, and one the request's policy's
+// release ceiling for its kind excludes is NOT_ALLOWED_BY_POLICY (#1943);
+// a mention both exclude is NOT_GRANTED. A reason never names a kind beyond
+// the mention's own kind_ref. UNSPECIFIED is never produced and is
+// refused.
+enum PiiWithheldReason
+{
+  PII_WITHHELD_REASON_UNSPECIFIED = 0;
+  PII_WITHHELD_REASON_NOT_REQUESTED = 1;
+  PII_WITHHELD_REASON_NOT_GRANTED = 2;
+  // The service is granted the requested form for the mention's kind,
+  // but the release ceiling of the policy the request names
+  // (PiiKindRule.release_ceiling, #1943) excludes it. A form the
+  // server-wide output policy excludes refuses the whole request instead.
+  PII_WITHHELD_REASON_NOT_ALLOWED_BY_POLICY = 3;
+}
+
+// A keyed token standing for the value: HMAC-SHA-256 under a registered
+// key (#1909). Equal values under one key give equal tokens.
+message PiiValueToken
+{
+  // The 32-byte HMAC-SHA-256, under the key, of a domain tag and the
+  // normalized value.
+  bytes token = 1;
+  // The key the token was made under: the PiiPolicyKeyRef identity (id,
+  // version) of turbo_pii_policy.proto, carried as plain fields because
+  // that file imports this one.
+  string key_id = 2;
+  // The key's version, read unsigned.
+  uint32 key_version = 3;
+}
+
+// The value encrypted under a registered encryption key with a named
+// scheme (#1885). The server's one scheme is turbo-pii-aes-256-gcm-v1:
+// `ciphertext` is the UTF-8 text of a turbo-pii AES-256-GCM token, the
+// kind code with its case kept (builtin:3, custom:Badge), ':', and the
+// unpadded base64url of a 12-byte nonce, the encrypted normalized value
+// and the 16-byte tag, its associated data binding the exact kind code
+// and the context turbo-kserve.pii-release.v1. Each release draws a fresh
+// nonce, so equal values give different ciphertexts.
+message PiiValueCiphertext
+{
+  // The encrypted bytes, in `scheme`'s encoding.
+  bytes ciphertext = 1;
+  // The key, as in PiiValueToken: the PiiPolicyKeyRef identity (id,
+  // version).
+  string key_id = 2;
+  // The encryption scheme's name.
+  string scheme = 3;
+  // The key's version, read unsigned.
+  uint32 key_version = 4;
+}
+
+// The form a request asks PII values in. UNSPECIFIED means WITHHELD.
+enum PiiValueForm
+{
+  PII_VALUE_FORM_UNSPECIFIED = 0;
+  PII_VALUE_FORM_WITHHELD = 1;
+  PII_VALUE_FORM_TOKEN = 2;
+  PII_VALUE_FORM_CIPHERTEXT = 3;
+  PII_VALUE_FORM_CLEAR = 4;
+}
+
+// What a response about a document holding PII findings (a turbo:pii
+// layer) carries beyond the findings (#1904). Unset, every option is off:
+// the response holds the findings (kind, confidence, spans, layer
+// provenance) and no value, token, text or graph bytes. Each option the
+// request turns on must be allowed by the server's PII output policy
+// (--pii-output-allow), or the call is refused with TURBO_E_INVALID_STATE
+// (FAILED_PRECONDITION) naming the option; nothing is dropped silently. A document with
+// no turbo:pii layer is answered as before.
+message PiiOutputOptions
+{
+  // The text of the requested view when that view is a PII rewrite
+  // (masked or redacted) view: TypedDocumentResult.raw_text. The text of
+  // any other view needs `full_text`.
+  bool rewritten_text = 1;
+  // Source and view texts and binary DocumentGraph bytes: raw_text of any
+  // view, DocumentGraphResponse.source_text and graph, progressive
+  // snapshots and sink graphs. These hold every detected value in clear.
+  bool full_text = 2;
+  // Candidates and evidence detail (#1903).
+  bool detail = 3;
+  // Values in this form; UNSPECIFIED or WITHHELD withholds them. TOKEN,
+  // CIPHERTEXT and CLEAR are released by InspectDocumentGraph only, on a server with
+  // PII release configured (#1909), and only for the kinds the calling
+  // service's verified client certificate is granted; every other mention
+  // is withheld with its reason (PiiWithheldReason). A release needs the
+  // request's operation_key (#1908): without one the call is refused with
+  // TURBO_E_INVALID_ARGUMENT naming it. A service granted the form for no
+  // kind at all is refused with TURBO_E_INVALID_STATE (FAILED_PRECONDITION)
+  // naming the form. Both are decided before the graph is read (#1931).
+  // Each release is recorded with the audit service (turbo_audit.proto)
+  // before the answer leaves, and fails when the record does. A value
+  // form on any other call or on a server without release, and CIPHERTEXT
+  // on a server that releases no ciphertext, are refused with
+  // TURBO_E_UNSUPPORTED_OPTION (UNIMPLEMENTED).
+  PiiValueForm values = 4;
+}
+
+// Why a rule rejected a candidate. UNSPECIFIED is refused.
+enum PiiRejectReason
+{
+  PII_REJECT_REASON_UNSPECIFIED = 0;
+  PII_REJECT_REASON_LABEL_REQUIRED = 1;
+  PII_REJECT_REASON_THRESHOLD = 2;
+  // A candidate that yielded to the other side's reading of its span.
+  // Four uses share this reason: the third and the fourth are told apart
+  // from the others by their rule detector and missing score, and from
+  // each other by their kind. The first two are both scored model
+  // candidates, and the answer does not always separate them: the
+  // first overlapped a rule mention when it was decided, but that
+  // mention can itself end allow-suppressed, leaving no overlapping
+  // mention in the result. First, a model's scored candidate that
+  // overlaps a mention a rule found, other than as its repeat, or
+  // strictly inside it when nested mentions are not kept. Second, a
+  // model's scored city candidate on a name the city scanner's person
+  // rules refuse as a bare city (a person word around it, and not one
+  // the scanner reads as a city before a state or after a city
+  // label), though no rule mention overlaps it. Third, a bare city a
+  // rule found (an unscored rule row that no following state or
+  // preceding city label anchors) that lies
+  // inside a person span of the model: the city yields to that person
+  // candidate, which can itself end allow-suppressed. Fourth, a phone
+  // whose digits are those of a person's number that a rule found, and a
+  // payment card, a passport number or a street of the second pass where
+  // the first has its own reading of that kind.
+  PII_REJECT_REASON_RULE_PRECEDENCE = 3;
+}
+
+// Which allow table a rule came from. UNSPECIFIED is refused.
+enum PiiAllowScope
+{
+  PII_ALLOW_SCOPE_UNSPECIFIED = 0;
+  PII_ALLOW_SCOPE_GLOBAL = 1;
+  PII_ALLOW_SCOPE_KIND = 2;
+  // A person's name strictly inside a span an allow rule suppressed. Its
+  // rule is always an owner: the earlier GLOBAL or KIND candidate of the
+  // same layer whose rule it was.
+  PII_ALLOW_SCOPE_ENCLOSING = 3;
+}
+
+// An allow rule by its index in the detector's configuration: a term of
+// the allow list or a pattern.
+message PiiAllowRuleRef
+{
+  oneof rule
+  {
+    // The term's index in the allow list.
+    uint32 term = 1;
+    // The pattern's index in the allow list's patterns.
+    uint32 pattern = 2;
+    // Only under PII_ALLOW_SCOPE_ENCLOSING: the index of the owner, the
+    // earlier candidate of the same layer whose allow rule this was.
+    uint32 owner = 3;
+  }
+}
+
+// A candidate an allow rule suppressed.
+message PiiAllowedByRule
+{
+  // Whether the global or the kind's allow list matched, or the rule of
+  // an enclosing allowed candidate. UNSPECIFIED is refused.
+  PiiAllowScope scope = 1;
+  // The term or pattern that matched.
+  PiiAllowRuleRef rule = 2;
+}
+
+// What became of a candidate. A mention index is a row of the turbo:pii
+// layer with the same instance name.
+message PiiDisposition
+{
+  oneof disposition
+  {
+    // Kept as this mention index of the turbo:pii layer.
+    uint32 kept = 1;
+    // Suppressed by an allow rule.
+    PiiAllowedByRule allowed_by_rule = 2;
+    // Dropped inside this kept mention index.
+    uint32 nested_in = 3;
+    // Rejected for this reason. UNSPECIFIED is refused.
+    PiiRejectReason rejected_by_rule = 4;
+    // A repeat of this kept mention index.
+    uint32 repeats = 5;
+  }
+}
+
+// One candidate of a turbo:pii-candidates layer: every span a detector
+// considered, with its facts and the decision taken on it. A candidate
+// never carries a value or a normalized form.
+message PiiCandidateAnnotation
+{
+  // The kind the detector proposed.
+  PiiKindRef kind = 1;
+  // The detector that proposed it.
+  PiiDetectorRef detector = 2;
+  // The facts recorded for it; at least one.
+  repeated PiiEvidence evidence = 3;
+  // The model score, when the detector has one.
+  optional PiiScore score = 4;
+  // What became of the candidate. Required.
+  PiiDisposition disposition = 5;
+  // What a turbo-pii:redact dry run would do with a kept candidate; unset
+  // for every other disposition and outside a dry run.
+  PiiPlannedRewrite planned = 6;
+}
+
+// The rewrite a RedactionPolicy would give one kept mention, as a
+// turbo-pii:redact dry run reports it: the same rule, rule id, strategy,
+// revision and digest the edit covering it would record. A cluster of
+// overlapping mentions is written by its winner's strategy, so a kept
+// mention that loses its cluster is replaced by another's strategy.
+message PiiPlannedRewrite
+{
+  // The rule that would choose the strategy. Required.
+  PiiEditRule rule = 1;
+  // That rule's RedactionPolicy rule_id; empty for the default.
+  string rule_id = 2;
+  // The strategy that would write it. UNSPECIFIED is refused.
+  PiiStrategy strategy = 3;
+  // The policy's revision (RedactionPolicy.revision).
+  uint64 policy_revision = 4;
+  // The raw 32 bytes of the policy digest.
+  bytes policy_digest = 5;
+}
+
+// How a PII rewrite wrote a replacement: the same numbers as the native
+// PiiStrategyKind ids. UNSPECIFIED is never a strategy and is refused.
+enum PiiStrategy
+{
+  PII_STRATEGY_UNSPECIFIED = 0;
+  PII_STRATEGY_MASK = 1;
+  PII_STRATEGY_PSEUDONYM = 2;
+  PII_STRATEGY_HMAC = 3;
+  PII_STRATEGY_FORMAT = 4;
+  PII_STRATEGY_STATIC = 5;
+  PII_STRATEGY_SHA256 = 6;
+  PII_STRATEGY_MAP = 7;
+  PII_STRATEGY_TRUNCATE = 8;
+  PII_STRATEGY_ABBREVIATE = 9;
+  // An AES-256-GCM token a holder of the key decrypts.
+  PII_STRATEGY_AES_256_GCM = 10;
+  // FF1 format-preserving encryption a holder of the key decrypts.
+  PII_STRATEGY_FF1 = 11;
+  // HIPAA Safe Harbor ZIP generalization (PiiZipSafeHarborStrategy).
+  PII_STRATEGY_ZIP_SAFE_HARBOR = 12;
+  // HIPAA Safe Harbor age aggregation (PiiAgeSafeHarborStrategy).
+  PII_STRATEGY_AGE_SAFE_HARBOR = 13;
+  // A date truncated to its year (PiiDateStrategy.year).
+  PII_STRATEGY_DATE_YEAR = 14;
+  // A date shifted, in its written form (PiiDateStrategy.shift).
+  PII_STRATEGY_DATE_SHIFT = 15;
+  // A date relative to a reference date (PiiDateStrategy.relative).
+  PII_STRATEGY_DATE_RELATIVE = 16;
+  // A date truncated to its year, with years indicating an age over 89 as
+  // one category (PiiDateStrategy.safe_harbor).
+  PII_STRATEGY_DATE_SAFE_HARBOR = 17;
+}
+
+// Which rule of the rewrite policy chose an edit's strategy: the default,
+// or the override for one kind, named as the covered turbo:pii layer names
+// it (custom indexes go into this layer's TypedLayer.custom_pii_kinds,
+// which repeats the covered layer's table).
+message PiiEditRule
+{
+  oneof rule
+  {
+    // The policy's default strategy; always true when set.
+    bool default_rule = 1;
+    // The override for this kind.
+    PiiKindRef kind = 2;
+  }
+}
+
+// One replacement a PII rewrite made (turbo:pii-edits). The annotation's
+// spans are the replacement on the requested view. No original value is
+// carried.
+message PiiEditAnnotation
+{
+  // The replaced bytes on the parent of the layer's native view, in
+  // canonical UTF-8 byte offsets whatever the result's OffsetMode.
+  SpanFragment source = 1;
+  // The covered mentions: row indexes of the covered turbo:pii layer,
+  // ascending. Any subset, so not a range.
+  repeated uint32 members = 2;
+  // The rule that chose the strategy. Required.
+  PiiEditRule rule = 3;
+  // The strategy that wrote the replacement. UNSPECIFIED is refused.
+  PiiStrategy strategy = 4;
+  // The caller's revision of the policy; 0 when none was given.
+  uint64 policy_revision = 5;
+  // The rule_id of the RedactionPolicy rule that chose the strategy;
+  // empty for the policy default and for a rewrite by no RedactionPolicy.
+  string rule_id = 6;
+  // The raw 32 bytes of the RedactionPolicy's digest: the SHA-256 of its
+  // canonical encoding (docs/grpc-analysis.md, "Redaction policy"). Empty
+  // for a rewrite by no RedactionPolicy.
+  bytes policy_digest = 7;
+}
+
+// A document's PII risk level (#1889), from its score by fixed cut points:
+// NONE at 0, LOW above 0, MEDIUM from 3, HIGH from 6, CRITICAL from 9.
+enum PiiRiskLevel
+{
+  PII_RISK_LEVEL_UNSPECIFIED = 0;
+  PII_RISK_LEVEL_NONE = 1;
+  PII_RISK_LEVEL_LOW = 2;
+  PII_RISK_LEVEL_MEDIUM = 3;
+  PII_RISK_LEVEL_HIGH = 4;
+  PII_RISK_LEVEL_CRITICAL = 5;
+}
+
+// How much one mention of a kind matters to the risk score; its weight is
+// low 0.5, medium 2, high 5, critical 10.
+enum PiiSeverity
+{
+  PII_SEVERITY_UNSPECIFIED = 0;
+  PII_SEVERITY_LOW = 1;
+  PII_SEVERITY_MEDIUM = 2;
+  PII_SEVERITY_HIGH = 3;
+  PII_SEVERITY_CRITICAL = 4;
+}
+
+// What a suggested RedactionPolicy rewrites a kind with; none needs a key,
+// a dictionary or per-document numbering. Each value is one
+// PiiRewriteStrategy arm (turbo_pii_policy.proto).
+enum PiiSuggestedRewrite
+{
+  PII_SUGGESTED_REWRITE_UNSPECIFIED = 0;
+  // PiiMaskStrategy, '*'.
+  PII_SUGGESTED_REWRITE_MASK = 1;
+  // PiiMaskStrategy, '*', keep_format.
+  PII_SUGGESTED_REWRITE_MASK_KEEP_FORMAT = 2;
+  // PiiFormatStrategy, template "[%t]".
+  PII_SUGGESTED_REWRITE_LABEL = 3;
+  // PiiLastNStrategy, count 4, '*', keep_format.
+  PII_SUGGESTED_REWRITE_KEEP_LAST_FOUR = 4;
+}
+
+// One kind found in the document and what it adds to the risk score.
+message PiiRiskKind
+{
+  // A custom index is into the layer's TypedLayer.custom_pii_kinds.
+  PiiKindRef kind = 1;
+  uint32 mentions = 2;
+  PiiSeverity severity = 3;
+  // The sum over the kind's mentions of the confidence weight, a heuristic
+  // over the evidence facts and never a probability: 1 for a deny list hit
+  // or a label with a passed checksum, 0.9 for a passed checksum, 0.85 for
+  // a label, 0.75 for the shape alone.
+  float weighted_count = 4;
+  // severity weight x log2(1 + weighted_count).
+  float contribution = 5;
+  // The rule a suggested RedactionPolicy gives the kind.
+  PiiSuggestedRewrite suggested = 6;
+}
+
+// The one annotation of a turbo:pii-risk layer (#1889): a per-document
+// score and level for routing (index as is, redact, quarantine), computed
+// from the turbo:pii layer alone. It carries kinds and counts, never a
+// value, so it is returned under every PiiOutputOptions.
+message PiiRiskAnnotation
+{
+  // The sum over kinds, in kind order, of PiiRiskKind.contribution. Adding
+  // a mention never lowers it.
+  float score = 1;
+  PiiRiskLevel level = 2;
+  uint32 mentions = 3;
+  // Mentions per 1,000 characters (Unicode scalar values) of the view.
+  float density_per_1000_chars = 4;
+  // One entry per kind found, by kind id; custom kinds after built-ins.
+  repeated PiiRiskKind kinds = 5;
+  // The FNV-1a digest of the severity table used: the built-in table
+  // always gives the same one.
+  fixed64 severity_table_digest = 6;
+  // The length of the scanned view in Unicode scalar values.
+  uint32 chars = 7;
+}
+
+message NoiseSpan
+{
+  string severity = 1;
+  double score = 2;
+}
+
+message TextArtifact
+{
+  string kind = 1;
+}
+
+message EmbeddedAsset
+{
+  string format = 1;
+  string media_type = 2;
+  string declared_type = 3;
+  string encoding = 4;
+  SpanFragment payload_span = 5;
+  uint64 decoded_bytes = 6;
+  optional uint32 width = 7;
+  optional uint32 height = 8;
+}
+
+message SpellingCorrection
+{
+  string suggestion = 1;
+  uint32 edit_distance = 2;
+}
+
+message PlaceholderAnnotation
+{
+  string kind = 1;
+}
+
+message EmojiAnnotation
+{
+  string kind = 1;
+  string name = 2;
+  string region = 3;
+}
+
+message ProtectedSpanAnnotation
+{
+  uint32 index = 1;
+}
+
+message AbbreviationAnnotation
+{
+  string form = 1;
+}
+
+message MatchAnnotation
+{
+  uint32 token_start = 1;
+  uint32 token_end = 2;
+  string label = 3;
+  uint32 rule_id = 4;
+}
+
+message BoilerplateAnnotation
+{
+  uint32 target_index = 1;
+  optional string kind = 2;
+  float score = 3;
+}
+
+message ConfidenceAnnotation
+{
+  uint32 target_index = 1;
+  double confidence = 2;
+}
+
+message StopwordFlagAnnotation
+{
+  uint32 token_index = 1;
+  string language = 2;
+  bool is_stopword = 3;
+}
+
+message WordTypeAnnotation
+{
+  uint32 token_index = 1;
+  string kind = 2;
+}
+
+message ReadingAnnotation
+{
+  uint32 token_index = 1;
+  optional string reading = 2;
+  optional string pronunciation = 3;
+  optional string lemma = 4;
+}
+
+message KeywordAnnotation
+{
+  string phrase = 1;
+  double score = 2;
+  string algorithm = 3;
+  uint32 terms = 4;
+}
+
+message SourceEncodingAnnotation
+{
+  string encoding = 1;
+  float confidence = 2;
+  string evidence = 3;
+}
+
+message VectorAnnotation
+{
+  uint32 target_index = 1;
+  uint32 dim = 2;
+  bool empty = 3;
+  repeated float values = 4;
+}
+
+message ChunkAnnotation
+{
+  uint32 level = 1;
+  optional uint32 parent_index = 2;
+  uint32 sentence_start = 3;
+  uint32 sentence_end = 4;
+  string cut_reason = 5;
+  int64 cost = 6;
+  uint32 model_tokens = 7;
+  bool over_budget = 8;
+  optional uint32 page_start = 9;
+  optional uint32 page_end = 10;
+  repeated PageBoundingBoxProto page_boxes = 11;
+  // The chunk's text (#3692): TypedDocumentResult.raw_text from its first
+  // span's start to its last span's end. Filled only when the request
+  // asked for it (TypedResultOptions.chunk_text on
+  // AnalyzeDocumentProgressive); empty otherwise.
+  string text = 12;
+}
+
+message LevelAnnotation
+{
+  string kind = 1;
+  uint32 unit_index = 2;
+  optional uint32 parent_index = 3;
+}
+
+message BoundaryAnnotation
+{
+  uint32 sentence_index = 1;
+  int32 cost = 2;
+  string reason = 3;
+}
+
+message StructureAnnotation
+{
+  string kind = 1;
+  optional uint32 parent_index = 2;
+  uint32 depth = 3;
+}
+
+message AnswerAnnotation
+{
+  double score = 1;
+  double probability = 2;
+  double null_score = 3;
+  double null_probability = 4;
+  string text = 5;
+}
+
+message EdgeAnnotation
+{
+  uint32 from_index = 1;
+  uint32 to_index = 2;
+  string kind = 3;
+  double score = 4;
+}
+
+message GroupAnnotation
+{
+  repeated uint32 members = 1;
+}
+
+message LinkedEntityAnnotation
+{
+  uint32 entity_index = 1;
+  optional string kb_id = 2;
+  string provider_id = 3;
+  string canonical_name = 4;
+  string matched_alias = 5;
+  double score = 6;
+  optional string nil_reason = 7;
+  optional uint32 nil_cluster = 8;
+}
+
+message CalibratedAnnotation
+{
+  uint32 target_index = 1;
+  repeated double raw = 2;
+  repeated double calibrated = 3;
+  repeated uint32 prediction_set = 4;
+  optional string abstention = 5;
+}
+
+message TokenVectorWindowAnnotation
+{
+  uint32 window_index = 1;
+}
+
+message Utf16SpanAnnotation
+{
+  uint32 target_index = 1;
+  uint32 start16 = 2;
+  uint32 end16 = 3;
+  bool cut = 4;
+}
+
+message ModalityAnnotation
+{
+  string polarity = 1;
+  string epistemic = 2;
+  string deontic = 3;
+  optional SpanFragment cue = 4;
+  float confidence = 5;
+}
+
+message ConsolidatedMentionProto
+{
+  SpanFragment span = 1;
+  optional uint32 entity_index = 2;
+  bool is_representative = 3;
+  optional string role = 4;
+}
+
+message EntityRelationProto
+{
+  uint32 subject = 1;
+  uint32 object = 2;
+  string kind = 3;
+  float score = 4;
+  uint32 support = 5;
+}
+
+message DocumentEntityAnnotation
+{
+  string canonical_name = 1;
+  string kind = 2;
+  optional string kb_id = 3;
+  optional float latitude = 4;
+  optional float longitude = 5;
+  optional string country_code = 6;
+  repeated ConsolidatedMentionProto mentions = 7;
+  uint32 subject_count = 8;
+  uint32 object_count = 9;
+  uint32 modifier_count = 10;
+  uint32 other_count = 11;
+  float mean_sentiment = 12;
+  uint32 sentiment_mentions = 13;
+  float confidence = 14;
+  repeated EntityRelationProto relations = 15;
+}
+
+message EventArgumentProto
+{
+  SpanFragment span = 1;
+  string role = 2;
+  string anchored_layer = 3;
+  optional uint32 anchored_index = 4;
+}
+
+message EventAnnotation
+{
+  optional string trigger_lemma = 1;
+  uint32 sentence_index = 2;
+  float confidence = 3;
+  repeated EventArgumentProto arguments = 4;
+}
+
+message EduAnnotation
+{
+  uint32 index = 1;
+  uint32 sentence_index = 2;
+  string text = 3;
+}
+
+message SparseTermEntryProto
+{
+  uint32 term_id = 1;
+  float weight = 2;
+  optional SpanFragment span = 3;
+  repeated SpanFragment occurrences = 4;
+}
+
+message SparseTermsAnnotation
+{
+  uint32 target_index = 1;
+  repeated SparseTermEntryProto entries = 2;
+}
+
+message AlternativeAnnotation
+{
+  uint32 position = 1;
+  uint32 position_length = 2;
+  uint32 mode_bits = 3;
+  optional double score = 4;
+  optional string form = 5;
+}
+
+// Position-length lexical token lattice arc (`turbo:token-graph`, #2340).
+message TokenArcAnnotation
+{
+  uint32 position = 1;
+  uint32 position_length = 2;
+  string term = 3;
+  uint32 kind = 4;
+  uint32 num_positions = 5;
+}
+
+message NBestCandidateProto
+{
+  uint32 rank = 1;
+  double sequence_score = 2;
+  string tag = 3;
+  optional double probability = 4;
+}
+
+message NBestAnnotation
+{
+  uint32 target_index = 1;
+  string tagset = 2;
+  repeated NBestCandidateProto candidates = 3;
+}
+
+message TableCellAnnotation
+{
+  uint32 table_id = 1;
+  uint32 row_index = 2;
+  uint32 col_index = 3;
+  uint32 row_span = 4;
+  uint32 col_span = 5;
+  bool is_header = 6;
+  string align = 7;
+}
+
+message KeyValuePairAnnotation
+{
+  SpanFragment key_span = 1;
+  SpanFragment separator_span = 2;
+  SpanFragment value_span = 3;
+  string key_text = 4;
+  string value_text = 5;
+}
+
+message EntitySalienceAnnotation
+{
+  uint32 entity_index = 1;
+  float salience = 2;
+  uint32 rank = 3;
+  float position_score = 4;
+  float syntax_score = 5;
+  float frequency_score = 6;
+  float centrality_score = 7;
+}
+
+message ChunkTableHeaderAnnotation
+{
+  uint32 chunk_index = 1;
+  uint32 table_id = 2;
+  bool is_continuation = 3;
+  repeated SpanFragment header_cells = 4;
+  string header_prefix = 5;
+}
+
+message RecordValueAnnotation
+{
+  uint32 record_index = 1;
+  string record_type = 2;
+  uint32 instance = 3;
+  string path = 4;
+  double score = 5;
+  double logit = 6;
+}
+
+// View-specific heuristic metrics, not annotation probabilities. Every metric
+// must be present. Explicit presence preserves zero values, including -0.0.
+// Ratios/composite score are finite [0,1], MTLD is finite and nonnegative,
+// and readability indices are finite but may be negative. Flags use the
+// shared QualityFlags bit set (currently bits 0 through 6).
+message QualityMetricsAnnotation
+{
+  optional float composite_score = 1;
+  optional float mtld_lexical_diversity = 2;
+  optional float flesch_kincaid_grade = 3;
+  optional float automated_readability_index = 4;
+  optional float coleman_liau_index = 5;
+  optional float information_density = 6;
+  optional float alpha_ratio = 7;
+  optional float digit_ratio = 8;
+  optional float symbol_ratio = 9;
+  optional float whitespace_ratio = 10;
+  optional float replacement_ratio = 11;
+  uint32 flags = 12;
+}
+
+// One syntactic or morphological grammar diagnostic in turbo:grammar_diagnostics.
+message GrammarDiagnosticAnnotation
+{
+  enum Category
+  {
+    SUBJECT_VERB_AGREEMENT = 0;
+    DETERMINER_NOUN_AGREEMENT = 1;
+    ARTICLE_PHONETICS = 2;
+    AUXILIARY_VERB_FORM = 3;
+    REPEATED_TOKEN = 4;
+    CASE_GOVERNMENT = 5;
+    CLAUSE_PUNCTUATION = 6;
+  }
+  string rule_id = 1;
+  optional Category category = 2;
+  string message = 3;
+  repeated string replacements = 4;
+  float confidence = 5;
+}
+
+// Exact layer instance and item range supporting an evidence record.
+message EvidenceSupport
+{
+  string layer = 1;
+  string instance = 2;
+  uint32 start = 3;
+  uint32 end = 4;
+}
+
+// One record aligned to its selected category row. The producer is the
+// annotation's model_ref; annotation spans are projected source evidence.
+// Raw scores are finite and may be negative; calibrated scores are [0,1].
+message EvidenceAnnotation
+{
+  uint32 target_index = 1;
+  optional double raw_score = 2;
+  optional double calibrated_probability = 3;
+  optional string abstention = 4;
+  repeated EvidenceSupport support = 5;
+  optional string iri = 6;
+  optional string scheme = 7;
+}
+
+// One strongly-typed annotation in a TypedLayer.
+// Content is carried by the enclosing annotation's projected spans. Optional
+// speaker/cue messages retain presence even when normalization deletes their
+// text and projects them to an empty span.
+message QuotationAnnotation
+{
+  enum Kind
+  {
+    DIRECT = 0;
+    INDIRECT = 1;
+    MIXED = 2;
+  }
+  optional Kind kind = 1;
+  // Required on successful quotation records. Explicit presence preserves
+  // every native f32 bit, including negative zero, and distinguishes omission.
+  optional float confidence = 2;
+  SpanFragment speaker = 3;
+  SpanFragment cue_verb = 4;
+  // Raw contextual row in the producer's default coreference chains. The
+  // native layer does not bounds-check or resolve this field; it may be
+  // present without a chain layer, and is not an indexes_layer reference.
+  optional uint32 speaker_chain = 5;
+}
+
+message PageBoundingBoxProto
+{
+  uint32 page = 1;
+  float x0 = 2;
+  float y0 = 3;
+  float x1 = 4;
+  float y1 = 5;
+}
+
+message LayoutBoxAnnotation
+{
+  uint32 page = 1;
+  float x0 = 2;
+  float y0 = 3;
+  float x1 = 4;
+  float y1 = 5;
+}
+
+message ChunkCitationAnnotation
+{
+  uint32 chunk_index = 1;
+  optional uint32 page_start = 2;
+  optional uint32 page_end = 3;
+  repeated PageBoundingBoxProto page_boxes = 4;
+}
+
+// One linked ontology concept occurrence in turbo:concepts.
+message ConceptTagAnnotation
+{
+  // Identifier of the concept scheme owning concept_iri.
+  string scheme_id = 1;
+  // Canonical RFC 3987 absolute IRI of the linked concept.
+  string concept_iri = 2;
+  // Preferred display label of the linked concept.
+  string pref_label = 3;
+  // Disambiguation score in [0.0, 1.0].
+  double score = 4;
+  // Identifier of the concept provider that produced this link.
+  string provider_id = 5;
+  // Retrieval path ("alias", "dense", or "both") that matched the concept.
+  string candidate_path = 6;
+  // Document occurrence family ("entity", "keyword", or "noun_chunk").
+  string input_source = 7;
+}
+
+message TypedAnnotation
+{
+  repeated SpanFragment spans = 1;
+  optional double probability = 2;
+  optional string model_ref = 3;
+
+  oneof value
+  {
+    SentenceAnnotation sentence = 10;
+    TokenAnnotation token = 11;
+    WordAnnotation word = 12;
+    SubwordAnnotation subword = 13;
+    PosTagAnnotation pos_tag = 14;
+    MorphFeaturesAnnotation morph_features = 15;
+    LemmaAnnotation lemma = 16;
+    StemAnnotation stem = 17;
+    TermAnnotation term = 18;
+    ChunkTagAnnotation chunk_tag = 19;
+    PhraseChunkAnnotation phrase_chunk = 20;
+    PhraseAnnotation phrase = 21;
+    DependencyAnnotation dependency = 22;
+    EntityAnnotation entity = 23;
+    RelationAnnotation relation = 24;
+    CorefMentionAnnotation coref_mention = 25;
+    CorefChainAnnotation coref_chain = 26;
+    SpeakerAnnotation speaker = 27;
+    WordNetSenseAnnotation wordnet_sense = 28;
+    LexicalExpansionAnnotation lexical_expansion = 29;
+    GlossaryTermAnnotation glossary_term = 30;
+    NumberAnnotation number = 31;
+    OrdinalAnnotation ordinal = 32;
+    MoneyAnnotation money = 33;
+    QuantityAnnotation quantity = 34;
+    TemporalAnnotation temporal = 35;
+    TimeAnnotation time = 36;
+    DocumentDateAnnotation document_date = 37;
+    PlaceResolution place = 38;
+    ContainmentChain containment = 39;
+    RegionVote region_vote = 40;
+    LanguageAnnotation language = 41;
+    LanguageSpanAnnotation language_span = 42;
+    CategoryAnnotation category = 43;
+    SentimentAnnotation sentiment = 44;
+    EmotionAnnotation emotion = 45;
+    AspectAnnotation aspect = 46;
+    OpinionAnnotation opinion = 47;
+    IncivilityAnnotation incivility = 48;
+    PragmaticsAnnotation pragmatics = 49;
+    PiiMention pii = 50;
+    NoiseSpan noise = 51;
+    TextArtifact artifact = 52;
+    EmbeddedAsset asset = 53;
+    SpellingCorrection correction = 54;
+    PlaceholderAnnotation placeholder = 55;
+    EmojiAnnotation emoji = 56;
+    ProtectedSpanAnnotation protected_span = 57;
+    AbbreviationAnnotation abbreviation = 58;
+    MatchAnnotation rule_match = 59;
+    BoilerplateAnnotation boilerplate = 60;
+    ConfidenceAnnotation confidence = 61;
+    StopwordFlagAnnotation stopword_flag = 62;
+    WordTypeAnnotation word_type = 63;
+    ReadingAnnotation reading = 64;
+    KeywordAnnotation keyword = 65;
+    SourceEncodingAnnotation source_encoding = 66;
+    VectorAnnotation vector = 67;
+    ChunkAnnotation chunk = 68;
+    LevelAnnotation level_unit = 69;
+    BoundaryAnnotation boundary = 70;
+    StructureAnnotation structure = 71;
+    AnswerAnnotation answer = 72;
+    EdgeAnnotation edge = 73;
+    GroupAnnotation group = 74;
+    LinkedEntityAnnotation linked_entity = 75;
+    CalibratedAnnotation calibrated = 76;
+    TokenVectorWindowAnnotation token_vector_window = 77;
+    Utf16SpanAnnotation utf16_span = 78;
+    ModalityAnnotation modality = 79;
+    DocumentEntityAnnotation document_entity = 80;
+    EventAnnotation event = 81;
+    EduAnnotation edu = 82;
+    SparseTermsAnnotation sparse_terms = 83;
+    AlternativeAnnotation alternative = 84;
+    NBestAnnotation nbest = 85;
+    TableCellAnnotation table_cell = 86;
+    KeyValuePairAnnotation key_value_pair = 87;
+    RecordValueAnnotation record_value = 88;
+    EntitySalienceAnnotation entity_salience = 89;
+    ChunkTableHeaderAnnotation chunk_table_header = 90;
+    QualityMetricsAnnotation text_quality = 91;
+    QualityMetricsAnnotation span_quality = 92;
+    EvidenceAnnotation evidence = 93;
+    QuotationAnnotation quotation = 94;
+    LayoutBoxAnnotation layout_box = 95;
+    ChunkCitationAnnotation chunk_citation = 96;
+    GrammarDiagnosticAnnotation grammar_diagnostic = 97;
+    // turbo:pii-edits (#1902).
+    PiiEditAnnotation pii_edit = 98;
+    // turbo:pii-candidates (#1903).
+    PiiCandidateAnnotation pii_candidate = 99;
+    PiiRiskAnnotation pii_risk = 100;
+    // turbo:token-graph (#2340).
+    TokenArcAnnotation token_arc = 101;
+    // turbo:concepts (#4578).
+    ConceptTagAnnotation concept_tag = 102;
+    // turbo:money-rates (#5091).
+    MoneyRatesAnnotation money_rates = 103;
+    // turbo:country-evidence (#5091).
+    CountryEvidenceAnnotation country_evidence = 104;
+  }
+}

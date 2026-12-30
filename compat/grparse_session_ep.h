@@ -28,8 +28,11 @@ namespace grparse {
 // actually runs when the selection is kCuda in a build that carries native
 // TensorRT (native_tensorrt_build); kLevelZero is where the table structure
 // decoder runs under a kOpenVino GPU selection (src/levelzero/).  Both
-// appear only as a placement's `actual`.
-enum class OrtEp { kCpu, kCuda, kOpenVino, kTensorRt, kLevelZero };
+// appear only as a placement's `actual`.  kTurboEmbed is not a runtime in
+// this process at all: it is the embedding model served by a turboembed
+// server (src/embeddings/turboembed_backend.h), listed so the placements
+// name every model gRParse answers with.  It is never a selection either.
+enum class OrtEp { kCpu, kCuda, kOpenVino, kTensorRt, kLevelZero, kTurboEmbed };
 
 // Numeric precision a session asks its provider for.  kProviderDefault leaves
 // the provider's own choice alone, which for the OpenVINO GPU plugin is half
@@ -249,7 +252,9 @@ class PlacementHandle final {
 // its own selection (GRPARSE_EMBEDDING_BACKEND, independent of
 // GRPARSE_ORT_EP): `backend` is kCpu, kOpenVino or kTensorRt, and `device` is
 // what the runtime reports after the build (src/embeddings/tensor_backend.h).
-void record_embedding_placement(OrtEp backend, std::string device);
+// Under kTurboEmbed `device` is the device as the turboembed server names it
+// ("levelzero:0") and `identity` the device its runtime reports.
+void record_embedding_placement(OrtEp backend, std::string device, DeviceIdentity identity = {});
 
 // Every placement recorded so far, one entry per (model, requested, actual,
 // device, identity, pin), in first-built order.  Deterministic for a fixed

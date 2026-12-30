@@ -94,7 +94,8 @@ ChunkEmbedder::ChunkEmbedder(std::shared_ptr<EmbeddingEngine> engine, EmbeddingC
   }
   if ((config_.backend == EmbeddingBackend::cpu && identity_.backend != "cpu") ||
       (config_.backend == EmbeddingBackend::openvino && identity_.backend != "openvino") ||
-      (config_.backend == EmbeddingBackend::tensorrt && identity_.backend != "tensorrt")) {
+      (config_.backend == EmbeddingBackend::tensorrt && identity_.backend != "tensorrt") ||
+      (config_.backend == EmbeddingBackend::turboembed && identity_.backend != "turboembed")) {
     throw std::invalid_argument("embedding engine differs from the explicitly selected backend");
   }
   batch_size_ = std::min(config_.max_batch_size, engine_->max_batch_size());

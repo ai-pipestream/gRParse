@@ -203,7 +203,7 @@ determinism guarantee above applies to the preexisting chunk fields.
 Server configuration is independent of `GRPARSE_ORT_EP`:
 
 ```bash
-GRPARSE_EMBEDDING_BACKEND=cpu          # off (default), cpu, openvino, tensorrt
+GRPARSE_EMBEDDING_BACKEND=cpu          # off (default), cpu, openvino, tensorrt, turboembed (below)
 GRPARSE_EMBEDDING_MODEL_DIR=/models/embeddings # default: $GRPARSE_MODELS_DIR/embeddings
 GRPARSE_EMBEDDING_DEVICE=GPU           # OpenVINO: GPU or GPU.<index>
 GRPARSE_EMBEDDING_GPU_INDEX=0          # TensorRT GPU ordinal
@@ -220,6 +220,37 @@ model, the CUDA device the TensorRT engine was built on, none on the CPU.
 `compose.stack.embeddings.yaml` has no default backend; compose stops until
 `GRPARSE_EMBEDDING_BACKEND` names one. `GetServiceInfo.embeddings`
 reports the loaded model and effective bounds, and is absent when disabled.
+A turboembed server can compute the vectors instead of a model loaded here.
+`GRPARSE_TURBOEMBED_TARGET` selects that backend by itself; naming a local
+backend beside it stops the startup:
+
+```bash
+GRPARSE_TURBOEMBED_TARGET=turbo-host:8081   # host:port of the turboembed server
+GRPARSE_TURBOEMBED_MODEL=all-minilm-l6-v2   # the served bundle's name (default)
+GRPARSE_TURBOEMBED_DEVICE=gpu               # device kind the bundle must run on: gpu (default), npu, cpu
+GRPARSE_TURBOEMBED_CONNECT_SECONDS=60       # how long startup waits for the server
+GRPARSE_TURBOEMBED_BATCH_SECONDS=120        # cap on one batch
+```
+
+gRParse reads the bundle from the server's capability listing at startup and
+stops when the server does not answer in time, does not serve the bundle,
+serves it for another task, or runs it on another device kind than the one
+required. The model identity it reports is the server's: the model id, the
+bundle's SHA-256 as the revision, backend `turboembed`
+(`EMBEDDING_BACKEND_TURBOEMBED`). The placement line and
+`grparse_ort_sessions` list the model as `embeddings` with actual
+`TurboEmbed`, the device as the server names it (`levelzero:0`) and the
+device its runtime reports. Each batch goes over one bidirectional
+`AnalyzeStream` with truncation off, so an over-long text is the same
+`INVALID_ARGUMENT`. Each batch also reads the listing again first: a server
+restarted with another bundle, or on another device kind, fails the batch
+(`INTERNAL`) instead of answering under the identity reported at startup. A
+server that cannot be reached, or a stream that breaks, is `UNAVAILABLE`.
+Both are logged and counted in
+`grparse_embedding_failures_total{backend="turboembed"}`.
+`compose.stack.turboembed.yaml` layers this onto the stack and has no default
+target.
+
 Requests may assert `embedding_options.model_id` and choose a smaller positive
 `batch_size`. `text_mode=EMBEDDING_TEXT_MODE_TEXT` (also the default) embeds
 `Chunk.text` verbatim. `EMBEDDING_TEXT_MODE_CONTEXTUALIZED` prepends each heading

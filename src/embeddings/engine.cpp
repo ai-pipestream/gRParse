@@ -1,6 +1,7 @@
 #include "grparse/embedding.h"
 #include "failure.h"
 #include "tensor_backend.h"
+#include "turboembed_backend.h"
 #include "grparse_session_ep.h"
 #include "../targets/sha256.h"
 #include "../chunking/token_counter.h"
@@ -209,6 +210,10 @@ class LocalEmbeddingEngine final : public EmbeddingEngine {
 
 std::shared_ptr<EmbeddingEngine> make_embedding_engine(const EmbeddingConfig& config) {
   if (config.backend == EmbeddingBackend::disabled) return {};
+  // A served model, not a loaded one: nothing is read from model_dir.
+  if (config.backend == EmbeddingBackend::turboembed) {
+    return embedding::detail::make_turboembed_engine(config);
+  }
   return std::make_shared<LocalEmbeddingEngine>(config);
 }
 }  // namespace grparse

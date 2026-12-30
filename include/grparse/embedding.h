@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -19,7 +20,9 @@ using EmbeddingCancelled = std::function<bool()>;
 struct EmbeddingModelIdentity {
   std::string model_id;
   std::string revision;
-  std::string backend;  // "cpu", "openvino", or "tensorrt"; no silent fallback
+  // "cpu", "openvino", "tensorrt", or "turboembed" (a turboembed server over
+  // gRPC); no silent fallback.
+  std::string backend;
   std::string pooling;  // e.g. "attention-mask-mean"
   std::size_t dimensions = 0;
   std::size_t max_input_tokens = 0;  // includes special tokens
@@ -56,10 +59,29 @@ class EmbeddingEngine {
                              EmbeddingBatchResult* result) = 0;
 };
 
-enum class EmbeddingBackend { disabled, cpu, openvino, tensorrt };
+enum class EmbeddingBackend { disabled, cpu, openvino, tensorrt, turboembed };
+
+// The turboembed server the turboembed backend embeds through
+// (src/embeddings/turboembed_backend.h). gRParse loads no embedding model
+// itself under this backend: the model, its tokenizer and its device are the
+// server's, read back from its capability listing.
+struct TurboEmbedOptions {
+  std::string target;  // host:port (GRPARSE_TURBOEMBED_TARGET)
+  // The served bundle's name, as the server's capability listing names it.
+  std::string model = "all-minilm-l6-v2";
+  // The device kind the bundle must report: "gpu", "npu" or "cpu". A bundle
+  // on any other kind fails startup and every later batch; cpu is a
+  // deliberate choice, never what a missing GPU turns into.
+  std::string device_kind = "gpu";
+  // How long startup waits for the server to answer its capability listing.
+  std::chrono::milliseconds connect_timeout{60000};
+  // The cap on one batch's stream, beside the caller's own cancellation.
+  std::chrono::milliseconds batch_timeout{120000};
+};
 
 struct EmbeddingConfig {
   EmbeddingBackend backend = EmbeddingBackend::disabled;
+  TurboEmbedOptions turboembed;
   std::filesystem::path model_dir;
   std::string device = "GPU";  // native OpenVINO device
   // Compiled-blob cache for the native OpenVINO device (GRPARSE_OPENVINO_CACHE_DIR,

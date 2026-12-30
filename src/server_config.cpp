@@ -17,6 +17,7 @@
 #include "grparse/ocr_rect_render.h"
 #include "grparse/remote_page_source.h"
 #include "grparse/vlm_convert.h"
+#include "embeddings/turboembed_config.h"
 #include "form_keying_limits.h"
 #include "grparse_inference_model.h"
 #include "grparse_session_ep.h"
@@ -283,14 +284,25 @@ bool configure_ocr_rotation() {
 
 EmbeddingConfig read_embedding_config(const std::filesystem::path& models_dir) {
   EmbeddingConfig config;
-  const auto backend = configured_mode("GRPARSE_EMBEDDING_BACKEND", "off",
-                                       {"off", "cpu", "openvino", "tensorrt"});
+  // A set GRPARSE_TURBOEMBED_TARGET selects the turboembed backend by itself
+  // (src/embeddings/turboembed_config.h).
+  const std::string turboembed_target = collector_env("GRPARSE_TURBOEMBED_TARGET");
+  const auto backend = configured_mode("GRPARSE_EMBEDDING_BACKEND",
+                                       turboembed_target.empty() ? "off" : "turboembed",
+                                       {"off", "cpu", "openvino", "tensorrt", "turboembed"});
+  if (backend == "turboembed" || !turboembed_target.empty()) {
+    config.turboembed = embedding::read_turboembed_options(backend, turboembed_target);
+    config.backend = EmbeddingBackend::turboembed;
+  }
   if (backend == "off") return config;
   if (backend == "cpu") config.backend = EmbeddingBackend::cpu;
   if (backend == "openvino") config.backend = EmbeddingBackend::openvino;
   if (backend == "tensorrt") config.backend = EmbeddingBackend::tensorrt;
   const auto directory = collector_env("GRPARSE_EMBEDDING_MODEL_DIR");
-  config.model_dir = directory.empty() ? models_dir / "embeddings" : std::filesystem::path(directory);
+  if (config.backend != EmbeddingBackend::turboembed) {  // a served model has no directory here
+    config.model_dir =
+        directory.empty() ? models_dir / "embeddings" : std::filesystem::path(directory);
+  }
   const auto device = collector_env("GRPARSE_EMBEDDING_DEVICE");
   if (!device.empty()) config.device = device;
   // Require a native Intel GPU selection; AUTO/HETERO/MULTI could silently
