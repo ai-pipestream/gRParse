@@ -299,6 +299,15 @@ size limit `RESOURCE_EXHAUSTED` with the Document's size, a `max_tokens` it
 does not take `INVALID_ARGUMENT` in its words. The hierarchical chunker is
 always gRParse's own.
 
+gRParse sends and reads messages of up to 1 GiB on its channel to the
+turboembed server. What the server takes in one request is its own setting,
+`--max-message-bytes` (`TURBO_KSERVE_MAX_MESSAGE_BYTES`), which is 64 MiB
+unless set: start the server with `TURBO_KSERVE_MAX_MESSAGE_BYTES=1073741824`
+so the two agree. The server's answer for a Document is many times the
+Document's text, and its reply limit follows the same setting. A Document
+with more text than the server's graph limit (64 MiB) is
+`RESOURCE_EXHAUSTED` too, in the server's words.
+
 Requests may assert `embedding_options.model_id` and choose a smaller positive
 `batch_size`. `text_mode=EMBEDDING_TEXT_MODE_TEXT` (also the default) embeds
 `Chunk.text` verbatim. `EMBEDDING_TEXT_MODE_CONTEXTUALIZED` prepends each heading

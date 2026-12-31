@@ -20,6 +20,11 @@
 # placement lines and grparse_ort_sessions list the model as "embeddings",
 # actual TurboEmbed, with the device the turboembed server reports.
 #
+# Start the turboembed server with TURBO_KSERVE_MAX_MESSAGE_BYTES=1073741824
+# (1 GiB; its default is 64 MiB). gRParse sends and reads messages of up to
+# 1 GiB on this channel, and the server's setting is what bounds a request
+# and its answer.
+#
 # The same server can chunk: a hybrid chunk request that names
 # CHUNK_ENGINE_TURBOEMBED is cut by its chunker with the served model's
 # tokenizer, and GRPARSE_CHUNK_ENGINE=turboembed makes that the default for

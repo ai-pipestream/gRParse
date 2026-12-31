@@ -41,7 +41,9 @@ namespace grparse::embedding::detail {
 //   INVALID_ARGUMENT     an option this engine does not honor, or a
 //                        max_tokens the server does not take, with its reason
 //   RESOURCE_EXHAUSTED   the Document is more than the server takes in one
-//                        request, with its size
+//                        request (its --max-message-bytes; this channel
+//                        carries kTurboembedMessageBytes), or its text is
+//                        more than the server's graph limit, with its size
 //   UNAVAILABLE          the server did not answer, or not within
 //                        chunk_timeout
 //   FAILED_PRECONDITION  the server refused the request, or serves another

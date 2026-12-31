@@ -7,7 +7,11 @@
 #include <stdexcept>
 #include <string>
 
+#include <grpc/grpc.h>
+#include <grpcpp/support/channel_arguments.h>
+
 #include "../src/embeddings/turboembed_config.h"
+#include "grparse/document_parser_service.h"
 #include "server_config.h"
 #include "support/check.h"
 
@@ -148,6 +152,38 @@ void verify_the_target_selects_the_backend() {
   ::unsetenv("GRPARSE_EMBEDDING_BATCH_SIZE");
 }
 
+// The integer `key` holds in `arguments`, or -2 when it is not set.
+int integer_argument(const grpc::ChannelArguments& arguments, std::string_view key) {
+  const grpc_channel_args args = arguments.c_channel_args();
+  for (size_t i = 0; i < args.num_args; i++) {
+    if (key == args.args[i].key && args.args[i].type == GRPC_ARG_INTEGER) {
+      return args.args[i].value.integer;
+    }
+  }
+  return -2;
+}
+
+// A Document goes to the turboembed server in one message and its answer
+// comes back in one: both up to 1 GiB, the request limit the stack's
+// turboembed server runs with, which the collectors' limit is under.
+void verify_the_channel_carries_a_gibibyte() {
+  using grparse::embedding::kTurboembedMessageBytes;
+  const grpc::ChannelArguments arguments = grparse::embedding::turboembed_channel_arguments();
+  require_equal(kTurboembedMessageBytes, 1 << 30, "the limit is 1 GiB");
+  require(kTurboembedMessageBytes > grparse::kMaxMessageBytes, "it is over the collectors' limit");
+  require_equal(integer_argument(arguments, GRPC_ARG_MAX_SEND_MESSAGE_LENGTH),
+                kTurboembedMessageBytes, "a request may be 1 GiB");
+  require_equal(integer_argument(arguments, GRPC_ARG_MAX_RECEIVE_MESSAGE_LENGTH),
+                kTurboembedMessageBytes, "an answer may be 1 GiB");
+  const grpc::ChannelArguments collectors = grparse::collector_channel_arguments();
+  for (const char* key : {GRPC_ARG_KEEPALIVE_TIME_MS, GRPC_ARG_KEEPALIVE_TIMEOUT_MS,
+                          GRPC_ARG_KEEPALIVE_PERMIT_WITHOUT_CALLS}) {
+    require_equal(integer_argument(arguments, key), integer_argument(collectors, key),
+                  std::string("the collectors' keepalive policy is kept: ") + key);
+    require(integer_argument(arguments, key) != -2, std::string(key) + " is set");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -155,5 +191,6 @@ int main() {
       verify_defaults_and_overrides,
       verify_refusals_name_the_variable,
       verify_the_target_selects_the_backend,
+      verify_the_channel_carries_a_gibibyte,
   });
 }

@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "grparse/document_parser_service.h"
+
 namespace grparse::embedding {
 namespace {
 
@@ -29,6 +31,12 @@ std::chrono::seconds seconds_setting(const char* name, int fallback) {
 }
 
 }  // namespace
+
+grpc::ChannelArguments turboembed_channel_arguments() {
+  CollectorChannelOptions options;
+  options.max_message_bytes = kTurboembedMessageBytes;
+  return collector_channel_arguments(options);
+}
 
 TurboEmbedOptions read_turboembed_options(const std::string& backend, const std::string& target) {
   if (backend != "turboembed") {

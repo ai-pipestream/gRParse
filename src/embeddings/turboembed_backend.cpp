@@ -20,6 +20,7 @@
 #include "grparse/document_parser_service.h"
 #include "grparse_session_ep.h"
 #include "turbo_analysis.grpc.pb.h"
+#include "turboembed_config.h"
 
 namespace grparse::embedding::detail {
 namespace {
@@ -194,7 +195,7 @@ class TurboEmbedEngine final : public EmbeddingEngine {
     }
     if (!channel_) {
       channel_ = grpc::CreateCustomChannel(options_.target, grpc::InsecureChannelCredentials(),
-                                           collector_channel_arguments());
+                                           turboembed_channel_arguments());
     }
     stub_ = turbo::AnalysisService::NewStub(channel_);
     std::string problem;

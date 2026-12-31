@@ -119,6 +119,7 @@ enum class ChunkFault {
   kNoTyped,         // a Complete event without the typed answer
   kOtherModel,      // the subwords were counted by another bundle
   kTooLarge,        // RESOURCE_EXHAUSTED, as for a request over the size limit
+  kTooMuchText,     // OUT_OF_RANGE, as for text over the server's graph limit
   kRefused,         // INVALID_ARGUMENT that is not about the budget
   kUnavailable,     // the call ends UNAVAILABLE
   kHang,            // no answer until the client gives up
@@ -192,6 +193,11 @@ class FakeTurboChunker {
     if (fault == ChunkFault::kTooLarge) {
       return {grpc::StatusCode::RESOURCE_EXHAUSTED,
               "TURBO_E_LIMIT: request of 70000000 bytes is over the 67108864 byte limit"};
+    }
+    if (fault == ChunkFault::kTooMuchText) {
+      return {grpc::StatusCode::OUT_OF_RANGE,
+              "TURBO_E_CAPACITY: pipestream_document text length 70000000 exceeds "
+              "max_graph_bytes (67108864)"};
     }
     if (fault == ChunkFault::kRefused) {
       return {grpc::StatusCode::INVALID_ARGUMENT,

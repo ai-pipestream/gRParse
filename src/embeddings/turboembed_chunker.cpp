@@ -22,6 +22,7 @@
 #include "../targets/sha256.h"
 #include "grparse/document_parser_service.h"
 #include "turbo_analysis.grpc.pb.h"
+#include "turboembed_config.h"
 
 namespace grparse::embedding::detail {
 namespace {
@@ -77,7 +78,7 @@ class TurboChunkEngine final : public chunking::ChunkEngine {
     }
     if (!channel_) {
       channel_ = grpc::CreateCustomChannel(options_.target, grpc::InsecureChannelCredentials(),
-                                           collector_channel_arguments());
+                                           turboembed_channel_arguments());
     }
     stub_ = turbo::AnalysisService::NewStub(channel_);
     read_model();
@@ -295,7 +296,15 @@ class TurboChunkEngine final : public chunking::ChunkEngine {
       case grpc::StatusCode::RESOURCE_EXHAUSTED:
         return failed(grpc::StatusCode::RESOURCE_EXHAUSTED,
                       std::format("the Document is {} bytes without its {} image bytes, more "
-                                  "than the server takes in one request: {}",
+                                  "than the server takes in one request (its "
+                                  "--max-message-bytes): {}",
+                                  sent_bytes, image_bytes, said));
+      case grpc::StatusCode::OUT_OF_RANGE:
+        // The server's own capacity, its text limit among them; no setting
+        // of this server moves it.
+        return failed(grpc::StatusCode::RESOURCE_EXHAUSTED,
+                      std::format("the Document ({} bytes without its {} image bytes) is over "
+                                  "what the server takes: {}",
                                   sent_bytes, image_bytes, said));
       case grpc::StatusCode::DEADLINE_EXCEEDED:
         return failed(grpc::StatusCode::UNAVAILABLE,

@@ -6,9 +6,25 @@
 
 #include <string>
 
+#include <grpcpp/support/channel_arguments.h>
+
 #include "grparse/embedding.h"
 
 namespace grparse::embedding {
+
+// The largest message gRParse sends to a turboembed server or reads from
+// one: 1 GiB. The turboembed server of a gRParse stack is started with that
+// request limit (--max-message-bytes 1073741824; its own default is 64 MiB)
+// and answers with up to as much. The collectors' kMaxMessageBytes is under
+// it, so a channel with theirs would stop a message the server takes. The
+// server's limit is the one that decides: a request over it comes back
+// RESOURCE_EXHAUSTED in the server's words.
+inline constexpr int kTurboembedMessageBytes = 1024 * 1024 * 1024;
+
+// The arguments of a channel to a turboembed server: the collectors'
+// keepalive policy (collector_channel_arguments), with
+// kTurboembedMessageBytes as the message limit both ways.
+grpc::ChannelArguments turboembed_channel_arguments();
 
 // The options for the turboembed server at `target` (GRPARSE_TURBOEMBED_TARGET,
 // host:port), given the embedding backend the environment named (`backend`,

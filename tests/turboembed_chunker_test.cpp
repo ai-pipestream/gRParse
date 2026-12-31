@@ -245,6 +245,10 @@ void verify_a_server_failure_is_the_callers_failure() {
   };
   fails(ChunkFault::kTooLarge, grpc::StatusCode::RESOURCE_EXHAUSTED,
         "a Document over the server's request limit", "without its 5700 image bytes");
+  fails(ChunkFault::kTooLarge, grpc::StatusCode::RESOURCE_EXHAUSTED,
+        "a Document over the server's request limit names the setting", "--max-message-bytes");
+  fails(ChunkFault::kTooMuchText, grpc::StatusCode::RESOURCE_EXHAUSTED,
+        "a Document with more text than the server's graph takes", "max_graph_bytes");
   fails(ChunkFault::kRefused, grpc::StatusCode::FAILED_PRECONDITION, "a request the server refuses",
         "it refused the request");
   fails(ChunkFault::kUnavailable, grpc::StatusCode::UNAVAILABLE, "a server that is going away",
