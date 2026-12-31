@@ -258,6 +258,7 @@ std::string_view ort_ep_name(OrtEp ep) {
     case OrtEp::kTensorRt: return "TensorRT";
     case OrtEp::kOpenVino: return "OpenVINO";
     case OrtEp::kLevelZero: return "LevelZero";
+    case OrtEp::kTurboEmbed: return "TurboEmbed";
     case OrtEp::kCpu: break;
   }
   return "CPU";
@@ -270,6 +271,10 @@ void set_ort_ep_selection(OrtEpSelection selection) {
   }
   if (selection.ep == OrtEp::kLevelZero) {
     throw std::invalid_argument("Level Zero is not a selection: select OpenVINO on a GPU device");
+  }
+  if (selection.ep == OrtEp::kTurboEmbed) {
+    throw std::invalid_argument(
+        "turboembed is not a selection: it is the embedding backend (GRPARSE_TURBOEMBED_TARGET)");
   }
   std::lock_guard<std::mutex> lock(selection_mutex);
   current_selection = std::move(selection);
@@ -393,6 +398,7 @@ void append_execution_provider(Ort::SessionOptions& options, int legacy_gpu_inde
     }
     case OrtEp::kTensorRt:  // never selections (set_ort_ep_selection refuses them)
     case OrtEp::kLevelZero:
+    case OrtEp::kTurboEmbed:
     case OrtEp::kCpu:
       return;
   }

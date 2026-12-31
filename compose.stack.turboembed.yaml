@@ -1,0 +1,28 @@
+# Opt-in embeddings from a turboembed server for the gRParse stack: gRParse
+# loads no embedding model and sends every chunk text to the turboembed
+# server named here, over its bidirectional AnalysisService.AnalyzeStream.
+#
+# Layer this file after compose.stack.yaml and the execution-provider overlay,
+# if any, and name the server:
+#
+#   GRPARSE_TURBOEMBED_TARGET=<host>:8081 docker compose \
+#     -f compose.stack.yaml -f compose.stack.turboembed.yaml up -d
+#
+# There is no default target, so compose stops when the variable is unset.
+# This overlay and compose.stack.embeddings.yaml are two answers to one
+# question; with both layered the server fails startup, since a local
+# backend is named beside the target.
+#
+# The server must run the bundle on a GPU unless GRPARSE_TURBOEMBED_DEVICE
+# says otherwise (npu, or cpu as a deliberate choice). gRParse fails startup
+# when the server does not answer, does not serve the bundle, or runs it on
+# another device kind, and never falls back to a local model. Its startup
+# placement lines and grparse_ort_sessions list the model as "embeddings",
+# actual TurboEmbed, with the device the turboembed server reports.
+services:
+  grparse:
+    environment:
+      GRPARSE_TURBOEMBED_TARGET: "${GRPARSE_TURBOEMBED_TARGET:?name the turboembed server, host:port}"
+      # Empty takes the server default: bundle all-minilm-l6-v2 on a GPU.
+      GRPARSE_TURBOEMBED_MODEL: "${GRPARSE_TURBOEMBED_MODEL:-}"
+      GRPARSE_TURBOEMBED_DEVICE: "${GRPARSE_TURBOEMBED_DEVICE:-}"

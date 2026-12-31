@@ -2911,12 +2911,17 @@ message EmbeddingOptions {
   // With enabled=false, all other options must be absent/default.
 }
 
-// Local embedding runtime backend.
+// Embedding runtime backend: where the vectors of this server's chunk
+// embeddings are computed.
 enum EmbeddingBackend {
   EMBEDDING_BACKEND_UNSPECIFIED = 0;
   EMBEDDING_BACKEND_CPU = 1;
   EMBEDDING_BACKEND_OPENVINO = 2;
   EMBEDDING_BACKEND_TENSORRT = 3;
+  // A turboembed server the operator configured, over its bidirectional
+  // AnalyzeStream. The model, its tokenizer and its device are that
+  // server's; EmbeddingModel reports them as its capability listing does.
+  EMBEDDING_BACKEND_TURBOEMBED = 4;
 }
 
 // Local embedding pooling strategy. Only attention-mask-mean is supported.
@@ -2929,10 +2934,12 @@ message EmbeddingModel {
   reserved 5;
   reserved "pooling";
   string model_id = 1;
-  // Immutable artifact revision covering weights and tokenizer.
+  // Immutable artifact revision covering weights and tokenizer. Under the
+  // turboembed backend it is the served bundle's SHA-256, so it differs from
+  // the local backends' revision of the same model.
   string revision = 2;
-  // Raw backend spelling (cpu, openvino, tensorrt); prefer `backend_enum` when set.
-  string backend = 3; // cpu (ORT), openvino (native), tensorrt (native).
+  // Raw backend spelling (cpu, openvino, tensorrt, turboembed); prefer `backend_enum` when set.
+  string backend = 3; // cpu (ORT), openvino (native), tensorrt (native), turboembed (remote).
   uint32 dimensions = 4; // 384 for all-MiniLM-L6-v2.
   bool normalized = 6; // L2 normalization, always true for the supported model.
   uint32 max_input_tokens = 7; // 256, including CLS/SEP.

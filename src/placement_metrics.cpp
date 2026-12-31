@@ -34,7 +34,9 @@ std::string render_ort_session_placements(const std::vector<OrtPlacement>& place
          "requested differs from actual for a model pinned to CPU in code (pin says why) and "
          "for a model a native runtime runs (actual TensorRT or LevelZero, not an ONNX Runtime "
          "session). device is the device the configuration named; name and pci are the device "
-         "the runtime reports the model was built on, empty for ONNX Runtime sessions.\n"
+         "the runtime reports the model was built on, empty for ONNX Runtime sessions. actual "
+         "TurboEmbed is the embedding model served by a turboembed server: device and name are "
+         "that server's.\n"
          "# TYPE grparse_ort_sessions gauge\n";
   for (const OrtPlacement& placement : placements) {
     out << "grparse_ort_sessions{model=\"" << label_value(placement.model) << "\",requested=\""

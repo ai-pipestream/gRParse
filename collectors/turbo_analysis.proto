@@ -1,0 +1,2373 @@
+// The shared analysis result layer over gRPC (docs/grpc-analysis.md),
+// beside the vendored Open Inference Protocol file: the Stage 5 result
+// kinds of epic #151 (including typed document and grammar diagnostics
+// projections via turbo_typed_annotations.proto), so an analysis result
+// crosses a process boundary the way the in-process layers hold it, and a
+// capability call that lists what every loaded bundle is, so a client
+// rejects an incompatible request before sending it.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+package turbo.result.v1;
+
+import public "turbo_typed_annotations.proto";
+import public "turbo_search_projection.proto";
+import public "turbo_analyze_query.proto";
+import public "turbo_rerank_highlight.proto";
+import "turbo_pii_policy.proto";
+
+// Analysis results and the server's bundle capabilities.
+//
+// Every result message is the data columns of one in-process result
+// layer, in the layer's own layout, plus the model identity that
+// produced it. A RoundTrip rpc answers with the message it was given,
+// after validating it exactly as the layer's own check proves it: the
+// round trip is the wire-format proof, and nothing is cut down or
+// filled in. A message over a limit the capability listing names is
+// refused with TURBO_E_CAPACITY naming that limit.
+service AnalysisService
+{
+  // What this server serves: one entry per loaded bundle, its identity,
+  // roles, widths, limits and task, and the result-message limits. The
+  // listing follows bundles added or removed while serving.
+  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse) {}
+
+  // Loads a bundle and serves it under a name; the answer is the new
+  // bundle's capabilities, as the listing now shows it.
+  rpc LoadBundle(LoadBundleRequest) returns (LoadBundleResponse) {}
+
+  // Stops serving a name. Requests holding its sessions finish; the
+  // name is refused from then on, as never served.
+  rpc UnloadBundle(UnloadBundleRequest) returns (UnloadBundleResponse) {}
+
+  // Loads an ontology or SKOS concept scheme (Turtle, RDF/XML, or Ossie
+  // YAML) and registers it for concept tagging in AnalyzeDocumentProgressive.
+  // Admin only.
+  rpc LoadConceptScheme(LoadConceptSchemeRequest) returns (LoadConceptSchemeResponse) {}
+
+  // Unloads a registered concept scheme by name. In-flight pipelines
+  // holding its entry finish cleanly. Admin only.
+  rpc UnloadConceptScheme(UnloadConceptSchemeRequest) returns (UnloadConceptSchemeResponse) {}
+
+  // Reads the server's --config file again and serves what it lists
+  // (docs/grpc.md, Reloading the config file), as SIGHUP does. A model
+  // the file adds or changes is loaded and warmed beside what serves,
+  // then every change is swapped in at once: requests already holding a
+  // replaced or dropped load finish on it, and its sessions are released
+  // after the last of them. The file's profiles are checked against the
+  // models it would serve. All or nothing: a refusal or a failed load
+  // answers with its turbo-code and changes nothing. Admin only.
+  rpc ReloadConfig(ReloadConfigRequest) returns (ReloadConfigResponse) {}
+
+  // Each result kind answers with the message it was given, validated.
+  rpc RoundTripSparseTerms(SparseTermsResult) returns (SparseTermsResult) {}
+  rpc RoundTripTokenVectors(TokenVectorsResult) returns (TokenVectorsResult) {}
+  rpc RoundTripMultiResVectors(MultiResVectorsResult) returns (MultiResVectorsResult) {}
+  rpc RoundTripRerankScores(RerankScoresResult) returns (RerankScoresResult) {}
+  rpc RoundTripExtraction(ExtractionResult) returns (ExtractionResult) {}
+
+  // Schema-extracted structured records, every span offset in the
+  // message's chosen OffsetMode.
+  rpc RoundTripRecords(RecordsResult) returns (RecordsResult) {}
+
+  // Chunks, their level tree and their embeddings in one round trip,
+  // with every span offset in the message's chosen OffsetMode.
+  rpc RoundTripChunkLevels(ChunkLevelsResult) returns (ChunkLevelsResult) {}
+
+  // A binary DocumentGraph in, the same document re-exported out,
+  // with every view and layer's identity, provenance and status.
+  rpc RoundTripDocumentGraph(DocumentGraphRequest) returns (DocumentGraphResponse) {}
+
+  // Projects a binary DocumentGraph into a strongly-typed TypedDocumentResult
+  // in the requested view and OffsetMode (#1219).
+  rpc InspectDocumentGraph(InspectDocumentGraphRequest) returns (TypedDocumentResult) {}
+
+  // Validates a TypedDocumentResult (span bounds, UTF-16 surrogate
+  // boundaries, probability ranges, and indexes_layer target bounds)
+  // and returns it unchanged (#1219).
+  rpc RoundTripTypedDocument(TypedDocumentResult) returns (TypedDocumentResult) {}
+
+  // Projects a binary DocumentGraph into a SearchDocumentProjection in
+  // the requested target view and OffsetMode (#2345).
+  rpc ProjectSearchDocument(ProjectSearchDocumentRequest) returns (SearchDocumentProjection) {}
+
+  // Validates a SearchDocumentProjection and returns it unchanged (#2345).
+  rpc RoundTripSearchProjection(SearchDocumentProjection) returns (SearchDocumentProjection) {}
+
+  // Unified one-pass query analysis, structured filter extraction, and
+  // simultaneous dense/Matryoshka + SPLADE query encoding (#2339).
+  rpc AnalyzeQuery(AnalyzeQueryRequest) returns (AnalyzeQueryResponse) {}
+
+  // Validates an AnalyzeQueryResponse and returns it unchanged (#2339).
+  rpc RoundTripAnalyzeQuery(AnalyzeQueryResponse) returns (AnalyzeQueryResponse) {}
+
+  // Micro-batched calibrated cross-encoder reranking plus top-K semantic
+  // highlight span attribution in original source coordinates (#2342).
+  rpc RerankAndHighlight(RerankAndHighlightRequest) returns (RerankAndHighlightResponse) {}
+
+  // Validates a RerankAndHighlightResponse and returns it unchanged (#2342).
+  rpc RoundTripRerankAndHighlight(RerankAndHighlightResponse) returns (RerankAndHighlightResponse) {}
+
+  // Bulk document analysis over one bidirectional stream (issue #722):
+  // the client opens with one AnalyzeStreamHeader naming the ordering and
+  // its flow-control knobs, then sends documents, each with its own
+  // correlation id. Every document answers exactly once, tagged with its
+  // id: the document's vectors, or a structured per-document failure the
+  // stream then continues past. Documents waiting on the same model are
+  // micro-batched up to the bundle's batch limit, which never changes a
+  // document's answer. Queued work is bounded and advertised in
+  // ServerLimits.stream: a client that sends without reading is stopped
+  // by backpressure, and cancelling the stream drops what was queued for
+  // it. The answer bytes per document equal the single-document call's
+  // raw_output_contents row for the same text and options.
+  rpc AnalyzeStream(stream AnalyzeStreamRequest) returns (stream AnalyzeStreamResponse) {}
+
+  // Progressive single-document pipeline analysis (issue #1218): runs an
+  // Analyzer DAG over one document and streams each step's completion
+  // (or non-backbone branch failure) with a strictly increasing 1-based
+  // sequence number as soon as that step finishes, ending with the final
+  // canonical DocumentGraphResponse.
+  rpc AnalyzeDocumentProgressive(AnalyzePipelineRequest) returns (stream AnalyzeProgressiveEvent) {}
+
+  // Windowed inspection of one view of a DocumentGraph (#1220):
+  // elementary annotation segments inside a paginated viewport,
+  // document-level category chips, multi-lane document heatmaps, and
+  // optional normalization x-ray diff runs against a target view.
+  rpc InspectDocumentWindow(DocumentWindowRequest) returns (DocumentWindowResponse) {}
+
+  // Deterministic 2D/3D PCA chunk embedding projection, sentence
+  // boundary drift curve, ranked term-vector stacks, and multi-budget
+  // strategy comparison over a DocumentGraph (#1220).
+  rpc ProjectChunks(ProjectChunksRequest) returns (ProjectChunksResponse) {}
+
+  // Lists the standard document output formatters registered on the
+  // server (#1220).
+  rpc ListOutputFormats(ListOutputFormatsRequest) returns (ListOutputFormatsResponse) {}
+
+  // Exports a DocumentGraph into a registered interchange format
+  // (conllu, brat, tsv, csv, markdown, jsonld, warc) in the requested
+  // OffsetMode (#1220).
+  rpc FormatDocument(FormatDocumentRequest) returns (FormatDocumentResponse) {}
+}
+
+message CapabilitiesRequest {}
+
+message CapabilitiesResponse
+{
+  // One entry per loaded bundle, in the order served.
+  repeated BundleCapabilities bundles = 1;
+
+  // What one result message may carry; a larger one is refused with
+  // TURBO_E_CAPACITY naming the limit. Nothing is truncated.
+  ResultLimits limits = 2;
+
+  // What LoadBundle may ask for; a larger request is refused with
+  // TURBO_E_CAPACITY naming the limit, before anything is allocated.
+  ServerLimits server = 3;
+
+  // Named, versioned analysis profiles served by AnalyzeDocumentProgressive
+  // (#1302): each profile's immutable step list, produced layers, and
+  // required bundle capabilities.
+  repeated ProfileCapabilities profiles = 4;
+
+  // What the runtime logged at warning or error level since the server
+  // created it, oldest first (issue #2512): a backend whose probe
+  // failed, a device whose description could not be read, a kernel path
+  // or a cache the library gave up on. The runtime is created by the
+  // first load or the first Capabilities call, whichever comes first,
+  // so an answer carries what its probes logged. At most 64 entries are
+  // kept.
+  repeated RuntimeLogEntry runtime_warnings = 5;
+
+  // How many warnings and errors came after the 64 kept in
+  // runtime_warnings and are not in it. They were printed on the
+  // server's stderr like every other.
+  uint64 runtime_warnings_dropped = 6;
+
+  // The gRPC methods this server answers, as full paths
+  // ("/inference.GRPCInferenceService/ModelInfer"), sorted (#2428). A
+  // method of these protos that is not listed answers UNIMPLEMENTED
+  // whatever the request. The full build lists every method of the
+  // services it mounts; the kserve-lite build lists the KServe v2, Health
+  // and catalog services, server reflection, and of this service
+  // Capabilities and ProjectChunks alone (docs/kserve-lite.md). A listed
+  // method can still refuse a call, as an admin call does without --admin.
+  repeated string methods = 7;
+
+  // The devices the runtime found on this machine, in runtime index
+  // order: every device of each linked backend, the CPU last (#4463).
+  // A device is listed whether or not a bundle is loaded on it, so a
+  // client can offer it before loading anything. The list is read once,
+  // on the first Capabilities call or the first load, whichever comes
+  // first; a device plugged in later is not seen until the server
+  // restarts. The CPU is always listed.
+  repeated DetectedDevice devices = 8;
+
+  // Every backend this version of the runtime knows, one entry each:
+  // the backends linked into this binary in device order, then the
+  // others. A backend that is not linked can list no device whatever
+  // the machine holds.
+  repeated BackendStatus backends = 9;
+
+  // Loaded ontology concept schemes available for turbo:concepts linking.
+  repeated ConceptSchemeCapabilities concept_schemes = 10;
+
+  // Whether the server permits pii_output.rewritten_text on a request.
+  // Absent when the server does not report this limit. The server still
+  // checks every request, including those made after this response.
+  optional bool pii_rewritten_text_allowed = 11;
+}
+
+// Capability summary of one loaded ontology concept scheme.
+message ConceptSchemeCapabilities
+{
+  // Registered lookup name accepted in ConceptLinkingOptions.scheme_ids
+  // (in addition to scheme_id itself).
+  string name = 1;
+  // Canonical scheme identifier declared by or assigned to the scheme.
+  string scheme_id = 2;
+  // Provider identifier recorded on ConceptTagAnnotation.provider_id.
+  string provider_id = 3;
+  // Number of validated concepts in the scheme.
+  uint32 concept_count = 4;
+  // Minimum cosine similarity in [-1.0, 1.0] for dense retrieval.
+  float min_dense_similarity = 5;
+}
+
+message LoadConceptSchemeRequest
+{
+  // Optional server alias; empty uses the scheme's own scheme_id.
+  string name = 1;
+  // Filesystem path to a Turtle, RDF/XML, or Ossie YAML scheme file;
+  // mutually exclusive with content.
+  string path = 2;
+  // Inline UTF-8 scheme bytes (Turtle, RDF/XML, or Ossie YAML);
+  // mutually exclusive with path.
+  bytes content = 3;
+  // Optional serialization format ("turtle", "rdfxml", "ossie"); empty
+  // infers from path extension or content sniffing.
+  string format = 4;
+  // Optional explicit scheme_id override.
+  string scheme_id = 5;
+  // Optional provider_id override; empty uses scheme_id.
+  string provider_id = 6;
+  // Optional BCP 47 language filter applied at scheme read time.
+  repeated string languages = 7;
+  // Optional fallback base IRI for relative IRIs.
+  string base_iri = 8;
+  // Optional minimum dense cosine similarity in [-1.0, 1.0] (default 0.45).
+  optional float min_dense_similarity = 9;
+}
+
+message LoadConceptSchemeResponse
+{
+  ConceptSchemeCapabilities capabilities = 1;
+}
+
+message UnloadConceptSchemeRequest
+{
+  // Registered name or scheme_id of the concept scheme to unload.
+  string name = 1;
+}
+
+message UnloadConceptSchemeResponse {}
+
+// The level of one message the runtime logged.
+enum RuntimeLogLevel
+{
+  RUNTIME_LOG_LEVEL_UNSPECIFIED = 0;
+  RUNTIME_LOG_LEVEL_ERROR = 1;
+  RUNTIME_LOG_LEVEL_WARNING = 2;
+}
+
+// One message the runtime logged at warning or error level.
+message RuntimeLogEntry
+{
+  RuntimeLogLevel level = 1;
+
+  // The library's message as it was logged. It names backends, devices
+  // and files of the server, never a document's text.
+  string message = 2;
+}
+
+// One named, versioned analysis profile served by AnalyzeDocumentProgressive
+// (#1302). A profile's output set never changes within a version.
+message ProfileCapabilities
+{
+  // Profile identifier accepted in AnalyzePipelineRequest.profile
+  // ("default-v1", "retrieval-v1", "minimal-v1").
+  string name = 1;
+
+  // Immutable profile schema version ("1").
+  string version = 2;
+
+  // Ordered step IDs executed by this profile.
+  repeated string steps = 3;
+
+  // Standard layer IDs produced by this profile.
+  repeated string layers = 4;
+
+  // Required bundle capabilities ("TASK_EMBED", "embed.sparse") that must be
+  // loaded to execute this profile.
+  repeated string required_bundles = 5;
+}
+
+// What LoadBundle may ask for. The caps keep one request from taking
+// the server down: each session holds token input buffers, and every
+// served name holds a loaded model.
+message ServerLimits
+{
+  // Sessions per model; a larger request is TURBO_E_CAPACITY naming
+  // max_sessions_per_model.
+  uint32 max_sessions_per_model = 1;
+
+  // Served models in all, startup ones included; a registration past
+  // it is TURBO_E_CAPACITY naming max_loaded_models.
+  uint32 max_loaded_models = 2;
+
+  // What the streaming bulk analysis call may queue, per stream and
+  // server-wide; its flow control holds queued work to these caps.
+  StreamLimits stream = 3;
+}
+
+// What one loaded bundle is and takes, so a client rejects an
+// incompatible request before sending it.
+message BundleCapabilities
+{
+  // The name requests use.
+  string name = 1;
+
+  // The bundle's own identity.
+  ModelRef model = 2;
+
+  // The task it serves, the header constant's name: TASK_EMBED,
+  // TASK_RERANK, or TASK_EXTRACTIVE_QA.
+  string task = 3;
+
+  // The prompt roles it takes: PROMPT_QUERY for a non-empty
+  // prefix_query, PROMPT_DOCUMENT for a non-empty prefix_document,
+  // PROMPT_NONE when it carries neither.
+  repeated string roles = 4;
+
+  // The vector widths it answers: dim first, then the output_dims a
+  // request may name by output_dim, ascending.
+  repeated uint32 widths = 5;
+
+  // The session's row ceiling, specials included: the longest token row
+  // a run accepts, and the largest max_tokens a text request may name.
+  // A longer row is TURBO_E_CAPACITY naming max_seq. The default
+  // embedding text-row budget can exceed this ceiling.
+  uint32 context_limit = 6;
+
+  // Rows per run; a larger batch is TURBO_E_CAPACITY naming
+  // batch_limit.
+  uint32 batch_limit = 7;
+
+  // The limits an extraction schema may carry, for schema-extract,
+  // open-span entity, or open-relation models; unset for other tasks.
+  SchemaLimits schema = 8;
+
+  // The AnalyzeDocumentProgressive head steps this bundle's heads serve
+  // ("turbo-tagger:pos", "turbo-tagger:morphology", "turbo-tagger:entities",
+  // "turbo-tagger:dependencies", "turbo-tagger:lemmas", "turbo-tagger:spans",
+  // "turbo-tagger:relations", "turbo-tagger:sentences", "turbo-tagger:words",
+  // "turbo-tagger:coref", "turbo-tagger:xpos", "turbo:gliner",
+  // "turbo:zero-shot-relations"), in that order; empty for a bundle
+  // without heads.
+  // "turbo-tagger:heads" and the annotate-v1 profile run every one listed.
+  repeated string head_steps = 9;
+
+  // The stored vocabulary artifacts bound to this bundle at LoadBundle
+  // (#2013); absent when none were bound.
+  optional VocabularyBinding vocabulary = 10;
+
+  // Where and how the bundle executes, read back from
+  // turbo_runtime_device_info and turbo_session_get_info (#2515).
+  BundleExecution execution = 11;
+
+  // TASK_EMBED only: the default token budget of one embedding text row
+  // (vectors and vector codes), specials and any prompt prefix included,
+  // used when the request names no max_tokens. It is the bundle's own
+  // length, not the session's: static_embedding.max_length for a static
+  // model, else embed.max_seq. A longer text is cut to it under
+  // TRUNCATE_MODEL, TRUNCATE_RIGHT or TRUNCATE_LEFT and is
+  // TURBO_E_CAPACITY naming max_tokens under TRUNCATE_NONE. A request's
+  // own max_tokens replaces this budget, up to context_limit. A row of
+  // this budget that is still longer than context_limit (a fixed-shape
+  // artifact, or a server started with a smaller max_seq) is
+  // TURBO_E_CAPACITY. This budget applies only to embedding text rows.
+  // It is 0 for tasks that do not serve those rows.
+  uint32 truncate_limit = 12;
+
+  // GLiNER source encoder and head weight digest shared across runtime packages.
+  string checkpoint_sha256 = 13;
+
+  // Whether the loaded embedding model can provide learned sparse terms.
+  optional bool sparse_embeddings = 14;
+
+  // The source checkpoint, independent of the served bundle revision.
+  ModelSource source = 15;
+}
+
+// A stored dictionary or learned vocabulary in the server's vocabulary
+// store (--vocabulary-dir, docs/grpc-vocabulary.md), pinned by its
+// artifact id and the lowercase hexadecimal SHA-256 of its stored bytes
+// (#2013). Resolved through the vocabulary store and cached by digest;
+// never a file path or inline terms.
+message VocabularyArtifactRef
+{
+  string artifact_id = 1;
+  string sha256 = 2;
+}
+
+// Stored vocabulary artifacts bound into a bundle at LoadBundle or into
+// one AnalyzeStream or AnalyzeDocumentProgressive request (#2013). A
+// field set on a request overrides the bundle's binding for that step.
+message VocabularyBinding
+{
+  // Plain-word-list dictionary or learned vocabulary bound to
+  // turbo-stopword:bundled and turbo-keywords:yake, writing
+  // turbo:stopwords (and turbo:keywords) with this artifact's ModelRef
+  // in layer provenance.
+  optional VocabularyArtifactRef stopwords = 1;
+
+  // Glossary dictionary (glossary-csv, glossary-tbx, glossary-mapped)
+  // or learned vocabulary bound to turbo-glossary:annotator, writing
+  // turbo:glossary-terms with this artifact's ModelRef in layer
+  // provenance.
+  optional VocabularyArtifactRef glossary = 2;
+}
+
+// The limits an extraction schema may carry, the schema-extract crate's
+// Limits. A schema over a limit is TURBO_E_CAPACITY naming that limit.
+message SchemaLimits
+{
+  // Never filled by any release; replaced by the crate's own limits.
+  reserved 2, 3, 4;
+  reserved "max_label_sets", "max_fields", "max_depth";
+
+  uint32 max_entity_types = 1;
+  uint32 max_classification_tasks = 5;
+  uint32 max_labels_per_task = 6;
+  uint32 max_structures = 7;
+  uint32 max_fields_per_structure = 8;
+  // The longest name, description or choice, in bytes.
+  uint32 max_text_bytes = 9;
+  // The subwords the schema prompt may take of the encoder's input.
+  uint32 max_prompt_subwords = 10;
+  // The words of text read in one encoder window.
+  uint32 max_words = 11;
+}
+
+// What one result message may carry, refused with TURBO_E_CAPACITY
+// naming the limit.
+message ResultLimits
+{
+  uint64 max_sparse_entries = 1;
+  uint64 max_sparse_occurrences = 2;
+  uint64 max_token_vector_bytes = 3;
+  uint64 max_rerank_items = 4;
+  uint64 max_answers = 5;
+  uint64 max_answer_fragments = 6;
+  uint64 max_windows = 7;
+  uint64 max_chunks = 8;
+  uint64 max_levels = 9;
+  uint64 max_fragments = 10;
+  uint64 max_graph_bytes = 11;
+  uint64 max_record_values = 12;
+  // Native edits in one TypedDocumentResult's inline mapping, over
+  // every view.
+  uint64 max_mapping_edits = 13;
+}
+
+message LoadBundleRequest
+{
+  // The served name; empty is the bundle path's last component.
+  string name = 1;
+
+  // The bundle directory (docs/bundle.md).
+  string bundle = 2;
+
+  // A runtime device index (docs/grpc.md, Device names and indices). Refused with
+  // DEVICE_NOT_FOUND when a backend linked ahead of its device lists
+  // none, as its number has moved; `device_name` names one device instead.
+  uint32 device = 3;
+
+  // Sessions the model pools; at least 1.
+  uint32 sessions = 4;
+
+  // TURBO_PRECISION_*; 0 is the model's.
+  uint32 precision = 5;
+
+  // The sessions' batch and sequence limits; 0 is the model's.
+  uint32 max_batch = 6;
+  uint32 max_seq = 7;
+
+  // Session-backed bundles use turbo_runtime_select for the bundle's task.
+  // For sealed GLiNER and GLiNER2 packages, try eligible accelerators in rank order.
+  // Skip only an unsupported request or a missing matching artifact. Try CPU once
+  // all candidates are exhausted. Any other error (including out of memory, device
+  // unavailability, or a runtime error) stops the load without trying another device.
+  // Legacy GLiNER and GLiNER2 packages without an embedded bundle or seal select CPU.
+  // Leave `device` at 0 and omit `device_name` when this is true.
+  bool select_device = 11;
+
+  // The device by its backend and its ordinal there, instead of `device`
+  // (which must be left at 0) or `select_device`. DEVICE_NOT_FOUND when
+  // the runtime lists no such device; the model never loads elsewhere.
+  optional DeviceName device_name = 14;
+
+  // Who loads the bundle. Each licence the bundle names (the model's, the
+  // data each head was trained on, each package part's) that is not
+  // permissive (docs/zoo.md, licence classes) needs a person's yes before
+  // the bundle loads (docs/kserve.md, Licences at load): for accept-first
+  // terms, this user's acceptance in the acceptance file (the catalog's,
+  // else the zoo home's), or the licence named in `accept_licences`.
+  // Otherwise FAILED_PRECONDITION names every licence still to accept,
+  // with one `turbo-licence` metadata value each.
+  string user = 12;
+
+  // Optional stored stopword or glossary artifacts resolved from the
+  // vocabulary store (--vocabulary-dir) before the bundle is registered
+  // and bound as defaults for requests against it (#2013).
+  optional VocabularyBinding vocabulary = 13;
+
+  // The licences the person loading the bundle has read and accepts for
+  // this load, each by its identifier as the refusal names it (the
+  // `turbo-licence` metadata values, percent-decoded). A licence named
+  // here needs nothing else for this load; restricted terms (research-only,
+  // no-derivatives, proprietary, no licence, or a licence the zoo does
+  // not know) can be accepted only here or by `--accept-terms` at start.
+  // Nothing is recorded, and a name the bundle does not carry is ignored.
+  repeated string accept_licences = 15;
+}
+
+// A device's backend, as turbo_device_info.backend names it.
+enum DeviceBackend
+{
+  DEVICE_BACKEND_UNSPECIFIED = 0;
+  DEVICE_BACKEND_CPU = 1;
+  DEVICE_BACKEND_CUDA = 2;
+  DEVICE_BACKEND_LEVELZERO = 3;
+  DEVICE_BACKEND_METAL = 4;
+  DEVICE_BACKEND_HAILO = 5;
+  DEVICE_BACKEND_NPU = 6;
+}
+
+// A device's kind, as turbo_device_info.kind reports it (TURBO_DEVICE_*).
+enum DeviceKind
+{
+  DEVICE_KIND_UNSPECIFIED = 0;
+  DEVICE_KIND_CPU = 1;
+  DEVICE_KIND_GPU = 2;
+  DEVICE_KIND_IGPU = 3;
+  DEVICE_KIND_NPU = 4;
+}
+
+// A compute or storage data type, as turbo_session_info.compute_dtype
+// reports it (TURBO_DTYPE_*).
+enum Dtype
+{
+  DTYPE_UNSPECIFIED = 0;
+  DTYPE_I8 = 1;
+  DTYPE_U8 = 2;
+  DTYPE_I32 = 3;
+  DTYPE_I64 = 4;
+  DTYPE_F16 = 5;
+  DTYPE_BF16 = 6;
+  DTYPE_F32 = 7;
+  DTYPE_F64 = 8;
+}
+
+// How a session computes, as turbo_session_info.precision reports it
+// (TURBO_PRECISION_*).
+enum Precision
+{
+  PRECISION_UNSPECIFIED = 0;
+  PRECISION_MODEL = 1;
+  PRECISION_FASTEST = 2;
+  PRECISION_EXACT = 3;
+}
+
+// Where and how a loaded bundle executes, read back from
+// turbo_runtime_device_info and turbo_session_get_info (#2515).
+message BundleExecution
+{
+  DeviceBackend backend = 1;
+  DeviceKind kind = 2;
+  // What the driver calls the device (turbo_device_info.name).
+  string device_name = 3;
+  // The device's index within its backend (turbo_device_info.ordinal).
+  uint32 ordinal = 4;
+  Dtype compute_dtype = 5;
+  Precision precision = 6;
+  // Per-stage placement for multi-part packages (GLiNER, GLiNER2, GLiREL).
+  optional ExecutionParts parts = 7;
+}
+
+// Where each stage of a multi-part package runs, read back from the
+// loaded model.
+message ExecutionParts
+{
+  // The transformer encoder.
+  DeviceName encoder = 1;
+  // The word-level recurrent layer (GLiNER BiLSTM, GLiNER2 count GRU, GLiREL LSTM).
+  optional DeviceName recurrent = 2;
+  // Projection, span or pair scoring, and decoding heads.
+  DeviceName heads = 3;
+}
+
+// One device: its backend and its ordinal within that backend (the CPU
+// is ordinal 0).
+message DeviceName
+{
+  DeviceBackend backend = 1;
+  uint32 ordinal = 2;
+}
+
+// One device the runtime found on this machine, as
+// turbo_runtime_device_info describes it.
+message DetectedDevice
+{
+  DeviceBackend backend = 1;
+  // DEVICE_KIND_UNSPECIFIED when the device's description could not be
+  // read; device_name, arch and vendor are then empty, and
+  // runtime_warnings says why.
+  DeviceKind kind = 2;
+  // What the driver calls the device (turbo_device_info.name).
+  string device_name = 3;
+  // The device's index within its backend (turbo_device_info.ordinal):
+  // with backend, the DeviceName that LoadBundle takes.
+  uint32 ordinal = 4;
+  // The label benchmarks are filed under (turbo_device_info.arch):
+  // rtx4080, b70, m2; for a CPU the instruction set. Empty where the
+  // backend has none.
+  string arch = 5;
+  // Who makes the device (turbo_device_info.vendor); empty if unknown.
+  string vendor = 6;
+  // The device's memory in bytes, host memory for a CPU or a device
+  // that shares it; 0 if unknown.
+  uint64 memory_total = 7;
+}
+
+// One backend of the runtime, and whether this binary can use it.
+message BackendStatus
+{
+  DeviceBackend backend = 1;
+  // Whether the backend is compiled into this binary (turbo_version()
+  // names it). False means this build cannot use such a device; another
+  // build of the same version can.
+  bool linked = 2;
+  // How many of its devices are in CapabilitiesResponse.devices.
+  uint32 devices = 3;
+  // What the backend's probes failed with, every message joined: no
+  // driver, a driver older than the runtime, a device that is busy.
+  // Set for a linked backend only. With `devices` 0 it is why the
+  // backend lists none; beside a count it is why another of its
+  // devices is missing. Empty when every probe succeeded, a machine
+  // without such a device included.
+  string probe_failure = 4;
+}
+
+message LoadBundleResponse
+{
+  BundleCapabilities capabilities = 1;
+}
+
+message UnloadBundleRequest
+{
+  string name = 1;
+}
+
+message UnloadBundleResponse {}
+
+message ReloadConfigRequest {}
+
+// What a reload changed, by served name. Models the file does not list
+// (from --model, --bundle-dir or LoadBundle) are never touched.
+message ReloadConfigResponse
+{
+  // Models the file lists that were not served, now loaded and serving.
+  repeated string added = 1;
+
+  // Models whose settings or resolved bundle directory changed, now
+  // serving from a new load.
+  repeated string replaced = 2;
+
+  // Models the file no longer lists, no longer served.
+  repeated string removed = 3;
+
+  // Models the file lists as they were, left serving untouched.
+  repeated string unchanged = 4;
+
+  // The configured analysis profiles served after the reload, in file
+  // order.
+  repeated string profiles = 5;
+}
+
+// The learned sparse terms of one document or of each unit of a level
+// (#708): the turbo-analysis-layers SparseTerms layer's columns. One
+// entry per (unit, term); unit i's entries are
+// row[i]..row[i + 1] in ascending term id, each with its learned
+// weight, its source span where the term came from the input, and its
+// occurrence spans where the producer recorded them.
+message SparseTermsResult
+{
+  ModelRef model = 1;
+
+  // One start per unit and one past the last entry: units + 1 values,
+  // the first 0, non-decreasing.
+  repeated uint32 row = 2;
+
+  // The model vocabulary id per entry, ascending within each unit.
+  repeated uint32 term = 3;
+
+  // The learned weight per entry: finite and over 0.
+  repeated float weight = 4;
+
+  // One entry per term: false marks an expanded term the model added,
+  // which carries no span. All three columns are empty, or all three
+  // hold one value per entry.
+  repeated bool has_span = 5;
+  repeated uint32 span_start = 6;
+  repeated uint32 span_end = 7;
+
+  // The occurrence spans of every entry that records them, entry order
+  // within each unit: entry e's are
+  // occ_at[e - 1]..occ_at[e] (0..occ_at[0] for the first). Empty when
+  // the result records none; then occ_at is empty too.
+  repeated uint32 occ_start = 8;
+  repeated uint32 occ_end = 9;
+  repeated uint32 occ_at = 10;
+
+  // The view text the spans are offsets into; when empty in
+  // OFFSET_MODE_UTF8, spans are carried as raw UTF-8 byte offsets.
+  string text = 11;
+  OffsetMode offsets = 12;
+
+  // Optional quantized integer impact per entry (#2343): empty when
+  // unquantized, or one value per entry in 1..=255 (when impact_bits == 8)
+  // or 1..=65535 (when impact_bits == 16).
+  repeated uint32 impact = 13;
+
+  // Quantization bit width for impact (#2343): 0 when unquantized, 8 for
+  // u8 impacts (1..=255), or 16 for u16 impacts (1..=65535).
+  uint32 impact_bits = 14;
+
+  // Calibrated quantization scale max_impact / impact_w_max (#2343);
+  // finite and over 0 when impact_bits is 8 or 16, 0 when unquantized.
+  float impact_scale = 15;
+
+  // Saturation clip ceiling w_max (#2343); finite and over 0 when
+  // impact_bits is 8 or 16, 0 when unquantized.
+  float impact_w_max = 16;
+
+  // Exact L1 rounding and clipping error bound sum_t |q(t) / scale - w(t)|
+  // across the quantized entries (#2343); finite and >= 0.
+  float impact_l1_rounding_bound = 17;
+
+  // Upper-bound error certificate on |quantized_dot_rescaled - float_dot|
+  // for safe Block-Max WAND floor pruning (#2343); finite and >= 0.
+  float impact_dot_error_bound = 18;
+
+  // Optional compact ASCII/UTF-8 term key per entry (#tok_<id> or
+  // vocabulary piece string, #2343): empty, or one non-empty string per
+  // entry.
+  repeated string term_key = 19;
+}
+
+// One contextual vector per model token with the spans of the encoder
+// windows that produced them (#709): the turbo-analysis-layers
+// Vectors<Subwords> and TokenVectorWindows layers. Each row ties to its
+// piece's source text through the windows; a row the producer could
+// make no vector for (whitespace alone, say) is zeros and listed in
+// empty.
+message TokenVectorsResult
+{
+  ModelRef model = 1;
+
+  // Values per row; over 0.
+  uint32 dim = 2;
+
+  // rows x dim little-endian f32, row-major, as raw_output_contents
+  // carries vectors; rows is data bytes / (4 x dim).
+  bytes data = 3;
+
+  // The rows with no vector, ascending, each once; their rows are
+  // zeros.
+  repeated uint32 empty = 4;
+
+  // The text view the windows are offsets into; 0 is the source text.
+  // Offsets of another view read against the wrong text without it.
+  uint32 view = 7;
+
+  // The encoder windows, in text order, non-overlapping and
+  // continuous: token i's vector is taken from the window holding its
+  // piece.
+  repeated uint32 window_start = 5;
+  repeated uint32 window_end = 6;
+
+  // The view text the windows are offsets into; when empty in
+  // OFFSET_MODE_UTF8, windows are carried as raw UTF-8 byte offsets.
+  string text = 8;
+  OffsetMode offsets = 9;
+}
+
+// The relevance order of a shortlist (#707): the turbo-analysis-embed
+// Reranked layer with document-local indices and keys made plain.
+// Scores are descending, one finite score per item, and the model
+// identity rides along, not a bare float.
+message RerankScoresResult
+{
+  ModelRef model = 1;
+
+  // The layer the items index, its full name (turbo:chunks, say).
+  string source = 2;
+
+  // The source layer instance the items index: a Key's instance name,
+  // empty for the default instance. Two instances of one layer (a gold
+  // shortlist beside a predicted one) index different items under one
+  // type, so the name rides with the layer name.
+  string source_instance = 5;
+
+  // Zero-based indices into the document-local layer identified by source
+  // and source_instance. Each item appears once, in relevance order.
+  repeated uint32 item = 3;
+
+  // The relevance score per item: finite, descending.
+  repeated float score = 4;
+
+  // The shared query's content tokens, counted before the pair template adds
+  // its special tokens. A scored empty query has kept = seen = 0. This field is
+  // absent when no pair was scored or the result predates query counts.
+  InputTokens query = 6;
+}
+
+// The ranked answers of an extraction or question-answering run: the
+// turbo-analysis-embed Answers layer (extractive QA, #745) plus the
+// model identity. Schema-driven structured records travel as
+// RecordsResult. An empty
+// result is a calibrated abstention: null_probability is 1.
+message ExtractionResult
+{
+  ModelRef model = 1;
+
+  // The text view the spans are offsets into; 0 is the source text.
+  uint32 view = 2;
+
+  // One answer per entry, in rank order, as byte offsets [start, end)
+  // into the view: the bounding envelope of a discontinuous answer
+  // (first fragment's start to last fragment's end).
+  repeated uint32 span_start = 3;
+  repeated uint32 span_end = 4;
+
+  // The score and normalized probability per answer.
+  repeated double score = 5;
+  repeated double probability = 6;
+
+  // The abstention score and its probability; the probabilities and
+  // null_probability sum to 1.
+  double null_score = 7;
+  double null_probability = 8;
+
+  // The fragments of answers made of separated pieces, flat by column
+  // in answer order: answer a's fragments are
+  // frag_at[a - 1]..frag_at[a] (0..frag_at[0] for the first). Empty
+  // when every answer is one continuous piece; the envelope columns
+  // then say it all. Without these, the gap inside a discontinuous
+  // answer would decode as answer text.
+  repeated uint32 frag_start = 9;
+  repeated uint32 frag_end = 10;
+  repeated uint32 frag_at = 11;
+
+  // The view text the spans are offsets into; when empty in
+  // OFFSET_MODE_UTF8, spans are carried as raw UTF-8 byte offsets.
+  string text = 12;
+  OffsetMode offsets = 13;
+}
+
+// The structured records of a schema extraction (the schema-extract
+// crate's turbo:records layer) plus the model identity, over one view's
+// text, with every span offset in the message's OffsetMode. A record is
+// one instance of a record type; its values are spans of the text, each
+// under a field path ("invoice.total"), or closed choices with no span.
+// Decoding re-proves the layer's own check: every value names a record
+// and a path of that record's type, every record has a value, scores are
+// in [0, 1] and logits finite.
+message RecordsResult
+{
+  ModelRef model = 1;
+
+  // The view text the spans are offsets into.
+  string text = 2;
+  uint32 view = 3;
+  OffsetMode offsets = 4;
+
+  // The label sets the tags below index: record types, every
+  // record.field path, and every closed choice, each with its set name.
+  string types_name = 5;
+  repeated string types = 6;
+  string paths_name = 7;
+  repeated string paths = 8;
+  string choices_name = 9;
+  repeated string choices = 10;
+
+  // Per record: its type (an index into types) and the model's
+  // instance index.
+  repeated uint32 record_type = 11;
+  repeated uint32 record_instance = 12;
+
+  // Per span value: its fragments, flat by column in value order (value
+  // v's fragments are value_frag_at[v - 1]..value_frag_at[v], from 0 for
+  // the first), its record, its path (an index into paths), probability
+  // and logit.
+  repeated uint32 value_frag_start = 13;
+  repeated uint32 value_frag_end = 14;
+  repeated uint32 value_frag_at = 15;
+  repeated uint32 value_record = 16;
+  repeated uint32 value_path = 17;
+  repeated double value_score = 18;
+  repeated double value_logit = 19;
+
+  // The deterministic rows corroborating each span value: value v's are
+  // support_end[v - 1]..support_end[v]. A source is 0 glossary, 1 PII,
+  // 2 numbers, 3 locations; the row indexes that source layer's instance
+  // in the producing document.
+  repeated uint32 support_end = 20;
+  repeated uint32 support_source = 21;
+  repeated uint32 support_row = 22;
+
+  // Per closed-choice value: its record, path, choice (an index into
+  // choices), probability and logit.
+  repeated uint32 choice_record = 23;
+  repeated uint32 choice_path = 24;
+  repeated uint32 choice = 25;
+  repeated double choice_score = 26;
+  repeated double choice_logit = 27;
+}
+
+// What the streaming bulk analysis call accepts and answers (issue
+// #722). One stream carries one header followed by any number of
+// documents; each document answers exactly once, in the header's order
+// or as it completes, tagged with its correlation id.
+
+// Which order response items leave the stream in.
+enum AnalyzeOrder
+{
+  // The order the documents were sent in; the default.
+  ANALYZE_ORDER_INPUT = 0;
+
+  // The order the documents finish in.
+  ANALYZE_ORDER_COMPLETION = 1;
+}
+
+// One stream message: the header first, then documents.
+message AnalyzeStreamRequest
+{
+  oneof kind
+  {
+    // The first message of the stream must be the header; a header
+    // anywhere else is TURBO_E_INVALID_ARGUMENT and ends the stream.
+    AnalyzeStreamHeader header = 1;
+
+    // One document to analyze.
+    AnalyzeDocument document = 2;
+  }
+}
+
+// The stream's opening message: the ordering and the client side of the
+// flow control. Every knob is capped by ServerLimits.stream, which the
+// capability listing advertises; a larger one is TURBO_E_INVALID_ARGUMENT
+// naming the limit.
+message AnalyzeStreamHeader
+{
+  // The order response items leave the stream in.
+  AnalyzeOrder order = 1;
+
+  // How many documents may be executing or awaiting their answer at
+  // once, this client's own bound; 0 is the server's default
+  // max_inflight_items_per_stream.
+  uint32 max_inflight = 2;
+
+  // How long documents wait on the same model so they can be batched
+  // into one run, in milliseconds; 0 is the server's default
+  // default_batch_linger_ms.
+  uint32 batch_linger_ms = 3;
+}
+
+// What kind of analysis output one document in AnalyzeStream asks for.
+enum AnalyzeOutput
+{
+  // Pooled document embedding (AnalyzeVectors).
+  ANALYZE_OUTPUT_VECTORS = 0;
+
+  // Learned sparse lexical expansion (SparseTermsResult, #708 / #917).
+  ANALYZE_OUTPUT_SPARSE_TERMS = 1;
+
+  // Per-token contextual vectors with encoder window spans
+  // (TokenVectorsResult, #709 / #917).
+  ANALYZE_OUTPUT_TOKEN_VECTORS = 2;
+
+  // The pooled vector's quantized codes (VectorCodesResult, #1492):
+  // int8 codes or packed sign bits, never f32. AnalyzeOptions.quantization
+  // must name TURBO_QUANTIZE_INT8 or TURBO_QUANTIZE_UBINARY.
+  ANALYZE_OUTPUT_VECTOR_CODES = 3;
+
+  // A DocumentGraphResponse built from the document text and the
+  // request's or bundle's bound vocabulary artifacts (#2013).
+  ANALYZE_OUTPUT_DOCUMENT_GRAPH = 4;
+
+  // Single-pass multi-resolution vector package: Matryoshka normalized
+  // prefixes, full vector, optional sentence vectors, precomputed inv_norm,
+  // streaming SHA-256 digests, and optional compact TurboQuant codes (#2344).
+  ANALYZE_OUTPUT_MULTIRES_VECTORS = 5;
+}
+
+// The embed options one document asks for: the fields of
+// turbo_embed_options, each 0 for the model's default, exactly what the
+// single-document call's parameters carry, plus optional sparse-term and
+// token-vector knobs. Documents batch together only with documents of the
+// same model, output kind, offset mode, and options.
+message AnalyzeOptions
+{
+  // TURBO_TRUNCATE_*.
+  uint32 truncate = 1;
+
+  // Token budget per row or window, including specials and prompt tokens.
+  // A nonzero value must be at most context_limit. With 0, vectors and
+  // vector codes use truncate_limit, which can exceed context_limit.
+  // Sparse terms, token vectors, and multires vectors use context_limit
+  // as their default window budget.
+  uint32 max_tokens = 2;
+
+  // TURBO_PROMPT_*.
+  uint32 prompt_role = 3;
+
+  // TURBO_NORMALIZE_*.
+  uint32 normalize = 4;
+
+  // TURBO_POOLING_*.
+  uint32 pooling = 5;
+
+  // One of the widths the capability listing names; 0 is the model's dim.
+  uint32 output_dim = 6;
+
+  // Maximum number of non-zero sparse terms kept per document for
+  // ANALYZE_OUTPUT_SPARSE_TERMS; 0 keeps all non-zero terms.
+  uint32 sparse_top_k = 7;
+
+  // Minimum weight threshold for ANALYZE_OUTPUT_SPARSE_TERMS; terms with
+  // weight <= sparse_floor are dropped (must be finite and >= 0).
+  float sparse_floor = 8;
+
+  // Sliding-window stride in subword pieces for
+  // ANALYZE_OUTPUT_TOKEN_VECTORS; 0 uses half the window width.
+  uint32 token_stride = 9;
+
+  // TURBO_QUANTIZE_*: 0 or TURBO_QUANTIZE_NONE is f32, TURBO_QUANTIZE_INT8
+  // and TURBO_QUANTIZE_UBINARY the codes turbo.h defines.
+  // ANALYZE_OUTPUT_VECTORS and ANALYZE_OUTPUT_VECTOR_CODES only; the codes
+  // output refuses 0.
+  uint32 quantization = 10;
+
+  // For TURBO_QUANTIZE_INT8 alone, and then required: [2, width] f32 in
+  // row-major order, each dimension's minimum, then each one's maximum,
+  // where width is output_dim or the model's dim. Documents batch together
+  // only with documents giving the same table.
+  repeated float int8_ranges = 11;
+
+  // Requested Matryoshka prefix widths for ANALYZE_OUTPUT_MULTIRES_VECTORS
+  // (#2344); each must be declared in BundleCapabilities.widths and < full dim.
+  repeated uint32 matryoshka_dims = 15;
+
+  // When true on ANALYZE_OUTPUT_MULTIRES_VECTORS, detects sentence spans and
+  // pools per-sentence vectors in the same encoder pass (#2344).
+  bool emit_sentence_vectors = 16;
+
+  // When true on ANALYZE_OUTPUT_MULTIRES_VECTORS, populates per-row SHA-256
+  // digests alongside each tier's streaming content_sha256 (#2344).
+  bool emit_row_sha256 = 17;
+
+  // Optional TurboQuant bit width (0 for unquantized, or 2..=4) for the full
+  // tier on ANALYZE_OUTPUT_MULTIRES_VECTORS (#2344).
+  uint32 turboquant_bits = 18;
+
+  // Whether TurboQuant per-coordinate calibration (TQ+) is enabled when
+  // turboquant_bits is 2..=4 (#2344).
+  bool turboquant_calibrate = 19;
+}
+
+// One document to analyze: its client correlation id, the served model's
+// name, the text, and the options.
+message AnalyzeDocument
+{
+  // The client's correlation id; non-empty, carried back on the answer.
+  string id = 1;
+
+  // The served model's name, as the capability listing names it.
+  string model = 2;
+
+  // The document's text; empty is a document.
+  bytes text = 3;
+
+  // What to compute; absent is every model default.
+  AnalyzeOptions options = 4;
+
+  // Which result kind to compute; 0 is ANALYZE_OUTPUT_VECTORS.
+  AnalyzeOutput output = 5;
+
+  // Wire unit for span offsets on SparseTermsResult and
+  // TokenVectorsResult; 0 is OFFSET_MODE_UTF8.
+  OffsetMode offsets = 6;
+
+  // The caller's own identity of the input (issue #1939), echoed on the
+  // document's answer and on its sink item as given, never invented;
+  // absent when the caller has none. A parse_artifact_digest without a
+  // parse_artifact_id fails the document.
+  optional InputBinding binding = 7;
+
+  // Optional stored stopword or glossary artifacts resolved from the
+  // vocabulary store for this document (#2013), overriding any
+  // vocabulary bound on the bundle.
+  optional VocabularyBinding vocabulary = 8;
+}
+
+// One document's answer, tagged with its correlation id: its vectors,
+// sparse terms, token vectors, document graph, or failure. A failed
+// document never ends the stream.
+message AnalyzeStreamResponse
+{
+  // The document's correlation id.
+  string id = 1;
+
+  oneof outcome
+  {
+    // The document's vectors.
+    AnalyzeVectors vectors = 2;
+
+    // Why this document failed.
+    AnalyzeFailure failure = 3;
+
+    // The document's learned sparse terms (#917).
+    SparseTermsResult sparse_terms = 4;
+
+    // The document's per-token contextual vectors and windows (#917).
+    TokenVectorsResult token_vectors = 5;
+
+    // The document's pooled vector as quantized codes (#1492).
+    VectorCodesResult vector_codes = 6;
+
+    // The document's analyzed DocumentGraphResponse
+    // (ANALYZE_OUTPUT_DOCUMENT_GRAPH, #2013).
+    DocumentGraphResponse document_graph = 8;
+
+    // Single-pass multi-resolution vectors (#2344).
+    MultiResVectorsResult multires_vectors = 9;
+  }
+
+  // The document's AnalyzeDocument.binding as given, on every answer,
+  // failures included; absent when the document carried none (#1939),
+  // and on the refusal of a document over the stream's byte cap when its
+  // id and binding together are over that cap too.
+  optional InputBinding binding = 7;
+}
+
+// The vectors of one document: the model identity and the row the
+// single-document call's raw_output_contents carries for the same text
+// and options, one row of little-endian f32, dim values.
+message AnalyzeVectors
+{
+  // The served model's name.
+  string model = 1;
+
+  // The bundle's revision.
+  string version = 2;
+
+  // Values per row; over 0.
+  uint32 dim = 3;
+
+  // The row the single-document call answers with for the same text
+  // and options: dim x 4 little-endian f32, or as quantization says,
+  // dim int8 codes or (dim + 7) / 8 bytes of packed sign bits.
+  bytes data = 4;
+
+  // TURBO_QUANTIZE_* of data: what the document asked for, 0 as given.
+  uint32 quantization = 5;
+
+  // What the tokenizer made of the document's text: the vector is of
+  // the tokens kept, and `truncated` says when that is not the whole
+  // text (issue #2511).
+  InputTokens tokens = 6;
+}
+
+// What the bundle's tokenizer made of an embedding input or a rerank query
+// against its token budget. For embeddings the limit is the request's
+// `max_tokens` or the bundle's max_seq. Under
+// TURBO_TRUNCATE_MODEL, RIGHT or LEFT a longer text is embedded from
+// the tokens kept alone; this says so, where the vector by itself does
+// not (issue #2511). TURBO_TRUNCATE_NONE refuses such a text instead.
+message InputTokens
+{
+  // Tokens kept. Embedding rows include their special tokens. For an
+  // embedding row with zero tokens, a static model returns the zero vector
+  // (issue #2517) and an encoder refuses the row. A rerank query counts
+  // only its content tokens and may have zero.
+  uint32 kept = 1;
+
+  // Tokens in the whole input, counted on the same basis as kept. Absent when
+  // the text was cut by characters before it was tokenized, as a static
+  // model does under TURBO_TRUNCATE_RIGHT: the count was never made.
+  // A static model leaves unknown tokens out of its row and out of this
+  // count alike, so where seen is set, truncated is set exactly when kept
+  // is under seen; where it is absent, truncated says the character cut
+  // dropped text, even text that would have given no tokens.
+  optional uint32 seen = 2;
+
+  // Whether part of the text was not read by the model.
+  bool truncated = 3;
+}
+
+// The quantized codes of one document's pooled vector: the same row
+// AnalyzeVectors carries under the same quantization, as its own outcome
+// so a client asks for codes without asking for vectors. The codes are
+// the layout turbo.h defines for TURBO_QUANTIZE_INT8 (dim int8 codes under
+// AnalyzeOptions.int8_ranges) and TURBO_QUANTIZE_UBINARY ((dim + 7) / 8
+// bytes of packed sign bits).
+message VectorCodesResult
+{
+  // The served model's name.
+  string model = 1;
+
+  // The bundle's revision.
+  string version = 2;
+
+  // Values the codes code; over 0.
+  uint32 dim = 3;
+
+  // One row of codes: dim int8 codes or (dim + 7) / 8 bytes of packed
+  // sign bits, as quantization says.
+  bytes data = 4;
+
+  // TURBO_QUANTIZE_* of data: TURBO_QUANTIZE_INT8 or
+  // TURBO_QUANTIZE_UBINARY, what the document asked for.
+  uint32 quantization = 5;
+
+  // What the tokenizer made of the document's text, as on AnalyzeVectors.
+  InputTokens tokens = 6;
+}
+
+// One vector resolution tier (full, Matryoshka prefix, or sentence tier)
+// produced by a single encoder pass (#2344).
+message VectorTierWire
+{
+  uint32 dim = 1;
+  uint32 rows = 2;
+  // rows x dim little-endian f32 values in row-major order.
+  bytes data = 3;
+  // Strictly ascending indices in 0..rows whose spans held zero subwords.
+  repeated uint32 empty = 4;
+  // Precomputed 1.0 / ||row||_2 per row (0.0 for zero rows).
+  repeated float inv_norm = 5;
+  // Precomputed 1.0 / ||raw_row||_2 before L2 normalization.
+  repeated float raw_inv_norm = 6;
+  // 32-byte SHA-256 over `data` (little-endian f32 bytes in row order).
+  bytes content_sha256 = 7;
+  // Optional concatenated 32-byte SHA-256 per row (empty or 32 * rows bytes).
+  bytes row_sha256 = 8;
+  // Optional TurboQuant bit width (0 when unquantized, or 2..=4).
+  uint32 turboquant_bits = 9;
+  bool turboquant_calibrate = 10;
+  // Compact TQPACK01 image over `turboquant_rows`.
+  bytes turboquant_compact = 11;
+  repeated uint32 turboquant_rows = 12;
+}
+
+// Single-pass multi-resolution vector package (#2344).
+message MultiResVectorsResult
+{
+  ModelRef model = 1;
+  bool l2_normalized = 2;
+  VectorTierWire full = 3;
+  repeated VectorTierWire prefixes = 4;
+  optional VectorTierWire sentences = 5;
+  repeated uint32 sentence_span_start = 6;
+  repeated uint32 sentence_span_end = 7;
+  string text = 8;
+  OffsetMode offsets = 9;
+}
+
+// Why one document failed: the turbo status the refusal carries, as the
+// single-document call's status would carry it, so a client routes it
+// the same way. The stream continues past it.
+message AnalyzeFailure
+{
+  // The turbo status code, TURBO_E_* as decimal.
+  int32 turbo_code = 1;
+
+  // turbo_error.field, when the failure names a field.
+  uint32 field = 2;
+
+  // The refusal, named the way the layer refuses a malformed column.
+  string message = 3;
+}
+
+// What the streaming bulk analysis call may queue, per stream and
+// server-wide: the caps its flow control holds queued work to, so a fast
+// client cannot grow the server's memory without limit. A send past them
+// is held by backpressure until the queue drains, never a mid-stream
+// error.
+message StreamLimits
+{
+  // Documents a stream may have queued, not yet executing.
+  uint64 max_queued_items_per_stream = 1;
+
+  // Document bytes a stream may have queued.
+  uint64 max_queued_bytes_per_stream = 2;
+
+  // Documents all streams may have queued in all.
+  uint64 max_queued_items_server = 3;
+
+  // Document bytes all streams may have queued in all.
+  uint64 max_queued_bytes_server = 4;
+
+  // Documents a stream may have executing or awaiting their answer at
+  // once; the most its max_inflight may ask for.
+  uint64 max_inflight_items_per_stream = 5;
+
+  // The wait that gathers one model's documents into a batch, in
+  // milliseconds, when the header does not say.
+  uint64 default_batch_linger_ms = 6;
+
+  // The most a header's batch_linger_ms may ask for.
+  uint64 max_batch_linger_ms = 7;
+}
+
+// One layer instance of a document graph: its standard layer id
+// (turbo:* or an add-on's own namespace), instance, status and provenance.
+message LayerInfo
+{
+  string layer = 1;
+  string instance = 2;
+  LayerWireStatus status = 3;
+  reserved 4;
+  reserved "status_detail";
+  string annotator = 5;
+  string version = 6;
+  ModelRef model = 7;
+  uint64 config_hash = 8;
+  uint32 items = 9;
+  // Why the layer is not OK; absent when it is (issue #1908).
+  optional LayerError error = 10;
+}
+
+// A whole document as binary DocumentGraph bytes (turbo-analysis
+// export). The answer is the same document imported and re-exported,
+// with its layers and views listed.
+message DocumentGraphRequest
+{
+  bytes graph = 1;
+  // What the answer carries for a document holding PII findings; see
+  // PiiOutputOptions. Without `full_text` such a document's answer has no
+  // graph bytes and no source text.
+  PiiOutputOptions pii_output = 2;
+}
+
+message DocumentGraphResponse
+{
+  // Empty for a document holding PII findings unless the request's
+  // PiiOutputOptions.full_text was asked for and allowed.
+  bytes graph = 1;
+  repeated LayerInfo layers = 2;
+  repeated ViewInfo views = 3;
+  // Empty under the same rule as `graph`.
+  string source_text = 4;
+  // The findings, projected onto the source view in UTF-8 offsets, when
+  // `graph` was withheld for PII; unset otherwise.
+  TypedDocumentResult findings = 5;
+  // The typed projection of the final graph, as InspectDocumentGraph
+  // answers for it under the request's PiiOutputOptions and with its
+  // binding, when AnalyzePipelineRequest.typed_result asked for it; set
+  // only on the progressive Complete event (issue #2517 F15).
+  TypedDocumentResult typed = 6;
+}
+
+// turbo:chunks, turbo:levels and turbo:embeddings (over the chunks)
+// in one message, over one view's text. Every span offset is counted
+// in `offsets`. Spans are fragment columns in item order: item i's
+// fragments are frag_at[i - 1]..frag_at[i] (0..frag_at[0] first), at
+// least one per item, ascending and non-overlapping, as the layers'
+// own checks prove them.
+message ChunkLevelsResult
+{
+  // The view text the spans are offsets into.
+  string text = 1;
+  uint32 view = 2;
+  OffsetMode offsets = 3;
+
+  // Chunks: one entry per column per chunk.
+  repeated uint32 chunk_frag_start = 4;
+  repeated uint32 chunk_frag_end = 5;
+  repeated uint32 chunk_frag_at = 6;
+  repeated uint32 chunk_level = 7;
+  // The parent chunk index, or -1 for a level-0 chunk.
+  repeated int32 chunk_parent = 8;
+  repeated uint32 chunk_sentence_start = 9;
+  repeated uint32 chunk_sentence_end = 10;
+  // The cut reason tag of the DocumentGraph layer codec (0 document,
+  // 1 sentence, 2 section, 3 heading, 4 paragraph, 5 topic, 6 clause,
+  // 7 item, 8 inside a block, 9 overlap into a block); chunk_cut_block
+  // names the block (its codec table index) for tags 8 and 9, else 0.
+  repeated uint32 chunk_cut = 11;
+  repeated uint32 chunk_cut_block = 12;
+  repeated int64 chunk_cost = 13;
+  repeated uint32 chunk_model_tokens = 24;
+  repeated bool chunk_over_budget = 25;
+
+  // Levels: the chunk/section/document tree over the same view.
+  repeated uint32 level_frag_start = 14;
+  repeated uint32 level_frag_end = 15;
+  repeated uint32 level_frag_at = 16;
+  // 0 chunk, 1 section, 2 document.
+  repeated uint32 level_kind = 17;
+  // The chunk or structure index the unit names; 0 for the document.
+  repeated uint32 level_ix = 18;
+  // The parent unit index, or -1 for the document unit.
+  repeated int32 level_parent = 19;
+
+  // Embeddings: one row per chunk.
+  ModelRef model = 20;
+  uint32 dim = 21;
+  bytes data = 22;
+  repeated uint32 empty = 23;
+
+  // Optional per-chunk 2D page and bounding-box citations (#1466).
+  repeated uint32 chunk_page_start = 26;
+  repeated uint32 chunk_page_end = 27;
+  repeated bool chunk_has_page_span = 28;
+  repeated uint32 chunk_box_row = 29;
+  repeated uint32 chunk_box_page = 30;
+  repeated float chunk_box_x0 = 31;
+  repeated float chunk_box_y0 = 32;
+  repeated float chunk_box_x1 = 33;
+  repeated float chunk_box_y1 = 34;
+}
+
+// Request for AnalyzeDocumentProgressive (issue #1218).
+message AnalyzePipelineRequest
+{
+  // Client document identifier, echoed in AnalysisStarted.
+  string doc_id = 1;
+
+  // Input UTF-8 text to analyze (used when source_bytes, initial_graph,
+  // structure_seed and pipestream_document are empty).
+  string text = 2;
+
+  // Raw UTF-8 source bytes to analyze (used when non-empty and
+  // initial_graph is empty).
+  bytes source_bytes = 3;
+
+  // Wire offset unit for spans and metadata; 0 is OFFSET_MODE_UTF8.
+  OffsetMode offsets = 4;
+
+  // Named pipeline profile ("default-v1", "retrieval-v1", "minimal-v1",
+  // "default", "minimal", "chunking"); empty uses "default".
+  string profile = 5;
+
+  // Explicit list of step IDs to run in the Analyzer DAG; when non-empty,
+  // overrides profile.
+  repeated string steps = 6;
+
+  // Name of a served model. Embedding-backed steps use the named model,
+  // or select a served embedding model that provides what they need when
+  // this field is empty. The turbo:gliner step requires this field to name
+  // a served converted GLiNER package. A pipeline whose steps read no model can
+  // name a ready model to use the vocabulary bound on it. Leave this
+  // empty otherwise: a served model with no bound vocabulary is refused
+  // as INVALID_ARGUMENT naming this field. A name that is not served is
+  // NOT_FOUND.
+  string model = 7;
+
+  // Optional pre-existing DocumentGraph bytes to seed the Document before
+  // running the pipeline.
+  bytes initial_graph = 8;
+
+  // Optional document text with its structure blocks, built into the
+  // default `turbo:structure` layer before the pipeline runs: the same
+  // document an `initial_graph` holding that one layer gives, without a
+  // DocumentGraph writer on the client. Exclusive with `text`,
+  // `source_bytes` and `initial_graph`.
+  StructureSeed structure_seed = 9;
+
+  // The caller's operation (idempotency) key, echoed on the terminal
+  // receipt; empty when the caller has none. A retry sends the same key
+  // and gets a new attempt id. The server keeps no state for it.
+  string operation_key = 10;
+  // What the step snapshots and the final answer carry once the document
+  // holds PII findings; see PiiOutputOptions.
+  PiiOutputOptions pii_output = 11;
+
+  // The policy for the turbo-pii:redact step, which needs one; refused
+  // when the steps do not include turbo-pii:redact.
+  PiiRedactionSelection pii_redaction = 12;
+
+  // The caller's own identity of the input (issue #1939), copied as given
+  // into the receipt's InputIdentity.binding and onto the sink item and
+  // its typed projection; absent when the caller has none. A
+  // parse_artifact_digest without a parse_artifact_id is refused.
+  optional InputBinding binding = 13;
+
+  // Caller-supplied entity labels for the turbo:gliner step. Required by
+  // that step and refused without it.
+  OpenSpanSchema open_span = 14;
+
+  // Caller-supplied relation labels for turbo:zero-shot-relations.
+  OpenRelationSchema relations = 15;
+
+  // Served GLiNER2 package for turbo:zero-shot-relations. This is separate
+  // from model so one request can run GLiNER entities and GLiNER2 relations.
+  string relation_model = 16;
+
+  // Optional stored stopword or glossary artifacts resolved from the
+  // vocabulary store for this request (#2013), overriding any
+  // vocabulary bound on the bundle.
+  optional VocabularyBinding vocabulary = 17;
+
+  // Asks the Complete event for the typed projection of the final graph
+  // (DocumentGraphResponse.typed), so a client reads the annotations as
+  // proto messages without a DocumentGraph reader or a second
+  // InspectDocumentGraph call (issue #2517 F15). Unset answers no
+  // projection, as before.
+  optional TypedResultOptions typed_result = 18;
+
+  // The token budget the turbo:chunker step cuts to (#2439); unset is
+  // the selected model's default. Refused when the steps do not include
+  // turbo:chunker.
+  optional ChunkBudget chunk_budget = 19;
+
+  // The query the turbo:rerank and turbo:extractive-qa steps read, and
+  // the models they run on (#3523). Required by either step; refused
+  // when the steps include neither and no turbo:question.
+  optional PipelineQuery query = 20;
+
+  // Binary `ai.pipestream.document.v1.Document` protobuf payload decoded
+  // and seeded into `turbo:structure`, `turbo:tables`, `turbo:layout-boxes`,
+  // `turbo:key-value-pairs`, and `turbo:boilerplate` before the pipeline
+  // runs. Exclusive with `text`, `source_bytes`, `initial_graph`, and
+  // `structure_seed`. When `binding` is omitted and the payload carries a
+  // non-empty `ParseIdentity`, `InputBinding` (`parse_artifact_id` and
+  // 64-hex SHA-256 `parse_artifact_digest`) is derived deterministically.
+  bytes pipestream_document = 21;
+
+  // Loaded concept schemes and input occurrence families for the
+  // turbo:concepts step. Required by that step and refused without it.
+  optional ConceptLinkingOptions concepts = 22;
+
+  // What turbo-numeric:converted-money converts the amounts into.
+  // Required by that step and refused without it.
+  optional MoneyConversion money_conversion = 23;
+
+  // How turbo-numeric:document-money reads a sign of several currencies.
+  // Refused without that step. Unset takes the amounts of the document as
+  // the only evidence, in a text that names the country of their currency in
+  // two sentences and shows no other country with that sign.
+  optional MoneyCurrency money_currency = 24;
+}
+
+// The evidence turbo-numeric:document-money may read the currency of $50,
+// 50 dollars, or 50 with the sign of the pound or the yen by. It does not
+// change how the digits are read.
+message MoneyCurrency
+{
+  // The country the document is from, such as the one of its publisher, as
+  // an ISO 3166-1 alpha-2 code in capital letters ("AU", and "GB" for the
+  // United Kingdom). It decides the signs of its own currency and goes
+  // before the other amounts of the document. Empty when it is not known.
+  // Any other code is refused.
+  string home_country = 1;
+  // The weakest evidence that decides a currency. Unset is
+  // CURRENCY_SOURCE_DOCUMENT: written in the amount, given as home_country,
+  // or written elsewhere in the document, where the countries it names agree.
+  // CURRENCY_SOURCE_DATELINE and CURRENCY_SOURCE_VOTE let the text make a
+  // guess. The steps that find the countries of the text are added where the
+  // evidence reads them.
+  CurrencySource least_source = 2;
+}
+
+// The currency of the turbo-numeric:converted-money step. The rates are the
+// ones the server was started with (--exchange-rates).
+message MoneyConversion
+{
+  // The ISO 4217 code of the currency to convert into, in capital letters,
+  // such as "EUR".
+  string target_currency = 1;
+  // The date to convert at for a document that has no publication_date and
+  // no date in its text (turbo-numeric:document-date), as yyyy-MM-dd. Empty
+  // converts no amount of an undated document.
+  string date_for_undated = 2;
+  // Rounds each converted amount to the smallest unit of the currency, half
+  // to even: cents for USD, whole units for JPY.
+  bool round_to_minor_unit = 3;
+  // The weakest evidence of its currency an amount is converted with. Unset
+  // is that of money_currency, so a guess is converted only when the request
+  // asks for guesses. CURRENCY_SOURCE_DEFAULT converts every amount, $50 of
+  // a document that shows no currency as 50 US dollars. The amounts left out
+  // are counted in MoneyRatesAnnotation.left_out.
+  CurrencySource least_source = 4;
+  // The day the document was published, as yyyy-MM-dd, when the caller knows
+  // it. The amounts are converted at this day, whatever dates the text has.
+  // Empty takes the first full date in the text, which can be another day
+  // the text tells of.
+  string publication_date = 5;
+}
+
+// Configuration for the turbo:concepts ontology concept-tagging step.
+message ConceptLinkingOptions
+{
+  // One or more loaded concept scheme names or scheme_ids, in priority order.
+  repeated string scheme_ids = 1;
+  // Link occurrences from turbo:entities.
+  bool entities = 2;
+  // Link occurrences from turbo:keywords.
+  bool keywords = 3;
+  // Link NP noun-chunk occurrences from turbo:phrase-chunks (or derived from POS/parse).
+  bool noun_chunks = 4;
+  // Optional minimum disambiguation score in [0.0, 1.0] (default 0.35).
+  optional float min_score = 5;
+  // Optional fuzzy lexical similarity threshold in [0.0, 1.0] (default 0.80).
+  optional float fuzzy_threshold = 6;
+  // Optional BCP 47 language preference order for ConceptTagAnnotation.pref_label.
+  repeated string languages = 7;
+}
+
+// The token budget of the turbo:chunker step, in the tokens of the model
+// the pipeline embeds with: what one chunk's row gives the model, its
+// special tokens and prompt prefix included.
+message ChunkBudget
+{
+  // The most tokens a chunk holds; a single sentence longer than this is
+  // still one chunk, marked over_budget. 0 is the most one window of the
+  // model holds (256 without an embedding model). More than one window
+  // holds, or no more than the tokens every row carries besides its
+  // text, is TURBO_E_INVALID_ARGUMENT naming this field's parent.
+  uint32 max_tokens = 1;
+  // The size the chunker aims at; 0 is half of max_tokens. More than
+  // max_tokens is TURBO_E_INVALID_ARGUMENT.
+  uint32 target_tokens = 2;
+  // What a chunk pays for being a whole target away from target_tokens,
+  // in boundary cost units (Boundaries::UNIT, 1000, is one plain sentence
+  // boundary; docs/chunker-size-weight.md); 0 is 1000.
+  uint32 size_weight = 3;
+}
+
+// What the query steps of a pipeline read: the text, written to the
+// document as the turbo:question layer by the turbo:question step, and
+// the served models the steps score and answer with.
+message PipelineQuery
+{
+  // The query turbo:rerank scores the chunks against and the question
+  // turbo:extractive-qa answers. Must not be empty.
+  string text = 1;
+  // A served TASK_RERANK model for turbo:rerank; empty selects the first
+  // served one. Refused when the steps do not include turbo:rerank.
+  string rerank_model = 2;
+  // A served TASK_EXTRACTIVE_QA model for turbo:extractive-qa; empty
+  // selects the first served one. Refused when the steps do not include
+  // turbo:extractive-qa.
+  string qa_model = 3;
+}
+
+// Which view and offsets the progressive Complete event's typed
+// projection is in; the same pair InspectDocumentGraph takes.
+message TypedResultOptions
+{
+  // The view the projection is over; 0 is the source view.
+  uint32 view = 1;
+  OffsetMode offsets = 2;
+  // Fills ChunkAnnotation.text on every chunk of the projection (#3692):
+  // raw_text over the chunk's spans, so a client need not slice raw_text
+  // in `offsets` units itself. False leaves it empty, as before. A
+  // projection whose raw_text is withheld for PII has no chunk
+  // annotations, so it has no chunk text either.
+  bool chunk_text = 3;
+}
+
+// Open-label entity extraction over a converted GLiNER package.
+message OpenSpanSchema
+{
+  // One to 32 non-empty labels, each at most 128 UTF-8 bytes. Exclusive with
+  // `label_specs`.
+  repeated string labels = 1;
+  // Score threshold in [0, 1]. Unset uses 0.5.
+  optional float threshold = 2;
+  // False selects flat decoding; true permits non-crossing nested spans.
+  bool nested = 3;
+  // Optional parallel aliases, descriptions, or annotation guidelines for
+  // the model prompt when `labels` is used. Empty uses labels; otherwise one
+  // prompt per label. Exclusive with `label_specs`.
+  repeated string prompts = 4;
+  // The selected model casts the first vote. The default entity layer holds consensus.
+  EntityEnsemble ensemble = 5;
+  // Allow a long sentence to span encoder windows. All document token offsets are preserved.
+  bool token_windows = 6;
+  // Structured entity labels carrying optional prompt text, concept IRI, and
+  // scheme identifier. Exclusive with `labels` and `prompts`.
+  repeated OpenSpanLabel label_specs = 7;
+}
+
+// One entity label for OpenSpanSchema, with optional prompt text and ontology
+// concept identity.
+message OpenSpanLabel
+{
+  // Non-empty entity label, at most 128 UTF-8 bytes.
+  string name = 1;
+  // Optional alias, description, or annotation guideline for the model prompt;
+  // unset uses `name`.
+  optional string prompt = 2;
+  // Optional absolute concept IRI (RFC 3987) copied onto every entity and
+  // evidence row this label produces.
+  optional string iri = 3;
+  // Optional concept scheme identifier copied onto every entity and evidence
+  // row this label produces.
+  optional string scheme = 4;
+}
+
+message EntityEnsemble
+{
+  // One to seven other loaded GLiNER checkpoints.
+  repeated string additional_models = 1;
+  uint32 min_votes = 2;
+}
+
+// Open-label relation extraction between the document's existing entities.
+message OpenRelationSchema
+{
+  repeated OpenRelationLabel labels = 1;
+  // Default pair score threshold in [0, 1]. Unset uses 0.5.
+  optional float threshold = 2;
+  // False permits cross-sentence pairs; true restricts them to one sentence.
+  bool within_sentence = 3;
+}
+
+message OpenRelationLabel
+{
+  string name = 1;
+  // Overrides the schema threshold when set.
+  optional float threshold = 2;
+  // Score both directions and emit one relation.
+  bool symmetric = 3;
+  // Allowed subject entity kinds or concept IRIs; empty permits any.
+  repeated string domain = 4;
+  // Allowed object entity kinds or concept IRIs; empty permits any.
+  repeated string range = 5;
+  // Optional absolute concept IRI (RFC 3987) copied onto every relation and
+  // evidence row this label produces.
+  optional string iri = 6;
+  // Optional concept scheme identifier copied onto every relation and evidence
+  // row this label produces.
+  optional string scheme = 7;
+}
+
+// The kind of one structure block, the `turbo:structure` block kinds.
+enum StructureBlockKind
+{
+  STRUCTURE_BLOCK_KIND_UNSPECIFIED = 0;
+  STRUCTURE_BLOCK_KIND_SECTION = 1;
+  STRUCTURE_BLOCK_KIND_HEADING = 2;
+  STRUCTURE_BLOCK_KIND_PARAGRAPH = 3;
+  // A tight list.
+  STRUCTURE_BLOCK_KIND_LIST = 4;
+  STRUCTURE_BLOCK_KIND_LIST_ITEM = 5;
+  STRUCTURE_BLOCK_KIND_TABLE = 6;
+  STRUCTURE_BLOCK_KIND_TABLE_ROW = 7;
+  STRUCTURE_BLOCK_KIND_TABLE_CELL = 8;
+  STRUCTURE_BLOCK_KIND_CODE = 9;
+  STRUCTURE_BLOCK_KIND_QUOTE = 10;
+  STRUCTURE_BLOCK_KIND_CAPTION = 11;
+  STRUCTURE_BLOCK_KIND_FOOTNOTE = 12;
+  STRUCTURE_BLOCK_KIND_PAGE_HEADER = 13;
+  STRUCTURE_BLOCK_KIND_PAGE_FOOTER = 14;
+  // A list with blank lines between items or item blocks.
+  STRUCTURE_BLOCK_KIND_LOOSE_LIST = 15;
+  // A raw HTML block.
+  STRUCTURE_BLOCK_KIND_HTML = 16;
+}
+
+// A document's text and the structure an upstream parser found in it.
+message StructureSeed
+{
+  // The document's UTF-8 text, the source view.
+  string text = 1;
+
+  // The blocks, a tree in text order: each block starts at or after the
+  // one before it, inside its parent, and after the end of its previous
+  // sibling. An overlapping, out-of-range or out-of-order block refuses
+  // the call with TURBO_E_INVALID_ARGUMENT naming the block.
+  repeated StructureBlock blocks = 2;
+}
+
+// One structure block over StructureSeed.text.
+message StructureBlock
+{
+  StructureBlockKind kind = 1;
+
+  // The block's span in `text`, in the request's `offsets` unit (UTF-8
+  // bytes, UTF-16 code units or code points), end exclusive.
+  uint32 start = 2;
+  uint32 end = 3;
+
+  // A heading's or section's level, a list's, list item's or quote's
+  // nesting (1 for the outermost), 0 otherwise; at most 255.
+  uint32 level = 4;
+
+  // The index in `blocks` of the enclosing block, which comes before
+  // this one; unset for a top-level block.
+  optional uint32 parent = 5;
+}
+
+// One server-streamed event from AnalyzeDocumentProgressive, numbered with
+// a strictly increasing 1-based sequence.
+message AnalyzeProgressiveEvent
+{
+  uint64 sequence = 1;
+
+  oneof event
+  {
+    AnalysisStarted started = 2;
+    AnalysisLayerBatch layers_ready = 3;
+    AnalysisStepFailure step_failed = 4;
+    DocumentGraphResponse complete = 5;
+    // Sent after complete, or as a CANCELLED receipt before
+    // DEADLINE_EXCEEDED if the worker detects expiry after the analyzer
+    // returns. The cancellation receipt may list zero executed steps.
+    // Expiry at the worker's initial check, before graph export, and
+    // other stream errors carry no receipt. A stream without a terminal
+    // receipt is incomplete.
+    ProcessingReceipt receipt = 6;
+  }
+}
+
+// Emitted first (sequence = 1) once the Analyzer DAG is built and ready.
+message AnalysisStarted
+{
+  string doc_id = 1;
+  OffsetMode offsets = 2;
+  repeated string step_ids = 3;
+  repeated ViewInfo views = 4;
+}
+
+// Emitted as soon as an individual DAG step completes successfully.
+message AnalysisLayerBatch
+{
+  string completed_step = 1;
+  uint32 stage = 2;
+  uint64 duration_us = 3;
+  repeated LayerInfo layers = 4;
+  repeated ViewInfo views = 5;
+  bytes graph = 6;
+}
+
+// Emitted when a step fails on the document, naming the step, its
+// structured AnalyzeFailure, and any downstream steps whose required
+// inputs were skipped as a consequence.
+//
+// A step named in skipped_dependents is not run. No AnalysisLayerBatch
+// and no AnalysisStepFailure of its own follows, and the receipt does
+// not list it among the executed steps. Newly stored skips appear in
+// this event's layers if the step's other inputs have settled. Otherwise
+// they can appear in a later event's graph snapshot or in the terminal
+// graph. A refused skip leaves an imported layer's status intact.
+message AnalysisStepFailure
+{
+  string step_id = 1;
+  uint32 stage = 2;
+  uint64 duration_us = 3;
+  AnalyzeFailure failure = 4;
+  repeated string skipped_dependents = 5;
+  repeated LayerInfo layers = 6;
+  // The step's error as a sanitized kind; failure.message names the
+  // step and that kind only, never document text (issue #1908).
+  LayerError error = 7;
+}
+
+// ============================================================================
+// Issue #1220: InspectDocumentWindow, ProjectChunks, ListOutputFormats,
+// and FormatDocument RPC messages.
+// ============================================================================
+
+// Exact positional-layer selection for document inspection.
+message LayerInstanceFilter
+{
+  string layer = 1;
+  // Empty selects the default instance.
+  string instance = 2;
+}
+
+message DocumentWindowRequest
+{
+  // Binary DocumentGraph bytes.
+  bytes graph = 1;
+
+  // Target text view id (0 is the source view).
+  uint32 view = 2;
+
+  // Wire offset unit for all spans in the response.
+  OffsetMode offsets = 3;
+
+  // Page size in UTF-8 bytes (0 defaults to 16000 bytes).
+  uint32 page_size = 4;
+
+  // Zero-based page index into the view.
+  uint32 page = 5;
+
+  // Optional allow-list of layer ids (e.g. "turbo:entities",
+  // "turbo:chunks"); empty includes all positional layers on the view.
+  repeated string filter_layers = 6;
+
+  // Optional exact (layer, instance) selectors for segments only. Empty
+  // includes all instances; with filter_layers set, both constraints apply.
+  // Summary metadata, document chips and heatmap lanes are not filtered.
+  repeated LayerInstanceFilter filter_layer_instances = 10;
+
+  // Number of minimap buckets for heatmap lanes (0 uses exact segment
+  // mode; > 0 bins into equal-width buckets).
+  uint32 heatmap_buckets = 7;
+
+  // When set, computes NormalizationXray diff runs from `view` to
+  // `xray_target_view`.
+  optional uint32 xray_target_view = 8;
+
+  // What may leave about a document holding PII findings (#1904). A window
+  // carries view text, so such a document needs the text of `view` (and of
+  // `xray_target_view`) disclosed: `full_text`, or `rewritten_text` for a
+  // PII rewrite view. Otherwise the call is refused, TURBO_E_INVALID_STATE.
+  PiiOutputOptions pii_output = 9;
+}
+
+message DocumentShapeSummaryProto
+{
+  uint32 view = 1;
+  uint32 total_bytes = 2;
+  uint32 total_units = 3;
+  uint32 view_count = 4;
+  uint32 layer_count = 5;
+  repeated LayerInfo layers = 6;
+  repeated ViewInfo views = 7;
+}
+
+message DocumentWindowProto
+{
+  uint32 view = 1;
+  uint32 byte_start = 2;
+  uint32 byte_end = 3;
+  uint32 start = 4;
+  uint32 end = 5;
+  uint32 page = 6;
+  uint32 page_count = 7;
+  bool clamped = 8;
+  string text = 9;
+}
+
+message SegmentAnnotationProto
+{
+  string layer = 1;
+  string instance = 2;
+  uint32 item = 3;
+  string label = 4;
+  double score = 5;
+}
+
+message CombinedSegmentProto
+{
+  uint32 start = 1;
+  uint32 end = 2;
+  string text = 3;
+  repeated SegmentAnnotationProto annotations = 4;
+}
+
+message DocumentChipProto
+{
+  string layer = 1;
+  string instance = 2;
+  string label = 3;
+  double score = 4;
+}
+
+message HeatmapBucketProto
+{
+  // Half-open range in the request's OffsetMode, relative to the whole view.
+  // Minimap boundaries are snapped down to UTF-8 character boundaries before
+  // conversion. These display coordinates may collapse even a covered raw
+  // bin. Exact coverage coordinates remain in byte_start/byte_end below.
+  uint32 start = 1;
+  uint32 end = 2;
+  // Token/Entity/PiiDensity count distinct source items, EntityDensity
+  // without the names below 0.80 of the place-name step. Scored lanes use the
+  // signed score with greatest absolute magnitude, ties to lowest item index.
+  // Coverage is over the raw byte bin, before display-coordinate snapping.
+  // An uncovered raw bin has score 0; scores are not length-weighted averages.
+  float score = 3;
+  // Distinct layer items overlapping the bucket, not fragment count. Multiple
+  // fragments of one item contribute once. EntityDensity leaves out the names
+  // below 0.80 of the place-name step, which it doubts. Exact mode includes uncovered
+  // ranges; minimap mode retains every requested raw bin, including empty bins.
+  uint32 count = 4;
+  // Index in this lane's source layer, absent when count is 0. Density lanes
+  // use the lowest overlapping item index; scored lanes use the
+  // item supplying score. This is a representative, not the count or a span.
+  optional uint32 primary_item = 5;
+  // Exact shared-library coverage bounds in source-view UTF-8 bytes,
+  // independent of the requested OffsetMode. Minimap bins can split scalars,
+  // including empty bins inside a scalar; these bounds are not text slices.
+  uint32 byte_start = 6;
+  uint32 byte_end = 7;
+}
+
+message HeatmapLaneProto
+{
+  string id = 1;
+  string kind = 2;
+  uint32 view = 3;
+  float min_score = 4;
+  float max_score = 5;
+  repeated HeatmapBucketProto buckets = 6;
+}
+
+enum XrayEditKindProto
+{
+  XRAY_EDIT_KIND_PROTO_EQUAL = 0;
+  XRAY_EDIT_KIND_PROTO_REPLACED = 1;
+  XRAY_EDIT_KIND_PROTO_INSERTED = 2;
+  XRAY_EDIT_KIND_PROTO_DELETED = 3;
+}
+
+message XrayEditRunProto
+{
+  uint32 parent_start = 1;
+  uint32 parent_end = 2;
+  uint32 child_start = 3;
+  uint32 child_end = 4;
+  XrayEditKindProto kind = 5;
+  string parent_text = 6;
+  string child_text = 7;
+}
+
+message XrayStepSummaryProto
+{
+  uint32 view = 1;
+  optional uint32 parent_view = 2;
+  string instance = 3;
+  string annotator = 4;
+  string version = 5;
+  uint64 config_hash = 6;
+  uint32 edit_count = 7;
+  uint32 parent_bytes = 8;
+  uint32 child_bytes = 9;
+}
+
+message NormalizationXrayProto
+{
+  uint32 from_view = 1;
+  uint32 to_view = 2;
+  OffsetMode offsets = 3;
+  repeated XrayEditRunProto runs = 4;
+  repeated XrayStepSummaryProto steps = 5;
+}
+
+message DocumentWindowResponse
+{
+  DocumentShapeSummaryProto summary = 1;
+  DocumentWindowProto window = 2;
+  repeated CombinedSegmentProto segments = 3;
+  repeated DocumentChipProto document_chips = 4;
+  repeated HeatmapLaneProto heatmap_lanes = 5;
+  optional NormalizationXrayProto xray = 6;
+}
+
+message BudgetSpec
+{
+  string name = 1;
+  uint32 max_tokens = 2;
+  uint32 target_tokens = 3;
+  uint32 size_weight = 4;
+  uint32 overhead = 5;
+  // Also answer with the fill-and-cut plan at this budget, in the entry's
+  // `StrategyComparisonEntryProto.fill_and_cut` (#4480).
+  bool fill_and_cut = 6;
+}
+
+message ProjectChunksRequest
+{
+  // Projection joins the default layer instances. Aligned columns bound to a
+  // different instance are refused with TURBO_E_INVALID_ARGUMENT instead of
+  // attaching their rows to unrelated default spans.
+  bytes graph = 1;
+  OffsetMode offsets = 2;
+  // Number of principal components: 2 or 3 (0 defaults to 2).
+  uint32 pca_dims = 3;
+  // Maximum top-K term segments per TermVectorStack (0 defaults to 10).
+  uint32 max_stack_segments = 4;
+  bool include_drift_curve = 5;
+  bool include_strategy_matrix = 6;
+  repeated BudgetSpec strategy_budgets = 7;
+  // What may leave about a document holding PII findings (#1904). Previews
+  // and term stacks carry the projected view's words, so such a document
+  // needs that view's text disclosed, as for DocumentWindowRequest.
+  PiiOutputOptions pii_output = 8;
+  // Asks for the cosine between every pair of one level's items (#2248).
+  optional PairwiseCosinesSpec pairwise = 9;
+  // A text to place in the projection (#2249). The server embeds it with
+  // the served embedding model whose identity equals the vectors' ModelRef
+  // (in the query prompt role), at the vectors' dimension, L2-normalized
+  // when the stored vectors are. Refused when the graph carries no chunk
+  // or sentence vectors, when no such model is served and loaded, or when
+  // the text is empty or longer than 8192 bytes.
+  optional string query = 10;
+}
+
+// Which projected items `ProjectChunksResponse.pairwise` covers.
+message PairwiseCosinesSpec
+{
+  // The `ProjectedPointProto.level` whose items are compared: 0 is the
+  // finest (the chunks, or the sentences when the graph carries sentence
+  // vectors only).
+  uint32 level = 1;
+  // The most items the caller will take: 0 defaults to 256, and the
+  // server's own ceiling is 512. A level holding more comparable items is
+  // refused with TURBO_E_CAPACITY, never cut down.
+  uint32 max_items = 2;
+}
+
+// The cosine between every pair of one level's items, from the stored
+// vectors and not from the projected coordinates.
+message PairwiseCosinesProto
+{
+  uint32 level = 1;
+  // The compared `ProjectedPointProto.item` values, ascending: the level's
+  // items that have a vector of non-zero length.
+  repeated uint32 items = 2;
+  // The strict upper triangle, row-major over `items`: (0,1), (0,2), ...,
+  // (0,n-1), (1,2), ..., (n-2,n-1), so n(n-1)/2 values for n items.
+  repeated float cosines = 3;
+}
+
+// Where a query text falls in a projection, and how close it is to each
+// projected item.
+message QueryPointProto
+{
+  // The query vector centred on the same mean and laid on the same
+  // principal components as `projection.points`. `z` is 0 for a 2D
+  // projection.
+  float x = 1;
+  float y = 2;
+  float z = 3;
+  // One value per `projection.points` entry, in that order: the cosine
+  // between the query vector and the item's stored vector, or 0 for an
+  // empty item or a vector of zero length.
+  repeated float cosines = 4;
+  // The served model name that embedded the query.
+  string model_name = 5;
+}
+
+message ProjectedPointProto
+{
+  uint32 item = 1;
+  uint32 start = 2;
+  uint32 end = 3;
+  uint32 level = 4;
+  float x = 5;
+  float y = 6;
+  float z = 7;
+  bool empty = 8;
+  optional float adjacent_cosine = 9;
+}
+
+message VectorProjectionProto
+{
+  ModelRef model = 1;
+  uint32 pca_dims = 2;
+  repeated float explained_variance = 3;
+  repeated ProjectedPointProto points = 4;
+}
+
+message DriftGapPointProto
+{
+  uint32 sentence = 1;
+  uint32 gap_offset = 2;
+  optional int64 raw_cosine_micro = 3;
+  optional int64 smoothed_cosine_micro = 4;
+  int64 depth_score_micro = 5;
+  int32 cost = 6;
+  uint32 reason = 7;
+  bool is_chunk_cut = 8;
+}
+
+message BoundaryDriftCurveProto
+{
+  uint32 window = 1;
+  uint32 smoothing = 2;
+  repeated DriftGapPointProto gaps = 3;
+}
+
+message TermWeightSegmentProto
+{
+  string term = 1;
+  uint32 term_id = 2;
+  uint32 frequency = 3;
+  float weight = 4;
+  float share = 5;
+  bool is_expanded = 6;
+  repeated uint32 occ_start = 7;
+  repeated uint32 occ_end = 8;
+}
+
+message TermVectorStackProto
+{
+  uint32 unit = 1;
+  repeated TermWeightSegmentProto segments = 2;
+  uint32 total_terms = 3;
+  uint64 total_frequency = 4;
+  float total_weight = 5;
+  uint32 other_term_count = 6;
+  uint64 other_frequency = 7;
+  float other_weight = 8;
+}
+
+// How close one choice of the optimizer was (#4480). The optimizer picks
+// where a chunk ends knowing the cheapest way to cut everything after it,
+// so each chunk it cut has one such choice.
+message CutDecisionProto
+{
+  // The chunk whose end was chosen: a row of the entry's `cut_starts`.
+  uint32 chunk = 1;
+  // Cost of the cheapest plan from this chunk's start to the end of its
+  // top-level section: this chunk and the best cuts after it.
+  int64 best_cost = 2;
+  // Cost of the cheapest such plan that ends this chunk anywhere else.
+  // Absent when the budget allows this chunk only one end.
+  optional int64 second_best_cost = 3;
+  // `second_best_cost` less `best_cost`: what the next best end would
+  // have cost more. Never negative; 0 is a tie, which the earlier end
+  // wins. Absent with `second_best_cost`.
+  optional int64 margin = 4;
+}
+
+// The retrieval chunks of one plan in text order, without the parent rows
+// of sections (#4480). The three columns have one value per chunk.
+message ChunkPlanProto
+{
+  // Where each chunk starts, in the request's offset mode.
+  repeated uint32 cut_starts = 1;
+  // Each chunk's size in the model's tokens, the budget's overhead
+  // included.
+  repeated uint32 chunk_tokens = 2;
+  // What each chunk costs: the price of the boundary that closes it (none
+  // at the end of its section) plus its size penalty at this budget.
+  repeated int64 chunk_costs = 3;
+  // The sum of `chunk_costs`.
+  int64 total_cost = 4;
+  // How many chunks are over `max_tokens`.
+  uint32 over_budget_count = 5;
+}
+
+message StrategyComparisonEntryProto
+{
+  string name = 1;
+  BudgetSpec budget = 2;
+  // Every row of the plan: with document structure, one parent row per
+  // top-level section comes before the chunks cut from it.
+  uint32 chunk_count = 3;
+  uint32 over_budget_count = 4;
+  int64 total_cost = 5;
+  // Rows that start where a row of the baseline starts, on the same
+  // level and under the same parent, and the stretches where the two
+  // differ. Offsets only: a row may start inside a sentence, as the
+  // pieces of a sentence split at clause cuts do.
+  uint32 matched_cuts_with_baseline = 6;
+  uint32 disagreements_with_baseline = 7;
+  // Where each row starts, parent rows included: a section's start is
+  // listed for its parent row and again for its first chunk.
+  repeated uint32 cut_starts = 8;
+  // Present when the entry's `budget.fill_and_cut` was set: the plan that
+  // fills each chunk with sentences until the next would pass
+  // `max_tokens` and cuts there, never looking at what a cut costs. Only
+  // the choice of cuts differs from the entry's own plan. It is priced
+  // with the same boundary costs and size penalty, never fills across a
+  // top-level section, keeps whole the blocks the optimizer keeps whole
+  // and splits a sentence over the maximum the same way. Its
+  // `total_cost` is therefore never under the entry's.
+  optional ChunkPlanProto fill_and_cut = 9;
+  // One decision per chunk the optimizer cut, in row order. Parent rows
+  // and the pieces of a sentence split at clause cuts have none, and
+  // neither has `greedy_sentences`, which the optimizer does not cut. A
+  // graph the decision trace refuses, such as one with an empty
+  // sentence, has its plans and no decisions.
+  repeated CutDecisionProto decisions = 10;
+}
+
+message StrategyMatrixProto
+{
+  repeated StrategyComparisonEntryProto strategies = 1;
+}
+
+message ProjectChunksResponse
+{
+  VectorProjectionProto projection = 1;
+  optional BoundaryDriftCurveProto drift_curve = 2;
+  repeated TermVectorStackProto chunk_term_stacks = 3;
+  optional TermVectorStackProto document_term_stack = 4;
+  optional StrategyMatrixProto strategy_matrix = 5;
+  // Present when the request carried `pairwise`.
+  optional PairwiseCosinesProto pairwise = 6;
+  // Present when the request carried `query`.
+  optional QueryPointProto query = 7;
+}
+
+message ListOutputFormatsRequest {}
+
+message OutputFormatDescriptorProto
+{
+  string format_id = 1;
+  string display_name = 2;
+  string media_type = 3;
+  string file_extension = 4;
+  bool binary = 5;
+  bool lossless = 6;
+  repeated string required_layers = 7;
+  string description = 8;
+}
+
+message ListOutputFormatsResponse
+{
+  repeated OutputFormatDescriptorProto formats = 1;
+}
+
+message FormatDocumentRequest
+{
+  string doc_id = 1;
+  bytes graph = 2;
+  string format_id = 3;
+  OffsetMode offsets = 4;
+  // Every format carries the document text, so formatting a document
+  // holding PII findings (a turbo:pii layer) needs `full_text` here and in
+  // the server's policy; without it the call is refused with
+  // TURBO_E_INVALID_STATE. No format writes a mention's value (#1904).
+  PiiOutputOptions pii_output = 5;
+}
+
+message FormatDocumentResponse
+{
+  string format_id = 1;
+  string media_type = 2;
+  string file_extension = 3;
+  bytes content = 4;
+}
+
+// Upstream checkpoint recorded by the loaded manifest or package.
+message ModelSource
+{
+  // Repository URL or identifier as recorded by the producer.
+  string repository = 1;
+  // Upstream commit or revision as recorded by the producer.
+  string commit = 2;
+}

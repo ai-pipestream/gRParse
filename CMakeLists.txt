@@ -815,6 +815,7 @@ endif()
 
 include(cmake/Chunking.cmake)
 include(cmake/Embeddings.cmake)
+include(cmake/Turboembed.cmake)
 include(cmake/LevelZero.cmake)
 include(cmake/TensorRt.cmake)
 include(cmake/FormKeying.cmake)

@@ -80,10 +80,11 @@ std::optional<opennlp::AnalysisEngine> parse_analysis_engine(std::string_view ra
 }
 
 std::optional<parsev1::EmbeddingBackend> parse_embedding_backend(std::string_view raw) {
-  static constexpr std::array<std::pair<std::string_view, parsev1::EmbeddingBackend>, 3> kMap = {{
+  static constexpr std::array<std::pair<std::string_view, parsev1::EmbeddingBackend>, 4> kMap = {{
       {"cpu", parsev1::EMBEDDING_BACKEND_CPU},
       {"openvino", parsev1::EMBEDDING_BACKEND_OPENVINO},
       {"tensorrt", parsev1::EMBEDDING_BACKEND_TENSORRT},
+      {"turboembed", parsev1::EMBEDDING_BACKEND_TURBOEMBED},
   }};
   return lookup_ci(raw, kMap);
 }

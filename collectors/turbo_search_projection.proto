@@ -1,0 +1,531 @@
+// Schema-driven Search Index Envelope Projection (#2345): projects Document
+// layers in a single pass into ready-to-index chunks, aligned sentence spans,
+// position-length token lattices, first-class NLP typed columns, syntactic
+// negation/modality entity polarities, near-duplicate sketches, and WAL replay
+// provenance digests.
+//
+// Composes with #1219 (TypedDocumentResult) and #1905/#1904 (provenance,
+// layer assessment status, and PII disclosure controls) without duplicating
+// #1901..#1904 PII wire structures.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+package turbo.result.v1;
+
+import "turbo_typed_annotations.proto";
+
+// Projects a binary DocumentGraph into a SearchDocumentProjection in the
+// requested target view and OffsetMode (#2345).
+message ProjectSearchDocumentRequest
+{
+  // Caller-supplied document correlation identifier.
+  string doc_id = 1;
+
+  // Binary DocumentGraph bytes (turbo_analysis::export).
+  bytes graph = 2;
+
+  // Target view id onto which all spans are projected (0 = ViewId::SOURCE).
+  uint32 view = 3;
+
+  // Character offset unit for all projected span coordinates (default UTF-8).
+  OffsetMode offsets = 4;
+
+  // PII disclosure controls (#1904): documents holding PII require full_text
+  // on ViewId::SOURCE or rewritten_text on a PII rewrite view.
+  PiiOutputOptions pii_output = 5;
+
+  // Caller identity binding (#1939), carried unchanged onto provenance.input.
+  optional InputBinding binding = 6;
+
+  // Optional 32-byte SHA-256 digest of the caller's analyzer/bundle config.
+  bytes analyzer_config_digest = 7;
+
+  // Measures the quality of the source view and of the target view for
+  // SearchQualitySummary.views (#2416), where the document holds no
+  // measurement of that view alone. False, the default, measures nothing:
+  // the answer lists the instances the document already holds.
+  //
+  // Each view is measured from its own text, sentences and tokens, as
+  // turbo:noise, turbo:artifacts, turbo:text_quality and turbo:span_quality
+  // instances named `search:original` (view 0) and `search:rewritten` (any
+  // other target view). An instance already measured on the view alone is
+  // reused, in any state, and that kind is not measured again. A view with
+  // no sentences or tokens of its own is split by the rule sentence detector
+  // (using a complete, determined `turbo:language` layer on that view or an
+  // ancestor view whose text and layer lineage may leave under `pii_output`,
+  // else `quality_language`, else `"en"`) and the UAX #29 word tokenizer first.
+  // The cost is one pass of each missing step over each of the two texts; a
+  // document measured on both views pays nothing. The instances exist for
+  // this answer only: they are not in the graph the result identity names
+  // and are stored nowhere.
+  //
+  // This grants nothing. A view whose text may not leave under pii_output
+  // is not measured, and every measurement passes the same disclosure
+  // gate as one the document held.
+  bool measure_quality = 8;
+
+  // Optional BCP 47 or ISO 639 language tag for the fallback rule sentence
+  // split when `measure_quality` splits a view that holds no complete
+  // sentences and tokens of its own and the document holds no complete,
+  // determined (non-empty, non-`und`) `turbo:language` layer on that view or
+  // an ancestor view whose text and layer lineage may leave under
+  // `pii_output`. Empty uses `"en"`.
+  string quality_language = 9;
+}
+
+// Assessment state of a quality or NLP measurement layer (#1905).
+enum SearchAssessmentState
+{
+  // Layer was not executed on the document.
+  SEARCH_ASSESSMENT_STATE_UNASSESSED = 0;
+
+  // Layer ran to completion (Status::Complete); zero values mean measured-clean.
+  SEARCH_ASSESSMENT_STATE_ASSESSED = 1;
+
+  // Layer attempted execution and failed or was skipped due to upstream error.
+  SEARCH_ASSESSMENT_STATE_FAILED = 2;
+
+  // The measurement exists and the answer's PII disclosure holds it back
+  // (#2416): its values, its error, its provenance and its digests are all
+  // left out, whether it was measured clean, measured dirty or failed.
+  // Only a SearchQualityMeasurement carries this state. The three legacy
+  // *_state fields of SearchQualitySummary never do: there a withheld
+  // layer still reads UNASSESSED.
+  SEARCH_ASSESSMENT_STATE_WITHHELD = 3;
+}
+
+// Summary of one text view's alignment lineage for deterministic replay.
+message ViewAlignmentSummary
+{
+  uint32 view_id = 1;
+  string name = 2;
+  optional uint32 parent_view = 3;
+  // The view's length in UTF-8 bytes; 0 when text_sha256 is empty.
+  uint32 utf8_bytes = 4;
+  // SHA-256 of the view's UTF-8 text. Empty when the view's text may not
+  // leave under the answer's PII disclosure: an unkeyed digest of a short
+  // text gives the text back by hashing guesses, and its length tells
+  // two values apart.
+  bytes text_sha256 = 5;
+  bool lossy = 6;
+}
+
+// Replay provenance digests attached to a SearchDocumentProjection (#2345).
+// When the document holds PII and the answer may not carry its source text
+// (no pii_output.full_text), every digest of the source is left out with
+// it: input.raw_bytes_digest and input.source_text_digest are empty, and
+// result.result_id, result.content_digest and result.graph_bytes_len are
+// unset, because the graph bytes hold the source text. The lengths of the
+// withheld texts (input.raw_bytes_len, input.source_text_len) are 0 too.
+// Versions, the binding and the digest and length of a view whose text
+// may leave are kept.
+message SearchReplayProvenance
+{
+  InputIdentity input = 1;
+  ResultIdentity result = 2;
+  repeated ViewAlignmentSummary views = 3;
+  repeated ModelProvenance models = 4;
+  bytes analyzer_config_digest = 5;
+}
+
+// One aligned sentence span satisfying the sorted, non-overlapping
+// `sentences:body` invariant in target_view coordinates.
+message SearchSentenceRow
+{
+  uint32 index = 1;
+  uint32 span_start = 2;
+  uint32 span_end = 3;
+  optional string boilerplate_kind = 4;
+  optional float boilerplate_score = 5;
+}
+
+// Fixed-size word/shingle near-duplicate sketch (`turbo-group` Sketches).
+message SearchSketchRow
+{
+  uint32 shingle = 1;
+  uint32 words = 2;
+  fixed64 exact_lo = 3;
+  fixed64 exact_hi = 4;
+  fixed64 shape_hash = 5;
+  fixed64 simhash = 6;
+  repeated uint32 minhash = 7;
+}
+
+// One hierarchical DP chunk (`turbo-chunker`) projected to target_view.
+message SearchChunkRow
+{
+  uint32 index = 1;
+  uint32 span_start = 2;
+  uint32 span_end = 3;
+  uint32 level = 4;
+  optional uint32 parent_index = 5;
+  uint32 sentence_start = 6;
+  uint32 sentence_end = 7;
+  string cut_reason = 8;
+  // The chunk's cost to the optimizer (the price of the boundary that
+  // closes it plus its size penalty), as the chunks layer stores it. It
+  // is not a decision margin, despite the name: how close a cut was is
+  // `CutDecisionProto.margin` of `ProjectChunks`.
+  int64 cut_margin = 9;
+  uint32 model_tokens = 10;
+  bool over_budget = 11;
+  optional string boilerplate_kind = 12;
+  optional float boilerplate_score = 13;
+  optional SearchSketchRow sketch = 14;
+}
+
+// One position-length lexical token lattice arc (#2340) in target_view offsets.
+message SearchLexicalToken
+{
+  string instance = 1;
+  string term = 2;
+  uint32 pos = 3;
+  uint32 pos_len = 4;
+  uint32 span_start = 5;
+  uint32 span_end = 6;
+  optional uint32 sentence_index = 7;
+  string kind = 8;
+}
+
+// Extracted or ECB-normalized currency amount (`Money` / `CONVERTED_MONEY`).
+message SearchMoneyValue
+{
+  uint32 span_start = 1;
+  uint32 span_end = 2;
+  string currency = 3;
+  // Nearest f64 of `plain_amount`; absent when the amount lies past the f64
+  // range. `plain_amount` always holds the exact decimal.
+  optional double amount_f64 = 4;
+  string plain_amount = 5;
+  string per = 6;
+  bool ecb_converted = 7;
+}
+
+// SI-normalized physical or percentage quantity (`Quantities`).
+message SearchQuantityValue
+{
+  uint32 span_start = 1;
+  uint32 span_end = 2;
+  string unit = 3;
+  // Nearest f64 of `plain_value`; absent when the value lies past the f64
+  // range. `plain_value` always holds the exact decimal.
+  optional double value_f64 = 4;
+  string plain_value = 5;
+  bool is_percent = 6;
+}
+
+// Resolved UTC document calendar date (`DocumentDate`).
+message SearchUtcDate
+{
+  string iso = 1;
+  int64 epoch_seconds = 2;
+  int32 year = 3;
+  uint32 month = 4;
+  uint32 day = 5;
+}
+
+// Resolved UTC calendar interval (`Temporals`, half-open [start, end) seconds).
+message SearchTemporalRange
+{
+  uint32 span_start = 1;
+  uint32 span_end = 2;
+  string granularity = 3;
+  string origin = 4;
+  string iso = 5;
+  // Both unset when no calendar date holds the value (a year past the
+  // date range): `iso` still names it, and no range filter matches it.
+  // Never 0 for "unknown", which is 1970-01-01.
+  optional int64 start_epoch_seconds = 6;
+  optional int64 end_epoch_seconds = 7;
+}
+
+// Resolved sub-day or interval time expression (`Times`, UTC epoch ms).
+message SearchTimeRange
+{
+  uint32 span_start = 1;
+  uint32 span_end = 2;
+  string kind = 3;
+  string grain = 4;
+  string timex = 5;
+  optional int64 start_epoch_ms = 6;
+  optional int64 end_epoch_ms = 7;
+  optional int64 duration_ms = 8;
+  bool ambiguous = 9;
+}
+
+// Numeric and temporal typed columns projected in one pass (#2345).
+message SearchNumericTemporalColumns
+{
+  repeated SearchMoneyValue money = 1;
+  repeated SearchQuantityValue quantities = 2;
+  optional SearchUtcDate document_date = 3;
+  repeated SearchTemporalRange temporals = 4;
+  repeated SearchTimeRange times = 5;
+}
+
+// WGS84 bounding box (`west`, `south`, `east`, `north`).
+message SearchGeoBbox
+{
+  double west = 1;
+  double south = 2;
+  double east = 3;
+  double north = 4;
+}
+
+// Disambiguated geospatial point, bounding box, and containment spine (#2345).
+message SearchGeoPoint
+{
+  uint32 span_start = 1;
+  uint32 span_end = 2;
+  string source = 3;
+  string record_id = 4;
+  string canonical_name = 5;
+  string feature_class = 6;
+  string country_code = 7;
+  double latitude = 8;
+  double longitude = 9;
+  optional SearchGeoBbox bbox = 10;
+  repeated PlaceAncestorProto containment = 11;
+  string spine_path = 12;
+  double confidence = 13;
+}
+
+// One document or scope category assignment (`Categories`).
+message SearchCategoryRow
+{
+  string scope = 1;
+  string tagset = 2;
+  string best_label = 3;
+  bool abstained = 4;
+  optional double probability = 5;
+  repeated string selected = 6;
+  repeated CategoryScoreProto scores = 7;
+}
+
+// Aspect-level sentiment summary (`Aspects`).
+message SearchAspectSummary
+{
+  uint32 span_start = 1;
+  uint32 span_end = 2;
+  optional string category = 3;
+  string polarity = 4;
+  double positive = 5;
+  double negative = 6;
+  double neutral = 7;
+}
+
+// Calibrated category and sentiment columns (#2345).
+message SearchCategorySentiment
+{
+  repeated SearchCategoryRow categories = 1;
+  optional string sentiment_label = 2;
+  optional double sentiment_score = 3;
+  repeated SearchAspectSummary aspects = 4;
+}
+
+// Which text a per-view quality summary describes (#2416).
+enum SearchQualityViewRole
+{
+  SEARCH_QUALITY_VIEW_ROLE_UNSPECIFIED = 0;
+
+  // The document's source text (view_id 0), before any rewrite.
+  SEARCH_QUALITY_VIEW_ROLE_ORIGINAL = 1;
+
+  // A view made from the source: a normalization or a PII rewrite. The
+  // label says which text was measured. Whether that text may leave is
+  // the disclosure's decision, never this label's.
+  SEARCH_QUALITY_VIEW_ROLE_REWRITTEN = 2;
+}
+
+// Which quality layer a SearchQualityMeasurement is of (#2416).
+enum SearchQualityKind
+{
+  SEARCH_QUALITY_KIND_UNSPECIFIED = 0;
+
+  // turbo:noise: worst_noise_score and union_noise_chars.
+  SEARCH_QUALITY_KIND_NOISE = 1;
+
+  // turbo:artifacts: artifact_count.
+  SEARCH_QUALITY_KIND_ARTIFACTS = 2;
+
+  // turbo:text_quality: metrics.
+  SEARCH_QUALITY_KIND_TEXT_QUALITY = 3;
+
+  // turbo:span_quality: spans.
+  SEARCH_QUALITY_KIND_SPAN_QUALITY = 4;
+}
+
+// One non-overlapping region summary of a `turbo:span_quality` layer,
+// in the measured view's own coordinates (`SearchViewQuality.view_id`) and
+// `SearchDocumentProjection.offset_mode`: never mapped onto `target_view`.
+message SearchSpanQualityRow
+{
+  uint32 span_start = 1;
+  uint32 span_end = 2;
+  QualityMetricsAnnotation metrics = 3;
+}
+
+// One quality measurement of one view (#2416): the layer instance that
+// holds it, what produced it, the views it was made from, and its
+// figures. What is set follows `state`:
+//
+// - UNASSESSED: no layer instance of this kind was written for the view.
+//   Nothing else is set. It is never a stand-in for a measurement on
+//   another view.
+// - WITHHELD: an instance exists and the PII disclosure holds it back.
+//   `provenance` names the layer and instance and nothing more; no
+//   figure, error, lineage or digest is set, so two source values that
+//   rewrite to the same text answer alike.
+// - FAILED: the instance was skipped or failed. `provenance`,
+//   `lineage_views` and `error` are set; no figure is.
+// - ASSESSED: `provenance`, `lineage_views` and the figures of `kind` are
+//   set, and only those: a zero is a measured zero.
+//
+// The figures are heuristic signals about the measured text, not a
+// calibrated accuracy measure, and the figures of two views are two
+// measurements: a rewrite changes ratios, readability, lexical diversity
+// and noise and artifact counts.
+message SearchQualityMeasurement
+{
+  SearchQualityKind kind = 1;
+  SearchAssessmentState state = 2;
+
+  // The layer instance and its processing provenance. `model_ref` is into
+  // SearchReplayProvenance.models (annotator, version, configuration).
+  // The three digests chain the source text digest, so they are set only
+  // when the source text may leave (SearchReplayProvenance).
+  optional LayerProvenance provenance = 3;
+
+  // The view ids this measurement was made from, ascending: the view its
+  // spans are in, and the view of every layer it read or was made on,
+  // followed back to the views. A measurement of the view's own text
+  // alone lists exactly SearchViewQuality.view_id. Any other list marks a
+  // copy projected from another view or a measurement made with another
+  // view's layers: it is not a fresh measurement of this view's text. A
+  // layer of unknown origin counts as the source's (view 0).
+  repeated uint32 lineage_views = 4;
+
+  // Why the measurement is FAILED.
+  optional LayerError error = 5;
+
+  // NOISE: the highest finding score, clamped to [0, 1].
+  optional double worst_noise_score = 6;
+  // NOISE: characters under any finding, each counted once.
+  optional int64 union_noise_chars = 7;
+  // ARTIFACTS: the number of findings.
+  optional int64 artifact_count = 8;
+  // TEXT_QUALITY: the metrics of the whole view.
+  optional QualityMetricsAnnotation metrics = 9;
+  // SPAN_QUALITY: non-overlapping region summaries in text order on
+  // SearchViewQuality.view_id, counted in SearchDocumentProjection.offset_mode.
+  repeated SearchSpanQualityRow spans = 10;
+  // TEXT_QUALITY and SPAN_QUALITY: the SearchReplayProvenance.models entry
+  // of the turbo:sentences instance the measurement read, so a consumer
+  // can tell which split (and, by its config_hash, which language's rules)
+  // produced the figures. Empty when the measurement is not ASSESSED or
+  // FAILED, or read no sentences.
+  string sentences_model_ref = 11;
+}
+
+// The quality measurements of one view, labelled with the text they
+// describe (#2416). The measured view is the one each layer instance sits
+// on, never the answer's target view.
+message SearchViewQuality
+{
+  // ORIGINAL for view_id 0, REWRITTEN for every other view.
+  SearchQualityViewRole role = 1;
+
+  // The measured view, as SearchReplayProvenance.views lists it.
+  uint32 view_id = 2;
+  string view_name = 3;
+
+  // SHA-256 of the measured view's UTF-8 text, equal to that view's
+  // ViewAlignmentSummary.text_sha256. Empty when the view's text may not
+  // leave.
+  bytes text_sha256 = 4;
+
+  // Every NOISE, ARTIFACTS, TEXT_QUALITY and SPAN_QUALITY instance on the
+  // view, by kind then instance name. A kind with no instance on the view
+  // has one UNASSESSED entry, so each kind is always answered.
+  repeated SearchQualityMeasurement measurements = 5;
+
+  // Length of the measured view's text in SearchDocumentProjection.offset_mode
+  // units; 0 when text_sha256 is empty.
+  uint32 text_len = 6;
+}
+
+// Monotone text quality scalars with explicit #1905 assessment state (#2345).
+//
+// Fields 1 to 9 are the single summary of #2345 and keep its meaning: the
+// figures of the default turbo:noise, turbo:artifacts and
+// turbo:text_quality instances, whichever view each was measured on. They
+// carry no label of that view, and a measurement the PII disclosure holds
+// back reads UNASSESSED with zero figures. A consumer that must know which
+// text a figure describes, or must tell withheld from not measured, reads
+// `views` (#2416) and ignores fields 1 to 9. A default instance that may
+// leave has the same figures in its `views` entry.
+message SearchQualitySummary
+{
+  SearchAssessmentState noise_state = 1;
+  SearchAssessmentState artifacts_state = 2;
+  SearchAssessmentState text_quality_state = 3;
+  double worst_noise_score = 4;
+  int64 union_noise_chars = 5;
+  int64 artifact_count = 6;
+  optional QualityMetricsAnnotation metrics = 7;
+  optional LayerError noise_error = 8;
+  optional LayerError artifacts_error = 9;
+
+  // Per-view summaries by ascending view_id (#2416): the source view
+  // (ORIGINAL) and the answer's target view are always listed, then every
+  // other view that holds a quality layer instance. Original figures and
+  // digests leave only when the source text may (pii_output.full_text on a
+  // document holding PII); asking for a rewrite view never grants them.
+  // Empty on a message made before #2416.
+  repeated SearchViewQuality views = 10;
+}
+
+// Canonical KB entity mention tagged with syntactic/modality polarity (#2345).
+message SearchLinkedEntity
+{
+  uint32 entity_index = 1;
+  uint32 span_start = 2;
+  uint32 span_end = 3;
+  string entity_kind = 4;
+  optional string kb_id = 5;
+  string provider_id = 6;
+  string canonical_name = 7;
+  string matched_alias = 8;
+  double score = 9;
+  string polarity = 10;
+  string epistemic = 11;
+  optional string cue = 12;
+}
+
+// Entities partitioned by syntactic negation and modality (#2345).
+message SearchEntityPolarities
+{
+  repeated SearchLinkedEntity affirmed = 1;
+  repeated SearchLinkedEntity negated = 2;
+  repeated SearchLinkedEntity uncertain = 3;
+}
+
+// Deterministic Search Index Envelope Projection (#2345).
+message SearchDocumentProjection
+{
+  string doc_id = 1;
+  uint32 target_view = 2;
+  OffsetMode offset_mode = 3;
+  uint32 target_text_len = 4;
+  SearchReplayProvenance provenance = 5;
+  repeated SearchSentenceRow sentences = 6;
+  repeated SearchChunkRow chunks = 7;
+  repeated SearchLexicalToken tokens = 8;
+  SearchNumericTemporalColumns numeric_temporal = 9;
+  repeated SearchGeoPoint geo_locations = 10;
+  SearchCategorySentiment categories_sentiment = 11;
+  SearchQualitySummary quality = 12;
+  SearchEntityPolarities entities = 13;
+  optional SearchSketchRow document_sketch = 14;
+}

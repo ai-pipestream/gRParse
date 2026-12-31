@@ -179,9 +179,20 @@ StreamingLimits read_streaming_limits();
 // (default 256).
 TaskRegistryOptions read_task_registry_options();
 
-// GRPARSE_EMBEDDING_BACKEND=off (default), cpu, openvino, or tensorrt. This
-// selection is independent of OCR's GRPARSE_ORT_EP. Model artifacts are read
-// only when explicitly enabled. See embedding.h for the backend factory.
+// GRPARSE_EMBEDDING_BACKEND=off (default), cpu, openvino, tensorrt, or
+// turboembed. This selection is independent of OCR's GRPARSE_ORT_EP. Model
+// artifacts are read only when a local backend is explicitly enabled. See
+// embedding.h for the backend factory.
+//
+// GRPARSE_TURBOEMBED_TARGET (host:port) selects the turboembed backend by
+// itself: the vectors come from that turboembed server, and no model is
+// loaded here. Naming another backend beside it throws, as does the
+// turboembed backend without a target. GRPARSE_TURBOEMBED_MODEL is the served
+// bundle's name (default all-minilm-l6-v2), GRPARSE_TURBOEMBED_DEVICE the
+// device kind the bundle must run on (gpu by default, npu, or cpu as a
+// deliberate choice), GRPARSE_TURBOEMBED_CONNECT_SECONDS how long startup
+// waits for the server (default 60) and GRPARSE_TURBOEMBED_BATCH_SECONDS the
+// cap on one batch (default 120).
 EmbeddingConfig read_embedding_config(const std::filesystem::path& models_dir);
 
 // GRPARSE_REPAIR: on (default) runs the post-merge repair pass on every
