@@ -77,6 +77,9 @@ struct TurboEmbedOptions {
   std::chrono::milliseconds connect_timeout{60000};
   // The cap on one batch's stream, beside the caller's own cancellation.
   std::chrono::milliseconds batch_timeout{120000};
+  // The cap on one Document's chunk call (CHUNK_ENGINE_TURBOEMBED), beside
+  // the caller's own cancellation.
+  std::chrono::milliseconds chunk_timeout{300000};
 };
 
 struct EmbeddingConfig {

@@ -126,8 +126,9 @@ grpc::Status DocumentParserService::convert_source(
   // The same function fills StreamDocument's source_outputs, so the two
   // surfaces answer a request with the same conversion.
   if (grpc::Status outputs =
-          fill_conversion_outputs(surface, request.options(), *document, parsed,
-                                  document_response->mutable_exports(), converted);
+          fill_conversion_outputs(surface, request.options(), document, parsed,
+                                  document_response->mutable_exports(), converted,
+                                  [&call] { return call.cancelled(); });
       !outputs.ok()) {
     return outputs;
   }

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -120,6 +121,21 @@ class FakeTurboEmbed final : public turbo::AnalysisService::Service {
     return grpc::Status::OK;
   }
 
+  // What AnalyzeDocumentProgressive does; unset, the call is UNIMPLEMENTED,
+  // as on a server from before the pipeline call. Set before the server
+  // takes calls (fake_turbo_chunks.h has one that chunks).
+  using Pipeline = std::function<grpc::Status(grpc::ServerContext*,
+                                              const turbo::AnalyzePipelineRequest&,
+                                              grpc::ServerWriter<turbo::AnalyzeProgressiveEvent>*)>;
+  void set_pipeline(Pipeline pipeline) { pipeline_ = std::move(pipeline); }
+
+  grpc::Status AnalyzeDocumentProgressive(
+      grpc::ServerContext* context, const turbo::AnalyzePipelineRequest* request,
+      grpc::ServerWriter<turbo::AnalyzeProgressiveEvent>* events) override {
+    if (!pipeline_) return {grpc::StatusCode::UNIMPLEMENTED, "no pipeline here"};
+    return pipeline_(context, *request, events);
+  }
+
   grpc::Status AnalyzeStream(
       grpc::ServerContext* context,
       grpc::ServerReaderWriter<turbo::AnalyzeStreamResponse, turbo::AnalyzeStreamRequest>* stream)
@@ -206,6 +222,7 @@ class FakeTurboEmbed final : public turbo::AnalysisService::Service {
 
   mutable std::mutex mutex_;
   turbo::CapabilitiesResponse listing_ = minilm_listing();
+  Pipeline pipeline_;
   std::map<std::string, TurboAnswer> answers_;
   std::size_t hold_ = 1;
   int streams_ = 0;

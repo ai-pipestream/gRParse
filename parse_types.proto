@@ -2984,13 +2984,22 @@ message HybridChunkerOptions {
   // still be more. INVALID_ARGUMENT when unset, unless the files beside a
   // model's tokenizer.json state its longest input: then it is that, less the
   // special tokens the model puts around every input.
+  // Under CHUNK_ENGINE_TURBOEMBED it is that server's chunk budget, which
+  // counts the special tokens of the served model too, and unset is the most
+  // one window of the model takes. A value the server does not take is
+  // INVALID_ARGUMENT with its reason.
   optional int32 max_tokens = 3;
   // What counts max_tokens and Chunk.num_tokens. INVALID_ARGUMENT unless it is
   //   "wordish/1"  the built-in deterministic rule set; the default
   //   "hf/1"       a HuggingFace tokenizer.json loaded by the server
   //   a model      such as "sentence-transformers/all-MiniLM-L6-v2", from its
   //                <organization>--<model> or <model> folder in the tokenizer directory
+  // Under CHUNK_ENGINE_TURBOEMBED the tokenizer is the served model's: unset,
+  // that model's id, or the name it is served under; anything else is
+  // INVALID_ARGUMENT.
   optional string tokenizer = 4;
+  // Under CHUNK_ENGINE_TURBOEMBED the chunker decides what is merged; false
+  // is INVALID_ARGUMENT.
   optional bool merge_peers = 5;
   // The tokenizer.json of "hf/1", for no other tokenizer. When unset it is
   // $GRPARSE_CHUNK_TOKENIZER, then $GRPARSE_MODELS_DIR/chunk/tokenizer.json.
@@ -2998,6 +3007,30 @@ message HybridChunkerOptions {
   // Parity with docling-serve HybridChunkerOptions.
   optional bool use_markdown_images = 7;
   optional string image_placeholder = 8;
+  // Which chunker cuts the chunks. Unset is the server's default
+  // (GRPARSE_CHUNK_ENGINE). ChunkerSettings reports the one that ran.
+  ChunkEngine engine = 9;
+}
+
+// The chunker behind a hybrid chunk request.
+enum ChunkEngine {
+  // The server's default, GRPARSE_CHUNK_ENGINE; the built-in one unless that
+  // is set.
+  CHUNK_ENGINE_UNSPECIFIED = 0;
+  // gRParse's own hybrid chunker (rules_digest "grparse-hybrid/...").
+  CHUNK_ENGINE_BUILTIN = 1;
+  // The chunker of the turboembed server behind GRPARSE_TURBOEMBED_TARGET,
+  // with the tokenizer of the model it serves. The parsed Document goes to
+  // that server without its image bytes; the chunk text is that server's
+  // serialization of the document, so use_markdown_tables and
+  // use_markdown_images (when true), image_placeholder and tokenizer_path
+  // (when set) are INVALID_ARGUMENT. The budget counts a chunk's text alone,
+  // not its headings. A chunk of that server's that covers no body item of
+  // the Document (page headers and footers, the rows of a table with no cell
+  // text) is not returned. FAILED_PRECONDITION on a server that has no
+  // turboembed server to chunk with, UNAVAILABLE when that server does not
+  // answer. The built-in chunker is not a fallback for either.
+  CHUNK_ENGINE_TURBOEMBED = 2;
 }
 
 // HierarchicalChunkRequest mirrors POST /v1/chunk/hierarchical/source
@@ -3031,9 +3064,15 @@ message Chunk {
   optional string raw_text = 4;
   // Token count of the chunk's contextualized text (the headings joined with
   // "\n", then "\n", then the text) under the chunker's own tokenizer. Always
-  // populated by both chunkers.
+  // populated by both chunkers. Under CHUNK_ENGINE_TURBOEMBED it is the count
+  // that server gives for `text` alone under the served model's tokenizer,
+  // special tokens included.
   optional int32 num_tokens = 5;
+  // The heading trail in force where the chunk starts. Under
+  // CHUNK_ENGINE_TURBOEMBED a heading is part of the text of the chunk it
+  // falls in, and is not repeated here for that chunk.
   repeated string headings = 6;
+  // The captions of the tables and pictures the chunk holds.
   repeated string captions = 7;
   repeated string doc_items = 8;
   repeated int32 page_numbers = 9;
@@ -3058,6 +3097,11 @@ message Chunk {
   //                  max_tokens=N;merge_peers=B"
   //                 (one line on the wire, T the tokenizer option, N the
   //                  tokens the chunks were cut to, B "true" or "false")
+  //   turboembed:   "turboembed-chunk/1;model=M;rev=R;max_tokens=N;rules=H"
+  //                 (M the served model's id, R its revision, N the budget
+  //                  asked for or "model", H 16 hex digits over the steps
+  //                  that server ran: each step's id, version and
+  //                  configuration hash, as its answer states them)
   string rules_digest = 13;
   // The chunk's metadata, typed:
   //   "min_confidence"  double, the weakest OCR confidence among the chunk's
@@ -3093,6 +3137,11 @@ message Chunk {
   // differ, UNSPECIFIED when the offset table gives no item of the chunk a
   // source.
   ChunkTextSource text_source = 18;
+  // CHUNK_ENGINE_TURBOEMBED only: the chunk holds more tokens than the
+  // budget, because that chunker found no place to cut it (it keeps a table
+  // row whole). When that is also more than the model's window takes,
+  // asking for the chunk's embedding fails the request; it is not truncated.
+  bool over_budget = 19;
 }
 
 // ChunkTextSource is where one chunk's text came from (Chunk.text_source).

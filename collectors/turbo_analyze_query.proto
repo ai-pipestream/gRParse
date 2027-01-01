@@ -141,6 +141,18 @@ message QueryTemporalFilterProto
   bool ambiguous = 8;
 }
 
+// The upper end of a money range. Its currency and rate are those of the
+// filter it belongs to.
+message QueryMoneyUpperBoundProto
+{
+  string decimal_text = 1;
+  double amount_f64 = 2;
+  optional string ecb_decimal_text = 3;
+  optional double ecb_amount_f64 = 4;
+}
+
+// One amount of money, or the range from this amount to `upper`, both ends
+// included, when QueryStructuredFilterProto.comparison is "range".
 message QueryMoneyFilterProto
 {
   string currency = 1;
@@ -150,8 +162,25 @@ message QueryMoneyFilterProto
   optional string ecb_currency = 5;
   optional string ecb_decimal_text = 6;
   optional double ecb_amount_f64 = 7;
+  // Set when and only when the comparison is "range".
+  QueryMoneyUpperBoundProto upper = 8;
+  // The query calls the amount a rough one ("about $5000", "$5000 or so").
+  // How far around it to look is the caller's choice.
+  bool approximate = 9;
 }
 
+// The upper end of a quantity range. Its base unit is that of the filter it
+// belongs to; its written unit can differ ("500 g to 2 kg").
+message QueryQuantityUpperBoundProto
+{
+  string written_unit = 1;
+  string written_decimal_text = 2;
+  string si_plain_value = 3;
+  double si_value_f64 = 4;
+}
+
+// One quantity, or the range from this quantity to `upper`, both ends
+// included, when QueryStructuredFilterProto.comparison is "range".
 message QueryQuantityFilterProto
 {
   string written_unit = 1;
@@ -160,6 +189,10 @@ message QueryQuantityFilterProto
   string si_plain_value = 4;
   double si_value_f64 = 5;
   bool is_percent = 6;
+  // Set when and only when the comparison is "range".
+  QueryQuantityUpperBoundProto upper = 7;
+  // The query calls the quantity a rough one ("about 25 kg", "~25 kg").
+  bool approximate = 8;
 }
 
 message QueryPlaceFilterProto

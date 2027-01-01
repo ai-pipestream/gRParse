@@ -85,14 +85,14 @@ std::string chunk_key(const docv1::Document& document, const std::string& rules_
 
 parsev1::Chunk to_proto(const WorkChunk& work, int index, std::string_view filename,
                         const ChunkOptions& options, const std::string& digest,
-                        const TokenCounter& counter, const docv1::Document& document) {
+                        std::int32_t num_tokens, const docv1::Document& document) {
   const docv1::DocumentOrigin& origin = document.origin();
   parsev1::Chunk chunk;
   chunk.set_filename(std::string(filename));
   chunk.set_chunk_index(index);
   chunk.set_text(work.text);
   if (options.include_raw_text) chunk.set_raw_text(work.text);
-  chunk.set_num_tokens(counter.count(contextualized(work)));
+  chunk.set_num_tokens(num_tokens);
   for (const auto& heading : work.headings) chunk.add_headings(heading);
   for (const auto& caption : work.captions) chunk.add_captions(caption);
   for (const auto& item : work.doc_items) chunk.add_doc_items(item);
@@ -121,7 +121,22 @@ std::vector<parsev1::Chunk> materialize(const std::vector<WorkChunk>& work,
   chunks.reserve(work.size());
   for (std::size_t index = 0; index < work.size(); ++index) {
     chunks.push_back(to_proto(work[index], static_cast<int>(index), filename, options, digest,
-                              counter, document));
+                              counter.count(contextualized(work[index])), document));
+  }
+  return chunks;
+}
+
+std::vector<parsev1::Chunk> materialize(const std::vector<WorkChunk>& work,
+                                        const std::vector<CountedChunk>& counted,
+                                        std::string_view filename, const ChunkOptions& options,
+                                        const std::string& digest,
+                                        const docv1::Document& document) {
+  std::vector<parsev1::Chunk> chunks;
+  chunks.reserve(work.size());
+  for (std::size_t index = 0; index < work.size(); ++index) {
+    chunks.push_back(to_proto(work[index], static_cast<int>(index), filename, options, digest,
+                              counted[index].num_tokens, document));
+    if (counted[index].over_budget) chunks.back().set_over_budget(true);
   }
   return chunks;
 }

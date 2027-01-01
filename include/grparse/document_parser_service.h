@@ -75,6 +75,9 @@ struct CollectorChannelOptions {
   // leg then instead of at its deadline.
   std::chrono::milliseconds keepalive_time{kDefaultCollectorKeepaliveTimeMs};
   std::chrono::milliseconds keepalive_timeout{kDefaultCollectorKeepaliveTimeoutMs};
+  // The largest message the channel sends or reads; 0 is kMaxMessageBytes.
+  // Only a peer that takes more names its own (the turboembed server).
+  int max_message_bytes = 0;
 };
 
 // The dial targets of the out-of-process collectors, one per wire-capable

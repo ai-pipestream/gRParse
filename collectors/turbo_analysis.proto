@@ -1552,8 +1552,8 @@ message AnalyzePipelineRequest
 
   // Binary `ai.pipestream.document.v1.Document` protobuf payload decoded
   // and seeded into `turbo:structure`, `turbo:tables`, `turbo:layout-boxes`,
-  // `turbo:key-value-pairs`, and `turbo:boilerplate` before the pipeline
-  // runs. Exclusive with `text`, `source_bytes`, `initial_graph`, and
+  // `turbo:source-items`, `turbo:key-value-pairs`, and `turbo:boilerplate`
+  // before the pipeline runs. Exclusive with `text`, `source_bytes`, `initial_graph`, and
   // `structure_seed`. When `binding` is omitted and the payload carries a
   // non-empty `ParseIdentity`, `InputBinding` (`parse_artifact_id` and
   // 64-hex SHA-256 `parse_artifact_digest`) is derived deterministically.
@@ -1646,7 +1646,10 @@ message ConceptLinkingOptions
 message ChunkBudget
 {
   // The most tokens a chunk holds; a single sentence longer than this is
-  // still one chunk, marked over_budget. 0 is the most one window of the
+  // still one chunk, marked over_budget, unless the steps include
+  // turbo:clause-boundaries: then the chunker cuts inside the sentence, at
+  // its clause boundaries first and between tokens where a clause is
+  // still too long (#5240). 0 is the most one window of the
   // model holds (256 without an embedding model). More than one window
   // holds, or no more than the tokens every row carries besides its
   // text, is TURBO_E_INVALID_ARGUMENT naming this field's parent.

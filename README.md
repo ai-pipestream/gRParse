@@ -230,6 +230,8 @@ GRPARSE_TURBOEMBED_MODEL=all-minilm-l6-v2   # the served bundle's name (default)
 GRPARSE_TURBOEMBED_DEVICE=gpu               # device kind the bundle must run on: gpu (default), npu, cpu
 GRPARSE_TURBOEMBED_CONNECT_SECONDS=60       # how long startup waits for the server
 GRPARSE_TURBOEMBED_BATCH_SECONDS=120        # cap on one batch
+GRPARSE_TURBOEMBED_CHUNK_SECONDS=300        # cap on one Document's chunk call
+GRPARSE_CHUNK_ENGINE=builtin                # hybrid chunker for a request that names none: builtin (default), turboembed
 ```
 
 gRParse reads the bundle from the server's capability listing at startup and
@@ -250,6 +252,61 @@ Both are logged and counted in
 `grparse_embedding_failures_total{backend="turboembed"}`.
 `compose.stack.turboembed.yaml` layers this onto the stack and has no default
 target.
+
+The same server can cut the chunks. A hybrid chunk request picks its chunker
+with `HybridChunkerOptions.engine`: `CHUNK_ENGINE_BUILTIN` is gRParse's own,
+`CHUNK_ENGINE_TURBOEMBED` is the turboembed server's chunker with the
+tokenizer of the model it serves, and unset is the server's default,
+`GRPARSE_CHUNK_ENGINE`. The parsed Document goes to the turboembed server
+in one `AnalyzeDocumentProgressive` call, without its image bytes, and each
+chunk row of the answer becomes a `Chunk`:
+
+- `text` is the server's text of the chunk and `num_tokens` its count of that
+  text under the served model's tokenizer, special tokens included.
+  `max_tokens` is the server's chunk budget; unset is the model's window.
+- `over_budget` marks a chunk the server found no place to cut (it keeps a
+  table row in one piece). When such a chunk is also more than the model's
+  window takes, asking for its embedding fails the request; nothing is
+  truncated.
+- `doc_items`, `page_numbers`, `captions` and the typed metadata come from the
+  items the chunk covers. `headings` is the trail in force where the chunk
+  starts, without a heading the chunk begins with. Offsets are set when
+  every text item of the chunk has a place in the text stream.
+- Chunks of page headers and footers alone are left out, as the built-in
+  chunkers leave them out, and so are chunks that cover no item of the
+  Document (the rows of a table with no cell text). A body item no chunk
+  covers is counted and named in `chunk_omissions`.
+- `rules_digest` is `turboembed-chunk/1;model=...;rev=...;max_tokens=...;rules=...`,
+  the last part a hash over the version and configuration of every step the
+  server ran, so `chunk_key` changes when its rules do.
+
+The chunk text is the server's serialization of the Document, so the options
+that shape gRParse's own (`use_markdown_tables`, `use_markdown_images`,
+`image_placeholder`, `tokenizer_path`, a `tokenizer` other than the served
+model, `merge_peers: false`) are `INVALID_ARGUMENT` under this engine. The
+budget counts the chunk's text alone: with
+`EMBEDDING_TEXT_MODE_CONTEXTUALIZED` a full chunk and its headings can be
+more than the model takes, which fails the request.
+
+There is no fallback between the chunkers. With
+`GRPARSE_CHUNK_ENGINE=turboembed` gRParse chunks a one-line Document at
+startup and stops when the server cannot do it (a server from before the
+`turbo:clause-boundaries` step or the `turbo:source-items` layer). With the
+built-in default it starts, logs the reason, and answers a request that
+names `CHUNK_ENGINE_TURBOEMBED` with `FAILED_PRECONDITION` and that reason.
+A request the server does not answer is `UNAVAILABLE`, one over its request
+size limit `RESOURCE_EXHAUSTED` with the Document's size, a `max_tokens` it
+does not take `INVALID_ARGUMENT` in its words. The hierarchical chunker is
+always gRParse's own.
+
+gRParse sends and reads messages of up to 1 GiB on its channel to the
+turboembed server. What the server takes in one request is its own setting,
+`--max-message-bytes` (`TURBO_KSERVE_MAX_MESSAGE_BYTES`), which is 64 MiB
+unless set: start the server with `TURBO_KSERVE_MAX_MESSAGE_BYTES=1073741824`
+so the two agree. The server's answer for a Document is many times the
+Document's text, and its reply limit follows the same setting. A Document
+with more text than the server's graph limit (64 MiB) is
+`RESOURCE_EXHAUSTED` too, in the server's words.
 
 Requests may assert `embedding_options.model_id` and choose a smaller positive
 `batch_size`. `text_mode=EMBEDDING_TEXT_MODE_TEXT` (also the default) embeds

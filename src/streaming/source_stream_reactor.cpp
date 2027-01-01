@@ -176,8 +176,9 @@ void SourceStreamReactor::run() {
       auto* outputs = source_outputs->mutable_source_outputs();
       try {
         status = fill_conversion_outputs(kSourceStreamSurface, convert.options(),
-                                         final_document->final_document(), &parsed,
-                                         outputs->mutable_exports(), outputs);
+                                         final_document->mutable_final_document(), &parsed,
+                                         outputs->mutable_exports(), outputs,
+                                         [this] { return stopped(); });
       } catch (...) {
         status = status_from_exception(std::current_exception());
       }

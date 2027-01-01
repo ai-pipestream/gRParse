@@ -19,6 +19,18 @@
 # another device kind, and never falls back to a local model. Its startup
 # placement lines and grparse_ort_sessions list the model as "embeddings",
 # actual TurboEmbed, with the device the turboembed server reports.
+#
+# Start the turboembed server with TURBO_KSERVE_MAX_MESSAGE_BYTES=1073741824
+# (1 GiB; its default is 64 MiB). gRParse sends and reads messages of up to
+# 1 GiB on this channel, and the server's setting is what bounds a request
+# and its answer.
+#
+# The same server can chunk: a hybrid chunk request that names
+# CHUNK_ENGINE_TURBOEMBED is cut by its chunker with the served model's
+# tokenizer, and GRPARSE_CHUNK_ENGINE=turboembed makes that the default for
+# requests that name no engine. gRParse then also fails startup when the
+# server cannot chunk a Document, and no request falls back to the built-in
+# chunker.
 services:
   grparse:
     environment:
@@ -26,3 +38,6 @@ services:
       # Empty takes the server default: bundle all-minilm-l6-v2 on a GPU.
       GRPARSE_TURBOEMBED_MODEL: "${GRPARSE_TURBOEMBED_MODEL:-}"
       GRPARSE_TURBOEMBED_DEVICE: "${GRPARSE_TURBOEMBED_DEVICE:-}"
+      # Which chunker a hybrid chunk request that names none gets: empty is
+      # builtin; turboembed is the server's chunker and tokenizer.
+      GRPARSE_CHUNK_ENGINE: "${GRPARSE_CHUNK_ENGINE:-}"

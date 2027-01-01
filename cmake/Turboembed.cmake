@@ -1,10 +1,10 @@
-# ---- turboembed embedding backend: contract, engine, and tests ---------------
+# ---- turboembed backend: contract, embedding and chunk engines, and tests ---
 # The turboembed analysis contract is vendored under collectors/ (six files,
 # pinned in collectors/PINS.tsv) and compiled by its own protoc step. Its
 # files import one another by bare file name and its package is
 # turbo.result.v1, so they stage at the root of the staged tree and their
 # stubs land at the root of the generated one. The stubs join grparse_proto,
-# the engine joins grparse_core, and the test joins the suite.
+# the engines join grparse_core, and the tests join the suite.
 set(TURBOEMBED_PROTO_NAMES
   turbo_analysis
   turbo_analyze_query
@@ -57,9 +57,13 @@ add_custom_command(
 target_sources(grparse_proto PRIVATE ${TURBOEMBED_GENERATED_SOURCES})
 target_sources(grparse_core PRIVATE
   src/embeddings/turboembed_backend.cpp
+  src/embeddings/turboembed_chunker.cpp
   src/embeddings/turboembed_config.cpp)
 if(BUILD_TESTING)
-  foreach(test_name IN ITEMS turboembed-embedding-test turboembed-config-test)
+  # turbo-chunk-map-test is the mapping of src/chunking, which reads this
+  # contract's typed answer.
+  foreach(test_name IN ITEMS turboembed-embedding-test turboembed-config-test
+      turboembed-chunker-test turbo-chunk-map-test)
     string(REPLACE "-" "_" test_source "${test_name}")
     add_executable(${test_name} "tests/${test_source}.cpp")
     target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")

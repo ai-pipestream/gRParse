@@ -61,8 +61,10 @@ const std::string& CollectorEndpoints::target(
 grpc::ChannelArguments collector_channel_arguments(const CollectorChannelOptions& options,
                                                    size_t channel_index) {
   grpc::ChannelArguments arguments;
-  arguments.SetMaxReceiveMessageSize(kMaxMessageBytes);
-  arguments.SetMaxSendMessageSize(kMaxMessageBytes);
+  const int message_bytes = options.max_message_bytes > 0 ? options.max_message_bytes
+                                                          : kMaxMessageBytes;
+  arguments.SetMaxReceiveMessageSize(message_bytes);
+  arguments.SetMaxSendMessageSize(message_bytes);
   arguments.SetInt(GRPC_ARG_KEEPALIVE_TIME_MS, static_cast<int>(options.keepalive_time.count()));
   arguments.SetInt(GRPC_ARG_KEEPALIVE_TIMEOUT_MS,
                    static_cast<int>(options.keepalive_timeout.count()));

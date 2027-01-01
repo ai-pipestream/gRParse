@@ -2356,6 +2356,23 @@ message LayoutBoxAnnotation
   float y1 = 5;
 }
 
+// One item of the source document in turbo:source-items (#5234): the
+// annotation's span is the text laid out from the item, so the items a chunk
+// or any other span covers are the ones whose spans overlap it.
+message SourceItemAnnotation
+{
+  // The source's own reference for the item (`#/texts/0`, `#/tables/0`). Not
+  // unique: each cell of a table without cell references has the table's.
+  string self_ref = 1;
+  // The enclosing item's reference when self_ref names a finer child of it
+  // (a table cell with content of its own, a key or a value); unset otherwise.
+  optional string container_ref = 2;
+  // The source's label for the item (`title`, `section_header`, `table`).
+  string label = 3;
+  // True for page furniture (running headers and footers).
+  bool furniture = 4;
+}
+
 message ChunkCitationAnnotation
 {
   uint32 chunk_index = 1;
@@ -2492,5 +2509,7 @@ message TypedAnnotation
     MoneyRatesAnnotation money_rates = 103;
     // turbo:country-evidence (#5091).
     CountryEvidenceAnnotation country_evidence = 104;
+    // turbo:source-items (#5234).
+    SourceItemAnnotation source_item = 105;
   }
 }
