@@ -162,4 +162,80 @@ void verify_huge_grid_keeps_cells_only() {
           "sparse cells are kept even when the grid is skipped");
 }
 
+namespace {
+
+officev1::TableCellData* add_cell(officev1::TableData* table, int row, int column, const std::string& text) {
+  officev1::TableCellData* cell = table->add_cells();
+  cell->set_row(row);
+  cell->set_column(column);
+  cell->set_name(std::string(1, static_cast<char>('A' + column)) + std::to_string(row + 1));
+  cell->set_text(text);
+  return cell;
+}
+
+officev1::TableData* hold_table(officev1::TableCellData* cell, int rows, int columns) {
+  officev1::TableData* held = cell->add_tables()->mutable_table();
+  held->set_index(-1);
+  held->set_rows(rows);
+  held->set_columns(columns);
+  return held;
+}
+
+const docv1::TableItem& table_at(const docv1::Document& document, const std::string& ref) {
+  for (const docv1::TableItem& table : document.tables()) {
+    if (table.self_ref() == ref) return table;
+  }
+  require(false, "no table has the ref " + ref);
+  return document.tables(0);
+}
+
+}  // namespace
+
+// A table in a cell is a table under the outer one, the cell refers to it,
+// and so does the cell's copy in the grid.
+void verify_tables_in_cells_fold_under_their_table() {
+  grparse::DoclingMapper mapper;
+  officev1::StreamPagesResponse event;
+  officev1::TableData* outer = event.mutable_table();
+  outer->set_rows(1);
+  outer->set_columns(2);
+  officev1::TableData* inner = hold_table(add_cell(outer, 0, 0, "Tab1\nA"), 2, 1);
+  add_cell(inner, 0, 0, "Tab1");
+  add_cell(hold_table(add_cell(inner, 1, 0, "A"), 1, 1), 0, 0, "deep");
+  officev1::TableCellData* pair = add_cell(outer, 0, 1, "x\ny");
+  add_cell(hold_table(pair, 1, 1), 0, 0, "x");
+  add_cell(hold_table(pair, 1, 1), 0, 0, "y");
+  mapper.consume(event);
+
+  const docv1::Document& document = mapper.document();
+  for (const std::string& error : grparse::docling_integrity_errors(document)) {
+    require(false, "the folded document is sound: " + error);
+  }
+  require(document.tables_size() == 5, "five tables, got " + std::to_string(document.tables_size()));
+  const docv1::TableItem& top = document.tables(0);
+  require(top.parent().ref() == "#/body" && document.body().children_size() == 1,
+          "only the outer table stands in the body");
+  const docv1::TableCell& holder = top.data().table_cells(0);
+  require(holder.has_ref() && top.children_size() == 2 && top.children(0).ref() == holder.ref().ref(),
+          "the first cell refers to its table, a child of the outer one");
+  require(top.data().grid(0).cells(0).ref().ref() == holder.ref().ref(), "the grid's copy of the cell refers to it too");
+  const docv1::TableItem& middle = table_at(document, holder.ref().ref());
+  require(middle.parent().ref() == top.self_ref() && middle.data().num_rows() == 2 &&
+              middle.data().table_cells(0).text() == "Tab1",
+          "the held table has its cells");
+  const docv1::TableCell& lower = middle.data().table_cells(1);
+  require(lower.has_ref() && table_at(document, lower.ref().ref()).parent().ref() == middle.self_ref() &&
+              table_at(document, lower.ref().ref()).data().table_cells(0).text() == "deep",
+          "a table held deeper down hangs under the one that holds it");
+  const docv1::TableCell& both = top.data().table_cells(1);
+  require(both.has_ref() && both.ref().ref().starts_with("#/groups/"), "two tables in one cell stand in a group");
+  const docv1::GroupItem& group = document.groups(0);
+  require(group.self_ref() == both.ref().ref() && group.parent().ref() == top.self_ref() && group.children_size() == 2,
+          "the group hangs under the outer table and holds both");
+  require(table_at(document, group.children(0).ref()).data().table_cells(0).text() == "x" &&
+              table_at(document, group.children(1).ref()).data().table_cells(0).text() == "y",
+          "the two tables keep their order");
+}
+
+
 }  // namespace docling_map_test

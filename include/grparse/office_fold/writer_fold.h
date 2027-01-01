@@ -81,6 +81,12 @@ class WriterFold : public FoldBase {
   // The body item a paragraph becomes, by its style, outline level and list
   // level.
   TextHandle add_paragraph_item(const officev1::Paragraph& paragraph, std::optional<bool> checkbox);
+  // True when formulas stand in the paragraph's lines and it is text or a
+  // list item, which then holds them where they stand.
+  bool has_formulas_in_line(const officev1::Paragraph& paragraph);
+  // Folds such a paragraph: its text in pieces and its formulas between
+  // them, in one inline group. A list item is the group's parent.
+  void fold_with_formulas(const officev1::Paragraph& paragraph);
   // Folds one picture event; returns the picture it became or filled in,
   // empty when the event repeats a picture that is already placed.
   std::string place_embedded_image(const officev1::EmbeddedImage& image);

@@ -33,11 +33,19 @@ void verify_slide_titles_after_the_first_are_section_headings();
 void verify_inline_pictures_take_their_anchor_paragraphs_place();
 void verify_unanchored_picture_still_trails_the_body();
 
+// inline_formula_cases.cpp
+void verify_a_formula_in_a_line_stands_between_its_text();
+void verify_a_formula_in_a_list_item_stands_under_it();
+void verify_a_heading_keeps_its_text_whole_beside_its_formula();
+void verify_a_formula_in_a_cell_is_in_the_cells_text();
+void verify_a_mark_for_a_picture_changes_nothing();
+
 // table_cases.cpp
 void verify_table_fold_grid_and_off_grid_cells();
 void verify_a_merged_cell_keeps_its_spans_in_the_grid();
 void verify_out_of_grid_cell_offsets_do_not_write_the_grid();
 void verify_huge_grid_keeps_cells_only();
+void verify_tables_in_cells_fold_under_their_table();
 
 // sheet_cases.cpp
 void verify_sheet_rows_fold_into_the_sheet_table();

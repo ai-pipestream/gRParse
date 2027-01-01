@@ -51,6 +51,7 @@ std::string ObjectFold::add_formula(const officev1::EmbeddedObject& object,
   handle.base->set_text(std::move(latex));
   handle.base->set_orig(object.formula());
   attachments_.register_object(object, handle.ref);
+  if (arena_.document_type() == "text") arena_.name_formula(object.name(), handle.ref);
   arena_.add_prov(handle.base->mutable_prov(), object.page_index(),
                   box.page_local, box.l, box.t, box.r, box.b, 0,
                   length);

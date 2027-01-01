@@ -756,6 +756,10 @@ message TextRun {
   int32 highlight_rgb = 22;
   // Whether a checkbox control ("☒") is checked; unset when a part is redacted.
   optional bool checked = 23;
+  // The name of a picture or an embedded object that stands in the line as
+  // a character at this place (EmbeddedImage.name, EmbeddedObject.name). Such
+  // a run has no text and no length. Empty for every other run.
+  string anchored_object = 24;
 }
 
 // ExtractionGap marks a typed event whose extraction the office core cut
@@ -1149,6 +1153,20 @@ message TableCellData {
   // The cell's paragraphs with their runs, as in the body but without
   // positions, section and field targets, and without a table in the cell.
   repeated Paragraph paragraphs = 8;
+  // The tables that stand in the cell, in the order they stand there.
+  // `paragraphs` holds the cell's own paragraphs alone. `text` is what the
+  // office core says for the cell: mostly it runs through the cells of
+  // these tables too, and for a table deeper down it can be empty.
+  repeated CellTable tables = 9;
+}
+
+// CellTable is a table that stands in a cell of another table.
+message CellTable {
+  // How many of the cell's `paragraphs` stand before the table.
+  int32 paragraphs_before = 1;
+  // The table. Its index is -1: only the tables of the body and of the text
+  // frames are counted.
+  TableData table = 2;
 }
 
 // TableData is one table of a text document, in reading order, with its cell

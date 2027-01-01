@@ -12,6 +12,10 @@ namespace grparse::office_fold {
 
 std::string concat_runs(const TextRuns& runs);
 
+// True for a run that only says where a picture or an object stands in the
+// line. It has no text, and its attributes are nobody's formatting.
+inline bool marks_object(const officev1::TextRun& run) { return !run.anchored_object().empty(); }
+
 // True when the UTF-8 text shows nothing: every code point is white space
 // (ASCII and Unicode alike, the no-break space a word processor pads empty
 // lines with included) or a zero-width space or byte-order mark.

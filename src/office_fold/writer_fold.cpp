@@ -138,6 +138,7 @@ void WriterFold::on_paragraph(const officev1::Paragraph& event) {
   }
   const officev1::Paragraph& paragraph = added > 0 ? numbered : event;
   const std::string text = concat_runs(paragraph.runs());
+  if (!blank_text(text) && has_formulas_in_line(paragraph)) return fold_with_formulas(paragraph);
   if (record_empty_paragraph(paragraph, text)) {
     // No item comes of a blank paragraph; what it lost is still a loss.
     arena_.report_gap_of(paragraph, "paragraph", paragraph.page_index(),
@@ -179,7 +180,7 @@ void WriterFold::on_table(const officev1::TableData& table) {
   if (table.has_start() && table.has_end()) {
     table_spans_.emplace_back(table.start().y(), table.end().y());
   }
-  arena_.fold_table(table, item);
+  arena_.fold_table(table, item, table_ref);
   arena_.report_gap_of(table, "table", table.page_index(), table_ref);
   // The layout's selection over the table can report a box that ends
   // above the table's first caret (an object anchored in a cell, laid out

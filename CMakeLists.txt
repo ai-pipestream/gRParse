@@ -86,6 +86,7 @@ add_library(grparse_core STATIC
   src/office_fold/anchor_index.cpp
   src/office_fold/annotation_fold.cpp
   src/office_fold/arena.cpp
+  src/office_fold/table_fold.cpp
   src/office_fold/attachments.cpp
   src/office_fold/chart_fold.cpp
   src/office_fold/fold_base.cpp
@@ -108,6 +109,7 @@ add_library(grparse_core STATIC
   src/office_fold/starmath_words.cpp
   src/office_fold/value_convert.cpp
   src/office_fold/writer_fold.cpp
+  src/office_fold/writer_inline.cpp
   src/document_merge.cpp
   src/workbook_cells.cpp
   src/json_reader.cpp
