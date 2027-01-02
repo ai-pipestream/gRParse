@@ -4,8 +4,10 @@
 #include <string>
 #include <string_view>
 
+#include "grparse/content_sniff.h"
 #include "grparse/input_format.h"
 #include "support/check.h"
+#include "support/ebml.h"
 
 namespace parsev1 = ai::pipestream::parse::v1;
 
@@ -78,6 +80,12 @@ void verify_detected_formats() {
           "other XML keeps its mapping");
   require(detected("text/plain", "page.wiki", "anything") == "INPUT_FORMAT_MEDIAWIKI",
           "a wikitext name");
+  for (const char* doctype : {"matroska", "webm"}) {
+    const std::string bytes = grparse_test::ebml::muxed(doctype);
+    require(detected(grparse::resolve_mimetype("", bytes, "upload").mimetype, "upload", bytes) ==
+                "INPUT_FORMAT_VIDEO",
+            std::string("unnamed ") + doctype + " bytes are video");
+  }
   require(detected("application/octet-stream", "blob", "\x01\x02") == "none",
           "bytes nothing maps");
   require(grparse::input_format_unparsed(parsev1::INPUT_FORMAT_MEDIAWIKI) &&

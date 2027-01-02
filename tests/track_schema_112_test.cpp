@@ -259,6 +259,8 @@ void verify_proto_tags_and_media_mimetypes() {
           "unknown enum value has no mime string");
   require(!grparse::parse_media_mimetype("audio/opus").has_value(),
           "unsupported mime string is rejected");
+  require(!grparse::parse_media_mimetype("video/matroska").has_value(),
+          "video/matroska is outside docling-core's MEDIA_EXTENSIONS");
 }
 
 void verify_track_wire_and_doclang_round_trip() {

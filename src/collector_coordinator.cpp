@@ -281,12 +281,13 @@ pipestream::parse::v1::Collector route_document(const std::string& filename,
   // bytes is a bad image, not a markup document. Only a name that declares
   // nothing (no extension, an unknown one) lets the bytes route.
   const std::filesystem::path path(filename);
-  if (!declared_content_type.empty() || extension_mimetype(path) != "application/octet-stream") {
-    return route_collector(filename, declared_content_type);
+  const std::string_view declared = declared_mimetype(declared_content_type);
+  if (!declared.empty() || extension_mimetype(path) != "application/octet-stream") {
+    return route_collector(filename, std::string(declared));
   }
-  const MimetypeResolution resolved = resolve_mimetype(declared_content_type, bytes, path);
+  const MimetypeResolution resolved = resolve_mimetype({}, bytes, path);
   const bool informative = resolved.mimetype != "application/octet-stream";
-  return route_collector(filename, informative ? resolved.mimetype : declared_content_type);
+  return route_collector(filename, informative ? resolved.mimetype : std::string());
 }
 
 pipestream::markup::v1::MarkupFormat markup_format_for(

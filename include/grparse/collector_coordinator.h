@@ -186,7 +186,8 @@ ai::pipestream::parse::v1::Collector route_collector(const std::string& filename
 // reaches the collector its bytes belong to instead of failing on the CV
 // path. A name that declares a type (any extension content_sniff.h knows)
 // keeps its say and the bytes are not consulted: "image.png" holding text
-// is a bad image, not a markup document.
+// is a bad image, not a markup document. A declared application/octet-stream
+// counts as no declaration.
 ai::pipestream::parse::v1::Collector route_document(const std::string& filename,
                                                     const std::string& declared_content_type,
                                                     std::string_view bytes);

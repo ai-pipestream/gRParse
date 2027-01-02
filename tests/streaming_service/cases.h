@@ -58,6 +58,9 @@ void verify_stream_storage_content_type_routes_in_process(TestServer* server);
 void verify_structure_validation_on_the_wire(TestServer* server);
 void verify_table_cell_limits_on_the_wire(TestServer* server);
 
+// media_route_cases.cpp
+void verify_unnamed_ebml_uploads_route_to_asr(TestServer* server);
+
 // collector_leg_cases.cpp
 void verify_remote_legs_get_a_per_call_document_id();
 void verify_collector_pages_return_no_scheduler_credit(const std::string& pdf_target);

@@ -23,6 +23,7 @@ def test_families() -> None:
 
 def test_acceptable_mimetypes_include_aliases() -> None:
     assert "text/xml" in acceptable_mimetypes("xml") and "application/xml" in acceptable_mimetypes("xml")
+    assert acceptable_mimetypes("mkv") == frozenset({"video/x-matroska"})
     assert acceptable_mimetypes("zzz") == frozenset()
 
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cstdint>
 #include <map>
@@ -197,10 +198,62 @@ bool riff_container(string_view bytes) { return starts_with(bytes, "RIFF"); }
 // A bitmap's file header is 14 bytes; a shorter body carrying "BM" is not one.
 bool bitmap_header_complete(string_view bytes) { return bytes.size() >= 14; }
 
+constexpr uint64_t kEbmlUnknownSize = ~uint64_t{0};
+
+// RFC 8794 VINT. IDs keep the length marker; sizes drop it.
+bool read_ebml_vint(string_view bytes, size_t& at, uint64_t& value, bool keep_marker) {
+  if (at >= bytes.size()) return false;
+  const auto lead = static_cast<uint8_t>(bytes[at]);
+  if (lead == 0) return false;
+  const size_t length = static_cast<size_t>(std::countl_zero(lead)) + 1;
+  if (length > bytes.size() - at) return false;
+  uint64_t raw = 0;
+  for (size_t i = 0; i < length; ++i) {
+    raw = (raw << 8) | static_cast<uint8_t>(bytes[at + i]);
+  }
+  at += length;
+  if (keep_marker) {
+    value = raw;
+  } else {
+    const uint64_t mask = (1ULL << (7 * length)) - 1;
+    value = (raw & mask) == mask ? kEbmlUnknownSize : raw & mask;
+  }
+  return true;
+}
+
+// The DocType child of the EBML header; empty when it cannot be read.
+string_view ebml_doctype(string_view bytes) {
+  constexpr size_t kEbmlIdLength = 4;
+  constexpr uint64_t kDocTypeId = 0x4282;
+  constexpr uint64_t kSegmentId = 0x18538067;
+  size_t at = kEbmlIdLength;
+  uint64_t size = 0;
+  if (!read_ebml_vint(bytes, at, size, false)) return {};
+  // An unknown-sized header ends at the Segment that follows it.
+  const bool unbounded = size == kEbmlUnknownSize;
+  const string_view rest = bytes.substr(at);
+  const string_view header = size < rest.size() ? rest.substr(0, static_cast<size_t>(size)) : rest;
+  at = 0;
+  while (at < header.size()) {
+    uint64_t id = 0;
+    if (!read_ebml_vint(header, at, id, true)) break;
+    if (unbounded && id == kSegmentId) break;
+    if (!read_ebml_vint(header, at, size, false) || size > header.size() - at) break;
+    const string_view data = header.substr(at, static_cast<size_t>(size));
+    if (id == kDocTypeId) return data.substr(0, data.find('\0'));
+    at += data.size();
+  }
+  return {};
+}
+
+std::string sniff_ebml(string_view bytes) {
+  return ebml_doctype(bytes) == "webm" ? "video/webm" : "video/x-matroska";
+}
+
 // The ladder, in precedence order: the first row whose signature sits where
 // it must is the answer, so a row never shadows one above it. Lengths are
 // explicit where a signature carries a NUL a bare literal would cut.
-constexpr std::array<BinarySignature, 14> kBinarySignatures = {{
+constexpr std::array<BinarySignature, 15> kBinarySignatures = {{
     {string_view("PK\x03\x04", 4), 0, "application/zip", nullptr, sniff_zip},
     {"%PDF-", 0, "application/pdf"},
     {string_view("\x89PNG\r\n\x1A\n", 8), 0, "image/png"},
@@ -217,6 +270,7 @@ constexpr std::array<BinarySignature, 14> kBinarySignatures = {{
     {"WARC/", 0, "application/warc"},
     {"{\\rtf", 0, "application/rtf"},
     {"%!PS", 0, "application/postscript"},
+    {string_view("\x1A\x45\xDF\xA3", 4), 0, "video/x-matroska", nullptr, sniff_ebml},
 }};
 
 // True when `signature`'s bytes sit exactly where its row puts them.
@@ -900,20 +954,23 @@ std::string extension_mimetype(const std::filesystem::path& filename) {
   return found != kByExtension.end() ? found->second : "application/octet-stream";
 }
 
+string_view declared_mimetype(string_view content_type) {
+  constexpr string_view kOctetStream = "application/octet-stream";
+  const auto blank = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+  string_view declared = content_type.substr(0, content_type.find(';'));
+  while (!declared.empty() && blank(declared.front())) declared.remove_prefix(1);
+  while (!declared.empty() && blank(declared.back())) declared.remove_suffix(1);
+  if (declared.size() == kOctetStream.size() && starts_with_nocase(declared, kOctetStream)) {
+    return {};
+  }
+  return declared;
+}
+
 MimetypeResolution resolve_mimetype(string_view declared_content_type,
                                     string_view bytes,
                                     const std::filesystem::path& filename) {
   constexpr string_view kOctetStream = "application/octet-stream";
-  // A declared type is trimmed of its parameters ("text/html; charset=utf-8")
-  // because the origin names a type, not a transport header.
-  string_view declared = declared_content_type;
-  if (const size_t semicolon = declared.find(';'); semicolon != string_view::npos) {
-    declared = declared.substr(0, semicolon);
-  }
-  while (!declared.empty() && std::isspace(static_cast<unsigned char>(declared.back())) != 0) {
-    declared.remove_suffix(1);
-  }
-  if (!declared.empty() && declared != kOctetStream) {
+  if (const string_view declared = declared_mimetype(declared_content_type); !declared.empty()) {
     return {std::string(declared), "declared"};
   }
   // The wiki storage dialect is named by its suffix and looks like any

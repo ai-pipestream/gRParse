@@ -9,7 +9,7 @@ never parse in this process: they go to the configured PdfBackendService
 | --- | --- | --- |
 | `raster-source-fuzzer` | `RasterPageSource` | the container-magic gate and in-memory `cv::imdecode` |
 | `cfb-fuzzer` | `encrypted_office_document`, `sniff_mimetype` | the [MS-CFB] compound-file walker in `src/content_sniff.cpp`: FAT through the DIFAT chain, directory chain, mini FAT and mini stream, stream heads (FIB, BIFF FILEPASS, Current User) |
-| `content-sniff-fuzzer` | `resolve_mimetype`, `input_format_for` | every upload's routing: declared type, zip central-directory and mimetype-entry peeks, binary signatures, the text, markup, mail, Markdown and CSV ladders, the extension map |
+| `content-sniff-fuzzer` | `resolve_mimetype`, `input_format_for` | every upload's routing: declared type, zip central-directory and mimetype-entry peeks, binary signatures, the EBML header walk, the text, markup, mail, Markdown and CSV ladders, the extension map |
 | `confluence-storage-fuzzer` | `COLLECTOR_CONFLUENCE` | the storage-format XHTML pull parser (`src/confluence/storage_parser.cpp`) and its fold into a Document |
 | `base64-differential-fuzzer` | `decode_base64`, `encode_base64` | simdutf's vector kernels against the scalar contract oracle |
 | `json-ld-fuzzer` | `COLLECTOR_LOL_HTML` | the strict JSON reader (`src/json_reader.cpp`) a page's JSON-LD script passes, and its fold into `StructuredData` (`src/structured_data.cpp`) |
@@ -64,6 +64,7 @@ mkdir -p corpus-raster corpus-cfb corpus-content-sniff corpus-confluence-storage
 ./build-fuzz/raster-source-fuzzer corpus-raster tests/data -max_len=1048576
 ./build-fuzz/cfb-fuzzer corpus-cfb fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer -max_len=1048576
 ./build-fuzz/content-sniff-fuzzer corpus-content-sniff tests/golden/corpus \
+  fuzz/corpus/content-sniff \
   fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer -max_len=1048576
 ./build-fuzz/confluence-storage-fuzzer corpus-confluence-storage \
   fuzz/corpus/confluence-storage fuzz/regressions/confluence-storage-fuzzer -max_len=65536

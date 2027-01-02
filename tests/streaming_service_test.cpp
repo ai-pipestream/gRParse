@@ -40,6 +40,7 @@ int main() {
         verify_render_omissions_reach_the_caller(&server);
         verify_stream_document_reports_render_omissions(&server);
         verify_stream_storage_content_type_routes_in_process(&server);
+        verify_unnamed_ebml_uploads_route_to_asr(&server);
         verify_structure_validation_on_the_wire(&server);
         verify_table_cell_limits_on_the_wire(&server);
         verify_stream_document_sends_the_whole_conversion(&server);

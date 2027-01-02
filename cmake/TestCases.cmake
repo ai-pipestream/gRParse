@@ -122,6 +122,7 @@ grparse_split_test(streaming-service-test
   tests/streaming_service/common.cpp
   tests/streaming_service/enrichment_cases.cpp
   tests/streaming_service/large_document_cases.cpp
+  tests/streaming_service/media_route_cases.cpp
   tests/streaming_service/model_pass_cases.cpp
   tests/streaming_service/page_stream_cases.cpp
   tests/streaming_service/pdf_fast_path_cases.cpp
