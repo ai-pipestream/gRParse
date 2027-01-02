@@ -12,6 +12,7 @@
 #include "grparse/collector_coordinator.h"
 #include "support/check.h"
 #include "support/compound_file.h"
+#include "support/ebml.h"
 
 namespace parsev1 = ai::pipestream::parse::v1;
 namespace markupv1 = ai::pipestream::markup::v1;
@@ -66,8 +67,38 @@ void verify_extension_less_names_route_by_bytes() {
           "raster bytes stay on the CV path");
   require(route_document("feed", "", "<?xml version=\"1.0\"?><article/>") == parsev1::COLLECTOR_XML,
           "xml bytes under a bare name reach the xml collector");
-  require(route_document("upload", "", std::string("\x1A\x45\xDF\xA3", 4)) == parsev1::COLLECTOR_ASR,
-          "unnamed EBML bytes reach the asr collector");
+  require(route_document("upload", "", grparse_test::ebml::muxed("matroska")) ==
+              parsev1::COLLECTOR_ASR,
+          "unnamed Matroska bytes reach the asr collector");
+  require(route_document("upload.bin", "", grparse_test::ebml::muxed("webm")) ==
+              parsev1::COLLECTOR_ASR,
+          "WebM bytes under an unknown extension reach the asr collector");
+}
+
+void verify_a_generic_declared_type_lets_the_bytes_route() {
+  using grparse::route_document;
+  const std::string webm = grparse_test::ebml::muxed("webm");
+  for (const char* generic : {"application/octet-stream", "Application/Octet-Stream",
+                              "application/octet-stream; charset=binary", "  ", " ;x=1"}) {
+    const std::string what = std::string("declared '") + generic + "'";
+    require(route_document("upload", generic, webm) == parsev1::COLLECTOR_ASR,
+            what + " lets WebM bytes reach the asr collector");
+    require(route_document("upload", generic, docx_bytes()) == parsev1::COLLECTOR_LIBREOFFICE,
+            what + " lets docx bytes reach libreoffice");
+    require(route_document("image.png", generic, webm) == parsev1::COLLECTOR_GRPARSE_CV,
+            what + " leaves a known extension in charge");
+    require(route_document("upload", generic, std::string("\x00\x01\x02\x03", 4)) ==
+                parsev1::COLLECTOR_GRPARSE_CV,
+            what + " over unknown bytes falls to the CV path");
+  }
+  require(route_document("upload", "image/png", webm) == parsev1::COLLECTOR_GRPARSE_CV,
+          "a specific declared type still outranks WebM bytes");
+  require(route_document("upload", "text/html; charset=utf-8", webm) ==
+              parsev1::COLLECTOR_MARKUP,
+          "a declared type routes without its parameters");
+  require(route_document("upload", " video/webm;codecs=opus", "prose") ==
+              parsev1::COLLECTOR_ASR,
+          "a declared video type routes without padding or parameters");
 }
 
 // S3 eval finding: a password-protected docx or xlsx, a legacy Word file, a
@@ -133,6 +164,7 @@ void verify_plain_text_reads_as_markdown() {
 int main() {
   return grparse_test::run_test_main("collector_route_by_bytes_test", "ok", {
       verify_extension_less_names_route_by_bytes,
+      verify_a_generic_declared_type_lets_the_bytes_route,
       verify_compound_files_csv_and_latin1_route_by_bytes,
       verify_a_name_that_says_something_keeps_its_say,
       verify_plain_text_reads_as_markdown,

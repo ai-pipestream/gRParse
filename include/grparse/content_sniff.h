@@ -72,6 +72,11 @@ struct MimetypeResolution {
   std::string evidence;
 };
 
+// The type a request's content type declares, without parameters or
+// surrounding whitespace. Empty when it declares none, as
+// application/octet-stream does.
+std::string_view declared_mimetype(std::string_view content_type);
+
 MimetypeResolution resolve_mimetype(std::string_view declared_content_type,
                                     std::string_view bytes,
                                     const std::filesystem::path& filename);

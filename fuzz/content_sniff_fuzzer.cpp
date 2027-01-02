@@ -44,6 +44,7 @@ constexpr std::string_view kNames[] = {
     "crawl.warc",    "crawl.warc.gz",  "scan.pdf",           "photo.PNG",
     "doc.dclx",      "note.boxnote",   "guide.adoc",         "print.afp",
     "clip.mp3",      "data.json",      ".hidden",            "dir/",
+    "clip.mkv",      "clip.webm",
     "page.wiki",     "page.WIKITEXT",  "dump.xml.gz",        "page.wiki.gz",
     "books.tar.gz",  "export.xml",
 };

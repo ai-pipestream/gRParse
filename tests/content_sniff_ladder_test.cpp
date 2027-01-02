@@ -8,12 +8,12 @@
 
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "grparse/confluence_storage.h"
 #include "grparse/content_sniff.h"
 #include "support/check.h"
+#include "support/ebml.h"
 
 using grparse_test::require;
 using grparse_test::require_equal;
@@ -262,44 +262,93 @@ void verify_the_extension_table_is_case_insensitive_and_closed() {
                 "the other wiki storage suffix does too");
 }
 
-// A one-byte EBML size VINT: the high bit is the length marker, the rest is
-// the payload length, which these fixtures keep under 127.
-std::string ebml_size(size_t payload) {
-  return std::string(1, static_cast<char>(0x80 | payload));
-}
-
-// An EBML header whose only child is DocType, the element that names
-// Matroska ("matroska") or WebM ("webm").
-std::string ebml_with_doctype(std::string_view doctype) {
-  std::string header;
-  header.append("\x1A\x45\xDF\xA3", 4);
-  const std::string doc_type_element =
-      std::string("\x42\x82", 2) + ebml_size(doctype.size()) + std::string(doctype);
-  header += ebml_size(doc_type_element.size());
-  header += doc_type_element;
-  return header;
-}
-
 void verify_ebml_doctype_selects_matroska_or_webm() {
-  require_equal(grparse::sniff_mimetype(ebml_with_doctype("matroska")), "video/x-matroska",
-                "an EBML header whose DocType is matroska sniffs as Matroska");
-  require_equal(grparse::sniff_mimetype(ebml_with_doctype("webm")), "video/webm",
-                "an EBML header whose DocType is webm sniffs as WebM, not Matroska");
-  require_equal(grparse::sniff_mimetype(std::string("\x1A\x45\xDF\xA3junk", 8)),
-                "video/x-matroska",
-                "EBML magic without a readable DocType still names Matroska");
+  using namespace grparse_test;
+  const std::string webm = ebml::element(ebml::kDocType, "webm");
+  const SniffCase cases[] = {
+      {ebml::muxed("matroska"), "video/x-matroska", "a muxed Matroska header"},
+      {ebml::muxed("webm"), "video/webm", "a muxed WebM header, DocType after four elements"},
+      {ebml::header(webm), "video/webm", "DocType as the only child"},
+      {ebml::header(ebml::element(ebml::kVoid, "") + webm), "video/webm",
+       "DocType after an empty element"},
+      {ebml::header(ebml::element(ebml::kVoid, std::string(300, '\0'), 2) + webm, 2),
+       "video/webm", "a header longer than one size byte holds"},
+      {ebml::header(ebml::element(ebml::kDocType, std::string("webm\0", 5))), "video/webm",
+       "DocType ended by one zero byte"},
+      {ebml::header(ebml::element(ebml::kDocType, std::string("webm\0\0\0\0", 8))),
+       "video/webm", "DocType padded to the length of matroska"},
+      {ebml::header(ebml::element(ebml::kDocType, "webmx")), "video/x-matroska",
+       "a longer DocType is not webm"},
+      {ebml::header(ebml::element(ebml::kDocType, "")), "video/x-matroska", "an empty DocType"},
+      {ebml::header(ebml::element(ebml::kVoid, "webm")), "video/x-matroska",
+       "webm outside DocType means nothing"},
+      {ebml::kMagic + "junk", "video/x-matroska",
+       "EBML magic without a readable DocType still names Matroska"},
+      {ebml::kMagic + std::string("\0", 1) + webm, "video/x-matroska",
+       "an invalid header size"},
+      {ebml::header(std::string("\0", 1) + webm), "video/x-matroska", "an invalid child ID"},
+  };
+  for (const SniffCase& one : cases) {
+    require_equal(grparse::sniff_mimetype(one.bytes), one.mimetype, one.what);
+  }
+
+  for (size_t width = 1; width <= 8; ++width) {
+    const std::string what = " with " + std::to_string(width) + "-byte sizes";
+    const std::string children = ebml::element(ebml::kVoid, "zz", width) +
+                                 ebml::element(ebml::kDocType, "webm", width);
+    require_equal(grparse::sniff_mimetype(ebml::header(children, width)), "video/webm",
+                  "a WebM header" + what);
+    const std::string open = ebml::kMagic + ebml::unknown_size(width);
+    require_equal(grparse::sniff_mimetype(
+                      open + ebml::element(ebml::kVoid, std::string(200, 'z'), 2) + webm),
+                  "video/webm", "an unknown-sized header" + what);
+    require_equal(grparse::sniff_mimetype(open + ebml::element(ebml::kSegment, "zz") + webm),
+                  "video/x-matroska", "an unknown-sized header ends at the Segment" + what);
+  }
+
   const grparse::MimetypeResolution unnamed =
-      grparse::resolve_mimetype("", ebml_with_doctype("matroska"), "upload");
+      grparse::resolve_mimetype("", ebml::muxed("matroska"), "upload");
   require_equal(unnamed.mimetype, "video/x-matroska",
                 "an unnamed Matroska upload with no declared type sniffs from the bytes");
   require_equal(unnamed.evidence, "magic",
                 "the unnamed Matroska resolution rests on the magic rung");
   const grparse::MimetypeResolution unnamed_webm =
-      grparse::resolve_mimetype("", ebml_with_doctype("webm"), "upload");
+      grparse::resolve_mimetype("", ebml::muxed("webm"), "upload");
   require_equal(unnamed_webm.mimetype, "video/webm",
                 "an unnamed WebM upload sniffs as video/webm");
   require_equal(unnamed_webm.evidence, "magic",
                 "the unnamed WebM resolution rests on the magic rung");
+}
+
+void verify_ebml_children_stay_inside_the_header() {
+  using namespace grparse_test;
+  const std::string webm = ebml::element(ebml::kDocType, "webm");
+  const std::string wide = ebml::element(ebml::kDocType, "webm", 2);
+  for (const std::string& child : {webm, wide}) {
+    for (size_t inside = 0; inside < child.size(); ++inside) {
+      require_equal(grparse::sniff_mimetype(ebml::kMagic + ebml::size(inside) + child),
+                    "video/x-matroska",
+                    "DocType with " + std::to_string(inside) + " of " +
+                        std::to_string(child.size()) + " bytes inside the header");
+    }
+    require_equal(grparse::sniff_mimetype(ebml::header(child)), "video/webm",
+                  "DocType that ends with the header");
+  }
+  require_equal(grparse::sniff_mimetype(ebml::kMagic + ebml::size(1) +
+                                        ebml::element(ebml::kVoid, "zz") + webm),
+                "video/x-matroska", "a child that crosses the header end stops the walk");
+  require_equal(grparse::sniff_mimetype(ebml::header(ebml::kVoid + ebml::unknown_size() +
+                                                     std::string(127, 'z') + webm, 2)),
+                "video/x-matroska", "a child of unknown size stops the walk");
+  require_equal(grparse::sniff_mimetype(ebml::header(
+                    ebml::kVoid + ebml::size((uint64_t{1} << 56) - 2, 8) + webm)),
+                "video/x-matroska", "the largest child size stops the walk");
+
+  const std::string whole = ebml::header(webm);
+  for (size_t cut = ebml::kMagic.size(); cut < whole.size(); ++cut) {
+    require_equal(grparse::sniff_mimetype(whole.substr(0, cut)), "video/x-matroska",
+                  "a header cut after " + std::to_string(cut) + " bytes");
+  }
 }
 
 void verify_the_evidence_names_the_rung_that_answered() {
@@ -319,6 +368,10 @@ void verify_the_evidence_names_the_rung_that_answered() {
        "the generic declared type steps aside for the bytes"},
       {"   ", "%PDF-1.4", "x.bin", "application/pdf", "magic",
        "a blank declared type steps aside too"},
+      {"Application/Octet-Stream", "%PDF-1.4", "x.bin", "application/pdf", "magic",
+       "the generic declared type steps aside in any case"},
+      {"  text/html", "x", "x.bin", "text/html", "declared",
+       "leading whitespace is trimmed from a declared type"},
       {"", "%PDF-1.4", "x.docx", "application/pdf", "magic",
        "the bytes outrank the name"},
       {"", "\xff\xfe", "report.docx",
@@ -344,6 +397,7 @@ int main() {
       verify_every_container_signature,
       verify_every_binary_signature,
       verify_ebml_doctype_selects_matroska_or_webm,
+      verify_ebml_children_stay_inside_the_header,
       verify_the_signatures_that_deliberately_say_nothing,
       verify_every_text_signature,
       verify_a_body_that_is_not_text_falls_off_the_ladder,

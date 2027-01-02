@@ -106,6 +106,7 @@ jobs:
         run: |
           mkdir -p corpus-content-sniff
           ./build-fuzz/content-sniff-fuzzer corpus-content-sniff tests/golden/corpus \
+            fuzz/corpus/content-sniff \
             fuzz/corpus/cfb fuzz/regressions/cfb-fuzzer \
             -max_total_time=1200 -max_len=1048576 -rss_limit_mb=2048 -timeout=25 -print_final_stats=1
       - name: Fuzz the wiki storage parser for 20 minutes
