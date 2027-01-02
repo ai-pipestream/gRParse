@@ -190,9 +190,6 @@ std::optional<docv1::MediaMimeType> parse_media_mimetype(std::string_view value)
   for (const auto& spec : kMediaMimeSpecs) {
     if (lower == spec.mime || lower == spec.short_name) return spec.tag;
   }
-  // IANA registers video/matroska; video/x-matroska remains the canonical
-  // string MEDIA_MIME_TYPE_MKV renders and the extension table emits.
-  if (lower == "video/matroska") return docv1::MEDIA_MIME_TYPE_MKV;
   return std::nullopt;
 }
 

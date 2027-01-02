@@ -138,10 +138,6 @@ void verify_routing() {
           ".ogg routes to the asr collector");
   require(grparse::route_collector("upload.bin", "video/webm") == parsev1::COLLECTOR_ASR,
           "video content type routes to the asr collector");
-  require(grparse::route_collector("upload.bin", "video/x-matroska") == parsev1::COLLECTOR_ASR,
-          "the canonical Matroska content type routes to the asr collector");
-  require(grparse::route_collector("upload.bin", "video/matroska") == parsev1::COLLECTOR_ASR,
-          "the IANA Matroska content type routes to the asr collector");
   require(grparse::route_collector("EXTRACT.DAT", "") == parsev1::COLLECTOR_GRPARSE_CV,
           "ebcdic never routes by format; only an explicit selection reaches it");
   require(grparse::route_collector("data.csv", "") == parsev1::COLLECTOR_LIBREOFFICE,

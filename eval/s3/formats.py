@@ -45,7 +45,6 @@ MIMETYPE_ALIASES: dict[str, frozenset[str]] = {
     "xml": frozenset({"text/xml"}), "nxml": frozenset({"text/xml"}), "xbrl": frozenset({"text/xml"}),
     "warc.gz": frozenset({"application/gzip"}),
     "htm": frozenset(), "jpeg": frozenset(),
-    "mkv": frozenset({"video/matroska"}),
 }
 
 # Extensions whose bytes do not name their format: OLE2 compound files carry
